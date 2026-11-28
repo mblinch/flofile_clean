@@ -13,6 +13,7 @@ import '../caption_style/verb_defaults_bundle.dart';
 import '../caption_style/verb_sort_mode.dart';
 import 'app_defaults_firestore_service.dart';
 import 'camera_serial_service.dart';
+import 'ftp_credential_store.dart';
 import 'iptc_template_apply_service.dart';
 import 'user_preferences_firestore_service.dart';
 
@@ -237,6 +238,11 @@ class PreferencesService {
   /// When true (default), FTP uploads use the profile rename template.
   static const String _keyFileRenamingEnabled = 'file_renaming_enabled';
   static const String _keyFtpCompleteSoundPath = 'ftp_complete_sound_path';
+  /// Master mute for all app chimes (FTP complete, burst detection, …).
+  static const String _keySoundsEnabled = 'sounds_enabled';
+  static const String _keyFtpCompleteSoundEnabled = 'ftp_complete_sound_enabled';
+  static const String _keyBurstDetectionSoundEnabled =
+      'burst_detection_sound_enabled';
   static const String _keyHideFirebar = 'hide_firebar';
   /// Beta default on: send crash / error reports (Sentry). Never includes captions or paths.
   static const String _keySendCrashReports = 'send_crash_reports';
@@ -524,6 +530,40 @@ class PreferencesService {
     final prefs = await _getPrefs();
     await prefs.setBool(_keyFileRenamingEnabled, enabled);
     applicationModesRevision.value = applicationModesRevision.value + 1;
+    _afterLocalPreferencesChanged();
+  }
+
+  /// When false, no app chimes play (individual sound toggles are ignored).
+  Future<bool> getSoundsEnabled() async {
+    final prefs = await _getPrefs();
+    return prefs.getBool(_keySoundsEnabled) ?? true;
+  }
+
+  Future<void> saveSoundsEnabled(bool enabled) async {
+    final prefs = await _getPrefs();
+    await prefs.setBool(_keySoundsEnabled, enabled);
+    _afterLocalPreferencesChanged();
+  }
+
+  Future<bool> getFtpCompleteSoundEnabled() async {
+    final prefs = await _getPrefs();
+    return prefs.getBool(_keyFtpCompleteSoundEnabled) ?? true;
+  }
+
+  Future<void> saveFtpCompleteSoundEnabled(bool enabled) async {
+    final prefs = await _getPrefs();
+    await prefs.setBool(_keyFtpCompleteSoundEnabled, enabled);
+    _afterLocalPreferencesChanged();
+  }
+
+  Future<bool> getBurstDetectionSoundEnabled() async {
+    final prefs = await _getPrefs();
+    return prefs.getBool(_keyBurstDetectionSoundEnabled) ?? true;
+  }
+
+  Future<void> saveBurstDetectionSoundEnabled(bool enabled) async {
+    final prefs = await _getPrefs();
+    await prefs.setBool(_keyBurstDetectionSoundEnabled, enabled);
     _afterLocalPreferencesChanged();
   }
 
@@ -1271,27 +1311,115 @@ class PreferencesService {
   }
 
   // FTP Profiles Preferences
+  /// Loads FTP profiles and merges Keychain-backed passwords.
+  ///
+  /// Migrates any legacy plaintext `password` fields out of SharedPreferences
+  /// into [FtpCredentialStore] on first read.
   Future<Map<String, Map<String, dynamic>>> getFtpProfiles() async {
     final prefs = await _getPrefs();
     final profilesJson = prefs.getString(_keyFtpProfiles);
-    if (profilesJson != null) {
-      try {
-        final Map<String, dynamic> profilesMap = json.decode(profilesJson);
-        return profilesMap.map(
-            (key, value) => MapEntry(key, Map<String, dynamic>.from(value)));
-      } catch (e) {
-        print('Error parsing FTP profiles: $e');
-      }
+    if (profilesJson == null) {
+      return <String, Map<String, dynamic>>{};
     }
-    return <String, Map<String, dynamic>>{};
+    try {
+      final Map<String, dynamic> profilesMap = json.decode(profilesJson);
+      final profiles = profilesMap.map(
+          (key, value) => MapEntry(key, Map<String, dynamic>.from(value)));
+      return await _hydrateFtpPasswords(profiles, persistMigration: true);
+    } catch (e) {
+      print('Error parsing FTP profiles: $e');
+      return <String, Map<String, dynamic>>{};
+    }
+  }
+
+  /// Profiles as stored for cloud sync — passwords omitted.
+  Future<Map<String, Map<String, dynamic>>> getFtpProfilesForSync() async {
+    final profiles = await getFtpProfiles();
+    return FtpCredentialStore.stripPasswords(profiles);
   }
 
   Future<void> saveFtpProfiles(
       Map<String, Map<String, dynamic>> profiles) async {
     final prefs = await _getPrefs();
-    await prefs.setString(_keyFtpProfiles, json.encode(profiles));
+    final store = FtpCredentialStore.instance;
+    for (final entry in profiles.entries) {
+      final password = entry.value['password']?.toString();
+      if (password != null) {
+        await store.writePassword(entry.key, password);
+      }
+    }
+    await store.retainOnly(profiles.keys);
+    final stripped = FtpCredentialStore.stripPasswords(profiles);
+    await prefs.setString(_keyFtpProfiles, json.encode(stripped));
     _afterLocalPreferencesChanged();
     ftpProfilesRevision.value++;
+  }
+
+  /// Merge cloud FTP profiles without clobbering local Keychain passwords.
+  Future<void> applyFtpProfilesFromSync(
+    Map<String, Map<String, dynamic>> cloudProfiles,
+  ) async {
+    final local = await getFtpProfiles();
+    final merged = <String, Map<String, dynamic>>{};
+    for (final entry in cloudProfiles.entries) {
+      final name = entry.key;
+      final data = Map<String, dynamic>.from(entry.value);
+      // Never trust a password from the cloud blob (legacy sync may still have one).
+      data.remove('password');
+      final localPassword = local[name]?['password']?.toString();
+      if (localPassword != null && localPassword.isNotEmpty) {
+        data['password'] = localPassword;
+      }
+      merged[name] = data;
+    }
+    // Keep local-only profiles (not yet on this cloud snapshot).
+    for (final entry in local.entries) {
+      if (!merged.containsKey(entry.key)) {
+        merged[entry.key] = Map<String, dynamic>.from(entry.value);
+      }
+    }
+    await saveFtpProfiles(merged);
+  }
+
+  Future<Map<String, Map<String, dynamic>>> _hydrateFtpPasswords(
+    Map<String, Map<String, dynamic>> profiles, {
+    required bool persistMigration,
+  }) async {
+    final store = FtpCredentialStore.instance;
+    var migratedPlaintext = false;
+    final hydrated = <String, Map<String, dynamic>>{};
+
+    for (final entry in profiles.entries) {
+      final name = entry.key;
+      final data = Map<String, dynamic>.from(entry.value);
+      final plaintext = data['password']?.toString();
+      final secured = await store.readPassword(name);
+
+      if (secured != null && secured.isNotEmpty) {
+        data['password'] = secured;
+      } else if (plaintext != null && plaintext.isNotEmpty) {
+        await store.writePassword(name, plaintext);
+        data['password'] = plaintext;
+        migratedPlaintext = true;
+      } else {
+        data.remove('password');
+      }
+
+      if (plaintext != null) {
+        // Ensure SharedPreferences copy never keeps the secret after hydrate.
+        migratedPlaintext = true;
+      }
+      hydrated[name] = data;
+    }
+
+    if (persistMigration && migratedPlaintext) {
+      final prefs = await _getPrefs();
+      await prefs.setString(
+        _keyFtpProfiles,
+        json.encode(FtpCredentialStore.stripPasswords(hydrated)),
+      );
+    }
+    return hydrated;
   }
 
   // Current FTP Profile
@@ -2747,7 +2875,7 @@ class PreferencesService {
       'syncAccountId': await getSyncAccountId(),
       'mlbInningExifTimezone': await getMlbInningExifTimezone(),
       'mlbInningFromClockEnabled': await getMlbInningFromClockEnabled(),
-      'ftpProfiles': await getFtpProfiles(),
+      'ftpProfiles': await getFtpProfilesForSync(),
       'currentFtpProfile': await getCurrentFtpProfile(),
       'placeFirebarOnRight': await getPlaceFirebarOnRight(),
       'lastSavedMetadata': await getLastSavedMetadata(),
@@ -2763,6 +2891,9 @@ class PreferencesService {
       'renameInitials': await getRenameInitials(),
       'photographerName': await getPhotographerName(),
       'ftpCompleteSoundPath': await getFtpCompleteSoundPath(),
+      'soundsEnabled': await getSoundsEnabled(),
+      'ftpCompleteSoundEnabled': await getFtpCompleteSoundEnabled(),
+      'burstDetectionSoundEnabled': await getBurstDetectionSoundEnabled(),
       'hideFirebar': await getHideFirebar(),
       'sendCrashReports': await getSendCrashReports(),
       'jerseyOcrEnabled': await getJerseyOcrEnabled(),
@@ -2989,7 +3120,7 @@ class PreferencesService {
       final profiles = Map<String, Map<String, dynamic>>.from(
           (preferences['ftpProfiles'] as Map<String, dynamic>).map(
               (key, value) => MapEntry(key, Map<String, dynamic>.from(value))));
-      await saveFtpProfiles(profiles);
+      await applyFtpProfilesFromSync(profiles);
     }
     if (preferences.containsKey('currentFtpProfile')) {
       await saveCurrentFtpProfile(preferences['currentFtpProfile']);
@@ -3042,6 +3173,17 @@ class PreferencesService {
     if (preferences.containsKey('ftpCompleteSoundPath')) {
       final raw = preferences['ftpCompleteSoundPath'];
       await saveFtpCompleteSoundPath(raw is String ? raw : null);
+    }
+    if (preferences.containsKey('soundsEnabled')) {
+      await saveSoundsEnabled(preferences['soundsEnabled'] as bool);
+    }
+    if (preferences.containsKey('ftpCompleteSoundEnabled')) {
+      await saveFtpCompleteSoundEnabled(
+          preferences['ftpCompleteSoundEnabled'] as bool);
+    }
+    if (preferences.containsKey('burstDetectionSoundEnabled')) {
+      await saveBurstDetectionSoundEnabled(
+          preferences['burstDetectionSoundEnabled'] as bool);
     }
     if (preferences.containsKey('hideFirebar')) {
       await saveHideFirebar(preferences['hideFirebar'] as bool);

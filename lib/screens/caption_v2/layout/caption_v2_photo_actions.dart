@@ -23,9 +23,12 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 enum _PhotoAction {
   copyCaption,
   pasteCaption,
+  clearCaption,
   applyTemplate,
   editIptc,
   editPhotoshop,
+  needsCaption,
+  needsFtp,
   ftp,
   clearFtp,
   reveal,
@@ -230,11 +233,37 @@ Future<void> showCaptionV2PhotoMenu({
   }
 
   final sent = controller.sentImages.contains(imagePath);
+  final needsCaption = !controller.captionedImages.contains(imagePath);
+  final needsFtp = !sent;
   final targets = (pasteTargets == null || pasteTargets.isEmpty
           ? <String>[imagePath]
           : pasteTargets)
       .toSet()
       .toList();
+
+  FfMenuChoice<_PhotoAction> checked(
+    _PhotoAction value,
+    String label, {
+    required bool isOn,
+  }) {
+    return FfMenuChoice<_PhotoAction>(
+      value: value,
+      selected: isOn,
+      child: Row(
+        children: [
+          SizedBox(
+            width: 16,
+            child: isOn
+                ? const PhosphorIcon(PhosphorIconsRegular.check, size: 14)
+                : null,
+          ),
+          const SizedBox(width: 8),
+          Text(label),
+        ],
+      ),
+    );
+  }
+
   final picked = await showFfMenu<_PhotoAction>(
     context: context,
     anchorGlobal: Rect.fromLTWH(position.dx, position.dy, 0, 0),
@@ -250,6 +279,13 @@ Future<void> showCaptionV2PhotoMenu({
         PhosphorIconsRegular.clipboardText,
       ),
       item(
+        _PhotoAction.clearCaption,
+        targets.length > 1
+            ? 'Clear Caption on ${targets.length} Photos'
+            : 'Clear Caption',
+        PhosphorIconsRegular.eraser,
+      ),
+      item(
         _PhotoAction.applyTemplate,
         'Apply IPTC Template',
         PhosphorIconsRegular.fileText,
@@ -261,7 +297,29 @@ Future<void> showCaptionV2PhotoMenu({
         PhosphorIconsRegular.paintBrush,
       ),
       const FfMenuChoice<_PhotoAction>.divider(),
+      FfMenuChoice<_PhotoAction>(
+        child: const Row(
+          children: [
+            PhosphorIcon(PhosphorIconsRegular.flag),
+            SizedBox(width: 10),
+            Text('Mark As'),
+          ],
+        ),
+        submenu: [
+          checked(
+            _PhotoAction.needsCaption,
+            'Needs Caption',
+            isOn: needsCaption,
+          ),
+          checked(
+            _PhotoAction.needsFtp,
+            'Needs FTP',
+            isOn: needsFtp,
+          ),
+        ],
+      ),
       if (controller.ftpModeEnabled) ...[
+        const FfMenuChoice<_PhotoAction>.divider(),
         if (targets.length > 1)
           item(
             _PhotoAction.ftp,
@@ -276,8 +334,8 @@ Future<void> showCaptionV2PhotoMenu({
           )
         else
           item(_PhotoAction.ftp, 'FTP Image', PhosphorIconsRegular.cloudArrowUp),
-        const FfMenuChoice<_PhotoAction>.divider(),
       ],
+      const FfMenuChoice<_PhotoAction>.divider(),
       item(_PhotoAction.reveal, 'Open in Finder', PhosphorIconsRegular.arrowSquareOut),
       item(
         _PhotoAction.rename,
@@ -329,6 +387,9 @@ Future<void> showCaptionV2PhotoMenu({
     case _PhotoAction.pasteCaption:
       await _pasteCaption(context, controller, targets);
       break;
+    case _PhotoAction.clearCaption:
+      await _clearCaption(context, controller, targets);
+      break;
     case _PhotoAction.applyTemplate:
       final ok = await controller.applySelectedIptcTemplate(imagePath);
       if (context.mounted) {
@@ -341,6 +402,42 @@ Future<void> showCaptionV2PhotoMenu({
       break;
     case _PhotoAction.editPhotoshop:
       await _openInPhotoshop(context, imagePath);
+      break;
+    case _PhotoAction.needsCaption:
+      await controller.setPathsNeedsCaption(
+        targets,
+        needsCaption: !needsCaption,
+      );
+      if (context.mounted) {
+        _message(
+          context,
+          !needsCaption
+              ? (targets.length > 1
+                  ? 'Marked ${targets.length} as Needs Caption'
+                  : 'Marked as Needs Caption')
+              : (targets.length > 1
+                  ? 'Cleared Needs Caption on ${targets.length}'
+                  : 'Cleared Needs Caption'),
+        );
+      }
+      break;
+    case _PhotoAction.needsFtp:
+      controller.setPathsNeedsFtp(
+        targets,
+        needsFtp: !needsFtp,
+      );
+      if (context.mounted) {
+        _message(
+          context,
+          !needsFtp
+              ? (targets.length > 1
+                  ? 'Marked ${targets.length} as Needs FTP'
+                  : 'Marked as Needs FTP')
+              : (targets.length > 1
+                  ? 'Cleared Needs FTP on ${targets.length}'
+                  : 'Cleared Needs FTP'),
+        );
+      }
       break;
     case _PhotoAction.ftp:
       if (targets.length > 1) {
@@ -378,6 +475,24 @@ Future<void> showCaptionV2PhotoMenu({
     case _PhotoAction.delete:
       await _deleteImages(context, controller, targets);
       break;
+  }
+}
+
+Future<void> _clearCaption(
+  BuildContext context,
+  CaptionV2Controller controller,
+  List<String> imagePaths,
+) async {
+  final cleared = await controller.clearCaptionsOnPaths(imagePaths);
+  if (!context.mounted) return;
+  if (cleared == 0) {
+    _message(context, 'Could not clear caption');
+  } else if (cleared == 1 && imagePaths.length == 1) {
+    _message(context, 'Caption cleared');
+  } else if (cleared == imagePaths.length) {
+    _message(context, 'Caption cleared on $cleared photos');
+  } else {
+    _message(context, 'Cleared caption on $cleared of ${imagePaths.length}');
   }
 }
 

@@ -9,12 +9,30 @@ import '../config/sentry_config.dart';
 import 'iptc_template_apply_service.dart';
 import 'preferences_service.dart';
 
-/// Crash / error reporting for FloFile beta (macOS + Windows).
+/// Result of [CrashReportingService.submitBugReport].
+enum BugReportResult {
+  /// Feedback reached Sentry.
+  sent,
+
+  /// User message was empty after trim.
+  empty,
+
+  /// Opted out via Settings → Send crash reports.
+  disabled,
+
+  /// No `SENTRY_DSN` in this build.
+  unavailable,
+
+  /// Sentry call failed.
+  failed,
+}
+
+/// Crash / error / bug reporting for FloFile beta (macOS + Windows).
 ///
 /// Uses **Sentry** because Firebase Crashlytics does not support Flutter
 /// Windows desktop. Reports include only non-PII session tags (app version,
-/// OS, selected wire, IPTC mode, league). Caption text, IPTC values, paths,
-/// photos, and email are scrubbed before send.
+/// OS, selected wire, IPTC mode, league, screen). Caption text, IPTC values,
+/// paths, photos, email, and screenshots are never sent.
 class CrashReportingService {
   CrashReportingService._();
 
@@ -24,10 +42,14 @@ class CrashReportingService {
   static String? _wire;
   static String? _iptcMode;
   static String? _league;
+  static String? _screen;
   static String? _appVersion;
 
   static bool get isInitialized => _initialized;
   static bool get isEnabled => _enabled;
+
+  /// True when a DSN is compiled in (reports can be sent if enabled).
+  static bool get isConfigured => sentryDsn != null;
 
   /// Absolute / home paths, Windows paths, emails, image basenames.
   static final RegExp _pathUnix = RegExp(
@@ -71,7 +93,27 @@ class CrashReportingService {
     if (iptc != null && iptc.isNotEmpty) tags['iptc_mode'] = iptc;
     final league = _league;
     if (league != null && league.isNotEmpty) tags['league'] = league;
+    final screen = _screen;
+    if (screen != null && screen.isNotEmpty) tags['screen'] = screen;
     return tags;
+  }
+
+  /// Human-readable list of what leaves the device with a bug report.
+  static List<String> get diagnosticsDisclosure {
+    final tags = sessionTags;
+    final lines = <String>[
+      'App version: ${tags['app_version'] ?? 'unknown'}',
+      'OS: ${tags['os'] ?? 'unknown'} ${tags['os_version'] ?? ''}'.trim(),
+    ];
+    final screen = tags['screen'];
+    if (screen != null) lines.add('Screen: $screen');
+    final wire = tags['wire'];
+    if (wire != null) lines.add('Wire: $wire');
+    final iptc = tags['iptc_mode'];
+    if (iptc != null) lines.add('IPTC mode: $iptc');
+    final league = tags['league'];
+    if (league != null) lines.add('League: $league');
+    return lines;
   }
 
   static void _applyTagsToScope(Scope scope) {
@@ -80,11 +122,12 @@ class CrashReportingService {
     }
   }
 
-  /// Update non-PII session tags (wire / IPTC mode / league names only).
+  /// Update non-PII session tags (wire / IPTC mode / league / screen only).
   static void updateSessionContext({
     String? wire,
     String? iptcMode,
     String? league,
+    String? screen,
   }) {
     if (wire != null) _wire = wire.trim().isEmpty ? null : wire.trim();
     if (iptcMode != null) {
@@ -92,6 +135,9 @@ class CrashReportingService {
     }
     if (league != null) {
       _league = league.trim().isEmpty ? null : league.trim();
+    }
+    if (screen != null) {
+      _screen = screen.trim().isEmpty ? null : screen.trim();
     }
     if (!_initialized || !_enabled) return;
     unawaited(
@@ -280,5 +326,48 @@ class CrashReportingService {
   }) async {
     if (!_enabled || !_initialized) return;
     await Sentry.captureException(error, stackTrace: stackTrace);
+  }
+
+  /// User-submitted bug report. Never attaches screenshots, captions, paths,
+  /// photos, email, or contact fields — only scrubbed text + [sessionTags].
+  static Future<BugReportResult> submitBugReport({
+    required String message,
+    String? screen,
+  }) async {
+    final trimmed = message.trim();
+    if (trimmed.isEmpty) return BugReportResult.empty;
+
+    if (sentryDsn == null) return BugReportResult.unavailable;
+    if (!_enabled) return BugReportResult.disabled;
+
+    if (!_initialized) {
+      await init();
+      if (!_initialized) return BugReportResult.unavailable;
+    }
+
+    if (screen != null && screen.trim().isNotEmpty) {
+      updateSessionContext(screen: screen.trim());
+    }
+
+    // Cap length so pasted captions / dumps cannot flood the payload.
+    var scrubbed = scrubText(trimmed);
+    if (scrubbed.length > 4000) {
+      scrubbed = scrubbed.substring(0, 4000);
+    }
+
+    try {
+      final id = await Sentry.captureFeedback(
+        SentryFeedback(message: scrubbed),
+        withScope: (scope) {
+          _applyTagsToScope(scope);
+          scope.setTag('report_type', 'user_bug');
+          scope.setUser(null);
+        },
+      );
+      if (id == SentryId.empty()) return BugReportResult.failed;
+      return BugReportResult.sent;
+    } catch (_) {
+      return BugReportResult.failed;
+    }
   }
 }

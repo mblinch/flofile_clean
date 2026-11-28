@@ -76,7 +76,7 @@ FLUTTER_MACOS_RELEASE_ARGS=(
   --build-number="$SPARKLE_VERSION"
   --dart-define=CAPTION_V2=true
 )
-# Optional: Sentry DSN for beta crash reports (macOS + Windows). See docs/BETA_NOTES.md.
+# Optional override of the built-in FloFile Sentry DSN (see lib/config/sentry_config.dart).
 if [ -n "${SENTRY_DSN:-}" ]; then
   FLUTTER_MACOS_RELEASE_ARGS+=(--dart-define="SENTRY_DSN=$SENTRY_DSN")
 fi
@@ -132,6 +132,23 @@ if ! keychain_patch_present; then
   exit 1
 fi
 echo "Keychain patch verified in SPM sources."
+
+# 2b) Upload debug symbols to Sentry (readable stack traces for this release).
+# Requires SENTRY_AUTH_TOKEN in the environment. Skips cleanly if unset.
+SENTRY_RELEASE_NAME="${SHORT_VERSION}+${SPARKLE_VERSION}"
+if [ -n "${SENTRY_AUTH_TOKEN:-}" ]; then
+  echo "Uploading Sentry debug symbols for release $SENTRY_RELEASE_NAME..."
+  export SENTRY_RELEASE="$SENTRY_RELEASE_NAME"
+  export SENTRY_DIST="${SPARKLE_VERSION}"
+  # Matches options.release in CrashReportingService (version+buildNumber).
+  if dart run sentry_dart_plugin; then
+    echo "Sentry symbols uploaded."
+  else
+    echo "Warning: Sentry symbol upload failed (release continues)." >&2
+  fi
+else
+  echo "Skipping Sentry symbol upload (set SENTRY_AUTH_TOKEN to enable)."
+fi
 
 # 3) ExifTool libs
 RES_DIR="$APP_PATH/Contents/Resources"

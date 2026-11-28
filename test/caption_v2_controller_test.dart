@@ -1517,6 +1517,259 @@ void main() {
     expect(controller.currentPath, '/after.jpg');
   });
 
+  test('goToFrameAfter steps one folder frame, not to burst end', () {
+    final start = DateTime(2026, 9, 7, 12);
+    final controller = CaptionV2Controller()
+      ..burstDetectionEnabled = true
+      ..imagePaths = [
+        '/before.jpg',
+        '/b1.jpg',
+        '/b2.jpg',
+        '/b3.jpg',
+        '/b4.jpg',
+        '/after.jpg',
+      ]
+      ..currentIndex = 0
+      ..captureByPath.addAll({
+        '/before.jpg': start,
+        '/b1.jpg': start.add(const Duration(milliseconds: 200)),
+        '/b2.jpg': start.add(const Duration(milliseconds: 400)),
+        '/b3.jpg': start.add(const Duration(milliseconds: 600)),
+        '/b4.jpg': start.add(const Duration(milliseconds: 800)),
+        '/after.jpg': start.add(const Duration(seconds: 5)),
+      });
+
+    controller.goToFrameAfter('/before.jpg');
+    expect(controller.currentPath, '/b1.jpg');
+
+    // Still inside the burst — advance one frame, do not snap back to first.
+    controller.goToFrameAfter('/b1.jpg');
+    expect(controller.currentPath, '/b2.jpg');
+  });
+
+  test('goToFrameAfter entering burst lands on first even if last is next', () {
+    final start = DateTime(2026, 9, 7, 12);
+    // Equal-second sorts used to put the last burst frame right after
+    // [before]; Save & next must still open on the first of that burst.
+    // Gap > 2s so [before] is not pulled into the burst under the V2 threshold.
+    final burstStart = start.add(const Duration(seconds: 3));
+    final controller = CaptionV2Controller()
+      ..burstDetectionEnabled = true
+      ..imagePaths = [
+        '/before.jpg',
+        '/b4.jpg',
+        '/b1.jpg',
+        '/b2.jpg',
+        '/b3.jpg',
+        '/after.jpg',
+      ]
+      ..currentIndex = 0
+      ..captureByPath.addAll({
+        '/before.jpg': start,
+        '/b4.jpg': burstStart.add(const Duration(milliseconds: 800)),
+        '/b1.jpg': burstStart.add(const Duration(milliseconds: 200)),
+        '/b2.jpg': burstStart.add(const Duration(milliseconds: 400)),
+        '/b3.jpg': burstStart.add(const Duration(milliseconds: 600)),
+        '/after.jpg': burstStart.add(const Duration(seconds: 5)),
+      });
+
+    controller.goToFrameAfter('/before.jpg');
+    expect(controller.currentPath, '/b1.jpg');
+  });
+
+  test('goToFrameAfter equal-second burst lands on basename-first', () {
+    final start = DateTime(2026, 9, 7, 12);
+    // Gap > 2s so [before] stays outside the equal-timestamp burst.
+    final burstT = start.add(const Duration(seconds: 3));
+    final controller = CaptionV2Controller()
+      ..burstDetectionEnabled = true
+      ..imagePaths = [
+        '/before.jpg',
+        '/IMG_004.jpg',
+        '/IMG_001.jpg',
+        '/IMG_002.jpg',
+        '/IMG_003.jpg',
+      ]
+      ..currentIndex = 0
+      ..captureByPath.addAll({
+        '/before.jpg': start,
+        '/IMG_004.jpg': burstT,
+        '/IMG_001.jpg': burstT,
+        '/IMG_002.jpg': burstT,
+        '/IMG_003.jpg': burstT,
+      });
+
+    controller.goToFrameAfter('/before.jpg');
+    expect(controller.currentPath, '/IMG_001.jpg');
+  });
+
+  test('burst save from first frame lands on next unfinished, not last', () {
+    final start = DateTime(2026, 9, 7, 12);
+    final controller = CaptionV2Controller()
+      ..imagePaths = [
+        '/a.jpg',
+        '/b.jpg',
+        '/c.jpg',
+        '/d.jpg',
+        '/after.jpg',
+      ]
+      ..currentIndex = 0
+      ..captureByPath.addAll({
+        '/a.jpg': start,
+        '/b.jpg': start.add(const Duration(milliseconds: 200)),
+        '/c.jpg': start.add(const Duration(milliseconds: 400)),
+        '/d.jpg': start.add(const Duration(milliseconds: 600)),
+        '/after.jpg': start.add(const Duration(seconds: 5)),
+      });
+
+    // Only the original was written — must land on /b, never jump to /d.
+    controller.advanceAfterBurstSelection(
+      chain: ['/a.jpg', '/b.jpg', '/c.jpg', '/d.jpg'],
+      savedPaths: ['/a.jpg'],
+    );
+    expect(controller.currentPath, '/b.jpg');
+  });
+
+  test('after leftover burst frame, Save & next skips done siblings', () {
+    final start = DateTime(2026, 9, 7, 12);
+    final controller = CaptionV2Controller()
+      ..burstDetectionEnabled = true
+      ..imagePaths = [
+        '/a.jpg',
+        '/b.jpg',
+        '/c.jpg',
+        '/d.jpg',
+        '/e.jpg',
+        '/after.jpg',
+      ]
+      ..currentIndex = 0
+      ..captureByPath.addAll({
+        '/a.jpg': start,
+        '/b.jpg': start.add(const Duration(milliseconds: 200)),
+        '/c.jpg': start.add(const Duration(milliseconds: 400)),
+        '/d.jpg': start.add(const Duration(milliseconds: 600)),
+        '/e.jpg': start.add(const Duration(milliseconds: 800)),
+        '/after.jpg': start.add(const Duration(seconds: 5)),
+      });
+
+    final chain = [
+      '/a.jpg',
+      '/b.jpg',
+      '/c.jpg',
+      '/d.jpg',
+      '/e.jpg',
+    ];
+
+    // Saved all but middle /c — land on the missing frame.
+    controller.captionedImages.addAll(['/a.jpg', '/b.jpg', '/d.jpg', '/e.jpg']);
+    controller.advanceAfterBurstSelection(
+      chain: chain,
+      savedPaths: ['/a.jpg', '/b.jpg', '/d.jpg', '/e.jpg'],
+    );
+    expect(controller.currentPath, '/c.jpg');
+
+    // Caption that leftover, then Save & next → past the burst, not /d.
+    controller.captionedImages.add('/c.jpg');
+    controller.goToFrameAfter('/c.jpg');
+    expect(controller.currentPath, '/after.jpg');
+  });
+
+  test('multiple deselected burst frames are visited then exit', () {
+    final start = DateTime(2026, 9, 7, 12);
+    final controller = CaptionV2Controller()
+      ..burstDetectionEnabled = true
+      ..imagePaths = [
+        '/a.jpg',
+        '/b.jpg',
+        '/c.jpg',
+        '/d.jpg',
+        '/e.jpg',
+        '/after.jpg',
+      ]
+      ..currentIndex = 0
+      ..captureByPath.addAll({
+        '/a.jpg': start,
+        '/b.jpg': start.add(const Duration(milliseconds: 200)),
+        '/c.jpg': start.add(const Duration(milliseconds: 400)),
+        '/d.jpg': start.add(const Duration(milliseconds: 600)),
+        '/e.jpg': start.add(const Duration(milliseconds: 800)),
+        '/after.jpg': start.add(const Duration(seconds: 5)),
+      });
+
+    final chain = [
+      '/a.jpg',
+      '/b.jpg',
+      '/c.jpg',
+      '/d.jpg',
+      '/e.jpg',
+    ];
+
+    // Deselected /b and /d — land on first leftover.
+    controller.captionedImages.addAll(['/a.jpg', '/c.jpg', '/e.jpg']);
+    controller.advanceAfterBurstSelection(
+      chain: chain,
+      savedPaths: ['/a.jpg', '/c.jpg', '/e.jpg'],
+    );
+    expect(controller.currentPath, '/b.jpg');
+
+    // Save & next from /b → next leftover /d (skip already-saved /c).
+    controller.captionedImages.add('/b.jpg');
+    controller.goToFrameAfter('/b.jpg');
+    expect(controller.currentPath, '/d.jpg');
+
+    // Save & next from /d → outside the burst.
+    controller.captionedImages.add('/d.jpg');
+    controller.goToFrameAfter('/d.jpg');
+    expect(controller.currentPath, '/after.jpg');
+  });
+
+  test('burst dock and post-save landing skip already-captioned frames', () {
+    final start = DateTime(2026, 9, 7, 12);
+    final controller = CaptionV2Controller()
+      ..imagePaths = [
+        '/a.jpg',
+        '/b.jpg',
+        '/c.jpg',
+        '/d.jpg',
+        '/after.jpg',
+      ]
+      ..currentIndex = 0
+      ..captureByPath.addAll({
+        '/a.jpg': start,
+        '/b.jpg': start.add(const Duration(milliseconds: 200)),
+        '/c.jpg': start.add(const Duration(milliseconds: 400)),
+        '/d.jpg': start.add(const Duration(milliseconds: 600)),
+        '/after.jpg': start.add(const Duration(seconds: 5)),
+      })
+      ..captionedImages.addAll(['/b.jpg']);
+
+    expect(
+      controller.forwardBurstChainForSaveDock,
+      ['/a.jpg', '/c.jpg', '/d.jpg'],
+    );
+    expect(controller.forwardBurstChainForSaveDock, isNot(contains('/b.jpg')));
+    expect(
+      controller.defaultBurstSaveTargets,
+      ['/a.jpg', '/c.jpg', '/d.jpg'],
+    );
+
+    // Dock chain only (uncaptioned). Saved /a — land on /c, skip captioned /b.
+    controller.advanceAfterBurstSelection(
+      chain: controller.forwardBurstChainForSaveDock,
+      savedPaths: ['/a.jpg'],
+    );
+    expect(controller.currentPath, '/c.jpg');
+
+    // Remaining frames are saved or captioned → advance past the burst.
+    controller.currentIndex = 0;
+    controller.captionedImages.addAll(['/b.jpg', '/c.jpg', '/d.jpg']);
+    controller.advanceAfterBurstSelection(
+      chain: ['/a.jpg', '/c.jpg', '/d.jpg'],
+      savedPaths: ['/a.jpg'],
+    );
+    expect(controller.currentPath, '/after.jpg');
+  });
+
   test('burst fixed-values save restores verb when reopening last frame',
       () async {
     final start = DateTime(2026, 9, 7, 12);
@@ -2279,6 +2532,58 @@ void main() {
     expect(controller.savedImages, {'/one.jpg', '/three.jpg'});
     expect(controller.captionedImages, {'/one.jpg', '/three.jpg'});
     expect(controller.statusMessage, 'Saved 2 of 3; 1 failed');
+  });
+
+  test('Mark As Needs Caption toggles captioned status without wiping text',
+      () async {
+    final controller = CaptionV2Controller()
+      ..imagePaths = ['/one.jpg', '/two.jpg']
+      ..captionedImages.addAll(['/one.jpg'])
+      ..personality = 'Bo Bichette'
+      ..manualCaptionOverride = 'Keep this caption';
+
+    await controller.setPathsNeedsCaption(['/one.jpg'], needsCaption: true);
+    expect(controller.captionedImages, isEmpty);
+    expect(controller.personality, 'Bo Bichette');
+    expect(controller.manualCaptionOverride, 'Keep this caption');
+
+    await controller.setPathsNeedsCaption(
+      ['/one.jpg', '/two.jpg'],
+      needsCaption: false,
+    );
+    expect(controller.captionedImages, {'/one.jpg', '/two.jpg'});
+    expect(controller.savedImages, containsAll(['/one.jpg', '/two.jpg']));
+  });
+
+  test('Mark As Needs FTP toggles sent status', () {
+    final controller = CaptionV2Controller()
+      ..imagePaths = ['/one.jpg']
+      ..sentImages.add('/one.jpg')
+      ..savedImages.add('/one.jpg');
+
+    controller.setPathsNeedsFtp(['/one.jpg'], needsFtp: true);
+    expect(controller.sentImages, isEmpty);
+
+    controller.setPathsNeedsFtp(['/one.jpg'], needsFtp: false);
+    expect(controller.sentImages, {'/one.jpg'});
+    expect(controller.savedImages, contains('/one.jpg'));
+  });
+
+  test('clearFrameCaption clears personality with caption selection', () {
+    final controller = CaptionV2Controller()
+      ..homeTeam = 'Toronto Blue Jays'
+      ..awayTeam = 'New York Yankees'
+      ..personality = 'Bo Bichette'
+      ..manualCaptionOverride = 'A caption';
+    controller.selectPlayer(player('Bo Bichette', '11'), isHome: true);
+    controller.selectVerb('scores');
+
+    controller.clearFrameCaption();
+
+    expect(controller.personality, isEmpty);
+    expect(controller.manualCaptionOverride, isNull);
+    expect(controller.selectedPlayers, isEmpty);
+    expect(controller.selectedVerb, isNull);
   });
 
   test('untouched embedded caption saves template-only, not captioned',

@@ -21,9 +21,11 @@ import 'screens/caption_v2/caption_v2_flag.dart';
 import 'screens/caption_v2/caption_v2_screen.dart';
 import 'services/auth_service.dart';
 import 'services/crash_reporting_service.dart';
+import 'services/mac_menu_bridge.dart';
 import 'widgets/app_auth_shell.dart';
 import 'widgets/click_hand_cursor.dart';
 import 'widgets/preferences_dialog.dart';
+import 'widgets/update_available_dialog.dart';
 import 'gestures/mac_control_click.dart';
 import 'intents.dart';
 import 'widgets/app_styled_dialogs.dart';
@@ -67,6 +69,9 @@ Future<void> main() async {
     }
     return null;
   });
+
+  // File / Edit / View / Window / Help menu actions from MainMenu.xib
+  MacMenuBridge.install(appNavigatorKey);
 
   const lifecycleChannel = MethodChannel('caption_writer/lifecycle');
   lifecycleChannel.setMethodCallHandler((MethodCall call) async {
@@ -202,8 +207,24 @@ class DmgWarningApp extends StatelessWidget {
   }
 }
 
-class MyApp extends StatelessWidget {
+class MyApp extends StatefulWidget {
   const MyApp({super.key});
+
+  @override
+  State<MyApp> createState() => _MyAppState();
+}
+
+class _MyAppState extends State<MyApp> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = appNavigatorKey.currentContext;
+      if (ctx != null && ctx.mounted) {
+        AppUpdateCoordinator.checkOnStartup(ctx);
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {

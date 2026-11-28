@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss
+  xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"
+  xmlns:dc="http://purl.org/dc/elements/1.1/"
+  version="2.0">
+  <channel>
+    <title>FloFile Windows Updates</title>
+    <link>https://mblinch.github.io/flofile_clean/windows_appcast.xml</link>
+    <description>Windows updates for FloFile Captions</description>
+    <language>en</language>
+    <!--
+      Add items when you ship a Windows zip/installer on GitHub Releases, e.g.:
+
+      <item>
+        <title>Version 2.0.66</title>
+        <pubDate>Sat, 28 Nov 2026 19:30:14 +0000</pubDate>
+        <sparkle:version>266</sparkle:version>
+        <sparkle:shortVersionString>2.0.66</sparkle:shortVersionString>
+        <enclosure
+          url="https://github.com/mblinch/flofile_clean/releases/download/v2.0.66/FloFileBeta-Windows.zip"
+          type="application/octet-stream"
+          length="0" />
+      </item>
+    -->
+  </channel>
+</rss>

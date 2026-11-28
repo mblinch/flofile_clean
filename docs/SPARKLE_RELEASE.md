@@ -2,6 +2,16 @@
 
 ## One-time setup (Keychain signing)
 
+0. **Sentry debug symbols (optional but recommended)** – Create an auth token
+   with `project:releases` + `project:write` at
+   [sentry.io/settings/auth-tokens](https://sentry.io/settings/auth-tokens/),
+   then before each release:
+   ```bash
+   export SENTRY_AUTH_TOKEN=sntrys_…
+   ```
+   `sparkle_release.sh` uploads symbols for release `version+build` (matches
+   the app’s Sentry `options.release`). Skips if the token is unset.
+
 1. **Sparkle signing tools** – If you don’t have `tools/bin/sign_update` yet:
    ```bash
    mkdir -p tools

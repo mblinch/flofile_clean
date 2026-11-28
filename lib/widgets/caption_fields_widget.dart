@@ -19845,15 +19845,11 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
   // FTP Profile Persistence Methods
   Future<void> _saveFtpProfilesToStorage() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final profilesJson = jsonEncode(_ftpProfiles);
-      final currentProfile = _currentFtpProfile;
-
-      await prefs.setString('ftp_profiles', profilesJson);
-      if (currentProfile != null) {
-        await prefs.setString('current_ftp_profile', currentProfile);
-        print('DEBUG: Saved current FTP profile "$currentProfile" to storage');
-      }
+      await _preferencesService.saveFtpProfiles(_ftpProfiles);
+      await _preferencesService.saveCurrentFtpProfile(_currentFtpProfile);
+      print(
+        'DEBUG: Saved current FTP profile "$_currentFtpProfile" to storage',
+      );
     } catch (e) {
       print('Error saving FTP profiles: $e');
     }
@@ -19861,41 +19857,37 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
 
   Future<void> _loadFtpProfiles() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final profilesJson = prefs.getString('ftp_profiles');
-      final currentProfile = prefs.getString('current_ftp_profile');
+      final profiles = await _preferencesService.getFtpProfiles();
+      final currentProfile = await _preferencesService.getCurrentFtpProfile();
 
       print('DEBUG: Loading FTP profiles - currentProfile: $currentProfile');
-      print('DEBUG: Available profiles: ${_ftpProfiles.keys.toList()}');
+      print('DEBUG: Available profiles: ${profiles.keys.toList()}');
 
-      if (profilesJson != null) {
-        final profiles = jsonDecode(profilesJson) as Map<String, dynamic>;
-        setState(() {
-          _ftpProfiles = Map<String, Map<String, dynamic>>.from(profiles);
-          _currentFtpProfile = currentProfile;
-        });
+      setState(() {
+        _ftpProfiles = profiles;
+        _currentFtpProfile = currentProfile;
+      });
 
-        // Automatically load the current profile data if one exists
-        if (currentProfile != null &&
-            _ftpProfiles.containsKey(currentProfile)) {
-          final profile = _ftpProfiles[currentProfile];
-          if (profile != null) {
-            setState(() {
-              _ftpHost = profile['host'] ?? '';
-              _ftpUsername = profile['username'] ?? '';
-              _ftpPassword = profile['password'] ?? '';
-              _ftpPort = profile['port'] ?? 21;
-              _ftpRemotePath = profile['remotePath'] ?? '';
-              _ftpPassiveMode = profile['passiveMode'] ?? true;
-              _ftpRenameAs = profile['renameAs']?.toString() ?? '';
-              _ftpDuplicateFolder =
-                  profile['duplicateFolder']?.toString() ?? '';
-            });
-            print('DEBUG: Loaded FTP profile "$currentProfile" on app startup');
-          }
-        } else {
-          print('DEBUG: No current FTP profile found or profile not in list');
+      // Automatically load the current profile data if one exists
+      if (currentProfile != null &&
+          _ftpProfiles.containsKey(currentProfile)) {
+        final profile = _ftpProfiles[currentProfile];
+        if (profile != null) {
+          setState(() {
+            _ftpHost = profile['host'] ?? '';
+            _ftpUsername = profile['username'] ?? '';
+            _ftpPassword = profile['password'] ?? '';
+            _ftpPort = profile['port'] ?? 21;
+            _ftpRemotePath = profile['remotePath'] ?? '';
+            _ftpPassiveMode = profile['passiveMode'] ?? true;
+            _ftpRenameAs = profile['renameAs']?.toString() ?? '';
+            _ftpDuplicateFolder =
+                profile['duplicateFolder']?.toString() ?? '';
+          });
+          print('DEBUG: Loaded FTP profile "$currentProfile" on app startup');
         }
+      } else {
+        print('DEBUG: No current FTP profile found or profile not in list');
       }
     } catch (e) {
       print('Error loading FTP profiles: $e');

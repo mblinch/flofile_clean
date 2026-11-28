@@ -1,11 +1,7 @@
 import '../../../utils/burst_chain_helper.dart';
 
-/// Default burst gap for caption V2.
-///
-/// Under 1s keeps real high-speed frames together. A full second of separation
-/// (common with second-precision EXIF, e.g. 7:54:57 → 7:54:58) starts a new
-/// burst so an unrelated prior shot is not pulled into the next sequence.
-const Duration kCaptionV2BurstGap = Duration(milliseconds: 999);
+/// Default burst gap for caption V2 (~2s as specified for the redesign).
+const Duration kCaptionV2BurstGap = Duration(seconds: 2);
 
 /// Partition [orderedPaths] into burst groups where a gap > [maxGap] starts a
 /// new group. Additive helper — does not change [burstChainAdjacentInList].
@@ -58,16 +54,20 @@ List<String> burstChainFromAnchor(
 /// Save-to-Burst popover order: [currentPath] first (Original), then every
 /// other frame in [chain] order — including frames before current in capture
 /// time.
-List<String> burstChainForSaveDock(List<String> chain, String currentPath) {
+///
+/// [exclude] paths (e.g. already captioned) are omitted from the extras.
+/// [currentPath] is always kept as Original even if it is in [exclude].
+List<String> burstChainForSaveDock(
+  List<String> chain,
+  String currentPath, {
+  Set<String> exclude = const {},
+}) {
   if (chain.isEmpty) return const [];
-  if (chain.length == 1 || chain.first == currentPath) {
-    return List<String>.from(chain);
-  }
-  return <String>[
-    currentPath,
+  final extras = <String>[
     for (final path in chain)
-      if (path != currentPath) path,
+      if (path != currentPath && !exclude.contains(path)) path,
   ];
+  return <String>[currentPath, ...extras];
 }
 
 /// Non-Original thumbs that start checked in the Save-to-Burst popover.
@@ -101,4 +101,23 @@ List<String> defaultBurstSaveTargetsFromDock(List<String> dockPaths) {
     dockPaths: dockPaths,
     checkedExtras: defaultCheckedBurstExtras(dockPaths),
   );
+}
+
+/// Whether landing on [path] inside [chain] should play the burst chirp.
+///
+/// Quiet when [path] itself is already captioned/saved, or when any other
+/// frame in the same burst already has a caption — e.g. a leftover that was
+/// deselected from Save to Burst while its neighbors were written.
+bool shouldPlayBurstDetectionSound({
+  required String? path,
+  required List<String> chain,
+  required Set<String> captionedOrSaved,
+}) {
+  if (path == null || chain.length < 2) return false;
+  if (captionedOrSaved.contains(path)) return false;
+  for (final other in chain) {
+    if (other == path) continue;
+    if (captionedOrSaved.contains(other)) return false;
+  }
+  return true;
 }

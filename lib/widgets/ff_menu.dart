@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../theme/ff_tokens.dart';
 
@@ -99,6 +100,9 @@ class FfMenuSurface extends StatelessWidget {
 }
 
 /// One row in [showFfMenu]. A null [value] is a real choice, not a dismiss.
+///
+/// When [submenu] is set, hovering (or tapping) the row opens a flyout to the
+/// right; choosing a submenu item closes the whole menu with that value.
 class FfMenuChoice<T> {
   const FfMenuChoice({
     required this.child,
@@ -106,6 +110,8 @@ class FfMenuChoice<T> {
     this.enabled = true,
     this.selected = false,
     this.trailingBuilder,
+    this.submenu,
+    this.submenuWidth = 200,
   }) : divider = false;
 
   const FfMenuChoice.divider()
@@ -114,6 +120,8 @@ class FfMenuChoice<T> {
         enabled = false,
         selected = false,
         trailingBuilder = null,
+        submenu = null,
+        submenuWidth = 200,
         divider = true;
 
   final Widget child;
@@ -123,6 +131,10 @@ class FfMenuChoice<T> {
   final bool divider;
   final Widget Function(BuildContext context, VoidCallback close)?
       trailingBuilder;
+  final List<FfMenuChoice<T>>? submenu;
+  final double submenuWidth;
+
+  bool get hasSubmenu => submenu != null && submenu!.isNotEmpty;
 }
 
 class FfMenuResult<T> {
@@ -190,61 +202,187 @@ Future<FfMenuResult<T>?> showFfMenu<T>({
 
   entry = OverlayEntry(
     builder: (menuContext) {
-      return Stack(
-        children: [
-          Positioned.fill(
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTap: () => close(),
-            ),
+      return _FfMenuOverlay<T>(
+        anchor: anchor,
+        menuWidth: menuWidth,
+        place: place,
+        choices: choices,
+        chrome: chrome,
+        scrollable: scrollable,
+        maxHeight: maxHeight,
+        onSelect: (value) => close(FfMenuResult(value)),
+        onDismiss: () => close(),
+      );
+    },
+  );
+  overlayState.insert(entry);
+  return completer.future;
+}
+
+class _FfMenuOverlay<T> extends StatefulWidget {
+  const _FfMenuOverlay({
+    required this.anchor,
+    required this.menuWidth,
+    required this.place,
+    required this.choices,
+    required this.chrome,
+    required this.scrollable,
+    required this.maxHeight,
+    required this.onSelect,
+    required this.onDismiss,
+  });
+
+  final Rect anchor;
+  final double menuWidth;
+  final FfMenuPlace place;
+  final List<FfMenuChoice<T>> choices;
+  final FfMenuColors chrome;
+  final bool scrollable;
+  final double maxHeight;
+  final ValueChanged<T?> onSelect;
+  final VoidCallback onDismiss;
+
+  @override
+  State<_FfMenuOverlay<T>> createState() => _FfMenuOverlayState<T>();
+}
+
+class _FfMenuOverlayState<T> extends State<_FfMenuOverlay<T>> {
+  int? _openSubmenuIndex;
+  Rect? _submenuAnchor;
+  final Map<int, GlobalKey> _rowKeys = {};
+  Timer? _closeTimer;
+
+  GlobalKey _keyFor(int index) =>
+      _rowKeys.putIfAbsent(index, GlobalKey.new);
+
+  @override
+  void dispose() {
+    _closeTimer?.cancel();
+    super.dispose();
+  }
+
+  void _cancelClose() {
+    _closeTimer?.cancel();
+    _closeTimer = null;
+  }
+
+  void _scheduleClose() {
+    _closeTimer?.cancel();
+    _closeTimer = Timer(const Duration(milliseconds: 160), () {
+      if (!mounted) return;
+      setState(() {
+        _openSubmenuIndex = null;
+        _submenuAnchor = null;
+      });
+    });
+  }
+
+  void _openSubmenu(int index) {
+    _cancelClose();
+    final box =
+        _keyFor(index).currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final overlayBox =
+        Overlay.of(context).context.findRenderObject() as RenderBox?;
+    if (overlayBox == null || !overlayBox.hasSize) return;
+    final origin = overlayBox.globalToLocal(box.localToGlobal(Offset.zero));
+    final next = origin & box.size;
+    if (_openSubmenuIndex == index && _submenuAnchor == next) return;
+    setState(() {
+      _openSubmenuIndex = index;
+      _submenuAnchor = next;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = widget.chrome;
+    final openIndex = _openSubmenuIndex;
+    final openChoice =
+        openIndex != null ? widget.choices[openIndex] : null;
+    final submenuAnchor = _submenuAnchor;
+
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onTap: widget.onDismiss,
           ),
-          CustomSingleChildLayout(
-            delegate: _FfMenuPositionDelegate(
-              anchor: anchor,
-              menuWidth: menuWidth,
-              place: place,
-            ),
-            child: Focus(
-              autofocus: true,
-              onKeyEvent: (node, event) {
-                if (event is KeyDownEvent &&
-                    event.logicalKey == LogicalKeyboardKey.escape) {
-                  close();
-                  return KeyEventResult.handled;
-                }
-                return KeyEventResult.ignored;
-              },
-              child: FfMenuSurface(
-                maxHeight: scrollable ? maxHeight : double.infinity,
-                color: chrome.fill,
-                borderColor: chrome.border,
-                child: _FfMenuBody(
-                  children: [
-                    for (final choice in choices)
-                      if (choice.divider)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 4),
-                          child: Divider(
-                            height: 1,
-                            thickness: 1,
-                            color: chrome.divider,
-                          ),
-                        )
-                      else
-                        _FfMenuRow(
-                          enabled: choice.enabled,
-                          selected: choice.selected,
+        ),
+        CustomSingleChildLayout(
+          delegate: _FfMenuPositionDelegate(
+            anchor: widget.anchor,
+            menuWidth: widget.menuWidth,
+            place: widget.place,
+          ),
+          child: Focus(
+            autofocus: true,
+            onKeyEvent: (node, event) {
+              if (event is KeyDownEvent &&
+                  event.logicalKey == LogicalKeyboardKey.escape) {
+                widget.onDismiss();
+                return KeyEventResult.handled;
+              }
+              return KeyEventResult.ignored;
+            },
+            child: FfMenuSurface(
+              maxHeight:
+                  widget.scrollable ? widget.maxHeight : double.infinity,
+              color: chrome.fill,
+              borderColor: chrome.border,
+              child: _FfMenuBody(
+                children: [
+                  for (var i = 0; i < widget.choices.length; i++)
+                    if (widget.choices[i].divider)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Divider(
+                          height: 1,
+                          thickness: 1,
+                          color: chrome.divider,
+                        ),
+                      )
+                    else
+                      KeyedSubtree(
+                        key: _keyFor(i),
+                        child: _FfMenuRow(
+                          enabled: widget.choices[i].enabled,
+                          selected: widget.choices[i].selected ||
+                              _openSubmenuIndex == i,
                           hoverColor: chrome.hover,
                           selectedColor: chrome.selected,
-                          onTap: choice.enabled
-                              ? () => close(FfMenuResult(choice.value))
-                              : null,
-                          trailing: choice.trailingBuilder?.call(
-                            menuContext,
-                            () => close(),
-                          ),
+                          onHoverChanged: (hovered) {
+                            if (!widget.choices[i].enabled) return;
+                            if (hovered) {
+                              if (widget.choices[i].hasSubmenu) {
+                                _openSubmenu(i);
+                              } else {
+                                _scheduleClose();
+                              }
+                            } else if (widget.choices[i].hasSubmenu) {
+                              _scheduleClose();
+                            }
+                          },
+                          onTap: !widget.choices[i].enabled
+                              ? null
+                              : widget.choices[i].hasSubmenu
+                                  ? () => _openSubmenu(i)
+                                  : () => widget
+                                      .onSelect(widget.choices[i].value),
+                          trailing: widget.choices[i].hasSubmenu
+                              ? PhosphorIcon(
+                                  PhosphorIconsRegular.caretRight,
+                                  size: 14,
+                                  color: chrome.text,
+                                )
+                              : widget.choices[i].trailingBuilder?.call(
+                                  context,
+                                  widget.onDismiss,
+                                ),
                           child: DefaultTextStyle(
-                            style: ffMenuTextStyle.copyWith(color: chrome.text),
+                            style:
+                                ffMenuTextStyle.copyWith(color: chrome.text),
                             overflow: TextOverflow.ellipsis,
                             maxLines: 1,
                             child: IconTheme(
@@ -252,21 +390,117 @@ Future<FfMenuResult<T>?> showFfMenu<T>({
                                 size: 16,
                                 color: chrome.text,
                               ),
-                              child: choice.child,
+                              child: widget.choices[i].child,
                             ),
                           ),
                         ),
-                  ],
-                ),
+                      ),
+                ],
               ),
             ),
           ),
-        ],
-      );
-    },
-  );
-  overlayState.insert(entry);
-  return completer.future;
+        ),
+        if (submenuAnchor != null &&
+            openChoice != null &&
+            openChoice.hasSubmenu)
+          _FfSubmenuLayer<T>(
+            anchorGlobal: submenuAnchor,
+            width: openChoice.submenuWidth,
+            choices: openChoice.submenu!,
+            chrome: chrome,
+            onSelect: widget.onSelect,
+            onHoverChanged: (hovered) {
+              if (hovered) {
+                _cancelClose();
+              } else {
+                _scheduleClose();
+              }
+            },
+          ),
+      ],
+    );
+  }
+}
+
+class _FfSubmenuLayer<T> extends StatelessWidget {
+  const _FfSubmenuLayer({
+    required this.anchorGlobal,
+    required this.width,
+    required this.choices,
+    required this.chrome,
+    required this.onSelect,
+    required this.onHoverChanged,
+  });
+
+  final Rect anchorGlobal;
+  final double width;
+  final List<FfMenuChoice<T>> choices;
+  final FfMenuColors chrome;
+  final ValueChanged<T?> onSelect;
+  final ValueChanged<bool> onHoverChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    final preferRight =
+        anchorGlobal.right + 6 + width <= size.width - 8;
+    final left = preferRight
+        ? anchorGlobal.right + 6
+        : (anchorGlobal.left - width - 6).clamp(8.0, size.width - width);
+    final top = anchorGlobal.top.clamp(8.0, size.height - 8);
+
+    return Positioned(
+      left: left,
+      top: top,
+      width: width,
+      child: MouseRegion(
+        onEnter: (_) => onHoverChanged(true),
+        onExit: (_) => onHoverChanged(false),
+        child: FfMenuSurface(
+          maxHeight: double.infinity,
+          color: chrome.fill,
+          borderColor: chrome.border,
+          child: _FfMenuBody(
+            children: [
+              for (final choice in choices)
+                if (choice.divider)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Divider(
+                      height: 1,
+                      thickness: 1,
+                      color: chrome.divider,
+                    ),
+                  )
+                else
+                  _FfMenuRow(
+                    enabled: choice.enabled,
+                    selected: choice.selected,
+                    hoverColor: chrome.hover,
+                    selectedColor: chrome.selected,
+                    onTap: choice.enabled
+                        ? () => onSelect(choice.value)
+                        : null,
+                    trailing: choice.trailingBuilder?.call(context, () {}),
+                    child: DefaultTextStyle(
+                      style: ffMenuTextStyle.copyWith(color: chrome.text),
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
+                      child: IconTheme(
+                        data: IconThemeData(
+                          size: 16,
+                          color: chrome.text,
+                        ),
+                        child: choice.child,
+                      ),
+                    ),
+                  ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _FfMenuBody extends StatelessWidget {
@@ -309,7 +543,8 @@ class _FfMenuPositionDelegate extends SingleChildLayoutDelegate {
 
   @override
   BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
-    final maxWidth = (constraints.maxWidth - _pad * 2).clamp(0.0, double.infinity);
+    final maxWidth =
+        (constraints.maxWidth - _pad * 2).clamp(0.0, double.infinity);
     final maxHeight =
         (constraints.maxHeight - _pad * 2).clamp(0.0, double.infinity);
     final width = menuWidth.clamp(0.0, maxWidth);
@@ -357,6 +592,7 @@ class _FfMenuRow extends StatefulWidget {
     required this.selectedColor,
     required this.onTap,
     this.trailing,
+    this.onHoverChanged,
   });
 
   final Widget child;
@@ -366,6 +602,7 @@ class _FfMenuRow extends StatefulWidget {
   final Color selectedColor;
   final VoidCallback? onTap;
   final Widget? trailing;
+  final ValueChanged<bool>? onHoverChanged;
 
   @override
   State<_FfMenuRow> createState() => _FfMenuRowState();
@@ -387,8 +624,14 @@ class _FfMenuRowState extends State<_FfMenuRow> {
         cursor: widget.enabled
             ? SystemMouseCursors.click
             : SystemMouseCursors.basic,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
+        onEnter: (_) {
+          setState(() => _hovered = true);
+          widget.onHoverChanged?.call(true);
+        },
+        onExit: (_) {
+          setState(() => _hovered = false);
+          widget.onHoverChanged?.call(false);
+        },
         child: GestureDetector(
           onTap: widget.onTap,
           child: AnimatedContainer(

@@ -24,6 +24,8 @@ import '../../widgets/caption_layout_builder_dialog.dart';
 import '../../widgets/oriented_file_preview.dart';
 import '../../utils/oriented_image_bytes.dart';
 import '../../services/camera_serial_service.dart';
+import '../../services/crash_reporting_service.dart';
+import '../../widgets/bug_report_dialog.dart';
 import '../../widgets/preferences_dialog.dart';
 import '../../widgets/older_roster_dialog.dart';
 import '../../widgets/unknown_serial_dialog.dart';
@@ -44,6 +46,7 @@ import 'layout/roster_column.dart';
 import 'layout/roster_import_dialog.dart';
 import 'layout/verbs_column.dart';
 import 'player_code_key_handler.dart';
+import '../../services/mac_menu_bridge.dart';
 import '../../services/preferences_service.dart';
 import 'mobile/mobile_caption_workspace.dart';
 import 'mobile/mobile_edit_photo.dart';
@@ -103,6 +106,11 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
   }
   bool _saveInFlight = false;
   VoidCallback? _confirmBurstSaveSelected;
+
+  /// True only while the Save-to-Burst popover is open (not merely because a
+  /// confirm callback is non-null).
+  bool _burstPopoverOpen = false;
+  VoidCallback? _dismissBurstPopoverFn;
   bool _serialBylinesPromptOpen = false;
   bool _mobileThumbsOpen = false;
   bool _captionExpanded = false;
@@ -118,6 +126,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
   @override
   void initState() {
     super.initState();
+    CrashReportingService.updateSessionContext(screen: 'caption_v2');
     _pageController = PageController(initialPage: 0);
     _controller.addListener(_onController);
     _controller.onSaveTransmit = ({required bool transmit}) async {
@@ -163,7 +172,88 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
     FocusManager.instance.addListener(_syncNativeJerseyShortcuts);
     _jerseyShortcutChannel.setMethodCallHandler(_handleNativeShortcut);
     _syncNativeJerseyShortcuts();
+    _installMacMenuHandlers();
     _controller.bootstrap();
+  }
+
+  void _installMacMenuHandlers() {
+    if (kIsWeb || !Platform.isMacOS) return;
+    MacMenuBridge.ftpModeEnabled = () => _controller.ftpModeEnabled;
+    MacMenuBridge.onNewSession = () => unawaited(_menuNewSession());
+    MacMenuBridge.onCloseSession = () => unawaited(_menuNewSession());
+    MacMenuBridge.onOpenFolder = () => unawaited(_menuOpenFolder());
+    MacMenuBridge.onSaveNext = () {
+      if (!_controller.sessionReady || _controller.sessionLoading) return;
+      unawaited(_saveAndNext());
+    };
+    MacMenuBridge.onSavePrevious = () {
+      if (!_controller.sessionReady || _controller.sessionLoading) return;
+      unawaited(_saveAndPrevious());
+    };
+    MacMenuBridge.onSaveBurst = () {
+      if (!_controller.sessionReady || _controller.sessionLoading) return;
+      _saveToBurstFromShortcut();
+    };
+    MacMenuBridge.onTransmit = () {
+      if (!_controller.sessionReady || _controller.sessionLoading) return;
+      if (_controller.ftpModeEnabled) {
+        unawaited(_saveTransmitAndNext());
+      } else {
+        unawaited(_saveAndNext());
+      }
+    };
+    MacMenuBridge.onRevealInFinder = () => unawaited(_menuRevealInFinder());
+    MacMenuBridge.onPastePreviousCaption = () {
+      if (!_controller.sessionReady) return;
+      unawaited(_pastePreviousSelection());
+    };
+    MacMenuBridge.onFocusFirebar = () {
+      if (!_controller.sessionReady || _controller.hideFirebar) return;
+      _openSearch();
+    };
+    MacMenuBridge.onEditIptc = () {
+      if (!_controller.sessionReady || _controller.sessionLoading) return;
+      unawaited(_openCaptionIptcEditor(force: true));
+    };
+    MacMenuBridge.onSelectAll = _menuSelectAll;
+  }
+
+  Future<void> _menuNewSession() async {
+    if (!mounted) return;
+    if (!_controller.sessionReady) return;
+    final startNew = await showAppConfirmDialog(
+      context: context,
+      title: 'New session',
+      message: 'Leave this caption session and start a new one?',
+      cancelLabel: 'Cancel',
+      confirmLabel: 'New session',
+    );
+    if (startNew == true && mounted) {
+      _controller.resetToStartup();
+    }
+  }
+
+  Future<void> _menuOpenFolder() async {
+    if (!mounted) return;
+    if (!_controller.sessionReady) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Start a session first')),
+      );
+      return;
+    }
+    await _controller.pickImageFolder();
+  }
+
+  Future<void> _menuRevealInFinder() async {
+    if (!mounted) return;
+    final path = _controller.currentPath ?? _controller.sessionFolderPath;
+    if (path == null || path.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No photo folder open')),
+      );
+      return;
+    }
+    await Process.run('open', ['-R', path]);
   }
 
   void _onController() {
@@ -445,6 +535,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
     HardwareKeyboard.instance.removeHandler(_handleHardwareKey);
     FocusManager.instance.removeListener(_syncNativeJerseyShortcuts);
     _jerseyShortcutChannel.setMethodCallHandler(null);
+    MacMenuBridge.clearSessionHandlers();
     unawaited(_setNativeJerseyShortcutsEnabled(true));
     _controller.onSaveTransmit = null;
     _controller.confirmRetransmit = null;
@@ -494,6 +585,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
     if (_handleCropShortcut(event)) return true;
     if (_handleCropSwapShortcut(event)) return true;
     if (_handleSaveShortcut(event)) return true;
+    if (_handleSelectAllShortcut(event)) return true;
     if (_handleIptcShortcut(event)) return true;
     if (_handleFirebarUndoShortcut(event)) return true;
     if (_handleFirebarFocusShortcut(event)) return true;
@@ -574,6 +666,36 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
     if (path == null) return false;
     _photoEdit.swapOrientation(path);
     return true;
+  }
+
+  /// ⌘A / Ctrl+A selects every visible thumbnail (text fields keep select-all).
+  bool _handleSelectAllShortcut(KeyEvent event) {
+    if (event is! KeyDownEvent) return false;
+    if (!_controller.sessionReady || _controller.sessionLoading) return false;
+    if (captionV2FocusIsEditable()) return false;
+    final keys = HardwareKeyboard.instance;
+    final chord = (keys.isMetaPressed || keys.isControlPressed) &&
+        !keys.isAltPressed &&
+        !keys.isShiftPressed &&
+        event.logicalKey == LogicalKeyboardKey.keyA;
+    if (!chord) return false;
+    return _controller.selectAllThumbnails();
+  }
+
+  /// Edit → Select All (and ⌘A via the macOS menu key equivalent).
+  void _menuSelectAll() {
+    if (!_controller.sessionReady || _controller.sessionLoading) return;
+    if (captionV2FocusIsEditable()) {
+      final ctx = FocusManager.instance.primaryFocus?.context;
+      if (ctx != null) {
+        Actions.maybeInvoke<SelectAllTextIntent>(
+          ctx,
+          const SelectAllTextIntent(SelectionChangedCause.toolbar),
+        );
+      }
+      return;
+    }
+    _controller.selectAllThumbnails();
   }
 
   /// I opens the IPTC editor while the thumbnail / photo column is focused.
@@ -770,10 +892,8 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
         event.logicalKey == LogicalKeyboardKey.numpadEnter;
     final isS = event.logicalKey == LogicalKeyboardKey.keyS;
 
-    // Burst picker (dialog or Save-to-Burst popover): confirm only the
-    // *checked* frames — never fall through to default full-burst ⌘B.
-    if (_burstSaveDialogOpen || _confirmBurstSaveSelected != null) {
-      final isB = event.logicalKey == LogicalKeyboardKey.keyB;
+    // Legacy burst *dialog*: Enter / ⌘S / ⌘↵ confirm the checked selection.
+    if (_burstSaveDialogOpen) {
       final confirmSelected = isEnter &&
           !keys.isShiftPressed &&
           !keys.isMetaPressed &&
@@ -786,27 +906,31 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
           (keys.isMetaPressed || keys.isControlPressed) &&
           !keys.isShiftPressed &&
           !keys.isAltPressed;
-      final confirmCmdB = isB &&
-          (keys.isMetaPressed || keys.isControlPressed) &&
-          !keys.isShiftPressed &&
-          !keys.isAltPressed;
-      if (confirmSelected || confirmCmdS || confirmCmdEnter || confirmCmdB) {
+      if (confirmSelected || confirmCmdS || confirmCmdEnter) {
         _confirmBurstSaveSelected?.call();
         return true;
       }
-      // Popover open: swallow other save chords so they don't write underneath.
-      if (!_burstSaveDialogOpen) {
-        final chord = captionV2SaveChord(
-          key: event.logicalKey,
-          shift: keys.isShiftPressed,
-          meta: keys.isMetaPressed,
-          control: keys.isControlPressed,
-          alt: keys.isAltPressed,
-          ftpMode: _controller.ftpModeEnabled,
-        );
-        if (chord != CaptionV2SaveChord.none) return true;
-      }
       return false;
+    }
+
+    // Save-to-Burst *popover*: plain Enter or ⌘B confirms checked frames.
+    // ⌘↵ / ⌘S must stay Save & next — never write the whole burst / jump to
+    // the last frame when the user is just advancing the queue.
+    if (_burstPopoverOpen) {
+      final isB = event.logicalKey == LogicalKeyboardKey.keyB;
+      final plainEnter = isEnter &&
+          !keys.isShiftPressed &&
+          !keys.isMetaPressed &&
+          !keys.isControlPressed &&
+          !keys.isAltPressed;
+      final cmdB = isB &&
+          (keys.isMetaPressed || keys.isControlPressed) &&
+          !keys.isShiftPressed &&
+          !keys.isAltPressed;
+      if (plainEnter || cmdB) {
+        _confirmBurstSaveSelected?.call();
+        return true;
+      }
     }
 
     if (!_controller.sessionReady || _controller.sessionLoading) return false;
@@ -822,16 +946,28 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
     if (chord == CaptionV2SaveChord.none) return false;
 
     // ⌘↵ / ⌘S / ⇧↵ → save; ⌘⇧↵ → save & prev; ⌘U → FTP; ⌘B → burst.
+    // Dismiss an open burst popover first so Save & next never confirms it.
     if (chord == CaptionV2SaveChord.transmit) {
+      _dismissBurstPopover();
       unawaited(_saveTransmitAndNext());
     } else if (chord == CaptionV2SaveChord.savePrevious) {
+      _dismissBurstPopover();
       unawaited(_saveAndPrevious());
     } else if (chord == CaptionV2SaveChord.burst) {
       return _saveToBurstFromShortcut();
     } else {
+      _dismissBurstPopover();
       unawaited(_saveAndNext());
     }
     return true;
+  }
+
+  void _dismissBurstPopover() {
+    final dismiss = _dismissBurstPopoverFn;
+    _burstPopoverOpen = false;
+    _confirmBurstSaveSelected = null;
+    _dismissBurstPopoverFn = null;
+    dismiss?.call();
   }
 
   /// ⌘B / Ctrl+B — default selection when the popover is closed; when open,
@@ -1124,11 +1260,13 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
   }
 
   Future<void> _saveAndNext() async {
+    _dismissBurstPopover();
     if (!_applyFirebarLineBeforeSave()) return;
     await _saveInDirection(next: true);
   }
 
   Future<void> _saveAndPrevious() async {
+    _dismissBurstPopover();
     await _saveInDirection(next: false);
   }
 
@@ -1239,6 +1377,9 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
     // Avoid stacking another burst picker while one is already open
     // (e.g. ⌘S while the dialog is visible).
     if (_burstSaveDialogOpen || _saveInFlight) return;
+    // Save & next must never confirm an open burst popover (that wrote the
+    // whole group and jumped to the last frame).
+    _dismissBurstPopover();
     _saveInFlight = true;
     try {
     // Shift held (or explicit allowIncomplete) saves player-only captions.
@@ -1282,8 +1423,13 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
         } else {
           _controller.prevFrame(keepSearchOpen: keepFirebar);
         }
+        if (useIsMobile(context) || captionV2ForceMobilePreview.value) {
+          _controller.setColumnFocus(0);
+        }
+        restoreFirebarFocus();
+      } else {
+        restoreFirebarFocus();
       }
-      restoreFirebarFocus();
       return;
     }
 
@@ -1292,16 +1438,26 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
       await _controller.savePaths(const []);
       return;
     }
+
+    // Single-frame save: drop a leftover 1-thumb highlight so it cannot grow
+    // into a sticky multi-select on the next click.
+    if (_controller.selectedImagePaths.isNotEmpty) {
+      _controller.setSelectedImagePaths(const []);
+    }
+
+    _controller.selectionRepairEpoch++;
     final result = await _controller.savePaths(
       [path],
       allowIncomplete: forceIncomplete,
     );
+    if (!mounted) return;
     if (transmit) unawaited(_transmitSaved(result));
-    if (result.anySucceeded && mounted && advance) {
-      next
-          ? _controller.nextFrame(keepSearchOpen: keepFirebar)
-          : _controller.prevFrame(keepSearchOpen: keepFirebar);
-      // Phone design: land back on the home players page after a save.
+    if (result.anySucceeded && advance && mounted) {
+      if (next) {
+        _controller.goToFrameAfter(path, keepSearchOpen: keepFirebar);
+      } else {
+        _controller.prevFrame(keepSearchOpen: keepFirebar);
+      }
       if (useIsMobile(context) || captionV2ForceMobilePreview.value) {
         _controller.setColumnFocus(0);
       }
@@ -2119,9 +2275,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
     bool thumbsOpen = false,
     VoidCallback? onThumbs,
   }) {
-    // Natural capture order for advance; dock list puts current first.
-    final burstChain =
-        c.burstDetectionEnabled ? c.forwardBurstChain : const <String>[];
+    // Dock list: current first, already-captioned frames omitted.
     final burstDockPaths = c.burstDetectionEnabled
         ? c.forwardBurstChainForSaveDock
         : const <String>[];
@@ -2138,12 +2292,19 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
       showTransmit: c.ftpModeEnabled && !mobileDock,
       hideOrangeActions: false,
       burstPaths: burstDockPaths.length > 1 ? burstDockPaths : const [],
-      onSaveToBurst: burstChain.length > 1
-          ? (selected, _) =>
-              unawaited(_applyCaptionToBurst(selected, chain: burstChain))
+      // Advance/landing uses the dock list (uncaptioned only), not the full
+      // coherent chain — so already-captioned frames are never landing targets.
+      onSaveToBurst: burstDockPaths.length > 1
+          ? (selected, dock) =>
+              unawaited(_applyCaptionToBurst(selected, chain: dock))
           : null,
       onBurstConfirmChanged: (confirm) {
         _confirmBurstSaveSelected = confirm;
+        _burstPopoverOpen = confirm != null;
+      },
+      onBurstDismissChanged: (dismiss) {
+        _dismissBurstPopoverFn = dismiss;
+        if (dismiss == null) _burstPopoverOpen = false;
       },
       ftpActive: c.transmitting,
       ftpProgress: c.ftpFileProgress,
@@ -2986,11 +3147,13 @@ class _TopChrome extends StatelessWidget {
 
   static Future<void> _openPreferences(
     BuildContext context,
-    CaptionV2Controller? controller,
-  ) async {
+    CaptionV2Controller? controller, {
+    bool openAccount = false,
+  }) async {
     await showDialog<void>(
       context: context,
       builder: (context) => PreferencesDialog(
+        openAccount: openAccount,
         onVerbCatalogChanged: controller == null
             ? null
             : (sport, bundle) {
@@ -3944,6 +4107,22 @@ class _TitleAccountChipState extends State<_TitleAccountChip> {
           label: 'Settings…',
           shortcut: '$mod,',
           onTap: widget.onOpenSettings,
+        ),
+        menuItem(
+          label: 'Account & billing…',
+          onTap: () => unawaited(
+            _TopChrome._openPreferences(
+              context,
+              widget.controller,
+              openAccount: true,
+            ),
+          ),
+        ),
+        menuItem(
+          label: 'Report a problem…',
+          onTap: () => unawaited(
+            showBugReportDialog(context, screen: 'caption_v2'),
+          ),
         ),
         menuItem(
           label: 'Keyboard shortcuts',

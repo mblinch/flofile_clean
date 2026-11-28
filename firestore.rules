@@ -83,5 +83,22 @@ service cloud.firestore {
     match /users/{userId}/preferences/{docId} {
       allow read, write: if isSignedIn() && request.auth.uid == userId;
     }
+
+    // Subscription status — written only by Admin SDK (Paddle webhook).
+    match /users/{userId}/billing/{docId} {
+      allow read: if isSignedIn() && request.auth.uid == userId;
+      allow write: if false;
+    }
+
+    // Webhook idempotency log — Admin SDK only.
+    match /users/{userId}/billingEvents/{eventId} {
+      allow read, write: if false;
+    }
+
+    // Licence seats — clients may read; create/update via Cloud Functions.
+    match /users/{userId}/devices/{deviceId} {
+      allow read: if isSignedIn() && request.auth.uid == userId;
+      allow write: if false;
+    }
   }
 }

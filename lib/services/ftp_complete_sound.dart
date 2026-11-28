@@ -9,10 +9,13 @@ class FtpCompleteSound {
   static Uint8List? _wav;
   static Future<void>? _playing;
 
-  static Future<void> play() {
+  /// Plays the FTP complete chime when sounds are enabled.
+  ///
+  /// Pass [preview] to hear it from Preferences even if the toggle is off.
+  static Future<void> play({bool preview = false}) {
     final current = _playing;
     if (current != null) return current;
-    final next = _play();
+    final next = _play(preview: preview);
     _playing = next;
     return next.whenComplete(() {
       if (identical(_playing, next)) _playing = null;
@@ -21,9 +24,13 @@ class FtpCompleteSound {
 
   static Uint8List wavBytes() => _wav ??= buildFtpCompleteWav();
 
-  static Future<void> _play() async {
+  static Future<void> _play({required bool preview}) async {
     try {
       final prefs = await PreferencesService.getInstance();
+      if (!preview) {
+        if (!await prefs.getSoundsEnabled()) return;
+        if (!await prefs.getFtpCompleteSoundEnabled()) return;
+      }
       final custom = await prefs.getFtpCompleteSoundPath();
       if (custom != null && File(custom).existsSync()) {
         await _playFile(custom);

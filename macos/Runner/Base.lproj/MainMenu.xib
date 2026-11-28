@@ -33,7 +33,7 @@
                                 </connections>
                             </menuItem>
                             <menuItem isSeparatorItem="YES" id="VOq-y0-SEH"/>
-                            <menuItem title="Preferences…" keyEquivalent="," id="BOF-NM-1cW">
+                            <menuItem title="Settings…" keyEquivalent="," id="BOF-NM-1cW">
                                 <connections>
                                     <action selector="openPreferences:" target="Voe-Tx-rLC" id="prefs-action"/>
                                 </connections>
@@ -76,6 +76,59 @@
                         </items>
                     </menu>
                 </menuItem>
+                <menuItem title="File" id="ff-file-root">
+                    <modifierMask key="keyEquivalentModifierMask"/>
+                    <menu key="submenu" title="File" id="ff-file-menu">
+                        <items>
+                            <menuItem title="New Session…" keyEquivalent="n" id="ff-file-new">
+                                <connections>
+                                    <action selector="menuNewSession:" target="Voe-Tx-rLC" id="ff-file-new-act"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Open Folder…" keyEquivalent="o" id="ff-file-open">
+                                <connections>
+                                    <action selector="menuOpenFolder:" target="Voe-Tx-rLC" id="ff-file-open-act"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem isSeparatorItem="YES" id="ff-file-sep1"/>
+                            <menuItem title="Save &amp; Next" keyEquivalent="s" id="ff-file-save">
+                                <connections>
+                                    <action selector="menuSaveNext:" target="Voe-Tx-rLC" id="ff-file-save-act"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Save &amp; Previous" keyEquivalent="&#x000d;" id="ff-file-save-prev">
+                                <modifierMask key="keyEquivalentModifierMask" shift="YES" command="YES"/>
+                                <connections>
+                                    <action selector="menuSavePrevious:" target="Voe-Tx-rLC" id="ff-file-save-prev-act"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Save to Burst" keyEquivalent="b" id="ff-file-burst">
+                                <connections>
+                                    <action selector="menuSaveBurst:" target="Voe-Tx-rLC" id="ff-file-burst-act"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Transmit" keyEquivalent="u" id="ff-file-transmit">
+                                <connections>
+                                    <action selector="menuTransmit:" target="Voe-Tx-rLC" id="ff-file-transmit-act"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem isSeparatorItem="YES" id="ff-file-sep2"/>
+                            <menuItem title="Reveal in Finder" keyEquivalent="r" id="ff-file-reveal">
+                                <modifierMask key="keyEquivalentModifierMask" shift="YES" command="YES"/>
+                                <connections>
+                                    <action selector="menuRevealInFinder:" target="Voe-Tx-rLC" id="ff-file-reveal-act"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem isSeparatorItem="YES" id="ff-file-sep3"/>
+                            <menuItem title="Close Session" id="ff-file-close">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="menuCloseSession:" target="Voe-Tx-rLC" id="ff-file-close-act"/>
+                                </connections>
+                            </menuItem>
+                        </items>
+                    </menu>
+                </menuItem>
                 <menuItem title="Edit" id="5QF-Oa-p0T">
                     <modifierMask key="keyEquivalentModifierMask"/>
                     <menu key="submenu" title="Edit" id="W48-6f-4Dl">
@@ -112,6 +165,12 @@
                                     <action selector="pasteAsPlainText:" target="-1" id="cEh-KX-wJQ"/>
                                 </connections>
                             </menuItem>
+                            <menuItem title="Paste Previous Caption" keyEquivalent="v" id="ff-edit-paste-prev">
+                                <modifierMask key="keyEquivalentModifierMask" shift="YES" command="YES"/>
+                                <connections>
+                                    <action selector="menuPastePreviousCaption:" target="Voe-Tx-rLC" id="ff-edit-paste-prev-act"/>
+                                </connections>
+                            </menuItem>
                             <menuItem title="Delete" id="pa3-QI-u2k">
                                 <modifierMask key="keyEquivalentModifierMask"/>
                                 <connections>
@@ -120,7 +179,13 @@
                             </menuItem>
                             <menuItem title="Select All" keyEquivalent="a" id="Ruw-6m-B2m">
                                 <connections>
-                                    <action selector="selectAll:" target="-1" id="VNm-Mi-diN"/>
+                                    <action selector="menuSelectAll:" target="Voe-Tx-rLC" id="VNm-Mi-diN"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem isSeparatorItem="YES" id="ff-edit-sep-firebar"/>
+                            <menuItem title="Focus Firebar" keyEquivalent="k" id="ff-edit-firebar">
+                                <connections>
+                                    <action selector="menuFocusFirebar:" target="Voe-Tx-rLC" id="ff-edit-firebar-act"/>
                                 </connections>
                             </menuItem>
                             <menuItem isSeparatorItem="YES" id="uyl-h8-XO2"/>
@@ -299,6 +364,18 @@
                     <modifierMask key="keyEquivalentModifierMask"/>
                     <menu key="submenu" title="View" id="HyV-fh-RgO">
                         <items>
+                            <menuItem title="Edit IPTC…" id="ff-view-iptc">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="menuEditIptc:" target="Voe-Tx-rLC" id="ff-view-iptc-act"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Keyboard Shortcuts" keyEquivalent="?" id="ff-view-shortcuts">
+                                <connections>
+                                    <action selector="menuKeyboardShortcuts:" target="Voe-Tx-rLC" id="ff-view-shortcuts-act"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem isSeparatorItem="YES" id="ff-view-sep1"/>
                             <menuItem title="Enter Full Screen" keyEquivalent="f" id="4J7-dP-txa">
                                 <modifierMask key="keyEquivalentModifierMask" control="YES" command="YES"/>
                                 <connections>
@@ -323,6 +400,25 @@
                                     <action selector="performZoom:" target="-1" id="DIl-cC-cCs"/>
                                 </connections>
                             </menuItem>
+                            <menuItem isSeparatorItem="YES" id="ff-win-sep-size"/>
+                            <menuItem title="1280 × 800" id="ff-win-1280">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="menuWindowSize1280:" target="Voe-Tx-rLC" id="ff-win-1280-act"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="1400 × 900" id="ff-win-1400">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="menuWindowSize1400:" target="Voe-Tx-rLC" id="ff-win-1400-act"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="1600 × 1000" id="ff-win-1600">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="menuWindowSize1600:" target="Voe-Tx-rLC" id="ff-win-1600-act"/>
+                                </connections>
+                            </menuItem>
                             <menuItem isSeparatorItem="YES" id="eu3-7i-yIM"/>
                             <menuItem title="Bring All to Front" id="LE2-aR-0XJ">
                                 <modifierMask key="keyEquivalentModifierMask"/>
@@ -335,7 +431,29 @@
                 </menuItem>
                 <menuItem title="Help" id="EPT-qC-fAb">
                     <modifierMask key="keyEquivalentModifierMask"/>
-                    <menu key="submenu" title="Help" systemMenu="help" id="rJ0-wn-3NY"/>
+                    <menu key="submenu" title="Help" systemMenu="help" id="rJ0-wn-3NY">
+                        <items>
+                            <menuItem title="Keyboard Shortcuts" id="ff-help-shortcuts">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="menuKeyboardShortcuts:" target="Voe-Tx-rLC" id="ff-help-shortcuts-act"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Report a Problem…" id="ff-help-report">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="menuReportProblem:" target="Voe-Tx-rLC" id="ff-help-report-act"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem isSeparatorItem="YES" id="ff-help-sep1"/>
+                            <menuItem title="Check for Updates…" id="ff-help-updates">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="checkForUpdates:" target="Voe-Tx-rLC" id="ff-help-updates-act"/>
+                                </connections>
+                            </menuItem>
+                        </items>
+                    </menu>
                 </menuItem>
             </items>
             <point key="canvasLocation" x="142" y="-258"/>

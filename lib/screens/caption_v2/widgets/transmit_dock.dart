@@ -139,6 +139,7 @@ class CaptionV2ActionRow extends StatelessWidget {
     this.burstPaths = const [],
     this.onSaveToBurst,
     this.onBurstConfirmChanged,
+    this.onBurstDismissChanged,
     this.onFtpHistory,
     this.onFtpProgress,
     this.ftpProgress,
@@ -182,6 +183,9 @@ class CaptionV2ActionRow extends StatelessWidget {
 
   /// Popover open → non-null confirm callback that writes only checked frames.
   final ValueChanged<VoidCallback?>? onBurstConfirmChanged;
+
+  /// Popover open → non-null dismiss callback that closes without saving.
+  final ValueChanged<VoidCallback?>? onBurstDismissChanged;
   final VoidCallback? onFtpHistory;
 
   /// Opens the live list of files on the wire and waiting behind them.
@@ -279,6 +283,7 @@ class CaptionV2ActionRow extends StatelessWidget {
                 shortcut: showShortcuts ? _saveToBurstShortcut : null,
                 onSave: (selected) => onSaveToBurst!(selected, burstPaths),
                 onConfirmChanged: onBurstConfirmChanged,
+                onDismissChanged: onBurstDismissChanged,
               )
             : null;
         final thumbs = onThumbs == null
@@ -588,6 +593,7 @@ class _SaveToBurstButton extends StatefulWidget {
     required this.onSave,
     this.shortcut,
     this.onConfirmChanged,
+    this.onDismissChanged,
   });
 
   /// Coherent burst with current first (Original); remaining frames are
@@ -600,25 +606,40 @@ class _SaveToBurstButton extends StatefulWidget {
   /// selection instead of writing the full default set.
   final ValueChanged<VoidCallback?>? onConfirmChanged;
 
+  /// Close-without-save callback for the screen (e.g. ⌘↵ Save & next).
+  final ValueChanged<VoidCallback?>? onDismissChanged;
+
   @override
   State<_SaveToBurstButton> createState() => _SaveToBurstButtonState();
 }
 
-class _SaveToBurstButtonState extends State<_SaveToBurstButton> {
+class _SaveToBurstButtonState extends State<_SaveToBurstButton>
+    with SingleTickerProviderStateMixin {
   static const _gold = Color(0xFFE8C547);
   static const _goldInk = Color(0xFF1A1606);
+  static const _flashFill = Color(0x66E8C547);
 
   final OverlayPortalController _portal = OverlayPortalController();
   final LayerLink _link = LayerLink();
   final FocusNode _focus = FocusNode(debugLabel: 'SaveToBurst');
 
   late Set<String> _checked;
+  late final AnimationController _flash;
+  late String _burstIdentity;
+  AnimationStatusListener? _flashTick;
+  var _flashPulsesLeft = 0;
 
   @override
   void initState() {
     super.initState();
     _checked = _defaultChecked();
+    _burstIdentity = _identityFor(widget.paths);
+    _flash = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 160),
+    );
     HardwareKeyboard.instance.addHandler(_onKey);
+    _startFlash();
   }
 
   @override
@@ -627,16 +648,60 @@ class _SaveToBurstButtonState extends State<_SaveToBurstButton> {
     if (!listEquals(oldWidget.paths, widget.paths)) {
       _checked = _defaultChecked();
       _close();
+      final nextId = _identityFor(widget.paths);
+      if (nextId != _burstIdentity) {
+        _burstIdentity = nextId;
+        _startFlash();
+      }
     }
   }
 
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_onKey);
+    if (_flashTick != null) {
+      _flash.removeStatusListener(_flashTick!);
+      _flashTick = null;
+    }
+    _flash.dispose();
     _publishConfirm(null);
+    _publishDismiss(null);
     _focus.dispose();
     if (_portal.isShowing) _portal.hide();
     super.dispose();
+  }
+
+  /// Order-independent id so stepping within a burst does not re-flash.
+  static String _identityFor(List<String> paths) {
+    final sorted = List<String>.from(paths)..sort();
+    return sorted.join('\u0001');
+  }
+
+  void _startFlash() {
+    if (_flashTick != null) {
+      _flash.removeStatusListener(_flashTick!);
+      _flashTick = null;
+    }
+    _flashPulsesLeft = 3;
+    _flash.stop();
+    _flash.value = 0;
+    void tick(AnimationStatus status) {
+      if (status == AnimationStatus.completed) {
+        _flash.reverse();
+      } else if (status == AnimationStatus.dismissed) {
+        _flashPulsesLeft--;
+        if (_flashPulsesLeft > 0) {
+          _flash.forward();
+        } else if (_flashTick != null) {
+          _flash.removeStatusListener(_flashTick!);
+          _flashTick = null;
+        }
+      }
+    }
+
+    _flashTick = tick;
+    _flash.addStatusListener(tick);
+    _flash.forward();
   }
 
   /// Every non-Original frame (earlier and later) starts checked.
@@ -659,6 +724,10 @@ class _SaveToBurstButtonState extends State<_SaveToBurstButton> {
     widget.onConfirmChanged?.call(confirm);
   }
 
+  void _publishDismiss(VoidCallback? dismiss) {
+    widget.onDismissChanged?.call(dismiss);
+  }
+
   bool _committing = false;
 
   bool _onKey(KeyEvent event) {
@@ -676,6 +745,7 @@ class _SaveToBurstButtonState extends State<_SaveToBurstButton> {
       _portal.show();
       _focus.requestFocus();
       _publishConfirm(_commit);
+      _publishDismiss(_close);
     }
     // Defer rebuild so OverlayPortal show + setState don't race layout.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -686,6 +756,7 @@ class _SaveToBurstButtonState extends State<_SaveToBurstButton> {
   void _close() {
     if (_portal.isShowing) _portal.hide();
     _publishConfirm(null);
+    _publishDismiss(null);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) setState(() {});
     });
@@ -771,70 +842,83 @@ class _SaveToBurstButtonState extends State<_SaveToBurstButton> {
       },
       child: CompositedTransformTarget(
         link: _link,
-        child: Opacity(
-          opacity: _canSave ? 1 : 0.5,
-          child: _BarTap(
-            tooltip: _canSave
-                ? 'Choose burst frames to save'
-                    '${widget.shortcut == null ? '' : '  ·  ${widget.shortcut}'}'
-                : 'Select burst frames to save',
-            enabled: true,
-            dimWhenDisabled: false,
-            onTap: _toggleOpen,
-            builder: (hovered, pressed) {
-              final bg = pressed || hovered ? _kBurstFillHover : _kBurstFill;
-              // No LayoutBuilder here — OverlayPortal + hover setState
-              // otherwise hits debugNeedsLayout asserts (red flashes).
-              return _BarShell(
-                height: _kActionRowHeight,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                background: bg,
-                radius: 8,
-                outline: _kBurstInset,
-                pressed: pressed,
-                nudge: false,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Icon(
-                      PhosphorIconsFill.lightning,
-                      size: 13,
-                      color: _gold,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      'Burst',
-                      style: _barLabel(FfTokens.nocturneTx, size: 13),
-                    ),
-                    if (widget.shortcut != null) ...[
-                      const SizedBox(width: 6),
-                      _ShortcutKeycap(label: widget.shortcut!),
-                    ],
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 5),
-                      decoration: BoxDecoration(
-                        color: _gold,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        '$_count',
-                        style: const TextStyle(
-                          fontFamily: FfTokens.fontFamily,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          height: 17 / 11,
-                          fontFeatures: [FontFeature.tabularFigures()],
-                          color: _goldInk,
+        child: AnimatedBuilder(
+          animation: _flash,
+          builder: (context, _) {
+            return Opacity(
+              opacity: _canSave ? 1 : 0.5,
+              child: _BarTap(
+                tooltip: _canSave
+                    ? 'Choose burst frames to save'
+                        '${widget.shortcut == null ? '' : '  ·  ${widget.shortcut}'}'
+                    : 'Select burst frames to save',
+                enabled: true,
+                dimWhenDisabled: false,
+                onTap: _toggleOpen,
+                builder: (hovered, pressed) {
+                  final base =
+                      pressed || hovered ? _kBurstFillHover : _kBurstFill;
+                  final t = _flash.value;
+                  final bg = Color.lerp(base, _flashFill, t)!;
+                  final outline = Color.lerp(_kBurstInset, _gold, t)!;
+                  // No LayoutBuilder here — OverlayPortal + hover setState
+                  // otherwise hits debugNeedsLayout asserts (red flashes).
+                  return _BarShell(
+                    height: _kActionRowHeight,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    background: bg,
+                    radius: 8,
+                    outline: outline,
+                    pressed: pressed,
+                    nudge: false,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          PhosphorIconsFill.lightning,
+                          size: 13,
+                          color: Color.lerp(
+                            _gold,
+                            Colors.white,
+                            t * 0.45,
+                          ),
                         ),
-                      ),
+                        const SizedBox(width: 6),
+                        Text(
+                          'Burst',
+                          style: _barLabel(FfTokens.nocturneTx, size: 13),
+                        ),
+                        if (widget.shortcut != null) ...[
+                          const SizedBox(width: 6),
+                          _ShortcutKeycap(label: widget.shortcut!),
+                        ],
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 5),
+                          decoration: BoxDecoration(
+                            color: Color.lerp(_gold, Colors.white, t * 0.35),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            '$_count',
+                            style: const TextStyle(
+                              fontFamily: FfTokens.fontFamily,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              height: 17 / 11,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                              color: _goldInk,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-              );
-            },
-          ),
+                  );
+                },
+              ),
+            );
+          },
         ),
       ),
     );
@@ -868,20 +952,25 @@ class _BurstFilmstripPopover extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final n = paths.length;
-    // 180px cells + 4px gaps — at most 6 thumbs visible; longer bursts scroll.
+    // 180px cells + 4px gaps — 6 per row, up to 2 rows (12) visible;
+    // longer bursts scroll vertically past that.
     const cell = 180.0;
     const gap = 4.0;
-    const maxVisible = 6;
+    const maxCols = 6;
+    const maxVisibleRows = 2;
     const panelPad = 8.0;
     const panelBorder = 1.0; // Border.all on the panel
-    final stripNatural =
-        n <= 0 ? 0.0 : n * cell + (n - 1) * gap;
-    final maxByCount = maxVisible * cell + (maxVisible - 1) * gap;
+    final cols = n <= 0 ? 0 : (n < maxCols ? n : maxCols);
+    final rows = n <= 0 ? 0 : ((n + maxCols - 1) ~/ maxCols);
+    final visibleRows = rows < maxVisibleRows ? rows : maxVisibleRows;
+    final gridNaturalWidth =
+        cols <= 0 ? 0.0 : cols * cell + (cols - 1) * gap;
     final maxByScreen = MediaQuery.sizeOf(context).width - 48;
-    final maxStrip = maxByCount < maxByScreen ? maxByCount : maxByScreen;
     final stripWidth =
-        stripNatural <= maxStrip ? stripNatural : maxStrip;
-    final scroll = stripNatural > stripWidth;
+        gridNaturalWidth <= maxByScreen ? gridNaturalWidth : maxByScreen;
+    final stripHeight =
+        visibleRows <= 0 ? 0.0 : visibleRows * cell + (visibleRows - 1) * gap;
+    final scroll = rows > maxVisibleRows;
     // Padding + border both inset content; omit either and the strip overflows.
     final panelWidth =
         stripWidth + panelPad * 2 + panelBorder * 2;
@@ -889,19 +978,20 @@ class _BurstFilmstripPopover extends StatelessWidget {
         ? 'Save'
         : 'Save · $saveCount frame${saveCount == 1 ? '' : 's'}';
 
-    final strip = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (var i = 0; i < paths.length; i++) ...[
-          if (i > 0) const SizedBox(width: gap),
-          _BurstFrameThumb(
-            path: paths[i],
-            isCurrent: i == 0,
-            selected: i == 0 || checked.contains(paths[i]),
-            onTap: i == 0 ? null : () => onToggle(paths[i]),
-          ),
-        ],
-      ],
+    final thumbs = <Widget>[
+      for (var i = 0; i < paths.length; i++)
+        _BurstFrameThumb(
+          path: paths[i],
+          isCurrent: i == 0,
+          selected: i == 0 || checked.contains(paths[i]),
+          onTap: i == 0 ? null : () => onToggle(paths[i]),
+        ),
+    ];
+
+    final grid = Wrap(
+      spacing: gap,
+      runSpacing: gap,
+      children: thumbs,
     );
 
     return Material(
@@ -956,12 +1046,15 @@ class _BurstFilmstripPopover extends StatelessWidget {
             const SizedBox(height: 8),
             SizedBox(
               width: stripWidth,
+              height: stripHeight,
               child: scroll
                   ? SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: strip,
+                      child: SizedBox(
+                        width: stripWidth,
+                        child: grid,
+                      ),
                     )
-                  : strip,
+                  : grid,
             ),
             const SizedBox(height: 10),
             Row(

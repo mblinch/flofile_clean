@@ -2,14 +2,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:quick_cap/screens/caption_v2/data/burst_groups.dart';
 
 void main() {
-  test('burst chain walks earlier and later from the anchor', () {
+  test('burst chain includes earlier and later frames within the gap', () {
     final paths = ['/one.jpg', '/two.jpg', '/three.jpg', '/four.jpg'];
     final start = DateTime(2026, 9, 7, 12);
     final captures = {
       '/one.jpg': start,
-      '/two.jpg': start.add(const Duration(milliseconds: 200)),
-      '/three.jpg': start.add(const Duration(milliseconds: 400)),
-      '/four.jpg': start.add(const Duration(seconds: 2)),
+      '/two.jpg': start.add(const Duration(seconds: 1)),
+      '/three.jpg': start.add(const Duration(seconds: 2)),
+      '/four.jpg': start.add(const Duration(seconds: 5)),
     };
 
     expect(
@@ -20,32 +20,6 @@ void main() {
       burstChainFromAnchor(paths, '/one.jpg', captures),
       ['/one.jpg', '/two.jpg', '/three.jpg'],
     );
-  });
-
-  test('full-second EXIF gap starts a new burst', () {
-    final paths = [
-      '/wide.jpg',
-      '/p1.jpg',
-      '/p2.jpg',
-      '/p3.jpg',
-      '/p4.jpg',
-    ];
-    final start = DateTime(2026, 11, 27, 19, 54, 57);
-    final captures = {
-      '/wide.jpg': start,
-      '/p1.jpg': start.add(const Duration(seconds: 1)),
-      '/p2.jpg': start.add(const Duration(seconds: 1)),
-      '/p3.jpg': start.add(const Duration(seconds: 1)),
-      '/p4.jpg': start.add(const Duration(seconds: 1)),
-    };
-
-    expect(burstChainFromAnchor(paths, '/p1.jpg', captures), [
-      '/p1.jpg',
-      '/p2.jpg',
-      '/p3.jpg',
-      '/p4.jpg',
-    ]);
-    expect(burstChainFromAnchor(paths, '/wide.jpg', captures), ['/wide.jpg']);
   });
 
   test('burst chain stops when adjacent capture metadata is missing', () {
@@ -156,6 +130,33 @@ void main() {
     expect(partial, isNot(contains('/73300.jpg')));
   });
 
+  test('save-to-burst dock omits already-captioned frames but keeps current',
+      () {
+    final chain = [
+      '/a.jpg',
+      '/b.jpg',
+      '/c.jpg',
+      '/d.jpg',
+    ];
+    const current = '/b.jpg';
+    final dock = burstChainForSaveDock(
+      chain,
+      current,
+      exclude: {'/a.jpg', '/d.jpg'},
+    );
+    expect(dock, ['/b.jpg', '/c.jpg']);
+    expect(dock, isNot(contains('/a.jpg')));
+    expect(dock, isNot(contains('/d.jpg')));
+
+    // Current stays even when listed in exclude.
+    final dockCurrentCaptioned = burstChainForSaveDock(
+      chain,
+      current,
+      exclude: {'/a.jpg', '/b.jpg', '/d.jpg'},
+    );
+    expect(dockCurrentCaptioned, ['/b.jpg', '/c.jpg']);
+  });
+
   test('equal-timestamp group still splits when an adjacent gap exceeds max', () {
     final paths = [
       '/a.jpg',
@@ -180,6 +181,40 @@ void main() {
     expect(
       burstChainFromAnchor(paths, '/d.jpg', captures),
       ['/c.jpg', '/d.jpg', '/e.jpg'],
+    );
+  });
+
+  test('burst chirp stays quiet for leftover when neighbors are captioned', () {
+    const chain = ['/a.jpg', '/b.jpg', '/c.jpg', '/d.jpg'];
+
+    // Fresh burst — chirp.
+    expect(
+      shouldPlayBurstDetectionSound(
+        path: '/a.jpg',
+        chain: chain,
+        captionedOrSaved: const {},
+      ),
+      isTrue,
+    );
+
+    // Current frame already saved — quiet.
+    expect(
+      shouldPlayBurstDetectionSound(
+        path: '/a.jpg',
+        chain: chain,
+        captionedOrSaved: {'/a.jpg'},
+      ),
+      isFalse,
+    );
+
+    // Deselected middle leftover; neighbors written — quiet on return.
+    expect(
+      shouldPlayBurstDetectionSound(
+        path: '/c.jpg',
+        chain: chain,
+        captionedOrSaved: {'/a.jpg', '/b.jpg', '/d.jpg'},
+      ),
+      isFalse,
     );
   });
 }

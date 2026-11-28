@@ -26,6 +26,7 @@ import '../../../caption_style/verb_sort_mode.dart';
 import '../../../caption_style/verb_sub_options.dart';
 import '../../../caption_style/wire_iptc_specs.dart';
 import '../../../services/api_manager.dart';
+import '../../../services/burst_detection_sound.dart';
 import '../../../services/ftp_complete_sound.dart';
 import '../../../services/ftp_rename_template.dart';
 import '../../../services/ftpclient_service.dart';
@@ -2342,11 +2343,15 @@ class CaptionV2Controller extends ChangeNotifier {
   }
 
   /// Save-to-Burst filmstrip order: current first (Original), then the rest of
-  /// the coherent burst (earlier and later).
+  /// the coherent burst (earlier and later), skipping already-captioned frames.
   List<String> get forwardBurstChainForSaveDock {
     final path = currentPath;
     if (path == null) return const [];
-    return burstChainForSaveDock(forwardBurstChain, path);
+    return burstChainForSaveDock(
+      forwardBurstChain,
+      path,
+      exclude: captionedImages,
+    );
   }
 
   /// Paths Save-to-Burst writes when every non-Original thumb stays checked.
@@ -2373,6 +2378,23 @@ class CaptionV2Controller extends ChangeNotifier {
       ..clear()
       ..addAll(paths.where(imagePaths.contains));
     notifyListeners();
+  }
+
+  /// Registered by the thumbnail grid so ⌘A / Ctrl+A can select the
+  /// currently visible (filtered) thumbs rather than the whole folder.
+  VoidCallback? selectAllVisibleThumbnails;
+
+  /// Selects every visible thumbnail, or every loaded image if the grid
+  /// handler is not mounted.
+  bool selectAllThumbnails() {
+    final handler = selectAllVisibleThumbnails;
+    if (handler != null) {
+      handler();
+      return true;
+    }
+    if (imagePaths.isEmpty) return false;
+    setSelectedImagePaths(imagePaths);
+    return true;
   }
 
   /// The thumbnail grid mutates [selectedImagePaths] in place.
@@ -4455,6 +4477,8 @@ class CaptionV2Controller extends ChangeNotifier {
     if (generation != _folderWatchGeneration) return;
     savedImages.addAll(marked);
     captionedImages.addAll(marked);
+    // Chirp after saved status is known so already-captioned bursts stay quiet.
+    _maybePlayBurstDetectionSound(null);
     await _restoreSavedPrefs(dirPath);
     _restoreSentFromFtpHistory();
     await _applyIptcTemplateOnImportIfEnabled();
@@ -4878,12 +4902,7 @@ class CaptionV2Controller extends ChangeNotifier {
     await _recordCaptureTime(path);
     if (imagePaths.contains(path)) return;
     imagePaths.add(path);
-    imagePaths.sort((a, b) {
-      final ta = captureByPath[a];
-      final tb = captureByPath[b];
-      if (ta != null && tb != null) return ta.compareTo(tb);
-      return a.compareTo(b);
-    });
+    _sortImagePathsByCapture();
     if (current != null) {
       final index = imagePaths.indexOf(current);
       if (index >= 0) currentIndex = index;
@@ -5078,12 +5097,31 @@ class CaptionV2Controller extends ChangeNotifier {
       }
     }
     // Re-sort by capture time when available.
-    imagePaths.sort((a, b) {
-      final ta = captureByPath[a];
-      final tb = captureByPath[b];
-      if (ta != null && tb != null) return ta.compareTo(tb);
-      return a.compareTo(b);
-    });
+    _sortImagePathsByCapture();
+  }
+
+  /// Capture time first; equal times break ties by filename so a same-second
+  /// burst stays in shot order (unstable equal-time sorts used to put the
+  /// "last" burst frame immediately after the prior photo).
+  void _sortImagePathsByCapture() {
+    imagePaths.sort(_compareImagePathsByCapture);
+  }
+
+  int _compareImagePathsByCapture(String a, String b) {
+    final ta = captureByPath[a];
+    final tb = captureByPath[b];
+    if (ta != null && tb != null) {
+      final byTime = ta.compareTo(tb);
+      if (byTime != 0) return byTime;
+    } else if (ta != null) {
+      return -1;
+    } else if (tb != null) {
+      return 1;
+    }
+    final byName =
+        p.basename(a).toLowerCase().compareTo(p.basename(b).toLowerCase());
+    if (byName != 0) return byName;
+    return a.compareTo(b);
   }
 
   /// One ExifTool process reads capture times for a batch of photos.
@@ -5093,6 +5131,7 @@ class CaptionV2Controller extends ChangeNotifier {
       final proc = await ExiftoolHelper.run([
         '-j',
         '-DateTimeOriginal',
+        '-SubSecTimeOriginal',
         '-d',
         '%Y:%m:%d %H:%M:%S',
         ...paths,
@@ -5104,7 +5143,10 @@ class CaptionV2Controller extends ChangeNotifier {
       for (final item in decoded) {
         if (item is! Map) continue;
         final source = item['SourceFile']?.toString();
-        final parsed = _parseExifDate(item['DateTimeOriginal']?.toString() ?? '');
+        final parsed = _parseExifDate(
+          item['DateTimeOriginal']?.toString() ?? '',
+          subSec: item['SubSecTimeOriginal']?.toString(),
+        );
         if (source == null || source.isEmpty || parsed == null) continue;
         found[source] = parsed;
       }
@@ -5140,18 +5182,25 @@ class CaptionV2Controller extends ChangeNotifier {
   Future<void> _recordCaptureTime(String path) async {
     try {
       final proc = await ExiftoolHelper.run([
-        '-s3',
+        '-j',
         '-DateTimeOriginal',
+        '-SubSecTimeOriginal',
         '-d',
         '%Y:%m:%d %H:%M:%S',
         path,
       ]);
-      if (proc.isSuccess) {
-        final raw = proc.stdoutText.trim().split('\n').first.trim();
-        final parsed = _parseExifDate(raw);
-        if (parsed != null) {
-          captureByPath[path] = parsed;
-          return;
+      if (proc.isSuccess && proc.stdoutText.trim().isNotEmpty) {
+        final decoded = jsonDecode(proc.stdoutText);
+        if (decoded is List && decoded.isNotEmpty && decoded.first is Map) {
+          final item = decoded.first as Map;
+          final parsed = _parseExifDate(
+            item['DateTimeOriginal']?.toString() ?? '',
+            subSec: item['SubSecTimeOriginal']?.toString(),
+          );
+          if (parsed != null) {
+            captureByPath[path] = parsed;
+            return;
+          }
         }
       }
     } catch (_) {}
@@ -5160,11 +5209,17 @@ class CaptionV2Controller extends ChangeNotifier {
     } catch (_) {}
   }
 
-  DateTime? _parseExifDate(String raw) {
-    // 2024:06:09 19:08:56
+  DateTime? _parseExifDate(String raw, {String? subSec}) {
+    // 2024:06:09 19:08:56 — optional SubSecTimeOriginal for burst order.
     final m = RegExp(r'^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})')
         .firstMatch(raw);
     if (m == null) return null;
+    var micro = 0;
+    final sub = subSec?.trim() ?? '';
+    if (sub.isNotEmpty && RegExp(r'^\d+$').hasMatch(sub)) {
+      final padded = (sub.length >= 6 ? sub.substring(0, 6) : sub.padRight(6, '0'));
+      micro = int.tryParse(padded) ?? 0;
+    }
     return DateTime(
       int.parse(m.group(1)!),
       int.parse(m.group(2)!),
@@ -5172,6 +5227,8 @@ class CaptionV2Controller extends ChangeNotifier {
       int.parse(m.group(4)!),
       int.parse(m.group(5)!),
       int.parse(m.group(6)!),
+      0,
+      micro,
     );
   }
 
@@ -5216,6 +5273,102 @@ class CaptionV2Controller extends ChangeNotifier {
       unawaited(FloCaptionMark.markSaved(targets));
     }
     await _persistSaved();
+    notifyListeners();
+  }
+
+  /// Right-click Clear Caption: wipe Caption + Personality on disk and in the
+  /// preview, and drop the FloFile captioned mark so thumbs show Needs caption.
+  Future<int> clearCaptionsOnPaths(Iterable<String> paths) async {
+    final targets = <String>[
+      for (final path in paths)
+        if (imagePaths.contains(path)) path,
+    ];
+    if (targets.isEmpty) return 0;
+
+    final cleared = <String>[];
+    for (final path in targets) {
+      final ok = await writeIptcPanelValues(
+        path,
+        const {},
+        fieldsToClear: const {'Caption', 'Personality'},
+      );
+      if (!ok) continue;
+      cleared.add(path);
+      captionedImages.remove(path);
+      _clicksByPath.remove(path);
+      _restoreClicksOnOpen.remove(path);
+    }
+    if (cleared.isEmpty) return 0;
+
+    unawaited(FloCaptionMark.clearSaved(cleared));
+    await _persistSaved();
+
+    final current = currentPath;
+    if (current != null && cleared.contains(current)) {
+      clearFrameCaption();
+    } else {
+      notifyListeners();
+    }
+    return cleared.length;
+  }
+
+  /// Mark As → Needs Caption: checked means uncaptioned; toggling writes the
+  /// FloFile captioned mark without changing Caption / Personality text.
+  Future<void> setPathsNeedsCaption(
+    Iterable<String> paths, {
+    required bool needsCaption,
+  }) async {
+    final targets = <String>[
+      for (final path in paths)
+        if (imagePaths.contains(path)) path,
+    ];
+    if (targets.isEmpty) return;
+
+    if (needsCaption) {
+      final removed = <String>[
+        for (final path in targets)
+          if (captionedImages.remove(path)) path,
+      ];
+      if (removed.isEmpty) return;
+      unawaited(FloCaptionMark.clearSaved(removed));
+    } else {
+      final newly = <String>[
+        for (final path in targets)
+          if (captionedImages.add(path)) path,
+      ];
+      savedImages.addAll(targets);
+      if (newly.isEmpty) return;
+      unawaited(FloCaptionMark.markSaved(newly));
+    }
+    await _persistSaved();
+    notifyListeners();
+  }
+
+  /// Mark As → Needs FTP: checked means not yet sent; toggling only the session
+  /// FTP badge (does not upload or delete FTP history).
+  void setPathsNeedsFtp(
+    Iterable<String> paths, {
+    required bool needsFtp,
+  }) {
+    final targets = <String>[
+      for (final path in paths)
+        if (imagePaths.contains(path)) path,
+    ];
+    if (targets.isEmpty) return;
+
+    var changed = false;
+    if (needsFtp) {
+      for (final path in targets) {
+        changed = sentImages.remove(path) || changed;
+      }
+    } else {
+      final before = sentImages.length;
+      sentImages.addAll(targets);
+      savedImages.addAll(targets);
+      changed = sentImages.length != before;
+    }
+    if (!changed) return;
+    queuedCount = savedNotSentCount;
     notifyListeners();
   }
 
@@ -9045,7 +9198,9 @@ class CaptionV2Controller extends ChangeNotifier {
     final saved = await saveCurrent();
     if (!saved) return;
     if (transmit) unawaited(transmitPath(path));
-    if (currentPath == path) nextFrame(keepSearchOpen: keepFirebar);
+    if (currentPath == path || imagePaths.contains(path)) {
+      goToFrameAfter(path, keepSearchOpen: keepFirebar);
+    }
   }
 
   Future<void> saveOrTransmitFromVerbMenu({required bool transmit}) async {
@@ -9391,6 +9546,7 @@ class CaptionV2Controller extends ChangeNotifier {
 
   void goToIndex(int index, {bool keepSearchOpen = false}) {
     if (imagePaths.isEmpty) return;
+    final previousBurstId = _burstSoundIdFor(currentPath);
     _rememberLeavingFrame(currentPath);
     currentIndex = index.clamp(0, imagePaths.length - 1);
     _clearCaptionSelection();
@@ -9412,6 +9568,7 @@ class CaptionV2Controller extends ChangeNotifier {
     // Drop previous-frame byline immediately so Use Existing IPTC never shows
     // another photo's Creator while this file's metadata is still loading.
     _clearFrameBylineState();
+    _maybePlayBurstDetectionSound(previousBurstId);
     notifyListeners();
     _schedulePreviewWarmup();
     unawaited(_refreshFrameIptc());
@@ -9420,6 +9577,40 @@ class CaptionV2Controller extends ChangeNotifier {
     if (!_applyCachedFrameOcr()) {
       _scheduleJerseyOcr();
     }
+  }
+
+  /// Stable id for the coherent burst containing [path], or null when the
+  /// frame is not part of a multi-frame burst (or detection is off).
+  String? _burstSoundIdFor(String? path) {
+    if (!burstDetectionEnabled || path == null) return null;
+    final chain = burstChainFromAnchor(imagePaths, path, captureByPath);
+    if (chain.length < 2) return null;
+    return chain.join('|');
+  }
+
+  /// Chirp once when navigating onto a different multi-frame burst.
+  ///
+  /// Skips frames that already have a saved caption, and leftovers whose
+  /// burst neighbors were already written (deselected from Save to Burst).
+  void _maybePlayBurstDetectionSound(String? previousBurstId) {
+    final path = currentPath;
+    final nextId = _burstSoundIdFor(path);
+    if (nextId == null || nextId == previousBurstId) return;
+    final chain = path == null
+        ? const <String>[]
+        : burstChainFromAnchor(imagePaths, path, captureByPath);
+    final captionedOrSaved = <String>{
+      ...savedImages,
+      ...captionedImages,
+    };
+    if (!shouldPlayBurstDetectionSound(
+      path: path,
+      chain: chain,
+      captionedOrSaved: captionedOrSaved,
+    )) {
+      return;
+    }
+    unawaited(BurstDetectionSound.play());
   }
 
   /// Paint the current frame's cached OCR without a new Vision pass.
@@ -9450,10 +9641,102 @@ class CaptionV2Controller extends ChangeNotifier {
     return null;
   }
 
-  void nextFrame({bool keepSearchOpen = false}) =>
-      goToIndex(currentIndex + 1, keepSearchOpen: keepSearchOpen);
-  void prevFrame({bool keepSearchOpen = false}) =>
-      goToIndex(currentIndex - 1, keepSearchOpen: keepSearchOpen);
+  /// Bumped on every programmatic frame step so the thumb grid can skip a
+  /// stale "current became hidden by filter" repair that would jump into the
+  /// middle/end of a burst during Save & next.
+  int selectionRepairEpoch = 0;
+
+  void nextFrame({bool keepSearchOpen = false}) {
+    selectionRepairEpoch++;
+    goToIndex(currentIndex + 1, keepSearchOpen: keepSearchOpen);
+  }
+
+  void prevFrame({bool keepSearchOpen = false}) {
+    selectionRepairEpoch++;
+    goToIndex(currentIndex - 1, keepSearchOpen: keepSearchOpen);
+  }
+
+  /// Go to the frame after [path] in folder order (Save & next).
+  ///
+  /// When that next frame sits inside a burst that [path] is not part of,
+  /// land on the first frame of that burst — never the last (equal-second
+  /// capture sorts can put the last shot immediately after [path]).
+  ///
+  /// When [path] itself sits inside a multi-frame burst, skip already-
+  /// captioned siblings so a leftover middle frame (deselected from Save
+  /// to Burst) jumps to the next unfinished frame in that burst, or past
+  /// the burst entirely once every remaining frame is done.
+  void goToFrameAfter(String path, {bool keepSearchOpen = false}) {
+    selectionRepairEpoch++;
+    final index = imagePaths.indexOf(path);
+    if (index < 0) {
+      nextFrame(keepSearchOpen: keepSearchOpen);
+      return;
+    }
+    if (index >= imagePaths.length - 1) {
+      goToIndex(index, keepSearchOpen: keepSearchOpen);
+      return;
+    }
+    final nextPath = imagePaths[index + 1];
+    final nextBurst = burstDetectionEnabled
+        ? burstChainFromAnchor(imagePaths, nextPath, captureByPath)
+        : const <String>[];
+    if (nextBurst.length >= 2 && !nextBurst.contains(path)) {
+      // Earliest capture in the burst — not list order. Equal-second sorts
+      // can put the last shot at index+1; list-first would land there.
+      // Same-timestamp ties break by basename so shot order stays stable.
+      var land = nextBurst.first;
+      DateTime? landT = captureByPath[land];
+      for (final candidate in nextBurst) {
+        final t = captureByPath[candidate];
+        if (t == null) continue;
+        if (landT == null || t.isBefore(landT)) {
+          land = candidate;
+          landT = t;
+        } else if (t.isAtSameMomentAs(landT) &&
+            p
+                    .basename(candidate)
+                    .toLowerCase()
+                    .compareTo(p.basename(land).toLowerCase()) <
+                0) {
+          land = candidate;
+        }
+      }
+      final landIndex = imagePaths.indexOf(land);
+      if (landIndex >= 0) {
+        goToIndex(landIndex, keepSearchOpen: keepSearchOpen);
+        return;
+      }
+    }
+
+    if (burstDetectionEnabled) {
+      final currentBurst =
+          burstChainFromAnchor(imagePaths, path, captureByPath);
+      if (currentBurst.length >= 2) {
+        final ordered = <String>[
+          for (final candidate in imagePaths)
+            if (currentBurst.contains(candidate)) candidate,
+        ];
+        final start = ordered.indexOf(path);
+        if (start >= 0) {
+          for (var i = start + 1; i < ordered.length; i++) {
+            final candidate = ordered[i];
+            if (captionedImages.contains(candidate)) continue;
+            final landIndex = imagePaths.indexOf(candidate);
+            if (landIndex >= 0) {
+              goToIndex(landIndex, keepSearchOpen: keepSearchOpen);
+              return;
+            }
+          }
+          // Rest of the burst is already done — step to the frame after it.
+          advancePastHandledChain(ordered, keepSearchOpen: keepSearchOpen);
+          return;
+        }
+      }
+    }
+
+    goToIndex(index + 1, keepSearchOpen: keepSearchOpen);
+  }
 
   /// Re-read the current frame after an external IPTC or file operation.
   Future<void> refreshCurrentFrameMetadata() => _refreshFrameIptc();
@@ -11490,6 +11773,11 @@ class CaptionV2Controller extends ChangeNotifier {
       notifyListeners();
       return false;
     }
+    // Single-frame path: clear a leftover 1-thumb highlight so it cannot
+    // stick and expand into an accidental multi-write later.
+    if (selected.length < 2 && selectedImagePaths.isNotEmpty) {
+      setSelectedImagePaths(const []);
+    }
     final keepFirebar = searchOpen;
     final result =
         await savePaths(targets, allowIncomplete: allowIncomplete);
@@ -11502,8 +11790,8 @@ class CaptionV2Controller extends ChangeNotifier {
           result.succeededPaths,
           keepSearchOpen: keepFirebar,
         );
-      } else {
-        nextFrame(keepSearchOpen: keepFirebar);
+      } else if (path != null) {
+        goToFrameAfter(path, keepSearchOpen: keepFirebar);
       }
     }
     return result.anySucceeded;
@@ -11811,24 +12099,61 @@ class CaptionV2Controller extends ChangeNotifier {
     );
   }
 
-  /// After saving a subset of a burst, land on the first frame in [chain]
-  /// that was not among [savedPaths]. If every frame was saved (or none of
-  /// the unsaved frames remain in the folder), advance past the chain.
+  /// After saving a subset of a burst, land on the next unfinished frame.
+  ///
+  /// Prefers the next frame after the current one in folder order among
+  /// [chain] that was not saved and is not already captioned — so saving the
+  /// first of a burst never jumps to the last leftover. Earlier unfinished
+  /// frames are only used when nothing remains ahead. If every frame in
+  /// [chain] is done, advance past the chain.
   void advanceAfterBurstSelection({
     required List<String> chain,
     required Iterable<String> savedPaths,
     bool keepSearchOpen = false,
   }) {
     final saved = savedPaths.toSet();
-    for (final path in chain) {
-      if (saved.contains(path)) continue;
+    final chainSet = chain.toSet();
+    final ordered = <String>[
+      for (final path in imagePaths)
+        if (chainSet.contains(path)) path,
+    ];
+    if (ordered.isEmpty) {
+      advancePastHandledChain(chain, keepSearchOpen: keepSearchOpen);
+      return;
+    }
+
+    bool usable(String path) =>
+        !saved.contains(path) && !captionedImages.contains(path);
+
+    final current = currentPath;
+    final start = current == null ? -1 : ordered.indexOf(current);
+
+    // 1) Next unfinished frame after current (forward through the burst).
+    if (start >= 0) {
+      for (var i = start + 1; i < ordered.length; i++) {
+        final path = ordered[i];
+        if (!usable(path)) continue;
+        final index = imagePaths.indexOf(path);
+        if (index >= 0) {
+          goToIndex(index, keepSearchOpen: keepSearchOpen);
+          return;
+        }
+      }
+    }
+
+    // 2) Earlier unfinished frames (deselected thumbs before current).
+    final earlierEnd = start < 0 ? ordered.length : start;
+    for (var i = 0; i < earlierEnd; i++) {
+      final path = ordered[i];
+      if (!usable(path)) continue;
       final index = imagePaths.indexOf(path);
       if (index >= 0) {
         goToIndex(index, keepSearchOpen: keepSearchOpen);
         return;
       }
     }
-    advancePastHandledChain(chain, keepSearchOpen: keepSearchOpen);
+
+    advancePastHandledChain(ordered, keepSearchOpen: keepSearchOpen);
   }
 
   Future<bool> saveAndNext() async {
@@ -13191,7 +13516,9 @@ class CaptionV2Controller extends ChangeNotifier {
     final saved = await saveCurrent();
     if (!saved) return;
     if (transmit) unawaited(transmitPath(path));
-    if (currentPath == path) nextFrame(keepSearchOpen: keepFirebar);
+    if (currentPath == path || imagePaths.contains(path)) {
+      goToFrameAfter(path, keepSearchOpen: keepFirebar);
+    }
   }
 
   List<SearchHit> topSearchHits() {

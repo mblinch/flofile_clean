@@ -5,7 +5,9 @@ import 'package:google_sign_in/google_sign_in.dart';
 
 import '../config/google_sign_in_config.dart';
 import 'app_defaults_firestore_service.dart';
+import 'billing_service.dart';
 import 'current_user_service.dart';
+import 'device_license_service.dart';
 import 'mac_auth_keychain.dart';
 import 'preferences_service.dart';
 import 'user_preferences_firestore_service.dart';
@@ -116,6 +118,12 @@ class AuthService {
       CurrentUserService.setPhotographerNameOverride(
         photographer.isEmpty ? null : photographer,
       );
+      await BillingService.instance.startListening();
+      final deviceResult =
+          await DeviceLicenseService.instance.registerThisDevice();
+      if (deviceResult.isRejected) {
+        debugPrint('[Auth] Device seat limit: ${deviceResult.message}');
+      }
     } catch (e, st) {
       print('[Auth] Failed to persist sync account id: $e');
       print(st);
@@ -190,6 +198,11 @@ class AuthService {
   }
 
   Future<void> _clearAuthSession() async {
+    try {
+      await BillingService.instance.stopListening();
+    } catch (e) {
+      debugPrint('[Auth] stop billing listen: $e');
+    }
     try {
       if (isGoogleSignInConfigured) {
         await GoogleSignIn.instance.signOut();

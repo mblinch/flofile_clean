@@ -12,6 +12,8 @@
  * - `runTank01VenueSyncNow`: admin callable for a manual stadium refresh.
  * - `onRosterIssueReportCreated`: emails admins when a user files a
  *    `roster_issue_reports/{id}` doc (duplicate jersey or player data issue).
+ * - Billing (see `billing.ts`): `paddleWebhook`, `registerDevice`,
+ *    `deactivateDevice`, `deleteMyAccount`.
  *
  * Firestore config (doc `roster_sync/config`):
  *   enabled?: boolean    default true
@@ -48,6 +50,13 @@ import {
   Tank01SyncTotals,
   Tank01VenueSyncTotals,
 } from "./tank01-roster-sync";
+
+export {
+  paddleWebhook,
+  registerDevice,
+  deactivateDevice,
+  deleteMyAccount,
+} from "./billing";
 
 initializeApp();
 

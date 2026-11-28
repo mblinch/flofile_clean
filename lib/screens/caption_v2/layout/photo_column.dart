@@ -2121,14 +2121,48 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
   void initState() {
     super.initState();
     _scrollController.addListener(_warmAheadOfScroll);
+    controller.selectAllVisibleThumbnails = _selectAllVisible;
+  }
+
+  @override
+  void didUpdateWidget(covariant _ThumbnailGrid oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      if (oldWidget.controller.selectAllVisibleThumbnails ==
+          _selectAllVisible) {
+        oldWidget.controller.selectAllVisibleThumbnails = null;
+      }
+      controller.selectAllVisibleThumbnails = _selectAllVisible;
+    }
   }
 
   @override
   void dispose() {
+    if (controller.selectAllVisibleThumbnails == _selectAllVisible) {
+      controller.selectAllVisibleThumbnails = null;
+    }
     _scrollController.removeListener(_warmAheadOfScroll);
     _focusNode.dispose();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  /// Keep the ⌘A handler wired after hot reload (initState does not re-run).
+  void _ensureSelectAllHandler() {
+    controller.selectAllVisibleThumbnails = _selectAllVisible;
+  }
+
+  void _selectAllVisible() {
+    final paths = _visiblePaths;
+    if (paths.isEmpty) return;
+    _focusNode.requestFocus();
+    controller.setColumnFocus(3);
+    setState(() {
+      _selectedPaths
+        ..clear()
+        ..addAll(paths);
+    });
+    _publishSelection();
   }
 
   void _warmAheadOfScroll() {
@@ -2396,6 +2430,14 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
+    final keys = HardwareKeyboard.instance;
+    if (key == LogicalKeyboardKey.keyA &&
+        (keys.isMetaPressed || keys.isControlPressed) &&
+        !keys.isAltPressed &&
+        !keys.isShiftPressed) {
+      _selectAllVisible();
+      return KeyEventResult.handled;
+    }
     final columns = _columnCount.clamp(2, widget.maxColumns);
     var delta = 0;
     if (key == LogicalKeyboardKey.arrowLeft) {
@@ -2433,20 +2475,21 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
     final visible = _visiblePaths;
     if (current == null || visible.isEmpty || visible.contains(current)) return;
     final oldIndex = controller.currentIndex;
-    var bestPath = visible.first;
-    var bestDistance = controller.imagePaths.indexOf(bestPath) - oldIndex;
-    for (final path in visible.skip(1)) {
-      final distance = controller.imagePaths.indexOf(path) - oldIndex;
-      if ((distance >= 0 && bestDistance < 0) ||
-          (distance >= 0 && bestDistance >= 0 && distance < bestDistance) ||
-          (distance < 0 &&
-              bestDistance < 0 &&
-              distance.abs() < bestDistance.abs())) {
-        bestPath = path;
-        bestDistance = distance;
-      }
+    // Prefer the next folder-order frame that is still visible — never scan
+    // the whole filter set for a "closest" hit (that jumped to the last
+    // uncaptioned frame of a burst when middles were already marked saved).
+    for (var i = oldIndex + 1; i < controller.imagePaths.length; i++) {
+      final path = controller.imagePaths[i];
+      if (!visible.contains(path)) continue;
+      controller.goToIndex(i);
+      return;
     }
-    controller.goToIndex(controller.imagePaths.indexOf(bestPath));
+    for (var i = oldIndex - 1; i >= 0; i--) {
+      final path = controller.imagePaths[i];
+      if (!visible.contains(path)) continue;
+      controller.goToIndex(i);
+      return;
+    }
   }
 
   void _scheduleRepairIfNeeded(List<String> visible) {
@@ -2457,10 +2500,14 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
         visible.contains(current)) {
       return;
     }
+    final epoch = controller.selectionRepairEpoch;
     _repairScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _repairScheduled = false;
-      if (mounted) _repairSelectionIfHidden();
+      if (!mounted) return;
+      // Save & next already stepped the frame — ignore this stale repair.
+      if (controller.selectionRepairEpoch != epoch) return;
+      _repairSelectionIfHidden();
     });
   }
 
@@ -2519,6 +2566,7 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
 
   @override
   Widget build(BuildContext context) {
+    _ensureSelectAllHandler();
     if (_lastSessionGeneration != controller.sessionGeneration) {
       _lastSessionGeneration = controller.sessionGeneration;
       _scope = _BrowseScope.all;

@@ -3,6 +3,7 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../../services/auth_service.dart';
 import '../../../services/preferences_service.dart';
+import '../../../widgets/bug_report_dialog.dart';
 import '../../../widgets/preferences_dialog.dart';
 import '../caption_v2_flag.dart';
 import '../data/caption_v2_controller.dart';
@@ -196,6 +197,38 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
                       ),
                     ),
                   ),
+                  ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+                    title: const Text(
+                      'Account & billing',
+                      style: TextStyle(
+                        fontFamily: MobileDesign.font,
+                        fontSize: 15,
+                        color: MobileDesign.text,
+                      ),
+                    ),
+                    subtitle: const Text(
+                      'Subscription, devices, delete account',
+                      style: TextStyle(
+                        fontFamily: MobileDesign.font,
+                        fontSize: 12,
+                        color: MobileDesign.textSecondary,
+                      ),
+                    ),
+                    trailing: const Icon(
+                      PhosphorIconsRegular.caretRight,
+                      color: MobileDesign.textSecondary,
+                      size: 16,
+                    ),
+                    onTap: () {
+                      showDialog<void>(
+                        context: context,
+                        builder: (_) => const PreferencesDialog(
+                          openAccount: true,
+                        ),
+                      );
+                    },
+                  ),
                 ]),
                 const SizedBox(height: 18),
                 _section('MODES', [
@@ -232,6 +265,9 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
                   _toggle('Send crash reports', _crash, (v) async {
                     setState(() => _crash = v);
                     await _prefs?.saveSendCrashReports(v);
+                  }),
+                  _link('Report a problem', 'Send', () {
+                    showBugReportDialog(context, screen: 'mobile_settings');
                   }),
                 ]),
                 const SizedBox(height: 18),

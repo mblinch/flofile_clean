@@ -59,11 +59,32 @@ void main() {
       wire: 'reuters',
       iptcMode: 'apply',
       league: 'soccer',
+      screen: 'caption_v2',
     );
     final tags = CrashReportingService.sessionTags;
     expect(tags.keys, isNot(contains('caption')));
     expect(tags['wire'], 'reuters');
     expect(tags['iptc_mode'], 'apply');
     expect(tags['league'], 'soccer');
+    expect(tags['screen'], 'caption_v2');
+  });
+
+  test('diagnosticsDisclosure stays non-PII', () {
+    CrashReportingService.updateSessionContext(
+      wire: 'ap',
+      iptcMode: 'fill',
+      league: 'hockey',
+      screen: 'preferences',
+    );
+    final lines = CrashReportingService.diagnosticsDisclosure.join('\n');
+    expect(lines.toLowerCase(), isNot(contains('caption')));
+    expect(lines, isNot(contains('@')));
+    expect(lines, contains('Screen: preferences'));
+    expect(lines, contains('Wire: ap'));
+  });
+
+  test('submitBugReport rejects empty message', () async {
+    final result = await CrashReportingService.submitBugReport(message: '  ');
+    expect(result, BugReportResult.empty);
   });
 }

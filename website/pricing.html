@@ -86,7 +86,10 @@
             <p class="pricing-refund">
               <a href="/refunds">Full refund within 14 days of any purchase, for any reason.</a>
             </p>
-            <a class="btn btn-primary pricing-cta" href="/contact.html">Subscribe</a>
+            <a class="btn btn-primary pricing-cta" href="/contact.html" data-paddle-checkout data-interval="month">Subscribe monthly</a>
+            <p style="margin-top: 0.75rem;">
+              <a href="/contact.html" data-paddle-checkout data-interval="year">Subscribe yearly</a>
+            </p>
             <p class="pricing-agree">
               By purchasing, you agree to our
               <a href="/terms">Terms of Service</a> and
@@ -121,5 +124,7 @@
     </footer>
   </div>
   <script src="/js/main.js"></script>
+  <script src="https://cdn.paddle.com/paddle/v2/paddle.js"></script>
+  <script src="/js/paddle-checkout.js"></script>
 </body>
 </html>

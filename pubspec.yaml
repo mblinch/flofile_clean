@@ -1,7 +1,7 @@
 name: quick_cap
 description: A Flutter app for generating Getty-style captions with IPTC metadata and code-replacement dropdowns.
 publish_to: "none"
-version: 2.0.66+266
+version: 2.0.67+267
 
 environment:
   sdk: ">=3.0.0 <4.0.0"
@@ -74,12 +74,16 @@ dependencies:
   image_picker: ^1.2.4
   firebase_remote_config: ^6.7.0
   sentry_flutter: ^9.30.1
+  flutter_secure_storage: ^10.3.4
+  cloud_functions: ^6.5.1
+  uuid: ^4.6.0
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^2.0.0
   flutter_launcher_icons: ^0.13.1
+  sentry_dart_plugin: ^3.6.0
 
 flutter:
   uses-material-design: true
@@ -96,6 +100,7 @@ flutter:
     - assets/images/
     - assets/images/rocket_icon_white_only.svg
     - assets/cursors/
+    - assets/sounds/flofile_chime_marimba.wav
 
   fonts:
     # Single variable entry — multi-weight duplicates make Flutter/macOS ignore
@@ -145,3 +150,13 @@ flutter_launcher_icons:
   macos:
     generate: true
     image_path: "assets/images/rocket_icon_white_blue.png"
+
+# Sentry debug-symbol upload (run after `flutter build` via sparkle_release.sh).
+# Auth token: export SENTRY_AUTH_TOKEN=… (never commit).
+# Release must match CrashReportingService: version+buildNumber.
+sentry:
+  project: flofile
+  org: 1001746423-ontario-inc
+  upload_debug_symbols: true
+  upload_sources: true
+  ignore_missing: true

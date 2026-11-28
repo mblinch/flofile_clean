@@ -11,16 +11,21 @@ import '../services/admin_service.dart';
 import '../services/auth_service.dart';
 import '../services/camera_serial_service.dart';
 import '../services/crash_reporting_service.dart';
+import '../services/burst_detection_sound.dart';
 import '../services/ftp_complete_sound.dart';
 import '../services/preferences_service.dart';
 import '../theme/ff_tokens.dart';
 import '../utils/native_file_picker.dart';
+import 'account_billing_panel.dart';
+import 'bug_report_dialog.dart';
 import 'camera_serial_dialog.dart';
 import 'app_styled_dialogs.dart';
 import 'caption_layout_builder_dialog.dart';
 import 'ftp_settings_panel.dart';
 import 'file_rename_dialog.dart';
 import 'personal_verb_editor.dart';
+import 'update_available_dialog.dart';
+import '../services/appcast_update_service.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
 class PreferencesDialog extends StatefulWidget {
@@ -36,6 +41,9 @@ class PreferencesDialog extends StatefulWidget {
   /// When true with [openVerbs], start creating a new verb.
   final bool createVerbOnOpen;
 
+  /// Open on the Account tab (subscription, devices, delete).
+  final bool openAccount;
+
   /// Fired as soon as the verb editor bundle changes.
   final void Function(String sport, Map<String, dynamic> bundle)?
       onVerbCatalogChanged;
@@ -49,6 +57,7 @@ class PreferencesDialog extends StatefulWidget {
     this.openVerbs = false,
     this.initialVerbKey,
     this.createVerbOnOpen = false,
+    this.openAccount = false,
     this.onVerbCatalogChanged,
     this.onVerbCatalogPersisted,
   });
@@ -58,7 +67,9 @@ class PreferencesDialog extends StatefulWidget {
 }
 
 enum _PrefsCategory {
+  account,
   application,
+  sounds,
   ftp,
   verbs,
   caption,
@@ -84,8 +95,13 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
   @override
   void initState() {
     super.initState();
-    _selectedCategory =
-        widget.openVerbs ? _PrefsCategory.verbs : _PrefsCategory.application;
+    if (widget.openVerbs) {
+      _selectedCategory = _PrefsCategory.verbs;
+    } else if (widget.openAccount) {
+      _selectedCategory = _PrefsCategory.account;
+    } else {
+      _selectedCategory = _PrefsCategory.application;
+    }
     _initializePreferences();
   }
 
@@ -274,9 +290,19 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
                                 padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
                                 children: [
                                   _buildSidebarTile(
+                                    _PrefsCategory.account,
+                                    'Account',
+                                    PhosphorIconsRegular.userCircle,
+                                  ),
+                                  _buildSidebarTile(
                                     _PrefsCategory.application,
                                     'Application',
                                     PhosphorIconsRegular.slidersHorizontal,
+                                  ),
+                                  _buildSidebarTile(
+                                    _PrefsCategory.sounds,
+                                    'Sounds',
+                                    PhosphorIconsRegular.speakerHigh,
                                   ),
                                   _buildSidebarTile(
                                     _PrefsCategory.ftp,
@@ -398,14 +424,193 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
 
   Widget _buildCategoryContent() {
     switch (_selectedCategory) {
+      case _PrefsCategory.account:
+        return _buildAccountSection();
       case _PrefsCategory.application:
         return _buildApplicationContent();
+      case _PrefsCategory.sounds:
+        return _buildSoundsContent();
       case _PrefsCategory.ftp:
         return _buildFtpContent();
       case _PrefsCategory.verbs:
       case _PrefsCategory.caption:
         return const SizedBox.shrink();
     }
+  }
+
+  Widget _buildSoundsContent() {
+    final soundsOn = _currentPreferences?['soundsEnabled'] != false;
+    final ftpOn = _currentPreferences?['ftpCompleteSoundEnabled'] != false;
+    final burstOn =
+        _currentPreferences?['burstDetectionSoundEnabled'] != false;
+    final soundPath =
+        _currentPreferences?['ftpCompleteSoundPath']?.toString().trim();
+    final custom = soundPath != null && soundPath.isNotEmpty;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'MASTER',
+          style: FfTokens.panelLabel(color: _t.textTertiary),
+        ),
+        const SizedBox(height: 8),
+        Container(
+          decoration: BoxDecoration(
+            color: _t.surface,
+            borderRadius: BorderRadius.circular(FfTokens.radiusCard),
+          ),
+          child: _PrefsModeBuffButton(
+            icon: soundsOn
+                ? PhosphorIconsRegular.speakerHigh
+                : PhosphorIconsRegular.speakerSlash,
+            label: 'All sounds',
+            tooltip:
+                'Turn off every app chime. Individual sounds below are ignored while this is off.',
+            enabled: soundsOn,
+            onToggle: () => _setApplicationPref(
+              'soundsEnabled',
+              !soundsOn,
+              _preferencesService.saveSoundsEnabled,
+            ),
+          ),
+        ),
+        const SizedBox(height: 20),
+        Text(
+          'CHIMES',
+          style: FfTokens.panelLabel(color: _t.textTertiary),
+        ),
+        const SizedBox(height: 8),
+        Opacity(
+          opacity: soundsOn ? 1 : 0.45,
+          child: Container(
+            decoration: BoxDecoration(
+              color: _t.surface,
+              borderRadius: BorderRadius.circular(FfTokens.radiusCard),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _PrefsModeBuffButton(
+                  icon: PhosphorIconsRegular.cloudArrowUp,
+                  label: 'FTP complete',
+                  tooltip:
+                      'Play a chime when an FTP batch finishes successfully.',
+                  enabled: ftpOn,
+                  onToggle: () => _setApplicationPref(
+                    'ftpCompleteSoundEnabled',
+                    !ftpOn,
+                    _preferencesService.saveFtpCompleteSoundEnabled,
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          ElevatedGreyButton(
+                            label: 'Play',
+                            fontSize: 11,
+                            onPressed: () {
+                              unawaited(
+                                FtpCompleteSound.play(preview: true),
+                              );
+                            },
+                          ),
+                          const SizedBox(width: 8),
+                          ElevatedGreyButton(
+                            label: 'Choose',
+                            fontSize: 11,
+                            onPressed: () async {
+                              final path = await NativeFilePicker.pickFile(
+                                allowedExtensions:
+                                    defaultTargetPlatform ==
+                                            TargetPlatform.macOS
+                                        ? const ['public.audio']
+                                        : const [
+                                            'wav',
+                                            'mp3',
+                                            'm4a',
+                                            'aiff',
+                                            'aif',
+                                            'caf',
+                                            'aac',
+                                          ],
+                              );
+                              if (path == null || path.isEmpty || !mounted) {
+                                return;
+                              }
+                              await _preferencesService
+                                  .saveFtpCompleteSoundPath(path);
+                              await _loadCurrentPreferences();
+                              unawaited(
+                                FtpCompleteSound.play(preview: true),
+                              );
+                            },
+                          ),
+                          if (custom) ...[
+                            const SizedBox(width: 8),
+                            ElevatedGreyButton(
+                              label: 'Built-in',
+                              fontSize: 11,
+                              onPressed: () async {
+                                await _preferencesService
+                                    .saveFtpCompleteSoundPath(null);
+                                await _loadCurrentPreferences();
+                              },
+                            ),
+                          ],
+                        ],
+                      ),
+                      if (custom) ...[
+                        const SizedBox(height: 8),
+                        SelectableText(
+                          soundPath,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: _t.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                Divider(height: 1, color: _t.divider),
+                _PrefsModeBuffButton(
+                  icon: PhosphorIconsRegular.stack,
+                  label: 'Burst detection',
+                  tooltip:
+                      'Play a short beep when you land on a multi-frame burst.',
+                  enabled: burstOn,
+                  onToggle: () => _setApplicationPref(
+                    'burstDetectionSoundEnabled',
+                    !burstOn,
+                    _preferencesService.saveBurstDetectionSoundEnabled,
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: ElevatedGreyButton(
+                      label: 'Play',
+                      fontSize: 11,
+                      onPressed: () {
+                        unawaited(
+                          BurstDetectionSound.play(preview: true),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
   }
 
   Widget _buildApplicationContent() {
@@ -424,8 +629,17 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (AuthService.instance.isFirebaseReady) ...[
-          _buildAccountSection(),
+        if (AppcastUpdateService.shouldUseDartChecker) ...[
+          Text(
+            'UPDATES',
+            style: FfTokens.panelLabel(color: _t.textTertiary),
+          ),
+          const SizedBox(height: 10),
+          ElevatedGreyButton(
+            label: 'Check for updates…',
+            fontSize: 11,
+            onPressed: () => AppUpdateCoordinator.checkNow(context),
+          ),
           const SizedBox(height: 20),
           Divider(height: 1, color: _t.divider),
           const SizedBox(height: 20),
@@ -550,7 +764,7 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
               icon: PhosphorIconsRegular.bug,
               label: 'Send crash reports',
               tooltip:
-                  'Send crash and error reports during beta. Never includes captions, IPTC values, file paths, photos, or email.',
+                  'Send crash, error, and bug reports during beta. Never includes captions, IPTC values, file paths, photos, screenshots, or email.',
               enabled: sendCrashReports,
               onToggle: () async {
                 final next = !sendCrashReports;
@@ -563,6 +777,19 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
               },
             ),
             ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: ElevatedGreyButton(
+            label: 'Report a problem…',
+            fontSize: 11,
+            onPressed: () {
+              unawaited(
+                showBugReportDialog(context, screen: 'preferences'),
+              );
+            },
           ),
         ),
         Padding(
@@ -943,68 +1170,97 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
   }
 
   Widget _buildAccountSection() {
+    final signedIn = AuthService.instance.isSignedIn;
     final user = AuthService.instance.currentUser;
     final email = user?.email?.trim();
-    final label = (email != null && email.isNotEmpty)
-        ? email
-        : (user?.uid ?? 'Signed in');
+    final label = !signedIn
+        ? 'Not signed in'
+        : ((email != null && email.isNotEmpty)
+            ? email
+            : (user?.uid ?? 'Signed in'));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'ACCOUNT',
+          'SIGNED IN',
           style: FfTokens.panelLabel(color: _t.textTertiary),
         ),
         const SizedBox(height: 10),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    'Signed in as',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w500,
-                      color: _t.text,
+        if (!AuthService.instance.isFirebaseReady)
+          Text(
+            'Sign-in is not available on this build.',
+            style: TextStyle(fontSize: 11, color: _t.textSecondary),
+          )
+        else if (!signedIn) ...[
+          Text(
+            'Sign in to sync settings, manage your subscription, and register this device.',
+            style: TextStyle(fontSize: 11, color: _t.textSecondary),
+          ),
+          const SizedBox(height: 12),
+          ElevatedGreyButton(
+            label: 'Sign in with Google',
+            fontSize: 11,
+            onPressed: () async {
+              try {
+                await AuthService.instance.signInWithGoogle();
+              } catch (_) {}
+              if (mounted) setState(() {});
+            },
+          ),
+        ] else ...[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Signed in as',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w500,
+                        color: _t.text,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    label,
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: _t.textSecondary,
+                    const SizedBox(height: 2),
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: _t.textSecondary,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(width: 12),
-            ElevatedGreyButton(
-              label: 'Sign out',
-              fontSize: 11,
-              isDanger: true,
-              onPressed: () async {
-                await AuthService.instance.signOut();
-                if (!context.mounted) return;
-                Navigator.maybePop(context);
-              },
-            ),
-          ],
-        ),
+              const SizedBox(width: 12),
+              ElevatedGreyButton(
+                label: 'Sign out',
+                fontSize: 11,
+                isDanger: true,
+                onPressed: () async {
+                  await AuthService.instance.signOut();
+                  if (!context.mounted) return;
+                  Navigator.maybePop(context);
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 22),
+          AccountBillingPanel(
+            onSignedOut: () {
+              if (context.mounted) Navigator.maybePop(context);
+            },
+          ),
+        ],
       ],
     );
   }
 
   Widget _buildFtpContent() {
-    final soundPath =
-        _currentPreferences?['ftpCompleteSoundPath']?.toString().trim();
-    final custom = soundPath != null && soundPath.isNotEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1025,76 +1281,6 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
             ),
           ),
         ),
-        const SizedBox(height: 12),
-        Text(
-          'FTP Chime',
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w500,
-            color: _t.text,
-          ),
-        ),
-        const SizedBox(height: 8),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: Row(
-            children: [
-              ElevatedGreyButton(
-                label: 'Play',
-                fontSize: 11,
-                onPressed: () {
-                  unawaited(FtpCompleteSound.play());
-                },
-              ),
-              const SizedBox(width: 8),
-              ElevatedGreyButton(
-                label: 'Choose',
-                fontSize: 11,
-                onPressed: () async {
-                  final path = await NativeFilePicker.pickFile(
-                    allowedExtensions:
-                        defaultTargetPlatform == TargetPlatform.macOS
-                            ? const ['public.audio']
-                            : const [
-                                'wav',
-                                'mp3',
-                                'm4a',
-                                'aiff',
-                                'aif',
-                                'caf',
-                                'aac',
-                              ],
-                  );
-                  if (path == null || path.isEmpty || !mounted) return;
-                  await _preferencesService.saveFtpCompleteSoundPath(path);
-                  await _loadCurrentPreferences();
-                  unawaited(FtpCompleteSound.play());
-                },
-              ),
-              if (custom) ...[
-                const SizedBox(width: 8),
-                ElevatedGreyButton(
-                  label: 'Built-in',
-                  fontSize: 11,
-                  onPressed: () async {
-                    await _preferencesService.saveFtpCompleteSoundPath(null);
-                    await _loadCurrentPreferences();
-                  },
-                ),
-              ],
-            ],
-          ),
-        ),
-        if (custom) ...[
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: SelectableText(
-              soundPath,
-              style: TextStyle(fontSize: 11, color: _t.textSecondary),
-            ),
-          ),
-        ],
       ],
     );
   }
