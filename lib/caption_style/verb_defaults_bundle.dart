@@ -502,6 +502,17 @@ class VerbDefaultsBundle {
       merged['omitAgainst'] = joiner.isEmpty;
       return;
     }
+    // Same-team recipient verbs (e.g. Passes): teammateJoiner names the
+    // second pick; do not force an opposing-club clause.
+    if (merged['withTeammates'] == true && merged['wantsOpponent'] == false) {
+      merged['opponentJoiner'] =
+          (merged['opponentJoiner'] ?? '').toString().trim();
+      merged['wantsOpponent'] = false;
+      merged['omitAgainst'] = true;
+      final mate = (merged['teammateJoiner'] ?? '').toString().trim();
+      if (mate.isEmpty) merged['teammateJoiner'] = 'with';
+      return;
+    }
     final joiner = (merged['opponentJoiner'] ?? 'against').toString().trim();
     if (joiner.isNotEmpty) {
       merged['opponentJoiner'] = joiner;
@@ -538,13 +549,42 @@ class VerbDefaultsBundle {
       'ingPhrase': VerbCaptionWording.defaultIngWording(key, singular, sport: sport),
       'usePluralPhrase': true,
       'keywords': defaultKeywordsForVerbLabel(key),
+      ..._opponentDefaultsFor(key),
+      'isCustom': false,
+      'subOptions': subOptions.toJson(),
+      ...authoring.toRecordFields(),
+    };
+  }
+
+  /// Opponent / teammate-recipient defaults for factory verbs.
+  static Map<String, dynamic> _opponentDefaultsFor(String key) {
+    if (key == 'Passes') {
+      // wantsOpponent stays false so a selected teammate recipient does not
+      // also append an opposing-club clause. Caption rendering falls back to
+      // "against the [other team]" when no teammate recipient is selected.
+      return {
+        'wantsOpponent': false,
+        'omitAgainst': true,
+        'opponentJoiner': '',
+        'withTeammates': true,
+        'teammateJoiner': 'to',
+      };
+    }
+    if (key == 'Fouls') {
+      return {
+        'wantsOpponent': true,
+        'omitAgainst': true,
+        'opponentJoiner': '',
+        'withTeammates': false,
+        'teammateJoiner': 'with',
+      };
+    }
+    return {
       'wantsOpponent': true,
       'omitAgainst': false,
       'opponentJoiner': 'against',
       'withTeammates': key == 'Celebrates a Goal',
-      'isCustom': false,
-      'subOptions': subOptions.toJson(),
-      ...authoring.toRecordFields(),
+      'teammateJoiner': 'with',
     };
   }
 }

@@ -86,6 +86,12 @@ final Map<String, List<String>> _defaults = {
   'Dejection': ['dejection', 'defeat', 'reaction'],
   'Arrivals': ['arrive', 'arrives', 'arriving', 'arrival'],
   'Walkout': ['walkout', 'walk out', 'tunnel'],
+  'Player Introductions': [
+    'player introductions',
+    'introductions',
+    'intros',
+    'pregame',
+  ],
   // Baseball — Offense
   'Single': ['single', 'singles', 'hit'],
   'Double': ['double', 'doubles', 'hit'],

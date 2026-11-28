@@ -371,9 +371,13 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     return WireIptcSpecs.factoryWireLabel(labelWire);
   }
 
+  /// Raw gaps from the live panel / file scan (shown even in Existing IPTC).
+  bool get _hasMissingIptcFields =>
+      _missingCaptionIptc.isNotEmpty || _missingFilingIptc.isNotEmpty;
+
+  /// Gaps that matter for Apply / Fill write modes (not Existing IPTC).
   bool get _hasIptcFieldWarnings =>
-      !_iptcAppliedElsewhere &&
-      (_missingCaptionIptc.isNotEmpty || _missingFilingIptc.isNotEmpty);
+      !_iptcAppliedElsewhere && _hasMissingIptcFields;
 
   /// Caption structure fields are filled (does not require wire filing fields).
   /// [ _iptcAppliedElsewhere ] also counts as ready so Go Time is not blocked.
@@ -1125,13 +1129,10 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
 
   /// Folder scan → recommended IPTC source for New Session load-in.
   ///
-  /// All required caption + wire fields present on files → Already in files.
-  /// Some IPTC present but required fields still missing → Fill missing IPTC.
+  /// Any IPTC already on files → Use Existing (show missing; typing → Fill).
   /// Nothing on the files → Apply my template.
   _IptcSourceMode _recommendIptcSourceFromScan({
     required Map<String, String> fromFiles,
-    required CaptionTemplate captionTemplate,
-    required WireStyle wire,
   }) {
     final hasAny = fromFiles.values.any((v) {
       final trimmed = v.trim();
@@ -1139,18 +1140,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
           !IptcTemplateApplyService.isInAppGeneratedPlaceholder(trimmed);
     });
     if (!hasAny) return _IptcSourceMode.apply;
-
-    final captionMissing = CaptionFormulaRenderer.missingCaptionIptcLabels(
-      template: captionTemplate,
-      game: IptcTemplateApplyService.gameInfoFromPanelValues(fromFiles),
-      includeCreator: false,
-    );
-    final filingMissing =
-        IptcTemplateApplyService.missingRequiredLabels(wire, fromFiles);
-    if (captionMissing.isEmpty && filingMissing.isEmpty) {
-      return _IptcSourceMode.files;
-    }
-    return _IptcSourceMode.fill;
+    return _IptcSourceMode.files;
   }
 
   /// Empty edit folder: ask which of the three IPTC sources to use.
@@ -1515,8 +1505,6 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
           gen == _iptcScanGen) {
         final recommended = _recommendIptcSourceFromScan(
           fromFiles: fromFiles,
-          captionTemplate: captionTemplate,
-          wire: wire,
         );
         await _setIptcSource(
           recommended,
@@ -1801,8 +1789,13 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
 
   Future<void> _openIptcForMissingFields({
     IptcMissingHighlight? highlight,
-  }) {
-    return _openIptc(
+  }) async {
+    // Opening missing fields from Existing IPTC means the user wants to fill.
+    if (_iptcSource == _IptcSourceMode.files) {
+      await _setIptcSource(_IptcSourceMode.fill, refresh: false);
+    }
+    if (!mounted) return;
+    await _openIptc(
       populateFromFolder: true,
       enableWriting: true,
       missingHighlight: highlight ?? _preferredMissingHighlight,
@@ -1907,9 +1900,20 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       return;
     }
     final prefs = _prefs ?? await PreferencesService.getInstance();
-    final template = catalog
-        .resolve(token, refForCustom: _captionTemplate)
-        .normalizePerOccurrenceLists();
+    CaptionTemplate template;
+    if (token == CaptionStyleCatalog.tokCustom) {
+      // Prefer the user's last Custom layout so switching away from a wire
+      // and back does not rebuild Custom from the wire baseline.
+      final raw = await prefs.getCaptionTemplateRaw();
+      template = (raw.wireStyle == WireStyle.custom
+              ? raw
+              : catalog.resolve(token, refForCustom: _captionTemplate))
+          .normalizePerOccurrenceLists();
+    } else {
+      template = catalog
+          .resolve(token, refForCustom: _captionTemplate)
+          .normalizePerOccurrenceLists();
+    }
     final sportAware = _sportChosen
         ? await prefs.applyGameIdentifierForSport(
             template,
@@ -2898,8 +2902,11 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     final List<InlineSpan> spans;
 
     if (_iptcSource == _IptcSourceMode.files) {
-      icon = PhosphorIconsRegular.fileMagnifyingGlass;
-      iconColor = FfTokens.sessionOk;
+      final warn = _hasMissingIptcFields;
+      icon = warn
+          ? PhosphorIconsFill.warningCircle
+          : PhosphorIconsRegular.fileMagnifyingGlass;
+      iconColor = warn ? FfTokens.sessionWarn : FfTokens.sessionOk;
       final scanWarn =
           _iptcScanTotal > 0 && _iptcScanWithCityDate < _iptcScanTotal;
       spans = [
@@ -2918,7 +2925,19 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
           text:
               ' the caption, headline, keywords, and personality — not the template IPTC fields. ',
         ),
-        if (_iptcScanTotal > 0)
+        if (warn) ...[
+          TextSpan(
+            text: 'Still need for $_filingWireLabel: ',
+            style: const TextStyle(
+              color: FfTokens.sessionT2,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          ..._missingIptcNameSpans(),
+          const TextSpan(
+            text: '. Type a missing field to fill gaps.',
+          ),
+        ] else if (_iptcScanTotal > 0)
           TextSpan(
             text:
                 '$_iptcScanWithCityDate of $_iptcScanTotal have city and date.',
@@ -2994,8 +3013,9 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     }
 
     final applyMode = _iptcSource == _IptcSourceMode.apply;
-    final fillMissing =
-        _iptcSource == _IptcSourceMode.fill && _hasIptcFieldWarnings;
+    final fillMissing = _hasMissingIptcFields &&
+        (_iptcSource == _IptcSourceMode.fill ||
+            _iptcSource == _IptcSourceMode.files);
     return Container(
       padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
       decoration: BoxDecoration(
@@ -3091,7 +3111,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
           text: 'Choose Getty, Imagn, AP, or CP',
         );
       }
-      if (_iptcSource != _IptcSourceMode.files && _hasIptcFieldWarnings) {
+      if (_hasMissingIptcFields) {
         return _FooterStatus(
           icon: PhosphorIconsFill.warningCircle,
           iconColor: FfTokens.sessionWarn,
@@ -3106,6 +3126,15 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       );
     }
     if (_iptcSource == _IptcSourceMode.files) {
+      if (_hasMissingIptcFields) {
+        return _FooterStatus(
+          icon: PhosphorIconsFill.warningCircle,
+          iconColor: FfTokens.sessionWarn,
+          linkLabel:
+              '$missingCount IPTC fields missing — type one to fill gaps',
+          onLink: () => unawaited(_openIptcForMissingFields()),
+        );
+      }
       return const _FooterStatus(
         icon: PhosphorIconsRegular.fileMagnifyingGlass,
         iconColor: FfTokens.sessionT3,
@@ -3379,10 +3408,19 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
   }
 
   void _onInlineIptcValueChanged(String storageKey, String value) {
-    if (_iptcSource == _IptcSourceMode.files) return;
+    // Existing IPTC + typing a gap → promote to Fill Partial Gaps in the
+    // same setState so focus stays (editor key treats files/fill as one).
+    final promotingFromFiles = _iptcSource == _IptcSourceMode.files;
+    if (promotingFromFiles) _iptcSourceManual = true;
     // Do not bump [_iptcInlineRevision] here — that remounts every field
     // (ValueKey includes revision) and drops focus after the first character.
     setState(() {
+      if (promotingFromFiles) {
+        _iptcMode = IptcApplyMode.onImport;
+        _iptcAppliedElsewhere = false;
+        _iptcFillGapsOnly = true;
+        _iptcStatus = 'Fill gaps';
+      }
       final next = Map<String, String>.from(_iptcValuesFromTemplate);
       final typed = Set<String>.from(_iptcTemplateTypedKeys);
       final trimmed = value.trim();
@@ -3411,7 +3449,16 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       _iptcTemplateTypedKeys = typed;
       _recomputeMissingIptcWarnings();
     });
+    if (promotingFromFiles) {
+      unawaited(_persistIptcFillGapsPreference());
+    }
     unawaited(_persistInlineIptcTemplate());
+  }
+
+  Future<void> _persistIptcFillGapsPreference() async {
+    await _prefs?.saveIptcApplyMode(IptcApplyMode.onImport);
+    await _prefs?.saveIptcAppliedElsewhere(false);
+    await _prefs?.saveIptcFillGapsOnly(true);
   }
 
   void _clearInlineIptcTemplate() {
@@ -3581,7 +3628,9 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
         ? 'From files'
         : 'TEMPLATE PAGE';
     final subtitle = fromFiles
-        ? 'Read-only values from folder photos'
+        ? (_hasMissingIptcFields
+            ? 'Values from folder photos — type a missing field to fill gaps'
+            : 'Values from folder photos')
         : (source == _IptcSourceMode.fill
             ? 'This template fills empty IPTC fields on incoming files'
             : 'This template will overwrite all IPTC on incoming files');
@@ -3624,12 +3673,12 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                   ),
                 )
               : IptcTemplateEditor(
-                  // Remount on wire/source/highlight group — not on every
-                  // keystroke, so Fill-gaps legend focus stays put while typing.
-                  // Don't remount when missing-warning lists shrink — that
-                  // would drop focus mid-keystroke while filling a yellow gap.
+                  // Remount on wire / Apply vs keep — not on files↔fill
+                  // promote (typing a gap must keep focus).
+                  // Don't remount when missing-warning lists shrink either.
                   key: ValueKey(
-                    'inline-iptc-${_iptcInlineWire.name}-$source',
+                    'inline-iptc-${_iptcInlineWire.name}-'
+                    '${applyMode ? 'apply' : 'keep'}',
                   ),
                   wire: _iptcInlineWire,
                   templates: const [],
@@ -3641,11 +3690,10 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                       ? _iptcFillUpdateKeys
                       : const {},
                   revision: _iptcInlineRevision,
-                  fieldsEnabled: onTemplate,
+                  // Existing IPTC stays editable so typing a gap promotes to Fill.
+                  fieldsEnabled: true,
                   onTemplateSelected: (_) {},
-                  onValueChanged: fromFiles
-                      ? (_, __) {}
-                      : _onInlineIptcValueChanged,
+                  onValueChanged: _onInlineIptcValueChanged,
                   onLoadTemplate:
                       applyMode ? _loadExternalIptcTemplate : null,
                   onClearTemplate:
@@ -3846,10 +3894,8 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       _IptcSourceMode.fill => 'Fill gaps',
       _IptcSourceMode.files => 'Existing in files',
     };
-    final iptcDot = _iptcSource != _IptcSourceMode.files &&
-            _hasIptcFieldWarnings
-        ? FfTokens.sessionWarn
-        : FfTokens.sessionOk;
+    final iptcDot =
+        _hasMissingIptcFields ? FfTokens.sessionWarn : FfTokens.sessionOk;
     final awayAbbr = mlbTeamAbbreviation(_awayTeam ?? '');
     final homeAbbr = mlbTeamAbbreviation(_homeTeam ?? '');
     final venue = (_previewHomeVenue ?? '').trim();
@@ -4549,11 +4595,11 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
 
   Widget _buildV4CaptionHeader({required bool showAdminSave}) {
     final catalog = _styleCatalog;
+    // Core wires + Custom / saved styles so users can pick their own editable
+    // structures (admin wires stay read-only unless the user is admin).
     final tokens = <String>[
       if (catalog != null)
-        for (final option in catalog.options)
-          if (!CaptionStyleCatalog.isCustomMenuToken(option.token))
-            option.token,
+        for (final option in catalog.options) option.token,
     ];
     final current = tokens.contains(_selectedStyleToken)
         ? _selectedStyleToken
@@ -4562,6 +4608,8 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
         _captionBuilderKey.currentState?.structurePreviewColorCode ?? false;
     final structureDirty =
         _captionBuilderKey.currentState?.structureEditorDirty ?? false;
+    final coreLocked =
+        _captionBuilderKey.currentState?.isCoreStyleLocked ?? false;
     final showSave = showAdminSave && structureDirty;
 
     return Row(
@@ -4590,6 +4638,41 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
               onChanged: (token) => unawaited(_selectStyle(token)),
             ),
           ),
+        if (coreLocked) ...[
+          const SizedBox(width: 6),
+          Tooltip(
+            message: 'Copy this wire into your own editable caption structure',
+            waitDuration: const Duration(milliseconds: 350),
+            child: _Pressable(
+              height: 30,
+              radius: 8,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              color: Colors.transparent,
+              hoverColor: FfTokens.sessionHv,
+              hoverForeground: true,
+              foreground: FfTokens.accentHover,
+              onPressed: () {
+                _captionBuilderKey.currentState?.duplicateCaptionStyle();
+                setState(() {});
+              },
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  PhosphorIcon(PhosphorIconsRegular.copy, size: 13),
+                  SizedBox(width: 5),
+                  Text(
+                    'Make my own',
+                    style: TextStyle(
+                      fontFamily: FfTokens.fontFamily,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
         const Spacer(),
         if (showSave)
           _Pressable(
@@ -4969,6 +5052,11 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       _captionTemplate = template;
       _selectedStyleToken = _tokenForWire(wire);
     });
+    // Never persist structure edits onto admin built-ins for regular users —
+    // those stay published originals. Custom / named styles save normally.
+    final canPersistStructure = AdminService.isCurrentUserAdminSync() ||
+        template.isUserAuthoredCaptionStyle;
+    if (!canPersistStructure) return;
     unawaited(() async {
       final prefs = _prefs ?? await PreferencesService.getInstance();
       await prefs.saveCaptionTemplate(template);
@@ -5093,8 +5181,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     final catalog = _styleCatalog;
     if (_loadingStyles || catalog == null) return null;
     final tokens = <String>[
-      for (final option in catalog.options)
-        if (!CaptionStyleCatalog.isCustomMenuToken(option.token)) option.token,
+      for (final option in catalog.options) option.token,
     ];
     if (tokens.isEmpty) return null;
     final current = tokens.contains(_selectedStyleToken)
@@ -5142,6 +5229,9 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       key: _captionBuilderKey,
       embedded: true,
       adminMode: false,
+      // Admins can edit published wire structures here and Save as default.
+      // Regular users must Duplicate → Custom / named style to edit.
+      allowEditCoreStyles: AdminService.isCurrentUserAdminSync(),
       initialSport: _sport,
       initialTemplate: _captionTemplate,
       preferFileIptcValues: _iptcSource == _IptcSourceMode.files,
@@ -5350,7 +5440,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
         );
       }
     } else if (_setupStep == 2) {
-      if (_iptcSource != _IptcSourceMode.files && _hasIptcFieldWarnings) {
+      if (_hasMissingIptcFields) {
         status = _FooterStatus(
           icon: PhosphorIconsFill.warningCircle,
           iconColor: FfTokens.sessionWarn,
@@ -5365,11 +5455,21 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
         );
       }
     } else if (_iptcSource == _IptcSourceMode.files) {
-      status = const _FooterStatus(
-        icon: PhosphorIconsRegular.fileMagnifyingGlass,
-        iconColor: FfTokens.sessionT3,
-        text: 'Underlined values are read from each file',
-      );
+      if (_hasMissingIptcFields) {
+        status = _FooterStatus(
+          icon: PhosphorIconsFill.warningCircle,
+          iconColor: FfTokens.sessionWarn,
+          linkLabel:
+              '$missingCount IPTC fields missing — type one to fill gaps',
+          onLink: () => unawaited(_openIptcForMissingFields()),
+        );
+      } else {
+        status = const _FooterStatus(
+          icon: PhosphorIconsRegular.fileMagnifyingGlass,
+          iconColor: FfTokens.sessionT3,
+          text: 'Underlined values are read from each file',
+        );
+      }
     } else if (_hasIptcFieldWarnings) {
       status = _FooterStatus(
         icon: PhosphorIconsFill.warningCircle,

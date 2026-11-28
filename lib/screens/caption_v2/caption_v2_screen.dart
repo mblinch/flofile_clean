@@ -275,6 +275,20 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
     };
   }
 
+  /// Live caption only for Save-to-Burst — never fall back to a previous
+  /// frame's caption/verb (that would bleed an unselected frame onto the set).
+  Map<String, String>? _snapshotBurstCaptionValues() {
+    final live = _controller.hasCaptionSubject ||
+        _controller.manualCaptionOverride != null ||
+        (_controller.hasVerbSelection &&
+            !_controller.pinDefersCaptionUntilPlayer);
+    if (!live) return null;
+    final values = _controller.captionValues();
+    final caption = (values['IPTC:Caption-Abstract'] ?? '').trim();
+    if (caption.isEmpty) return null;
+    return values;
+  }
+
   Future<void> _promptSerialBylines() async {
     if (!mounted || _serialBylinesPromptOpen) return;
     if (!_controller.serialBylinesEnabled) return;
@@ -756,9 +770,10 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
         event.logicalKey == LogicalKeyboardKey.numpadEnter;
     final isS = event.logicalKey == LogicalKeyboardKey.keyS;
 
-    // Burst picker: Enter / ⌘S / ⌘↵ confirm the primary action even if focus
-    // left the dialog Shortcuts subtree (e.g. landed on Cancel).
-    if (_burstSaveDialogOpen) {
+    // Burst picker (dialog or Save-to-Burst popover): confirm only the
+    // *checked* frames — never fall through to default full-burst ⌘B.
+    if (_burstSaveDialogOpen || _confirmBurstSaveSelected != null) {
+      final isB = event.logicalKey == LogicalKeyboardKey.keyB;
       final confirmSelected = isEnter &&
           !keys.isShiftPressed &&
           !keys.isMetaPressed &&
@@ -771,9 +786,25 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
           (keys.isMetaPressed || keys.isControlPressed) &&
           !keys.isShiftPressed &&
           !keys.isAltPressed;
-      if (confirmSelected || confirmCmdS || confirmCmdEnter) {
+      final confirmCmdB = isB &&
+          (keys.isMetaPressed || keys.isControlPressed) &&
+          !keys.isShiftPressed &&
+          !keys.isAltPressed;
+      if (confirmSelected || confirmCmdS || confirmCmdEnter || confirmCmdB) {
         _confirmBurstSaveSelected?.call();
         return true;
+      }
+      // Popover open: swallow other save chords so they don't write underneath.
+      if (!_burstSaveDialogOpen) {
+        final chord = captionV2SaveChord(
+          key: event.logicalKey,
+          shift: keys.isShiftPressed,
+          meta: keys.isMetaPressed,
+          control: keys.isControlPressed,
+          alt: keys.isAltPressed,
+          ftpMode: _controller.ftpModeEnabled,
+        );
+        if (chord != CaptionV2SaveChord.none) return true;
       }
       return false;
     }
@@ -803,13 +834,23 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
     return true;
   }
 
-  /// ⌘B / Ctrl+B — same as clicking Save to Burst with the default selection
-  /// (current frame + all other frames in the forward burst).
+  /// ⌘B / Ctrl+B — default selection when the popover is closed; when open,
+  /// the early handler above confirms only the checked thumbs.
   bool _saveToBurstFromShortcut() {
+    final confirm = _confirmBurstSaveSelected;
+    if (confirm != null) {
+      confirm();
+      return true;
+    }
     if (!_controller.burstDetectionEnabled) return false;
-    final chain = _controller.forwardBurstChain;
-    if (chain.length <= 1) return false;
-    unawaited(_applyCaptionToBurst(List<String>.from(chain), chain: chain));
+    final dock = _controller.forwardBurstChainForSaveDock;
+    if (dock.length <= 1) return false;
+    unawaited(
+      _applyCaptionToBurst(
+        _controller.defaultBurstSaveTargets,
+        chain: dock,
+      ),
+    );
     return true;
   }
 
@@ -1096,26 +1137,43 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
   /// Same landing rule as hold-burst: after a successful write, go to the
   /// first frame in [chain] that was not saved (e.g. a deselected thumb).
   /// If every frame was saved, advance past the burst.
+  ///
+  /// Deselected frames in [chain] are never written and keep their prior
+  /// click memory / on-disk caption.
   Future<void> _applyCaptionToBurst(
     List<String> paths, {
     List<String>? chain,
   }) async {
     if (_burstSaveDialogOpen || _saveInFlight) return;
     if (!_applyFirebarLineBeforeSave()) return;
+    // Burst-memory ghost is preview-only until confirmed — promote it so the
+    // written caption, keywords, and per-frame click restore all include the
+    // verb (otherwise the last frame can reopen as player-only).
+    _controller.commitBurstVerbGhost();
     final advanceChain = (chain != null && chain.length >= 2)
         ? chain
         : _controller.forwardBurstChain;
     if (advanceChain.length < 2 || paths.isEmpty) return;
 
-    // Snapshot before save so frames stay marked saved/captioned even if
-    // selection is cleared while the write is in flight.
-    final captionValues = _snapshotSavedCaptionValues();
+    // Only the explicitly selected paths — never the rest of the chain.
+    final selected = <String>[
+      for (final path in paths)
+        if (advanceChain.contains(path) || path == _controller.currentPath)
+          path,
+    ];
+    if (selected.isEmpty) return;
+    final leaveUntouched = advanceChain.where((p) => !selected.contains(p));
+
+    // Live caption only — do not pull a previous/unselected frame's verb.
+    final captionValues = _snapshotBurstCaptionValues();
+    if (captionValues == null) return;
 
     _saveInFlight = true;
     try {
       final result = await _controller.savePathsWithFixedValues(
-        paths,
+        selected,
         captionValues,
+        leaveUntouched: leaveUntouched,
       );
       if (!mounted) return;
       _controller.setSelectedImagePaths(result.failedPaths);
@@ -2084,6 +2142,9 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
           ? (selected, _) =>
               unawaited(_applyCaptionToBurst(selected, chain: burstChain))
           : null,
+      onBurstConfirmChanged: (confirm) {
+        _confirmBurstSaveSelected = confirm;
+      },
       ftpActive: c.transmitting,
       ftpProgress: c.ftpFileProgress,
       ftpThumbPath: c.ftpPreviewPath,

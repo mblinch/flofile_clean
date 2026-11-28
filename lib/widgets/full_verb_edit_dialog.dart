@@ -64,6 +64,7 @@ class FullVerbEditDialog extends StatefulWidget {
     required bool omitAgainst,
     required String opponentJoiner,
     required bool withTeammates,
+    required String teammateJoiner,
     required String selectedCategory,
     required VerbSubOptions subOptions,
     required bool asDefault,
@@ -87,6 +88,7 @@ class FullVerbEditDialog extends StatefulWidget {
     required bool omitAgainst,
     required String opponentJoiner,
     required bool withTeammates,
+    required String teammateJoiner,
     required String selectedCategory,
     required VerbSubOptions subOptions,
   })? onCreateCustomVerb;
@@ -102,6 +104,7 @@ class FullVerbEditDialog extends StatefulWidget {
     required bool omitAgainst,
     required String opponentJoiner,
     required bool withTeammates,
+    required String teammateJoiner,
     required String selectedCategory,
     required VerbSubOptions subOptions,
   })? onUpdateCustomVerb;
@@ -138,6 +141,7 @@ class _FullVerbEditDialogState extends State<FullVerbEditDialog> {
   late final TextEditingController _grandSlamPhrase;
   late final TextEditingController _reactionPhraseDraft;
   late final TextEditingController _opponentJoiner;
+  late final TextEditingController _teammateJoiner;
   late bool _wantsOpponent;
   late bool _omitAgainst;
   late bool _withTeammates;
@@ -196,6 +200,7 @@ class _FullVerbEditDialogState extends State<FullVerbEditDialog> {
     _ing = TextEditingController();
     _keywords = TextEditingController();
     _opponentJoiner = TextEditingController();
+    _teammateJoiner = TextEditingController(text: 'with');
     _celebrationPhrase = TextEditingController();
     _celebrationTypes = TextEditingController();
     _grandSlamPhrase = TextEditingController();
@@ -219,6 +224,7 @@ class _FullVerbEditDialogState extends State<FullVerbEditDialog> {
     _ing.dispose();
     _keywords.dispose();
     _opponentJoiner.dispose();
+    _teammateJoiner.dispose();
     _celebrationPhrase.dispose();
     _celebrationTypes.dispose();
     _grandSlamPhrase.dispose();
@@ -473,6 +479,8 @@ class _FullVerbEditDialogState extends State<FullVerbEditDialog> {
     _omitAgainst = initial['omitAgainst'] as bool? ?? false;
     _withTeammates = initial['withTeammates'] as bool? ??
         (verb == 'Celebrates a Goal');
+    final mateJoiner = (initial['teammateJoiner'] ?? '').toString().trim();
+    _setText(_teammateJoiner, mateJoiner.isEmpty ? 'with' : mateJoiner);
     _setText(
       _opponentJoiner,
       (initial['opponentJoiner'] ?? '').toString(),
@@ -543,6 +551,9 @@ class _FullVerbEditDialogState extends State<FullVerbEditDialog> {
       'omitAgainst': _omitAgainst,
       'opponentJoiner': _opponentJoiner.text.trim(),
       'withTeammates': _withTeammates,
+      'teammateJoiner': _teammateJoiner.text.trim().isEmpty
+          ? 'with'
+          : _teammateJoiner.text.trim(),
       'usePluralPhrase': _usePluralPhrase,
       'category': _assignedCategory,
       'subOptions': _liveSubOptions.toJson(),
@@ -989,6 +1000,7 @@ class _FullVerbEditDialogState extends State<FullVerbEditDialog> {
       _omitAgainst = false;
       _withTeammates = false;
       _setText(_opponentJoiner, '');
+      _setText(_teammateJoiner, 'with');
       _previewIncludeOpponent = false;
       _usePluralPhrase = true;
       _subOptions = const VerbSubOptions(
@@ -1024,6 +1036,17 @@ class _FullVerbEditDialogState extends State<FullVerbEditDialog> {
     final sub = _isCustomContext
         ? _liveSubOptions.copyWith(rbiEnabled: false)
         : _liveSubOptions;
+    final mateJoiner = _teammateJoiner.text.trim().isEmpty
+        ? 'with'
+        : _teammateJoiner.text.trim();
+    final teammateTarget =
+        _withTeammates && mateJoiner.toLowerCase() != 'with';
+    final saveWantsOpponent = teammateTarget ? false : _wantsOpponent;
+    final saveOmitAgainst =
+        teammateTarget ? true : _omitAgainst;
+    final saveOpponentJoiner = teammateTarget
+        ? ''
+        : (_omitAgainst ? _opponentJoiner.text.trim() : '');
 
     if (asAppDefault) {
       final ok = await showAppConfirmDialog(
@@ -1067,10 +1090,11 @@ class _FullVerbEditDialogState extends State<FullVerbEditDialog> {
           ingText: _ing.text.trim(),
           usePluralPhrase: _usePluralPhrase,
           keywords: parseVerbKeywordsField(_keywords.text),
-          wantsOpponent: _wantsOpponent,
-          omitAgainst: _omitAgainst,
-          opponentJoiner: _omitAgainst ? _opponentJoiner.text.trim() : '',
+          wantsOpponent: saveWantsOpponent,
+          omitAgainst: saveOmitAgainst,
+          opponentJoiner: saveOpponentJoiner,
           withTeammates: _withTeammates,
+          teammateJoiner: mateJoiner,
           selectedCategory: _assignedCategory,
           subOptions: sub,
         );
@@ -1100,10 +1124,11 @@ class _FullVerbEditDialogState extends State<FullVerbEditDialog> {
           ingText: _ing.text.trim(),
           usePluralPhrase: _usePluralPhrase,
           keywords: parseVerbKeywordsField(_keywords.text),
-          wantsOpponent: _wantsOpponent,
-          omitAgainst: _omitAgainst,
-          opponentJoiner: _omitAgainst ? _opponentJoiner.text.trim() : '',
+          wantsOpponent: saveWantsOpponent,
+          omitAgainst: saveOmitAgainst,
+          opponentJoiner: saveOpponentJoiner,
           withTeammates: _withTeammates,
+          teammateJoiner: mateJoiner,
           selectedCategory: _assignedCategory,
           subOptions: sub,
         );
@@ -1133,10 +1158,11 @@ class _FullVerbEditDialogState extends State<FullVerbEditDialog> {
           ingText: _ing.text.trim(),
           usePluralPhrase: _usePluralPhrase,
           keywords: parseVerbKeywordsField(_keywords.text),
-          wantsOpponent: _wantsOpponent,
-          omitAgainst: _omitAgainst,
-          opponentJoiner: _omitAgainst ? _opponentJoiner.text.trim() : '',
+          wantsOpponent: saveWantsOpponent,
+          omitAgainst: saveOmitAgainst,
+          opponentJoiner: saveOpponentJoiner,
           withTeammates: _withTeammates,
+          teammateJoiner: mateJoiner,
           selectedCategory: _assignedCategory,
           subOptions: sub,
           asDefault: asDefault || asAppDefault,
@@ -2053,11 +2079,20 @@ class _FullVerbEditDialogState extends State<FullVerbEditDialog> {
         _optionCheckbox(
           value: _withTeammates,
           label:
-              'With teammates — celebrates with teammates Heater Ace #24 and Dunkin Deuces #8 (pick from teams selected)',
+              'Teammate recipient — second same-team pick joins with the joiner below (e.g. “with” or “to”)',
           onChanged: (v) => setState(() => _withTeammates = v),
           compact: true,
           textColor: _v2?.textSecondary ?? Colors.white,
         ),
+        if (_withTeammates) ...[
+          const SizedBox(height: 8),
+          AppDialogLabeledTextField(
+            label: 'Teammate joiner',
+            controller: _teammateJoiner,
+            bottomGap: 0,
+            onChanged: (_) => setState(() {}),
+          ),
+        ],
         const SizedBox(height: 8),
         _buildCaptionPreview(),
         _sectionDivider(),

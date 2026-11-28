@@ -1819,6 +1819,28 @@ class CaptionV2Controller extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Promote burst-memory / Verb Index ghost into a real [selectedVerb].
+  ///
+  /// Save-to-Burst snapshots and per-frame click restore need a committed verb
+  /// — ghost preview alone can write the action into IPTC while leaving click
+  /// memory without a verb, so a later frame (often the last) reopens
+  /// player-only.
+  bool commitBurstVerbGhost() {
+    if (hasVerbSelection) return false;
+    final key = burstMemoryVerb?.trim();
+    if (key == null || key.isEmpty) {
+      final ghost = _verbIndexResolve(verbGhostPreview);
+      if (ghost == null) return false;
+      selectVerb(ghost.key);
+      return true;
+    }
+    if (verbDefinition(key) == null && _verbIndexResolve(key) == null) {
+      return false;
+    }
+    selectVerb(key);
+    return true;
+  }
+
   EffectiveVerb? _verbIndexResolve(String? raw) {
     if (raw == null) return null;
     final trimmed = raw.trim();
@@ -2312,18 +2334,15 @@ class CaptionV2Controller extends ChangeNotifier {
       imagePaths.where(selectedImagePaths.contains).toList(growable: false);
 
   /// Coherent burst containing the current frame (earlier + later neighbors
-  /// within [kCaptionV2BurstGap]). Same membership as [currentBurst].
-  ///
-  /// Name kept for call sites; membership is no longer forward-only.
+  /// within [kCaptionV2BurstGap]).
   List<String> get forwardBurstChain {
     final path = currentPath;
     if (path == null) return const [];
     return burstChainFromAnchor(imagePaths, path, captureByPath);
   }
 
-  /// [forwardBurstChain] with the current frame first so Save-to-Burst can
-  /// treat `paths[0]` as the non-optional Original thumb. Pre-current frames
-  /// stay in the list (they are not dropped by the reorder).
+  /// Save-to-Burst filmstrip order: current first (Original), then the rest of
+  /// the coherent burst (earlier and later).
   List<String> get forwardBurstChainForSaveDock {
     final path = currentPath;
     if (path == null) return const [];
@@ -2331,8 +2350,6 @@ class CaptionV2Controller extends ChangeNotifier {
   }
 
   /// Paths Save-to-Burst writes when every non-Original thumb stays checked.
-  /// Includes the chronological first frame even when the current selection
-  /// is in the middle of the burst.
   List<String> get defaultBurstSaveTargets =>
       defaultBurstSaveTargetsFromDock(forwardBurstChainForSaveDock);
 
@@ -3179,31 +3196,51 @@ class CaptionV2Controller extends ChangeNotifier {
       subOptions: definition?.subOptions,
     );
 
-    // Celebrates-a-Goal-style: later picks / Teammates stay in a "with …"
-    // clause. Other verbs already folded Teammates into the lead.
+    // Celebrates-a-Goal-style: later picks / Teammates stay in a trailing
+    // clause. Connector is [teammateJoiner] (default "with"; Passes uses "to").
+    // Other verbs already folded Teammates into the lead.
+    final mateJoiner = (definition?.teammateJoiner.trim().isNotEmpty == true)
+        ? definition!.teammateJoiner.trim()
+        : 'with';
+    // Passes-style: joiner "to" (or any non-"with") targets a teammate.
+    // No recipient → fall back to "against the [other team]"; with recipient
+    // → skip the opposing-club clause.
+    final isTeammateTargetVerb =
+        withTeammates && mateJoiner.toLowerCase() != 'with';
+    var hasTeammateRecipient = false;
     if (withTeammates && !_playersButtonIsGroup && subjects.length > 1) {
       final teammates = subjects.skip(1).toList(growable: false);
-      var names = _formatPlayerNamesOnly(teammates, captionTemplate);
+      // "to Pascal Siakam #43 of the Raptors" keeps team; "with Pascal" does not.
+      var names = mateJoiner == 'with'
+          ? _formatPlayerNamesOnly(teammates, captionTemplate)
+          : _formatPlayersWithTeam(teammates, captionTemplate);
       if (genericTeammates && names.isNotEmpty) {
         names = '$names and teammates';
       }
       if (names.isNotEmpty) {
-        action = '$action with $names';
+        action = '$action $mateJoiner $names';
+        hasTeammateRecipient = true;
       } else if (genericTeammates) {
-        action = '$action with teammates';
+        action = '$action $mateJoiner teammates';
+        hasTeammateRecipient = true;
       }
     } else if (withTeammates &&
         genericTeammates &&
         !_playersButtonIsGroup &&
         subjects.length <= 1) {
-      action = '$action with teammates';
+      action = '$action $mateJoiner teammates';
+      hasTeammateRecipient = true;
     }
 
     final namedOpponents = _namedOpponentsForCaption();
     final hasNamedOpposingPlayers = namedOpponents.isNotEmpty;
     final wantsOpponent = definition?.wantsOpponent ?? true;
+    final forceAgainstFallback = isTeammateTargetVerb &&
+        !hasTeammateRecipient &&
+        hasOpponentTeam;
     final includeOpponent = hasOpponentTeam &&
-        (wantsOpponent || hasNamedOpposingPlayers);
+        !hasTeammateRecipient &&
+        (wantsOpponent || hasNamedOpposingPlayers || forceAgainstFallback);
     final opponentName = hasOpponentTeam ? opponentTeam.trim() : '';
     final opponentTarget = hasNamedOpposingPlayers
         ? namedOpponents
@@ -3213,7 +3250,7 @@ class CaptionV2Controller extends ChangeNotifier {
     // "their team" is an opposing-club stand-in for normal verbs. Post Game
     // Win/Loss keep that wording as authored English ("…after their team won")
     // and name the other club with the opponent joiner instead.
-    if (wantsOpponent && !isPostGameOutcome) {
+    if ((wantsOpponent || forceAgainstFallback) && !isPostGameOutcome) {
       action = CaptionV2CaptionDomain.fillTheirTeam(action, opponentTarget);
     }
     // Pre/Post + players from both teams: names are in the lead; skip against.
@@ -3227,7 +3264,15 @@ class CaptionV2Controller extends ChangeNotifier {
           opponentName.isNotEmpty &&
           lower.contains(opponentName.toLowerCase());
       if (!alreadyNamed && !alreadyTeam) {
-        final joiner = (definition?.opponentJoiner ?? 'against').trim();
+        // Passes-style no-recipient fallback uses "against" when the stored
+        // opponent joiner was left blank (omitAgainst / empty).
+        final storedJoiner = (definition?.opponentJoiner ?? '').trim();
+        final joiner = forceAgainstFallback
+            ? (storedJoiner.isEmpty ? 'against' : storedJoiner)
+            : (definition?.opponentJoiner ?? 'against').trim();
+        final omitAgainst = forceAgainstFallback
+            ? false
+            : (definition?.omitAgainst ?? joiner.isEmpty);
         // Post Game Win/Loss already carry outcome timing in the verb phrase;
         // keep the authored joiner (usually "against") instead of folding in
         // the Pre/Post "before/after the game against" connector.
@@ -3236,7 +3281,7 @@ class CaptionV2Controller extends ChangeNotifier {
           action: action,
           opponentTeam: opponentName,
           opposingPlayers: hasNamedOpposingPlayers ? namedOpponents : null,
-          omitAgainst: definition?.omitAgainst ?? joiner.isEmpty,
+          omitAgainst: omitAgainst,
           opponentJoiner: joiner,
           preGame: isPostGameOutcome
               ? false
@@ -6862,6 +6907,8 @@ class CaptionV2Controller extends ChangeNotifier {
       'wantsOpponent': definition.wantsOpponent,
       'omitAgainst': definition.omitAgainst,
       'opponentJoiner': definition.opponentJoiner,
+      'withTeammates': definition.withTeammates,
+      'teammateJoiner': definition.teammateJoiner,
       'category': definition.category,
       'subOptions': definition.subOptions,
     };
@@ -6877,6 +6924,8 @@ class CaptionV2Controller extends ChangeNotifier {
     required bool wantsOpponent,
     required bool omitAgainst,
     required String opponentJoiner,
+    required bool withTeammates,
+    required String teammateJoiner,
     required String category,
     required VerbSubOptions subOptions,
     required bool isCustom,
@@ -6891,6 +6940,9 @@ class CaptionV2Controller extends ChangeNotifier {
       'wantsOpponent': wantsOpponent,
       'omitAgainst': omitAgainst,
       'opponentJoiner': opponentJoiner,
+      'withTeammates': withTeammates,
+      'teammateJoiner':
+          teammateJoiner.trim().isEmpty ? 'with' : teammateJoiner.trim(),
       'category': category,
       'isCustom': isCustom,
       'subOptions': subOptions.toJson(),
@@ -6907,6 +6959,8 @@ class CaptionV2Controller extends ChangeNotifier {
     required bool wantsOpponent,
     required bool omitAgainst,
     required String opponentJoiner,
+    required bool withTeammates,
+    required String teammateJoiner,
     required String category,
     required VerbSubOptions subOptions,
   }) async {
@@ -6923,6 +6977,8 @@ class CaptionV2Controller extends ChangeNotifier {
         wantsOpponent: wantsOpponent,
         omitAgainst: omitAgainst,
         opponentJoiner: opponentJoiner,
+        withTeammates: withTeammates,
+        teammateJoiner: teammateJoiner,
         category: category,
         subOptions: subOptions.copyWith(rbiEnabled: false),
         isCustom: true,
@@ -6952,6 +7008,8 @@ class CaptionV2Controller extends ChangeNotifier {
     required bool wantsOpponent,
     required bool omitAgainst,
     required String opponentJoiner,
+    required bool withTeammates,
+    required String teammateJoiner,
     required String category,
     required VerbSubOptions subOptions,
   }) async {
@@ -6968,6 +7026,8 @@ class CaptionV2Controller extends ChangeNotifier {
       wantsOpponent: wantsOpponent,
       omitAgainst: omitAgainst,
       opponentJoiner: opponentJoiner,
+      withTeammates: withTeammates,
+      teammateJoiner: teammateJoiner,
       category: category,
       subOptions: subOptions.copyWith(rbiEnabled: false),
       isCustom: true,
@@ -7011,6 +7071,8 @@ class CaptionV2Controller extends ChangeNotifier {
     required bool wantsOpponent,
     required bool omitAgainst,
     required String opponentJoiner,
+    required bool withTeammates,
+    required String teammateJoiner,
     required String category,
     required VerbSubOptions subOptions,
     required bool asDefault,
@@ -7027,6 +7089,8 @@ class CaptionV2Controller extends ChangeNotifier {
       wantsOpponent: wantsOpponent,
       omitAgainst: omitAgainst,
       opponentJoiner: opponentJoiner,
+      withTeammates: withTeammates,
+      teammateJoiner: teammateJoiner,
       category: category,
       subOptions: subOptions,
       isCustom: false,
@@ -11617,12 +11681,20 @@ class CaptionV2Controller extends ChangeNotifier {
   ///
   /// Used when applying a saved caption to the rest of a burst via the
   /// Apply to burst button (caption selection may already be cleared).
+  ///
+  /// [leaveUntouched] paths are never written and never have their click
+  /// memory rewritten — used for deselected burst thumbs.
   Future<CaptionSaveResult> savePathsWithFixedValues(
     List<String> paths,
-    Map<String, String> values,
-  ) async {
+    Map<String, String> values, {
+    Iterable<String>? leaveUntouched,
+  }) async {
+    final forbidden = leaveUntouched == null
+        ? const <String>{}
+        : leaveUntouched.toSet();
     final targets = <String>[];
     for (final path in paths) {
+      if (forbidden.contains(path)) continue;
       if (imagePaths.contains(path) && !targets.contains(path)) {
         targets.add(path);
       }
@@ -11651,6 +11723,13 @@ class CaptionV2Controller extends ChangeNotifier {
       }
     }
 
+    // Capture clicks while the live selection still has the verb — stamped
+    // onto every *written* frame so scrubbing the burst (esp. the last frame)
+    // restores player+verb instead of a stale player-only visit. Deselected
+    // frames in [forbidden] keep whatever click memory they already had.
+    final stampedClicks = captionClicksForTransfer();
+    final usedVerb = selectedVerb?.trim();
+
     final succeeded = await _writer.writeCaptionToPaths(
       paths: targets,
       values: values,
@@ -11658,12 +11737,36 @@ class CaptionV2Controller extends ChangeNotifier {
     if (succeeded.isNotEmpty) {
       await markPathsSaved(succeeded, captioned: true);
       for (final pth in succeeded) {
+        if (forbidden.contains(pth)) continue;
         await _syncFileSig(pth);
+        if (stampedClicks != null) {
+          _clicksByPath[pth] = stampedClicks;
+          _restoreClicksOnOpen.add(pth);
+        } else {
+          _clicksByPath.remove(pth);
+          _restoreClicksOnOpen.remove(pth);
+        }
+      }
+      final writtenCaption = values['IPTC:Caption-Abstract'] ?? '';
+      if (currentPath != null &&
+          succeeded.contains(currentPath) &&
+          writtenCaption.isNotEmpty) {
+        currentIptcMeta = {
+          ...currentIptcMeta,
+          'IPTC:Caption-Abstract': writtenCaption,
+          'Caption-Abstract': writtenCaption,
+          'IPTC:Description': writtenCaption,
+          'Description': writtenCaption,
+          'XMP:Description': writtenCaption,
+        };
       }
       await _storePreviousCaption(
-        caption: values['IPTC:Caption-Abstract'] ?? '',
+        caption: writtenCaption,
         personality: values['XMP-getty:Personality'] ?? '',
       );
+      if (usedVerb != null && usedVerb.isNotEmpty) {
+        rememberVerbIndexPick(usedVerb);
+      }
       final historySnap = captionHistorySnapshot(
         imagePath: succeeded.isNotEmpty ? succeeded.first : currentPath,
       );

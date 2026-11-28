@@ -1,7 +1,11 @@
 import '../../../utils/burst_chain_helper.dart';
 
-/// Default burst gap for caption V2 (~2s as specified for the redesign).
-const Duration kCaptionV2BurstGap = Duration(seconds: 2);
+/// Default burst gap for caption V2.
+///
+/// Under 1s keeps real high-speed frames together. A full second of separation
+/// (common with second-precision EXIF, e.g. 7:54:57 → 7:54:58) starts a new
+/// burst so an unrelated prior shot is not pulled into the next sequence.
+const Duration kCaptionV2BurstGap = Duration(milliseconds: 999);
 
 /// Partition [orderedPaths] into burst groups where a gap > [maxGap] starts a
 /// new group. Additive helper — does not change [burstChainAdjacentInList].
@@ -35,8 +39,8 @@ List<List<String>> groupFramesIntoBursts(
 
 /// Full coherent burst containing [anchorPath] using the V2 gap.
 ///
-/// Same membership as [groupFramesIntoBursts] for that frame: walks both
-/// earlier and later neighbors while adjacent capture gaps stay ≤ [maxGap].
+/// Walks earlier and later neighbors while adjacent capture gaps stay
+/// ≤ [maxGap]. Save-to-Burst may still write only a checked subset.
 List<String> burstChainFromAnchor(
   List<String> orderedPaths,
   String anchorPath,
@@ -53,7 +57,7 @@ List<String> burstChainFromAnchor(
 
 /// Save-to-Burst popover order: [currentPath] first (Original), then every
 /// other frame in [chain] order — including frames before current in capture
-/// time. Does not drop pre-current members.
+/// time.
 List<String> burstChainForSaveDock(List<String> chain, String currentPath) {
   if (chain.isEmpty) return const [];
   if (chain.length == 1 || chain.first == currentPath) {
@@ -77,6 +81,8 @@ Set<String> defaultCheckedBurstExtras(List<String> dockPaths) {
 
 /// Paths written by Save-to-Burst: Original ([dockPaths].first) plus each
 /// extra that remains in [checkedExtras], preserving dock order.
+///
+/// Deselected extras are omitted — callers must not write those paths.
 List<String> resolveBurstSaveTargets({
   required List<String> dockPaths,
   required Set<String> checkedExtras,

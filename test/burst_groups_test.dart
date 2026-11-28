@@ -2,20 +2,50 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:quick_cap/screens/caption_v2/data/burst_groups.dart';
 
 void main() {
-  test('burst chain includes earlier and later frames within the gap', () {
+  test('burst chain walks earlier and later from the anchor', () {
     final paths = ['/one.jpg', '/two.jpg', '/three.jpg', '/four.jpg'];
     final start = DateTime(2026, 9, 7, 12);
     final captures = {
       '/one.jpg': start,
-      '/two.jpg': start.add(const Duration(seconds: 1)),
-      '/three.jpg': start.add(const Duration(seconds: 2)),
-      '/four.jpg': start.add(const Duration(seconds: 5)),
+      '/two.jpg': start.add(const Duration(milliseconds: 200)),
+      '/three.jpg': start.add(const Duration(milliseconds: 400)),
+      '/four.jpg': start.add(const Duration(seconds: 2)),
     };
 
     expect(
       burstChainFromAnchor(paths, '/two.jpg', captures),
       ['/one.jpg', '/two.jpg', '/three.jpg'],
     );
+    expect(
+      burstChainFromAnchor(paths, '/one.jpg', captures),
+      ['/one.jpg', '/two.jpg', '/three.jpg'],
+    );
+  });
+
+  test('full-second EXIF gap starts a new burst', () {
+    final paths = [
+      '/wide.jpg',
+      '/p1.jpg',
+      '/p2.jpg',
+      '/p3.jpg',
+      '/p4.jpg',
+    ];
+    final start = DateTime(2026, 11, 27, 19, 54, 57);
+    final captures = {
+      '/wide.jpg': start,
+      '/p1.jpg': start.add(const Duration(seconds: 1)),
+      '/p2.jpg': start.add(const Duration(seconds: 1)),
+      '/p3.jpg': start.add(const Duration(seconds: 1)),
+      '/p4.jpg': start.add(const Duration(seconds: 1)),
+    };
+
+    expect(burstChainFromAnchor(paths, '/p1.jpg', captures), [
+      '/p1.jpg',
+      '/p2.jpg',
+      '/p3.jpg',
+      '/p4.jpg',
+    ]);
+    expect(burstChainFromAnchor(paths, '/wide.jpg', captures), ['/wide.jpg']);
   });
 
   test('burst chain stops when adjacent capture metadata is missing', () {
@@ -44,21 +74,25 @@ void main() {
       for (final path in paths) path: captured,
     };
 
-    const expected = [
-      '/73292.jpg',
-      '/73293.jpg',
-      '/73297.jpg',
-      '/73299.jpg',
-      '/73300.jpg',
-    ];
-
-    expect(burstChainFromAnchor(paths, '/73292.jpg', captures), expected);
-    expect(burstChainFromAnchor(paths, '/73293.jpg', captures), expected);
-    expect(burstChainFromAnchor(paths, '/73297.jpg', captures), expected);
-    expect(burstChainFromAnchor(paths, '/73300.jpg', captures), expected);
+    expect(
+      burstChainFromAnchor(paths, '/73292.jpg', captures),
+      paths,
+    );
+    expect(
+      burstChainFromAnchor(paths, '/73293.jpg', captures),
+      paths,
+    );
+    expect(
+      burstChainFromAnchor(paths, '/73297.jpg', captures),
+      paths,
+    );
+    expect(
+      burstChainFromAnchor(paths, '/73300.jpg', captures),
+      paths,
+    );
   });
 
-  test('save-to-burst defaults from middle include chronological first', () {
+  test('save-to-burst defaults include earlier frames; deselected omitted', () {
     final paths = [
       '/73292.jpg',
       '/73293.jpg',
@@ -74,20 +108,52 @@ void main() {
     expect(chain, paths);
 
     final dock = burstChainForSaveDock(chain, current);
-    expect(dock.first, current); // Original = current, not chronological first
+    expect(dock.first, current);
     expect(dock, contains('/73292.jpg'));
+    expect(dock, [
+      '/73297.jpg',
+      '/73292.jpg',
+      '/73293.jpg',
+      '/73299.jpg',
+      '/73300.jpg',
+    ]);
 
     final checked = defaultCheckedBurstExtras(dock);
-    expect(checked, contains('/73292.jpg'));
+    expect(checked, {
+      '/73292.jpg',
+      '/73293.jpg',
+      '/73299.jpg',
+      '/73300.jpg',
+    });
     expect(checked.contains(current), isFalse);
 
-    final targets = resolveBurstSaveTargets(
+    final allTargets = resolveBurstSaveTargets(
       dockPaths: dock,
       checkedExtras: checked,
     );
-    expect(targets, containsAll([current, '/73292.jpg']));
-    expect(targets.toSet(), paths.toSet());
-    expect(defaultBurstSaveTargetsFromDock(dock).toSet(), paths.toSet());
+    expect(allTargets, [
+      '/73297.jpg',
+      '/73292.jpg',
+      '/73293.jpg',
+      '/73299.jpg',
+      '/73300.jpg',
+    ]);
+    expect(
+      defaultBurstSaveTargetsFromDock(dock),
+      allTargets,
+    );
+
+    // Deselecting one earlier and one later frame must omit them.
+    final partial = resolveBurstSaveTargets(
+      dockPaths: dock,
+      checkedExtras: {
+        '/73293.jpg',
+        '/73299.jpg',
+      },
+    );
+    expect(partial, ['/73297.jpg', '/73293.jpg', '/73299.jpg']);
+    expect(partial, isNot(contains('/73292.jpg')));
+    expect(partial, isNot(contains('/73300.jpg')));
   });
 
   test('equal-timestamp group still splits when an adjacent gap exceeds max', () {

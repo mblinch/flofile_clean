@@ -1452,7 +1452,7 @@ class _DrumPickerState extends State<DrumPicker> {
               ),
             if (showCustom)
               Padding(
-                padding: const EdgeInsets.fromLTRB(4, 2, 4, 2),
+                padding: const EdgeInsets.fromLTRB(4, 2, 4, 12),
                 child: _DrumCustomVerbField(
                   textController: _customVerbController,
                   focusNode: _customVerbFocusNode,
@@ -3752,7 +3752,8 @@ class _PolishGridTileState extends State<_PolishGridTile> {
 
   @override
   Widget build(BuildContext context) {
-    final selected = widget.selected || widget.pinned;
+    // Pin badge stays; selection highlight only when actually selected.
+    final selected = widget.selected;
     final goalie = _RosterPolish.isGoalie(widget.player);
     final fill = selected
         ? FfTokens.nocturneAccentSoft
@@ -4110,7 +4111,8 @@ class _PolishListRowState extends State<_PolishListRow> {
 
   @override
   Widget build(BuildContext context) {
-    final selected = widget.selected || widget.pinned;
+    // Pin badge stays; selection highlight only when actually selected.
+    final selected = widget.selected;
     final goalie = _RosterPolish.isGoalie(widget.player);
     final first = _RosterPolish.firstName(widget.player);
     final last = _RosterPolish.lastName(widget.player);
@@ -5123,9 +5125,10 @@ class _RosterSubjectDock extends StatelessWidget {
     final teammatesOn = controller.withTeammatesIsHome == isHome ||
         (controller.teamPlayersIsHome == isHome &&
             controller.teamSubjectKind == TeamSubjectKind.teammates);
-    // Match _DrumCustomVerbField height (26). Gap above separates from last player.
+    // Match _DrumCustomVerbField height (26) + bottom pad so docks line up.
+    // Gap above separates from last player.
     return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 12, 4, 2),
+      padding: const EdgeInsets.fromLTRB(4, 12, 4, 12),
       child: Container(
         height: 26,
         padding: const EdgeInsets.all(1),

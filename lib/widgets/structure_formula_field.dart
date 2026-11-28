@@ -719,7 +719,10 @@ class StructureFormulaFieldState extends State<StructureFormulaField> {
       child: TextField(
           controller: _controller,
           focusNode: _focus,
-          enabled: widget.enabled,
+          // Keep the field interactive when locked so chip taps (IPTC jump)
+          // still work; mutation paths already guard on [enabled].
+          enabled: true,
+          readOnly: !widget.enabled,
           expands: widget.expands,
           // Content-height when not filling a parent (avoids empty formula box).
           minLines: widget.expands ? null : 1,
@@ -962,7 +965,8 @@ class _FormulaEditingController extends TextEditingController {
         }
 
         final fromFile = fileSourcedKeys.contains(key);
-        final showControls = !controlsOnHoverOnly || hot;
+        final showControls =
+            enabled && (!controlsOnHoverOnly || hot);
         children.add(
           WidgetSpan(
             alignment: PlaceholderAlignment.middle,
@@ -997,16 +1001,18 @@ class _FormulaEditingController extends TextEditingController {
                         children: [
                           // Label only — AA / format controls handle their own
                           // taps so they do not open the IPTC source dialog.
+                          // Chip body taps stay active when the formula is
+                          // read-only so session embeds can jump to IPTC.
                           Listener(
                             behavior: HitTestBehavior.opaque,
-                            onPointerDown: enabled
-                                ? (event) {
+                            onPointerDown: onChipTap == null
+                                ? null
+                                : (event) {
                                     if (event.buttons ==
                                         kPrimaryMouseButton) {
                                       onChipTap?.call(cu);
                                     }
-                                  }
-                                : null,
+                                  },
                             child: MouseRegion(
                               cursor: onChipTap != null
                                   ? SystemMouseCursors.click

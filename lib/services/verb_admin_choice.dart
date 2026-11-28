@@ -284,6 +284,7 @@ class VerbAdminChoice {
       'omitAgainst',
       'usePluralPhrase',
       'withTeammates',
+      'teammateJoiner',
       'subOptions',
       'modifierGroups',
     ];

@@ -10511,6 +10511,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
     required bool omitAgainst,
     required String opponentJoiner,
     required bool withTeammates,
+    required String teammateJoiner,
     required String selectedCategory,
     required VerbSubOptions subOptions,
   }) {
@@ -10532,6 +10533,8 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
       'omitAgainst': omitAgainst,
       'opponentJoiner': opponentJoiner,
       'withTeammates': withTeammates,
+      'teammateJoiner':
+          teammateJoiner.trim().isEmpty ? 'with' : teammateJoiner.trim(),
       'isCustom': false,
       'category': selectedCategory,
       if (subOptions.differsFromDefaults(newLabel, sport: _currentSport))
@@ -10554,6 +10557,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
       'wantsOpponent': _defaultWantsOpponentForVerb(verb),
       'omitAgainst': false,
       'withTeammates': verb == 'Celebrates a Goal',
+      'teammateJoiner': 'with',
       'isCustom': false,
       'category': category ??
           (verbCategories.isNotEmpty ? verbCategories.keys.first : ''),
@@ -10709,6 +10713,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
             required bool omitAgainst,
             required String opponentJoiner,
             required bool withTeammates,
+            required String teammateJoiner,
             required String selectedCategory,
             required VerbSubOptions subOptions,
           }) async {
@@ -10723,6 +10728,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
               omitAgainst: omitAgainst,
               opponentJoiner: opponentJoiner,
               withTeammates: withTeammates,
+              teammateJoiner: teammateJoiner,
               selectedCategory: selectedCategory,
               subOptions: subOptions,
             );
@@ -10739,6 +10745,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
             required bool omitAgainst,
             required String opponentJoiner,
             required bool withTeammates,
+            required String teammateJoiner,
             required String selectedCategory,
             required VerbSubOptions subOptions,
           }) async {
@@ -10754,6 +10761,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
               omitAgainst: omitAgainst,
               opponentJoiner: opponentJoiner,
               withTeammates: withTeammates,
+              teammateJoiner: teammateJoiner,
               selectedCategory: selectedCategory,
               subOptions: subOptions,
             );
@@ -10785,6 +10793,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
             required bool omitAgainst,
             required String opponentJoiner,
             required bool withTeammates,
+            required String teammateJoiner,
             required String selectedCategory,
             required VerbSubOptions subOptions,
             required bool asDefault,
@@ -10802,6 +10811,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
               omitAgainst: omitAgainst,
               opponentJoiner: opponentJoiner,
               withTeammates: withTeammates,
+              teammateJoiner: teammateJoiner,
               selectedCategory: selectedCategory,
               subOptions: subOptions,
             );
@@ -10834,6 +10844,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
     required bool omitAgainst,
     required String opponentJoiner,
     required bool withTeammates,
+    required String teammateJoiner,
     required String selectedCategory,
     required VerbSubOptions subOptions,
   }) {
@@ -10855,6 +10866,8 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
       'omitAgainst': omitAgainst,
       'opponentJoiner': opponentJoiner,
       'withTeammates': withTeammates,
+      'teammateJoiner':
+          teammateJoiner.trim().isEmpty ? 'with' : teammateJoiner.trim(),
       'isCustom': true,
       'category': selectedCategory,
       if (celeOnly.differsFromDefaults(label, sport: _currentSport) ||
@@ -10874,6 +10887,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
     required bool omitAgainst,
     required String opponentJoiner,
     required bool withTeammates,
+    required String teammateJoiner,
     required String selectedCategory,
     required VerbSubOptions subOptions,
   }) async {
@@ -10888,6 +10902,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
       omitAgainst: omitAgainst,
       opponentJoiner: opponentJoiner,
       withTeammates: withTeammates,
+      teammateJoiner: teammateJoiner,
       selectedCategory: selectedCategory,
       subOptions: subOptions,
     );
@@ -10912,6 +10927,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
     required bool omitAgainst,
     required String opponentJoiner,
     required bool withTeammates,
+    required String teammateJoiner,
     required String selectedCategory,
     required VerbSubOptions subOptions,
   }) async {
@@ -10926,6 +10942,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
       omitAgainst: omitAgainst,
       opponentJoiner: opponentJoiner,
       withTeammates: withTeammates,
+      teammateJoiner: teammateJoiner,
       selectedCategory: selectedCategory,
       subOptions: subOptions,
     );

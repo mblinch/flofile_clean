@@ -21,6 +21,7 @@ class _FakeCaptionWriter extends IptcCaptionWriter {
   final Set<String> succeedingPaths;
   int calls = 0;
   Map<String, String>? lastValues;
+  List<String>? lastPaths;
 
   @override
   Future<List<String>> writeCaptionToPaths({
@@ -28,6 +29,7 @@ class _FakeCaptionWriter extends IptcCaptionWriter {
     required Map<String, String> values,
   }) async {
     calls++;
+    lastPaths = List<String>.from(paths);
     lastValues = Map<String, String>.from(values);
     return paths.where(succeedingPaths.contains).toList();
   }
@@ -197,6 +199,84 @@ void main() {
       catalogComplete: true,
     );
     expect(catalog.byKey['Speaks']!.withTeammates, isTrue);
+  });
+
+  test('Passes uses teammateJoiner to with full teammate name and team', () {
+    final controller = CaptionV2Controller()
+      ..sport = 'basketball'
+      ..homeTeam = 'Toronto Raptors'
+      ..awayTeam = 'Los Angeles Lakers'
+      ..venue = 'Scotiabank Arena'
+      ..city = 'Toronto'
+      ..inning = 1;
+    controller.showVerbBundle({
+      'categoryOrder': ['Offense', 'Defense'],
+      'verbOrder': {
+        'Offense': ['Passes'],
+        'Defense': ['Fouls'],
+      },
+      'verbOverrides': {
+        'Passes': {
+          'key': 'Passes',
+          'label': 'Passes',
+          'category': 'Offense',
+          'verbPhrase': 'passes',
+          'pluralPhrase': 'pass',
+          'ingPhrase': 'passing',
+          'wantsOpponent': false,
+          'omitAgainst': true,
+          'opponentJoiner': '',
+          'withTeammates': true,
+          'teammateJoiner': 'to',
+          'isCustom': false,
+        },
+        'Fouls': {
+          'key': 'Fouls',
+          'label': 'Fouls',
+          'category': 'Defense',
+          'verbPhrase': 'fouls',
+          'pluralPhrase': 'foul',
+          'ingPhrase': 'fouling',
+          'wantsOpponent': true,
+          'omitAgainst': true,
+          'opponentJoiner': '',
+          'withTeammates': false,
+          'isCustom': false,
+        },
+      },
+    });
+
+    controller.selectPlayer(player('Scottie Barnes', '4'), isHome: true);
+    controller.selectVerb('Passes');
+    final soloBody = controller.buildCaptionBody();
+    expect(
+      soloBody,
+      'Scottie Barnes #4 of the Toronto Raptors passes against the '
+      'Los Angeles Lakers during the first quarter',
+    );
+
+    controller.selectPlayer(player('Pascal Siakam', '43'), isHome: true);
+    final passBody = controller.buildCaptionBody();
+    expect(passBody, contains('Scottie Barnes #4 of the Toronto Raptors'));
+    expect(passBody, isNot(contains('Scottie Barnes #4 and Pascal')));
+    expect(
+      passBody,
+      contains(
+        'passes to Pascal Siakam #43 of the Toronto Raptors',
+      ),
+    );
+    expect(passBody.toLowerCase(), isNot(contains('passes with')));
+    expect(passBody, isNot(contains('against')));
+    expect(passBody, isNot(contains('Los Angeles Lakers')));
+
+    // Toggle off the teammate, then pick an opposing player for Fouls.
+    controller.selectPlayer(player('Pascal Siakam', '43'), isHome: true);
+    controller.selectPlayer(player('LeBron James', '23'), isHome: false);
+    controller.selectVerb('Fouls');
+    final foulBody = controller.buildCaptionBody();
+    expect(foulBody, contains('Scottie Barnes #4 of the Toronto Raptors'));
+    expect(foulBody, contains('fouls LeBron James #23 of the Los Angeles Lakers'));
+    expect(foulBody.toLowerCase(), isNot(contains('against')));
   });
 
   test('single team mode omits opponent clause from captions', () {
@@ -1310,7 +1390,7 @@ void main() {
     );
   });
 
-  test('forward burst includes earlier frames; dock list puts current first', () {
+  test('burst includes earlier frames; dock list starts at current', () {
     final start = DateTime(2026, 9, 7, 12);
     final controller = CaptionV2Controller()
       ..imagePaths = [
@@ -1322,9 +1402,9 @@ void main() {
       ..currentIndex = 1
       ..captureByPath.addAll({
         '/before.jpg': start,
-        '/anchor.jpg': start.add(const Duration(seconds: 1)),
-        '/burst.jpg': start.add(const Duration(seconds: 2)),
-        '/after.jpg': start.add(const Duration(seconds: 5)),
+        '/anchor.jpg': start.add(const Duration(milliseconds: 200)),
+        '/burst.jpg': start.add(const Duration(milliseconds: 400)),
+        '/after.jpg': start.add(const Duration(seconds: 3)),
       });
 
     final chain = controller.forwardBurstChain;
@@ -1338,7 +1418,7 @@ void main() {
     expect(controller.currentPath, '/after.jpg');
   });
 
-  test('equal-timestamp burst count matches from first and middle frame', () {
+  test('equal-timestamp burst is full group from any middle frame', () {
     final captured = DateTime(2026, 7, 22, 19, 16, 43);
     final paths = [
       '/73292.jpg',
@@ -1369,9 +1449,7 @@ void main() {
     );
   });
 
-  test(
-      'save-to-burst defaults from middle frame write chronological first + current',
-      () {
+  test('save-to-burst defaults from middle include earlier frames', () {
     final captured = DateTime(2026, 7, 22, 19, 16, 43);
     final paths = [
       '/73292.jpg',
@@ -1394,7 +1472,13 @@ void main() {
     final targets = controller.defaultBurstSaveTargets;
     expect(targets.first, current);
     expect(targets, contains(earliest));
-    expect(targets.toSet(), paths.toSet());
+    expect(targets, [
+      '/73297.jpg',
+      '/73292.jpg',
+      '/73293.jpg',
+      '/73299.jpg',
+      '/73300.jpg',
+    ]);
   });
 
   test('partial burst save advances to first unselected frame', () {
@@ -1431,6 +1515,134 @@ void main() {
       savedPaths: chain,
     );
     expect(controller.currentPath, '/after.jpg');
+  });
+
+  test('burst fixed-values save restores verb when reopening last frame',
+      () async {
+    final start = DateTime(2026, 9, 7, 12);
+    final paths = ['/a.jpg', '/b.jpg', '/c.jpg'];
+    final writer = _FakeCaptionWriter(paths.toSet());
+    final bo = player('Bo Bichette', '11');
+    final controller = CaptionV2Controller(writer: writer)
+      ..sport = 'baseball'
+      ..imagePaths = List<String>.from(paths)
+      ..currentIndex = 0
+      ..homeTeam = 'Toronto Blue Jays'
+      ..awayTeam = 'New York Yankees'
+      ..homeRoster = [bo]
+      ..captureByPath.addAll({
+        '/a.jpg': start,
+        '/b.jpg': start.add(const Duration(milliseconds: 200)),
+        '/c.jpg': start.add(const Duration(milliseconds: 400)),
+      })
+      ..photographerName = 'Test Photographer';
+
+    // Stale player-only visit on the last frame (no verb).
+    controller.goToIndex(2);
+    controller.selectPlayer(bo, isHome: true);
+    expect(controller.selectedVerb, isNull);
+    controller.goToIndex(0);
+
+    controller.selectPlayer(bo, isHome: true);
+    controller.selectVerb('Single');
+    expect(controller.selectedVerb, 'Single');
+    expect(controller.commitBurstVerbGhost(), isFalse);
+
+    const caption =
+        'Bo Bichette #11 of the Toronto Blue Jays hits a single against the New York Yankees';
+    final values = <String, String>{
+      'IPTC:Caption-Abstract': caption,
+      'Caption-Abstract': caption,
+      'IPTC:Description': caption,
+      'Description': caption,
+      'XMP:Description': caption,
+    };
+
+    final result = await controller.savePathsWithFixedValues(paths, values);
+    expect(result.succeededPaths, paths);
+    expect(writer.calls, 1);
+
+    // Reopen the last burst frame — must restore the stamped verb, not the
+    // earlier player-only click memory.
+    controller.goToIndex(2);
+    expect(controller.selectedVerb, 'Single');
+    expect(controller.selectedPlayers, isNotEmpty);
+    expect(controller.buildCaptionBody().toLowerCase(), contains('single'));
+  });
+
+  test('burst fixed-values leaveUntouched skips write and click stamp',
+      () async {
+    final start = DateTime(2026, 9, 7, 12);
+    final paths = ['/a.jpg', '/b.jpg', '/c.jpg'];
+    final writer = _FakeCaptionWriter(paths.toSet());
+    final bo = player('Bo Bichette', '11');
+    final controller = CaptionV2Controller(writer: writer)
+      ..sport = 'baseball'
+      ..imagePaths = List<String>.from(paths)
+      ..currentIndex = 0
+      ..homeTeam = 'Toronto Blue Jays'
+      ..awayTeam = 'New York Yankees'
+      ..homeRoster = [bo]
+      ..captureByPath.addAll({
+        '/a.jpg': start,
+        '/b.jpg': start.add(const Duration(milliseconds: 200)),
+        '/c.jpg': start.add(const Duration(milliseconds: 400)),
+      })
+      ..photographerName = 'Test Photographer';
+
+    // Deselected middle frame already has a different verb in click memory.
+    controller.goToIndex(1);
+    controller.selectPlayer(bo, isHome: true);
+    controller.selectVerb('Double');
+    expect(controller.selectedVerb, 'Double');
+    controller.goToIndex(0);
+
+    controller.selectPlayer(bo, isHome: true);
+    controller.selectVerb('Single');
+
+    const caption =
+        'Bo Bichette #11 of the Toronto Blue Jays hits a single against the New York Yankees';
+    final values = <String, String>{
+      'IPTC:Caption-Abstract': caption,
+      'Caption-Abstract': caption,
+      'IPTC:Description': caption,
+      'Description': caption,
+      'XMP:Description': caption,
+    };
+
+    final result = await controller.savePathsWithFixedValues(
+      ['/a.jpg', '/b.jpg', '/c.jpg'],
+      values,
+      leaveUntouched: ['/b.jpg'],
+    );
+    expect(result.succeededPaths, ['/a.jpg', '/c.jpg']);
+    expect(result.succeededPaths, isNot(contains('/b.jpg')));
+    expect(writer.lastPaths, ['/a.jpg', '/c.jpg']);
+
+    // Deselected frame keeps its prior verb; selected frames get Single.
+    controller.goToIndex(1);
+    expect(controller.selectedVerb, 'Double');
+    controller.goToIndex(2);
+    expect(controller.selectedVerb, 'Single');
+  });
+
+  test('commitBurstVerbGhost promotes burst memory into selectedVerb', () {
+    final controller = CaptionV2Controller()
+      ..sport = 'baseball'
+      ..imagePaths = ['/a.jpg', '/b.jpg']
+      ..burstDetectionEnabled = true
+      ..captureByPath.addAll({
+        '/a.jpg': DateTime(2026, 9, 7, 12),
+        '/b.jpg': DateTime(2026, 9, 7, 12, 0, 1),
+      });
+    controller.selectVerb('Single');
+    expect(controller.burstMemoryVerb, 'Single');
+    controller.clearSelectedVerbOnly();
+    controller.verbGhostPreview = 'Single';
+    expect(controller.selectedVerb, isNull);
+
+    expect(controller.commitBurstVerbGhost(), isTrue);
+    expect(controller.selectedVerb, 'Single');
   });
 
   test('pinned verb survives frame navigation while unpinned verb clears', () {

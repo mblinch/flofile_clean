@@ -189,6 +189,8 @@ class VerbCaptionWording {
         return 'walks out';
       case 'Arrivals':
         return 'arrives';
+      case 'Player Introductions':
+        return 'takes part in player introductions';
       case 'Dejection':
         return 'reacts with dejection';
       case 'Post Game Win':
@@ -269,6 +271,7 @@ class VerbCaptionWording {
       'Kicks': 'kick',
       'Arrivals': 'arrive',
       'Walkout': 'walk out',
+      'Player Introductions': 'take part in player introductions',
     };
     final explicit = byVerb[verb];
     if (explicit != null) return explicit;
@@ -337,6 +340,7 @@ class VerbCaptionWording {
       'Kicks': 'kicking',
       'Arrivals': 'arriving',
       'Walkout': 'walking out',
+      'Player Introductions': 'taking part in player introductions',
     };
     final explicit = byVerb[verb];
     if (explicit != null) return explicit;

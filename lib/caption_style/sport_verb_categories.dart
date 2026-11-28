@@ -58,6 +58,7 @@ class SportVerbCategories {
       'Stretching',
       'Warm Ups',
       'Arrivals',
+      'Player Introductions',
     ],
   };
 
@@ -72,6 +73,7 @@ class SportVerbCategories {
       'Lays Up',
       'Three-Pointer',
       'Free Throw',
+      'Passes',
     ],
     'Defense': [
       'Blocks',
@@ -79,7 +81,7 @@ class SportVerbCategories {
       'Defends',
       'Contests',
       'Rebounds',
-      '',
+      'Fouls',
       '',
       '',
       '',
@@ -104,7 +106,7 @@ class SportVerbCategories {
       'Stretching',
       'Bench',
       'Arrivals',
-      '',
+      'Player Introductions',
     ],
   };
 
@@ -153,6 +155,7 @@ class SportVerbCategories {
       'Warm Ups',
       'Walkout',
       'Arrivals',
+      'Player Introductions',
       'National Anthem',
       'Stretching',
       'Bench',
@@ -207,6 +210,7 @@ class SportVerbCategories {
       'Dejection',
       'Looks On',
       'National Anthem',
+      'Player Introductions',
       'Post Game Loss',
       'Post Game Win',
       'Stretching',

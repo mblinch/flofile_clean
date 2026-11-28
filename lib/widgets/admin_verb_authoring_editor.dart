@@ -480,7 +480,8 @@ class _AdminVerbAuthoringEditorState extends State<AdminVerbAuthoringEditor> {
       if (!ok || !mounted) return;
       final write = widget.onWriteSportDefaults;
       if (write != null) {
-        await write(successLabel: 'Published');
+        final published = await write(successLabel: 'Published');
+        if (!published || !mounted) return;
       } else if (widget.onPublishCurrentVerb != null) {
         await _runCurrentVerbAction(widget.onPublishCurrentVerb);
       }
@@ -1399,6 +1400,7 @@ class _AdminVerbAuthoringEditorState extends State<AdminVerbAuthoringEditor> {
       omitAgainst: false,
       opponentJoiner: 'against',
       withTeammates: false,
+      teammateJoiner: 'with',
       subOptions: VerbSubOptions.defaultsFor(key, sport: widget.sport),
       isCustom: true,
       authoring: const VerbAuthoringData(
@@ -2326,6 +2328,7 @@ class _AdminVerbAuthoringEditorState extends State<AdminVerbAuthoringEditor> {
           omitAgainst: l.opponentJoiner.trim().isEmpty,
           opponentJoiner: l.opponentJoiner.trim(),
           withTeammates: l.withTeammates,
+          teammateJoiner: l.teammateJoiner,
           showPlural: false,
           subOptions: l.subOptions,
         );
@@ -4126,6 +4129,7 @@ class _VerbLive {
     required this.usePluralPhrase,
     required this.opponentJoiner,
     required this.withTeammates,
+    required this.teammateJoiner,
     required this.subOptions,
   });
 
@@ -4138,6 +4142,7 @@ class _VerbLive {
         usePluralPhrase: verb.usePluralPhrase,
         opponentJoiner: verb.opponentJoiner,
         withTeammates: verb.withTeammates,
+        teammateJoiner: verb.teammateJoiner,
         subOptions: verb.subOptions,
       );
 
@@ -4149,6 +4154,7 @@ class _VerbLive {
   final bool usePluralPhrase;
   final String opponentJoiner;
   final bool withTeammates;
+  final String teammateJoiner;
   final VerbSubOptions subOptions;
 }
 
@@ -4269,6 +4275,52 @@ class _VerbSwitch extends StatelessWidget {
                 color: value ? Colors.white : t.textSecondary,
                 shape: BoxShape.circle,
               ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TeammateJoinerChip extends StatelessWidget {
+  const _TeammateJoinerChip({
+    required this.label,
+    required this.selected,
+    required this.tokens,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final FfTokens tokens;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = tokens;
+    return Material(
+      color: selected ? t.selected : t.surface,
+      borderRadius: BorderRadius.circular(6),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(6),
+        onTap: onTap,
+        child: Container(
+          height: 24,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(
+              color: selected ? t.accentEdge : t.divider,
+            ),
+          ),
+          child: Text(
+            label,
+            style: t.metaStyle.copyWith(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: selected ? t.text : t.textSecondary,
             ),
           ),
         ),
@@ -4402,6 +4454,7 @@ class _VerbEditorPaneState extends State<_VerbEditorPane> {
   final TextEditingController _kwInput = TextEditingController();
   final FocusNode _kwFocus = FocusNode();
   final TextEditingController _opponentJoiner = TextEditingController();
+  final TextEditingController _teammateJoiner = TextEditingController();
   List<String> _keywordList = <String>[];
   late VerbAuthoringData _authoring;
   late bool _useSingularPhrase;
@@ -4436,6 +4489,9 @@ class _VerbEditorPaneState extends State<_VerbEditorPane> {
         usePluralPhrase: _usePluralPhrase,
         opponentJoiner: _opponentJoiner.text.trim(),
         withTeammates: _withTeammates,
+        teammateJoiner: _teammateJoiner.text.trim().isEmpty
+            ? 'with'
+            : _teammateJoiner.text.trim(),
         subOptions: _subOptions,
       ),
     );
@@ -4452,6 +4508,12 @@ class _VerbEditorPaneState extends State<_VerbEditorPane> {
     _useSingularPhrase = verb.useSingularPhrase;
     _usePluralPhrase = verb.usePluralPhrase;
     _withTeammates = verb.withTeammates;
+    final mateJoiner =
+        verb.teammateJoiner.trim().isEmpty ? 'with' : verb.teammateJoiner.trim();
+    _teammateJoiner.value = TextEditingValue(
+      text: mateJoiner,
+      selection: TextSelection.collapsed(offset: mateJoiner.length),
+    );
     final storedJoiner = verb.opponentJoiner.trim();
     // Always put real text in the box (not hint). Default is "against".
     _opponentJoiner.value = TextEditingValue(
@@ -4504,6 +4566,7 @@ class _VerbEditorPaneState extends State<_VerbEditorPane> {
     _ing.dispose();
     _kwInput.dispose();
     _opponentJoiner.dispose();
+    _teammateJoiner.dispose();
     super.dispose();
   }
 
@@ -4529,6 +4592,12 @@ class _VerbEditorPaneState extends State<_VerbEditorPane> {
     bool includePendingKeyword = false,
   }) {
     final name = widget.verb.label;
+    final mateJoiner = _teammateJoiner.text.trim().isEmpty
+        ? 'with'
+        : _teammateJoiner.text.trim();
+    // Teammate-target verbs (joiner "to", etc.) do not attach the opposing club.
+    final teammateTarget =
+        _withTeammates && mateJoiner.toLowerCase() != 'with';
     return widget.verb.copyWith(
       label: name.isEmpty ? widget.verb.key : name,
       singular: _singular.text.trim(),
@@ -4537,11 +4606,12 @@ class _VerbEditorPaneState extends State<_VerbEditorPane> {
       usePluralPhrase: _usePluralPhrase,
       ing: _ing.text.trim(),
       keywords: _keywordsForDraft(includePending: includePendingKeyword),
-      wantsOpponent: true,
+      wantsOpponent: !teammateTarget,
       // Legacy flag: only true when the box is intentionally blank.
-      omitAgainst: _opponentJoiner.text.trim().isEmpty,
-      opponentJoiner: _opponentJoiner.text.trim(),
+      omitAgainst: _opponentJoiner.text.trim().isEmpty || teammateTarget,
+      opponentJoiner: teammateTarget ? '' : _opponentJoiner.text.trim(),
       withTeammates: _withTeammates,
+      teammateJoiner: mateJoiner,
       subOptions: _subOptions,
       authoring: authoring ?? _authoring,
     );
@@ -4900,7 +4970,7 @@ class _VerbEditorPaneState extends State<_VerbEditorPane> {
                             children: [
                               Expanded(
                                 child: Text(
-                                  'With teammates',
+                                  'Teammate recipient',
                                   style: verbEditorFieldLabel(t)
                                       .copyWith(fontSize: 12),
                                 ),
@@ -4921,6 +4991,46 @@ class _VerbEditorPaneState extends State<_VerbEditorPane> {
                     ),
                   ),
                 ),
+                if (_withTeammates) ...[
+                  const SizedBox(height: 6),
+                  _formRow(
+                    t: t,
+                    labelWidth: labelWidth,
+                    label: 'Teammate joiner',
+                    controller: _teammateJoiner,
+                    onChanged: (_) {
+                      setState(() {});
+                      _emitDraft();
+                    },
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 2, top: 4),
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        for (final chip in const ['with', 'to'])
+                          _TeammateJoinerChip(
+                            label: chip,
+                            selected: _teammateJoiner.text.trim().toLowerCase() ==
+                                chip,
+                            tokens: t,
+                            onTap: () {
+                              setState(() {
+                                _teammateJoiner.value = TextEditingValue(
+                                  text: chip,
+                                  selection: TextSelection.collapsed(
+                                    offset: chip.length,
+                                  ),
+                                );
+                              });
+                              _emitDraft();
+                            },
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 6),
                 Text('KEYWORDS', style: verbEditorPanelTitle(t)),
                 const SizedBox(height: 6),
@@ -5048,6 +5158,7 @@ class _ResolvedPreview extends StatefulWidget {
     required this.omitAgainst,
     required this.opponentJoiner,
     required this.withTeammates,
+    this.teammateJoiner = 'with',
     required this.showPlural,
     required this.subOptions,
   });
@@ -5065,6 +5176,7 @@ class _ResolvedPreview extends StatefulWidget {
   final bool omitAgainst;
   final String opponentJoiner;
   final bool withTeammates;
+  final String teammateJoiner;
   final bool showPlural;
   final VerbSubOptions subOptions;
 
@@ -5147,7 +5259,13 @@ class _ResolvedPreviewState extends State<_ResolvedPreview> {
         const _PreviewVariant('base', 'Single player'),
     ];
     if (widget.withTeammates) {
-      variants.add(const _PreviewVariant('with_teammates', 'With teammates'));
+      final mate = widget.teammateJoiner.trim().toLowerCase();
+      variants.add(
+        _PreviewVariant(
+          'with_teammates',
+          mate == 'to' ? 'Teammate target' : 'With teammates',
+        ),
+      );
     } else if (widget.usePluralPhrase) {
       variants.add(const _PreviewVariant('plural', 'Two or more'));
     }
@@ -5209,7 +5327,13 @@ class _ResolvedPreviewState extends State<_ResolvedPreview> {
             ? phrase
             : widget.pluralPhrase.trim();
       case 'with_teammates':
-        return '$phrase with Dunkin Deuces #8';
+        final mate = widget.teammateJoiner.trim().isEmpty
+            ? 'with'
+            : widget.teammateJoiner.trim();
+        if (mate.toLowerCase() == 'to') {
+          return '$phrase to Dunkin Deuces #8 of the Los Angeles Boulevards';
+        }
+        return '$phrase $mate Dunkin Deuces #8';
       case 'rbi':
         return live.hitClauseWithRbi(
           leadIn: 'hits a',
@@ -5275,7 +5399,8 @@ class _ResolvedPreviewState extends State<_ResolvedPreview> {
         oldWidget.subOptions != widget.subOptions ||
         oldWidget.useSingularPhrase != widget.useSingularPhrase ||
         oldWidget.usePluralPhrase != widget.usePluralPhrase ||
-        oldWidget.withTeammates != widget.withTeammates) {
+        oldWidget.withTeammates != widget.withTeammates ||
+        oldWidget.teammateJoiner != widget.teammateJoiner) {
       final id = _resolvedVariantId;
       if (id != _variantId) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -5300,9 +5425,18 @@ class _ResolvedPreviewState extends State<_ResolvedPreview> {
     final team =
         _opponentTeams[widget.sampleIndex % _opponentTeams.length];
     final timing = _timing[widget.sampleIndex % _timing.length];
-    final joiner = CaptionV2CaptionDomain.opponentConnector(
-      opponentJoiner: widget.opponentJoiner,
-    ).trim();
+    final mateJoiner = widget.teammateJoiner.trim().toLowerCase();
+    final teammateTarget =
+        widget.withTeammates && mateJoiner.isNotEmpty && mateJoiner != 'with';
+    final showingTeammateRecipient = selectedId == 'with_teammates';
+    // Passes-style: teammate recipient replaces against; solo falls back to it.
+    final joiner = (teammateTarget && showingTeammateRecipient)
+        ? ''
+        : (teammateTarget
+            ? 'against'
+            : CaptionV2CaptionDomain.opponentConnector(
+                opponentJoiner: widget.opponentJoiner,
+              ).trim());
     final action = _actionFor(selectedId);
 
     final base = t.bodyStyle.copyWith(
@@ -5358,19 +5492,22 @@ class _ResolvedPreviewState extends State<_ResolvedPreview> {
                       backgroundColor: t.selected,
                     ),
                   ),
-                  if (joiner.isNotEmpty) ...[
-                    const TextSpan(text: ' '),
-                    TextSpan(
-                      text: joiner,
-                      style: TextStyle(
-                        color: t.text,
-                        decoration: TextDecoration.underline,
-                        decorationStyle: TextDecorationStyle.dashed,
-                        decorationColor: t.accentEdge,
+                  if (!(teammateTarget && showingTeammateRecipient)) ...[
+                    if (joiner.isNotEmpty) ...[
+                      const TextSpan(text: ' '),
+                      TextSpan(
+                        text: joiner,
+                        style: TextStyle(
+                          color: t.text,
+                          decoration: TextDecoration.underline,
+                          decorationStyle: TextDecorationStyle.dashed,
+                          decorationColor: t.accentEdge,
+                        ),
                       ),
-                    ),
+                    ],
+                    TextSpan(text: ' $team'),
                   ],
-                  TextSpan(text: ' $team $timing'),
+                  TextSpan(text: ' $timing'),
                 ],
               ),
             ),
@@ -5463,6 +5600,7 @@ class _VerbDraft {
     required this.omitAgainst,
     required this.opponentJoiner,
     required this.withTeammates,
+    this.teammateJoiner = 'with',
     required this.subOptions,
     required this.isCustom,
     this.isHidden = false,
@@ -5483,6 +5621,7 @@ class _VerbDraft {
   final bool omitAgainst;
   final String opponentJoiner;
   final bool withTeammates;
+  final String teammateJoiner;
   final VerbSubOptions subOptions;
   final bool isCustom;
   final bool isHidden;
@@ -5567,6 +5706,10 @@ class _VerbDraft {
       withTeammates: record['withTeammates'] is bool
           ? record['withTeammates'] as bool
           : key == 'Celebrates a Goal',
+      teammateJoiner: () {
+        final j = (record['teammateJoiner'] ?? '').toString().trim();
+        return j.isEmpty ? 'with' : j;
+      }(),
       subOptions: subOptions,
       isCustom: isCustom,
       isHidden: isHidden,
@@ -5595,6 +5738,7 @@ class _VerbDraft {
     bool? omitAgainst,
     String? opponentJoiner,
     bool? withTeammates,
+    String? teammateJoiner,
     VerbSubOptions? subOptions,
     bool? isHidden,
     VerbAuthoringData? authoring,
@@ -5613,6 +5757,7 @@ class _VerbDraft {
       omitAgainst: omitAgainst ?? this.omitAgainst,
       opponentJoiner: opponentJoiner ?? this.opponentJoiner,
       withTeammates: withTeammates ?? this.withTeammates,
+      teammateJoiner: teammateJoiner ?? this.teammateJoiner,
       subOptions: subOptions ?? this.subOptions,
       isCustom: isCustom,
       isHidden: isHidden ?? this.isHidden,
@@ -5635,6 +5780,8 @@ class _VerbDraft {
         'omitAgainst': omitAgainst,
         'opponentJoiner': opponentJoiner,
         'withTeammates': withTeammates,
+        'teammateJoiner':
+            teammateJoiner.trim().isEmpty ? 'with' : teammateJoiner.trim(),
         'subOptions': subOptions.toJson(),
         'category': category,
         'isCustom': isCustom,

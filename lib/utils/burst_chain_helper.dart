@@ -31,3 +31,26 @@ List<String> burstChainAdjacentInList(
   }
   return orderedPaths.sublist(start, end + 1);
 }
+
+/// Forward-only burst from [anchorPath]: current frame plus later neighbors
+/// while adjacent capture gaps stay ≤ [maxGap]. Never includes earlier frames.
+List<String> burstChainForwardFromAnchor(
+  List<String> orderedPaths,
+  String anchorPath,
+  Map<String, DateTime> captureByPath, {
+  Duration maxGap = const Duration(seconds: 1),
+}) {
+  if (orderedPaths.isEmpty || anchorPath.isEmpty) return [anchorPath];
+  final idx = orderedPaths.indexOf(anchorPath);
+  if (idx < 0) return [anchorPath];
+
+  int end = idx;
+  while (end < orderedPaths.length - 1) {
+    final tCur = captureByPath[orderedPaths[end]];
+    final tNext = captureByPath[orderedPaths[end + 1]];
+    if (tCur == null || tNext == null) break;
+    if (tNext.difference(tCur) > maxGap) break;
+    end++;
+  }
+  return orderedPaths.sublist(idx, end + 1);
+}

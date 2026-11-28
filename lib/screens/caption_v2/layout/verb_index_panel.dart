@@ -3101,13 +3101,14 @@ class _VerbChipState extends State<_VerbChip> {
   @override
   Widget build(BuildContext context) {
     final pinned = widget.pinned;
-    final ink = pinned || widget.selected || _hot || widget.focused
+    // Pin badge stays; selection highlight only when actually selected.
+    final ink = widget.selected || _hot || widget.focused
         ? Colors.white
         : widget.color;
     final Color fill;
     final Color edge;
-    // Selected / pinned: #20313C + inset #3A6076. Hover/press: light wash.
-    if (pinned || widget.selected) {
+    // Selected: #20313C + inset #3A6076. Hover/press: light wash.
+    if (widget.selected) {
       fill = _kSelectedFill;
       edge = _kSelectedEdge;
     } else if (_hot || widget.pressing) {

@@ -41,6 +41,7 @@ class CaptionLayoutBuilderDialog extends StatefulWidget {
     super.key,
     this.embedded = false,
     this.adminMode = false,
+    bool? allowEditCoreStyles,
     this.initialWire,
     this.initialTemplate,
     this.wireDraftsSeed,
@@ -58,9 +59,10 @@ class CaptionLayoutBuilderDialog extends StatefulWidget {
     this.onRegisterSetAllDefaults,
     this.onAdminSaveAsDefault,
     this.onAdminDiscard,
+    this.onAdminEditorReady,
     this.onSessionStructureChipTap,
     this.preferFileIptcValues = false,
-  });
+  }) : allowEditCoreStyles = allowEditCoreStyles ?? adminMode;
 
   /// When true, renders without [Dialog] chrome (for embedding in admin).
   final bool embedded;
@@ -71,6 +73,11 @@ class CaptionLayoutBuilderDialog extends StatefulWidget {
 
   /// Edits in-memory wire drafts instead of writing user preferences.
   final bool adminMode;
+
+  /// When false, built-in Getty / Imagn / AP / CP structures are read-only.
+  /// Users Duplicate to make an editable Custom copy. Defaults to [adminMode]
+  /// so session embeds can unlock for admins without flipping admin chrome.
+  final bool allowEditCoreStyles;
   final WireStyle? initialWire;
   final CaptionTemplate? initialTemplate;
   final Map<WireStyle, CaptionTemplate>? wireDraftsSeed;
@@ -104,6 +111,11 @@ class CaptionLayoutBuilderDialog extends StatefulWidget {
 
   /// Admin host restores catalog baselines and rebuilds the editor.
   final VoidCallback? onAdminDiscard;
+
+  /// Admin host: editor finished hydrating/normalizing wire drafts for the
+  /// current sport. Host should treat those drafts as the clean baseline so
+  /// load-time normalize does not look like unpublished edits.
+  final VoidCallback? onAdminEditorReady;
 
   /// New-session embed only: structure chip tap opens the 4-quadrant IPTC
   /// screen via this callback instead of [showStructureIptcSourceDialog].
@@ -248,6 +260,11 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
       _template.wireStyle == WireStyle.getty ||
       _template.wireStyle == WireStyle.gettyInternational;
 
+  /// Getty USA / International toggle locks City+State vs City+Country for
+  /// preview (and matches [WireStyle.getty] vs [WireStyle.gettyInternational]).
+  bool? get _gettyUnitedStatesOverride =>
+      _isGettyWire ? _gettyPreviewUnitedStates : null;
+
   bool get _isImagnWire => _template.wireStyle == WireStyle.imagn;
 
   bool get _isApWire =>
@@ -346,15 +363,22 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
     return base;
   }
 
-  /// Geo chip options for Structure preview values. Getty auto-adapts
-  /// State↔Country by territory (same as live export). Imagn keeps
-  /// province+country; AP/CP use the State Format (AP Style standalone cities
-  /// + abbrevs).
+  /// Geo chip options for Structure preview values. Getty uses the USA /
+  /// International toggle (City+State vs City+Country) — not the sample
+  /// game's country. Imagn keeps province+country; AP/CP use State Format.
   LocationLineOptions _structurePreviewGeoOptions({required bool caps}) {
     if (_isGettyWire) {
-      return caps
+      final base = caps
           ? LocationLineOptions.gettyDefault()
           : LocationLineOptions.gettyDefaultSentenceCase();
+      final chips = base.chipsForTerritory(
+        unitedStates: _gettyPreviewUnitedStates,
+      );
+      return base.copyWith(
+        autoAdaptUsIntl: false,
+        chips: chips,
+        uppercase: caps,
+      );
     }
     if (_isImagnWire) {
       final base = LocationLineOptions.imagnDefault();
@@ -1072,12 +1096,53 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
       _prefsLoaded = true;
       _markStructureSaved(_template);
     });
+    // Push the same normalize the editor applies so the admin host baseline
+    // matches what wire-switch / Save as default will flush — otherwise a
+    // later switch marks the previous wire dirty with no real user edit.
+    _syncAdminWireDraftsAfterHydration();
     widget.onRegisterFlush?.call(flushDraft);
     widget.onRegisterSetAllDefaults?.call(_setAllStylesAsDefaults);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _syncDateUiFromTemplate();
     });
     await _refreshRosterPreviewPlayers();
+  }
+
+  /// Normalize every seeded wire draft like [_initGapControllers] does for the
+  /// active wire, notify the admin host, then mark that sport's slots clean.
+  void _syncAdminWireDraftsAfterHydration() {
+    if (!widget.adminMode) return;
+    for (final entry in _wireDrafts.entries.toList()) {
+      final wire = entry.key;
+      var draft = _deepCopyCaptionTemplate(entry.value).copyWith(wireStyle: wire);
+      draft = draft.normalizePerOccurrenceLists();
+      if (wire == WireStyle.getty || wire == WireStyle.gettyInternational) {
+        draft = GettyNoteVariant.applyToTemplate(
+          draft,
+          nbae: GettyNoteVariant.applies(
+            enabled: _gettyNoteIsNbae,
+            wire: wire,
+            sport: _sessionSport,
+          ),
+        );
+      }
+      final ensured =
+          _withSeparatorsAroundSnippets(_ensureDatePartsExpanded(draft));
+      final gaps = CaptionFormulaRenderer.effectiveSegmentGaps(ensured)
+          .map(_normalizeSep)
+          .toList();
+      draft = ensured.copyWith(customSeparators: gaps, wireStyle: wire);
+      _wireDrafts[wire] = draft;
+      _seedWireDefaultFromDraft(wire, draft);
+      if (wire == _selectedWire) {
+        // Keep the live editor template as the selected-wire draft.
+        _wireDrafts[wire] = _deepCopyCaptionTemplate(_template);
+        widget.onDraftChanged?.call(wire, _template);
+      } else {
+        widget.onDraftChanged?.call(wire, draft);
+      }
+    }
+    widget.onAdminEditorReady?.call();
   }
 
   /// Rebuilds local editor state from [_template]. Called after prefs load and
@@ -2029,22 +2094,30 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
   }
 
   /// Built-in Getty / Imagn / AP / CP match the published admin originals.
-  /// User edits are kept only as a new saved style. Admin can still publish
-  /// the wire defaults.
-  bool get _requiresSaveAsNewStyle =>
-      !widget.adminMode &&
+  /// Users cannot edit them in place — Duplicate (or a named save) creates an
+  /// editable Custom / library style. Admins pass [allowEditCoreStyles].
+  bool get _requiresSaveAsNewStyle => _coreStyleLocked;
+
+  /// Built-in wire styles are view-only unless the host allows core edits.
+  bool get _coreStyleLocked =>
+      !widget.allowEditCoreStyles &&
       _selectedSavedStyleId == null &&
       _isBuiltInWire(_selectedWire);
 
-  /// Legacy name kept for call sites that gated editing. Built-ins are no longer
-  /// read-only; use [_requiresSaveAsNewStyle] for autosave / discard rules.
-  bool get _coreStyleLocked => false;
+  bool _tokenIsLockedCore(String token) =>
+      !widget.allowEditCoreStyles && CaptionStyleCatalog.isCoreWireToken(token);
 
-  /// Built-ins are editable; no longer shown as locked in the menu.
-  bool _tokenIsLockedCore(String token) => false;
-
-  /// No-op wrapper (built-ins are editable). Kept so call sites stay stable.
-  Widget _lockableEditorSurface({required Widget child}) => child;
+  /// Greys out and blocks interaction for read-only built-in styles.
+  Widget _lockableEditorSurface({required Widget child}) {
+    if (!_coreStyleLocked) return child;
+    return IgnorePointer(
+      ignoring: true,
+      child: Opacity(
+        opacity: 0.42,
+        child: child,
+      ),
+    );
+  }
 
   CaptionStyleLibraryEntry? _entryForSavedStyleToken(String token) {
     if (!token.startsWith('saved:')) return null;
@@ -2458,11 +2531,11 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
       SnackBar(
         content: Text(
           duplicatedCore
-              ? 'Editing a copy of "$sourceLabel". Done applies it now — '
-                  'use Save as new caption profile only if you want a named style.'
+              ? 'Editing your own copy of "$sourceLabel". '
+                  'The published wire style stays unchanged.'
               : previousWire == WireStyle.custom
-                  ? 'Layout duplicated as Custom. Done keeps your caption style.'
-                  : 'Copied $sourceLabel layout as Custom. Done keeps it.',
+                  ? 'Layout duplicated as Custom.'
+                  : 'Copied $sourceLabel layout as Custom.',
         ),
         duration: const Duration(seconds: 3),
       ),
@@ -3680,9 +3753,8 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
   }
 
   /// Applies the current layout as the active caption style and closes.
-  /// Built-in wire edits become [WireStyle.custom] so the style menu shows
-  /// Custom. The personal wire baseline is updated too. Named library rows
-  /// stay named. Use [_saveAsTemplate] to create a new named style.
+  /// Built-in wires stay published originals — Duplicate first to edit.
+  /// Named library rows stay named. Use [_saveAsTemplate] for a new named style.
   Future<void> _done() async {
     if (!_prefsLoaded) {
       if (!mounted) return;
@@ -3698,11 +3770,9 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
       _autosaveDebounce?.cancel();
       _flushAllEditorsIntoTemplate();
 
-      // Unchanged built-in wire: keep the published style. Dirty built-ins
-      // fall through and promote to Custom — do not force Save as new profile.
-      if (!widget.adminMode &&
-          _requiresSaveAsNewStyle &&
-          _templateSnapshot() == _lastSavedTemplateSnapshot) {
+      // Built-in admin styles are read-only for users — apply the published
+      // baseline. Duplicate creates an editable Custom copy.
+      if (_coreStyleLocked) {
         final prefs = await PreferencesService.getInstance();
         final baseline = _wiredBaseline(_selectedWire);
         await prefs.saveCaptionTemplate(baseline);
@@ -3712,9 +3782,10 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                'Using the published ${_wireStyleDropdownLabel(_selectedWire)} caption.',
+                'Using the published ${_wireStyleDropdownLabel(_selectedWire)} caption. '
+                'Duplicate to make your own editable structure.',
               ),
-              duration: const Duration(seconds: 2),
+              duration: const Duration(seconds: 3),
             ),
           );
           return;
@@ -3726,8 +3797,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
       final prefs = await PreferencesService.getInstance();
       var toSave = _template.normalizePerOccurrenceLists();
       // Only treat as a named library edit when the user actually selected a
-      // saved: menu row (template.id == library entry id). Built-in wires
-      // always promote to Custom on Done.
+      // saved: menu row (template.id == library entry id).
       final libId = _selectedSavedStyleId;
       final editingNamedLibrary = libId != null && toSave.id == libId;
       final sourceWire = _selectedWire;
@@ -5348,8 +5418,9 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
       options: opts,
       kind: kind,
       apStyleCaption: _template.wireStyle == WireStyle.ap,
-          cpStyleCaption: _template.wireStyle == WireStyle.cp,
+      cpStyleCaption: _template.wireStyle == WireStyle.cp,
       forceAutoAdaptUsIntl: _isGettyWire,
+      unitedStatesOverride: _gettyUnitedStatesOverride,
     );
     final label = kind == LocationChipKind.city
         ? 'City'
@@ -5801,6 +5872,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
           apStyleCaption: _template.wireStyle == WireStyle.ap,
           cpStyleCaption: _template.wireStyle == WireStyle.cp,
           forceAutoAdaptUsIntl: gettyWire,
+          unitedStatesOverride: _gettyUnitedStatesOverride,
           locationOccurrenceIndex: occ,
         );
       case CaptionSegment.city:
@@ -5826,6 +5898,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
           cpStyleCaption: _template.wireStyle == WireStyle.cp,
           forceAutoAdaptUsIntl: _template.wireStyle == WireStyle.getty ||
               _template.wireStyle == WireStyle.gettyInternational,
+          unitedStatesOverride: _gettyUnitedStatesOverride,
           formulaIncludesCountry:
               order.contains(CaptionSegment.country),
         );
@@ -6255,6 +6328,12 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
   /// Host (New session title row) can shuffle the preview sample.
   void shuffleCaptionSample() => _shuffleCaptionSample();
 
+  /// Host action: copy the current layout to an editable Custom style.
+  void duplicateCaptionStyle() => _duplicateCaptionStyle();
+
+  /// True when the open built-in wire structure cannot be edited in place.
+  bool get isCoreStyleLocked => _coreStyleLocked;
+
   /// Whether Structure PREVIEW colour-codes resolved slots.
   bool get structurePreviewColorCode => _structurePreviewColorCode;
 
@@ -6617,30 +6696,31 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
           kind: LocationChipKind.city,
           apStyleCaption: _template.wireStyle == WireStyle.ap,
           cpStyleCaption: _template.wireStyle == WireStyle.cp,
-          // Getty only: State↔Country by territory in Structure preview.
           forceAutoAdaptUsIntl: _isGettyWire,
+          unitedStatesOverride: _gettyUnitedStatesOverride,
           formulaIncludesCountry: formulaHasCountry,
         );
         return caps ? text.toUpperCase() : text;
       case StructureFormulaKeys.dlState:
       case StructureFormulaKeys.state:
         final caps = key == StructureFormulaKeys.dlState;
-        // Getty: blank State outside the US (or show Country when the formula
-        // has no Country chip). AP/CP: always show State sample (abbrevs).
+        // Getty USA: always State/Province. International: Country branch via
+        // [unitedStatesOverride]. AP/CP: always show State sample (abbrevs).
         final text = CaptionFormulaRenderer.formatGeoField(
           game: game,
           options: _structurePreviewGeoOptions(caps: caps),
           kind: LocationChipKind.region,
           apStyleCaption: false,
           forceAutoAdaptUsIntl: _isGettyWire,
+          unitedStatesOverride: _gettyUnitedStatesOverride,
           formulaIncludesCountry: formulaHasCountry,
         );
         if (text.isNotEmpty) {
-          // When Getty substituted Country into the State slot, don't AP/CP-
-          // abbreviate the country name as if it were a province.
+          // When Getty International substituted Country into the State slot,
+          // don't AP/CP-abbreviate the country name as if it were a province.
           final swappedCountryForState = _isGettyWire &&
-              !formulaHasCountry &&
-              !CaptionFormulaRenderer.isUnitedStatesGame(game);
+              !_gettyPreviewUnitedStates &&
+              !formulaHasCountry;
           if (!swappedCountryForState) {
             final regionRaw = game.resolvedRegionName.isNotEmpty
                 ? game.resolvedRegionName
@@ -6669,6 +6749,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
           apStyleCaption: _template.wireStyle == WireStyle.ap,
           cpStyleCaption: _template.wireStyle == WireStyle.cp,
           forceAutoAdaptUsIntl: _isGettyWire,
+          unitedStatesOverride: _gettyUnitedStatesOverride,
           formulaIncludesCountry: formulaHasCountry,
         );
         return caps ? text.toUpperCase() : text;
@@ -6774,27 +6855,24 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
     final sports = AppDefaultsFirestoreService.catalogSports;
     final sport =
         sports.contains(_sessionSport) ? _sessionSport : sports.first;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final veryTight = constraints.maxWidth < 920;
-        // Cap flex children so they don't balloon on wide windows, but still
-        // shrink under Flexible when the top bar is narrow.
-        Widget capped({
-          required int flex,
-          required double maxWidth,
-          required Widget child,
-        }) {
-          return Flexible(
-            flex: flex,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: maxWidth),
-              child: child,
-            ),
-          );
-        }
+    // Cap flex children so they don't balloon on wide windows, but still
+    // shrink under Flexible when the top bar is narrow.
+    Widget capped({
+      required int flex,
+      required double maxWidth,
+      required Widget child,
+    }) {
+      return Flexible(
+        flex: flex,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxWidth),
+          child: child,
+        ),
+      );
+    }
 
-        return Row(
-          children: [
+    return Row(
+      children: [
             // Session startup hosts the wire picker on the step title row.
             if (!_isSessionStartupEmbed)
               capped(
@@ -6894,53 +6972,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
                 ),
               ),
             ],
-            const Spacer(),
-            // HTML `.gh` — ghost, no border until hover.
-            Material(
-              color: Colors.transparent,
-              borderRadius: BorderRadius.circular(9),
-              child: InkWell(
-                onTap: _shuffleCaptionSample,
-                borderRadius: BorderRadius.circular(9),
-                hoverColor: t.hover,
-                child: Tooltip(
-                  message: 'Shuffle sample',
-                  child: Container(
-                    height: 36,
-                    padding: EdgeInsets.symmetric(
-                      horizontal: veryTight ? 8 : 12,
-                    ),
-                    alignment: Alignment.center,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        PhosphorIcon(
-                          PhosphorIconsRegular.shuffle,
-                          size: 16,
-                          color: t.textSecondary,
-                        ),
-                        if (!veryTight) ...[
-                          const SizedBox(width: 7),
-                          Text(
-                            'Shuffle sample',
-                            style: TextStyle(
-                              fontFamily: FfTokens.fontFamily,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              height: 1,
-                              color: t.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
           ],
-        );
-      },
     );
   }
 
@@ -7105,6 +7137,41 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
                   ),
                 ),
                 const Spacer(),
+                Material(
+                  color: Colors.transparent,
+                  borderRadius: BorderRadius.circular(6),
+                  child: InkWell(
+                    onTap: _shuffleCaptionSample,
+                    borderRadius: BorderRadius.circular(6),
+                    child: Container(
+                      height: 26,
+                      padding: const EdgeInsets.symmetric(horizontal: 9),
+                      alignment: Alignment.center,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          PhosphorIcon(
+                            PhosphorIconsRegular.shuffle,
+                            size: 13,
+                            color: t.textSecondary,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            'Shuffle sample',
+                            style: TextStyle(
+                              fontFamily: FfTokens.fontFamily,
+                              fontSize: 11,
+                              height: 1,
+                              fontWeight: FontWeight.w600,
+                              color: t.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
                 Material(
                   color: _structurePreviewColorCode
                       ? t.selected
@@ -7986,8 +8053,49 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
                   color: t.textTertiary,
                 ),
               ),
+              if (_coreStyleLocked) ...[
+                const SizedBox(width: 6),
+                PhosphorIcon(
+                  PhosphorIconsRegular.lock,
+                  size: 12,
+                  color: t.text.withValues(alpha: 0.45),
+                ),
+              ],
               const Spacer(),
-              if (embed)
+              if (embed && _coreStyleLocked)
+                Material(
+                  color: Colors.transparent,
+                  borderRadius: BorderRadius.circular(8),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: _duplicateCaptionStyle,
+                    child: Container(
+                      height: 28,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          PhosphorIcon(
+                            PhosphorIconsRegular.copy,
+                            size: 12,
+                            color: t.accent,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            'Make my own',
+                            style: TextStyle(
+                              fontFamily: FfTokens.fontFamily,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: t.accent,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                )
+              else if (embed)
                 Material(
                   color: _structureInsertPaletteOpen
                       ? t.selected
@@ -8045,31 +8153,23 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
           ),
           SizedBox(height: embed ? 3 : 6),
           Expanded(
-            child: embed
-                ? Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(
-                        child: _nocturneStructureFormulaField(expands: true),
-                      ),
-                      if (_structureInsertPaletteOpen) ...[
-                        const SizedBox(height: 6),
-                        _nocturneStructureAddPalette(forceInline: true),
-                      ],
-                    ],
-                  )
-                : Align(
-                    alignment: Alignment.topCenter,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _nocturneStructureFormulaField(),
-                        const SizedBox(height: 8),
-                        _nocturneStructureAddPalette(),
-                      ],
-                    ),
-                  ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: _nocturneStructureFormulaField(expands: true),
+                ),
+                if (!_coreStyleLocked) ...[
+                  if (embed && _structureInsertPaletteOpen) ...[
+                    const SizedBox(height: 6),
+                    _nocturneStructureAddPalette(forceInline: true),
+                  ] else if (!embed) ...[
+                    const SizedBox(height: 8),
+                    _nocturneStructureAddPalette(),
+                  ],
+                ],
+              ],
+            ),
           ),
         ],
       ),
@@ -8079,6 +8179,9 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
   Future<void> _saveStructureAsDefault() async {
     if (!_structureEditorDirty) return;
     try {
+      // Close-check flushes glue / prefix / game-id controllers too — save
+      // must use the same snapshot or X still warns after "Save as default".
+      _flushAllEditorsIntoTemplate();
       if (widget.adminMode && widget.onAdminSaveAsDefault != null) {
         // Confirm + flush live inside the host publish so cancel does not
         // clear the dirty state / mark the current draft as saved.
@@ -8133,9 +8236,83 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
     } catch (_) {}
   }
 
+  Widget _nocturneFooterAction({
+    required String label,
+    required bool enabled,
+    required bool primary,
+    required VoidCallback? onTap,
+  }) {
+    final t = _ffOf(context);
+    return Opacity(
+      opacity: enabled ? 1 : 0.55,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(9),
+          gradient: enabled && primary
+              ? const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Color(0xFF243848),
+                    Color(0xFF15242E),
+                    Color(0xFF0E181F),
+                  ],
+                )
+              : null,
+          border: enabled && primary
+              ? null
+              : Border.all(color: t.divider),
+          boxShadow: enabled && primary
+              ? [
+                  BoxShadow(
+                    color: t.accent.withValues(alpha: 0.95),
+                    blurRadius: 0,
+                    spreadRadius: 1,
+                  ),
+                  BoxShadow(
+                    color: t.accent.withValues(alpha: 0.25),
+                    blurRadius: 18,
+                  ),
+                ]
+              : null,
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: enabled ? onTap : null,
+            borderRadius: BorderRadius.circular(9),
+            child: SizedBox(
+              height: 36,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+                child: Center(
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: enabled && primary ? Colors.white : t.textTertiary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _nocturneStructureFooter() {
     final t = _ffOf(context);
     final dirty = _structureEditorDirty;
+    final showSaveAsDefault = widget.adminMode || dirty;
+    // Pencil / layout dialog: Save applies the selected wire (or edits) and
+    // closes. Admin embed keeps Save as default as the publish action.
+    final showApplySave = !widget.adminMode;
+    final cleanLabel = widget.adminMode
+        ? 'Saved as default'
+        : 'Using ${_wireStyleDropdownLabel(_selectedWire)}';
     return SizedBox(
       width: double.infinity,
       height: 56,
@@ -8148,123 +8325,97 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
           padding: const EdgeInsets.symmetric(horizontal: 24),
           child: Row(
             children: [
-              if (dirty) ...[
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: const BoxDecoration(
-                    color: FfTokens.accent2,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  'Unsaved changes',
-                  style: TextStyle(
-                    fontFamily: FfTokens.fontFamily,
-                    fontSize: 13,
-                    color: t.textSecondary,
-                  ),
-                ),
-              ] else ...[
-                PhosphorIcon(
-                  PhosphorIconsFill.checkCircle,
-                  size: 16,
-                  color: FfTokens.sessionOk,
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  'Saved as default',
-                  style: TextStyle(
-                    fontFamily: FfTokens.fontFamily,
-                    fontSize: 13,
-                    color: t.textSecondary,
-                  ),
-                ),
-              ],
-              const Spacer(),
-              // HTML `.ghost:disabled{display:none}` — hide Discard when clean.
-              if (dirty) ...[
-                TextButton(
-                  onPressed: _discardStructureEdits,
-                  style: TextButton.styleFrom(
-                    foregroundColor: t.textSecondary,
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    minimumSize: const Size(0, 36),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(9),
-                    ),
-                  ),
-                  child: const Text(
-                    'Discard',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-              ],
-              Opacity(
-                opacity: dirty ? 1 : 0.55,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(9),
-                    gradient: dirty
-                        ? const LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [
-                              Color(0xFF243848),
-                              Color(0xFF15242E),
-                              Color(0xFF0E181F),
-                            ],
-                          )
-                        : null,
-                    border: dirty
-                        ? null
-                        : Border.all(color: t.divider),
-                    boxShadow: dirty
-                        ? [
-                            BoxShadow(
-                              color: t.accent.withValues(alpha: 0.95),
-                              blurRadius: 0,
-                              spreadRadius: 1,
-                            ),
-                            BoxShadow(
-                              color: t.accent.withValues(alpha: 0.25),
-                              blurRadius: 18,
-                            ),
-                          ]
-                        : null,
-                  ),
-                  child: Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      onTap: dirty
-                          ? () => unawaited(_saveStructureAsDefault())
-                          : null,
-                      borderRadius: BorderRadius.circular(9),
-                      child: SizedBox(
-                        height: 36,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 18),
-                          child: Center(
-                            child: Text(
-                              'Save as default',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: dirty ? Colors.white : t.textTertiary,
-                              ),
-                            ),
+              Expanded(
+                child: Row(
+                  children: [
+                    if (dirty) ...[
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: const BoxDecoration(
+                          color: FfTokens.accent2,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          'Unsaved changes',
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: FfTokens.fontFamily,
+                            fontSize: 13,
+                            color: t.textSecondary,
                           ),
                         ),
                       ),
-                    ),
-                  ),
+                    ] else ...[
+                      PhosphorIcon(
+                        PhosphorIconsFill.checkCircle,
+                        size: 16,
+                        color: FfTokens.sessionOk,
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          cleanLabel,
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: FfTokens.fontFamily,
+                            fontSize: 13,
+                            color: t.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
+              ),
+              // Actions stay flush to the trailing edge.
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (dirty) ...[
+                    TextButton(
+                      onPressed: _discardStructureEdits,
+                      style: TextButton.styleFrom(
+                        foregroundColor: t.textSecondary,
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        minimumSize: const Size(0, 36),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(9),
+                        ),
+                      ),
+                      child: const Text(
+                        'Discard',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  if (showSaveAsDefault) ...[
+                    _nocturneFooterAction(
+                      label: 'Save as default',
+                      enabled: dirty,
+                      primary: !showApplySave,
+                      onTap: () => unawaited(_saveStructureAsDefault()),
+                    ),
+                    if (showApplySave) const SizedBox(width: 8),
+                  ],
+                  if (showApplySave)
+                    _nocturneFooterAction(
+                      label: 'Save',
+                      enabled: _prefsLoaded,
+                      primary: true,
+                      onTap: () => unawaited(_done()),
+                    ),
+                ],
               ),
             ],
           ),
@@ -8648,8 +8799,9 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
             _captionPreviewGame,
             locOpts,
             apStyleCaption: _template.wireStyle == WireStyle.ap,
-          cpStyleCaption: _template.wireStyle == WireStyle.cp,
+            cpStyleCaption: _template.wireStyle == WireStyle.cp,
             forceAutoAdaptUsIntl: gettyWire,
+            unitedStatesOverride: _gettyUnitedStatesOverride,
             locationOccurrenceIndex: occ,
           );
         case CaptionSegment.city:
@@ -8673,9 +8825,10 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
             options: locOpts,
             kind: kind,
             apStyleCaption: _template.wireStyle == WireStyle.ap,
-          cpStyleCaption: _template.wireStyle == WireStyle.cp,
+            cpStyleCaption: _template.wireStyle == WireStyle.cp,
             forceAutoAdaptUsIntl: _template.wireStyle == WireStyle.getty ||
                 _template.wireStyle == WireStyle.gettyInternational,
+            unitedStatesOverride: _gettyUnitedStatesOverride,
             formulaIncludesCountry:
                 order.contains(CaptionSegment.country),
           );
@@ -9545,6 +9698,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
           apStyleCaption: _template.wireStyle == WireStyle.ap,
           cpStyleCaption: _template.wireStyle == WireStyle.cp,
           forceAutoAdaptUsIntl: _isGettyWire,
+          unitedStatesOverride: _gettyUnitedStatesOverride,
         );
       case CaptionSegment.city:
         return CaptionFormulaRenderer.formatGeoField(
@@ -9554,6 +9708,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
           apStyleCaption: _template.wireStyle == WireStyle.ap,
           cpStyleCaption: _template.wireStyle == WireStyle.cp,
           forceAutoAdaptUsIntl: _isGettyWire,
+          unitedStatesOverride: _gettyUnitedStatesOverride,
         );
       case CaptionSegment.state:
         return CaptionFormulaRenderer.formatGeoField(
@@ -9563,6 +9718,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
           apStyleCaption: _template.wireStyle == WireStyle.ap,
           cpStyleCaption: _template.wireStyle == WireStyle.cp,
           forceAutoAdaptUsIntl: _isGettyWire,
+          unitedStatesOverride: _gettyUnitedStatesOverride,
           formulaIncludesCountry:
               _template.segmentOrder.contains(CaptionSegment.country),
         );
@@ -9574,6 +9730,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
           apStyleCaption: _template.wireStyle == WireStyle.ap,
           cpStyleCaption: _template.wireStyle == WireStyle.cp,
           forceAutoAdaptUsIntl: _isGettyWire,
+          unitedStatesOverride: _gettyUnitedStatesOverride,
           formulaIncludesCountry:
               _template.segmentOrder.contains(CaptionSegment.country),
         );

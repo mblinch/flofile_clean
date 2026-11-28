@@ -204,7 +204,7 @@ class _VerbsColumnState extends State<VerbsColumn> {
                       ),
                     ),
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+                      padding: const EdgeInsets.fromLTRB(8, 6, 8, 12),
                       child: _CustomVerbField(
                         textController: _customVerbController,
                         focusNode: _customVerbFocusNode,

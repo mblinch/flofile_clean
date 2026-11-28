@@ -414,17 +414,21 @@ class CaptionFormulaRenderer {
   ///   a single space is inserted so fields never run together.
   /// - When [LocationLineOptions.autoAdaptUsIntl] or [forceAutoAdaptUsIntl] is
   ///   true: United States → City+State; everywhere else → City+Country.
+  /// - [unitedStatesOverride] locks that branch (Getty USA / International
+  ///   wires) so a Canadian game under Getty USA still prints State/Province,
+  ///   not Country.
   static String formatLocationLine(
     GameInfo g,
     LocationLineOptions options, {
     bool apStyleCaption = false,
     bool cpStyleCaption = false,
     bool forceAutoAdaptUsIntl = false,
+    bool? unitedStatesOverride,
     int locationOccurrenceIndex = 0,
   }) {
     if (options.autoAdaptUsIntl || forceAutoAdaptUsIntl) {
       final branch = options.chipsForTerritory(
-        unitedStates: isUnitedStatesGame(g),
+        unitedStates: unitedStatesOverride ?? isUnitedStatesGame(g),
       );
       final rendered = formatLocationLine(
         g,
@@ -521,6 +525,11 @@ class CaptionFormulaRenderer {
           pendingLiteral = c.literal;
           break;
       }
+    }
+    // Keep an intentional trailing spacer after the last geo; still drop
+    // held comma-glue when the final geo slot was empty/suppressed.
+    if (pendingLiteral != null && pendingLiteral!.trim().isEmpty) {
+      b.write(pendingLiteral);
     }
     var s = b.toString();
     // AP: drop a dangling comma when State was omitted. CP province short
@@ -636,6 +645,9 @@ class CaptionFormulaRenderer {
   /// segment ([formulaIncludesCountry] is false), the State slot renders
   /// Country instead so City+State-only Getty structures still show Canada.
   /// [LocationChipKind.countryCode] is never auto-blanked.
+  ///
+  /// [unitedStatesOverride] locks US vs intl branching (Getty USA wire always
+  /// keeps State/Province; Getty International always uses Country).
   static String formatGeoField({
     required GameInfo game,
     required LocationLineOptions options,
@@ -644,11 +656,12 @@ class CaptionFormulaRenderer {
     bool cpStyleCaption = false,
     bool forceAutoAdaptUsIntl = false,
     bool formulaIncludesCountry = true,
+    bool? unitedStatesOverride,
   }) {
     assert(kind != LocationChipKind.literal);
     final autoAdapt = options.autoAdaptUsIntl || forceAutoAdaptUsIntl;
     if (autoAdapt) {
-      final us = isUnitedStatesGame(game);
+      final us = unitedStatesOverride ?? isUnitedStatesGame(game);
       if (kind == LocationChipKind.country && us) return '';
       if (kind == LocationChipKind.region && !us) {
         if (!formulaIncludesCountry) {
@@ -681,7 +694,7 @@ class CaptionFormulaRenderer {
     // Prefer territory-specific chip metadata when auto-adapt lists exist.
     if (autoAdapt && kind != LocationChipKind.countryCode) {
       final branch = options.chipsForTerritory(
-        unitedStates: isUnitedStatesGame(game),
+        unitedStates: unitedStatesOverride ?? isUnitedStatesGame(game),
       );
       for (final c in branch) {
         if (c.kind == kind) {
@@ -1599,6 +1612,13 @@ class CaptionFormulaRenderer {
             apStyleCaption: template.wireStyle == WireStyle.ap,
             cpStyleCaption: template.wireStyle == WireStyle.cp,
             forceAutoAdaptUsIntl: gettyWire,
+            // Separate Getty USA / International wires lock City+State vs
+            // City+Country — do not flip from the game's country.
+            unitedStatesOverride: template.wireStyle == WireStyle.getty
+                ? true
+                : template.wireStyle == WireStyle.gettyInternational
+                    ? false
+                    : null,
             locationOccurrenceIndex: occ,
           );
         case CaptionSegment.city:
@@ -1625,6 +1645,11 @@ class CaptionFormulaRenderer {
             apStyleCaption: template.wireStyle == WireStyle.ap,
             cpStyleCaption: template.wireStyle == WireStyle.cp,
             forceAutoAdaptUsIntl: gettyWire,
+            unitedStatesOverride: template.wireStyle == WireStyle.getty
+                ? true
+                : template.wireStyle == WireStyle.gettyInternational
+                    ? false
+                    : null,
             formulaIncludesCountry:
                 template.segmentOrder.contains(CaptionSegment.country),
           );

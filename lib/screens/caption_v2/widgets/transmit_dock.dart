@@ -60,7 +60,7 @@ const double _kToolsLabeledWidth = 310;
 /// Approx widths used when deciding whether labels fit with Burst reserved.
 const double _kApproxSavePrevWidth = 72;
 const double _kApproxSaveNextWidth = 130; // Save + ⌘↵ keycap + caret
-const double _kApproxBurstWidth = 100; // lightning + Burst + count
+const double _kApproxBurstWidth = 148; // lightning + Burst + ⌘B keycap + count
 const double _kApproxFtpWidth = 155;
 const double _kApproxFtpHistoryWidth = 40;
 const double _kApproxThumbsWidth = 48;
@@ -138,6 +138,7 @@ class CaptionV2ActionRow extends StatelessWidget {
     this.hideOrangeActions = false,
     this.burstPaths = const [],
     this.onSaveToBurst,
+    this.onBurstConfirmChanged,
     this.onFtpHistory,
     this.onFtpProgress,
     this.ftpProgress,
@@ -178,6 +179,9 @@ class CaptionV2ActionRow extends StatelessWidget {
   /// [selected] frames to write; [chain] is the full burst shown in the popover
   /// (used to land on the first deselected frame after save).
   final void Function(List<String> selected, List<String> chain)? onSaveToBurst;
+
+  /// Popover open → non-null confirm callback that writes only checked frames.
+  final ValueChanged<VoidCallback?>? onBurstConfirmChanged;
   final VoidCallback? onFtpHistory;
 
   /// Opens the live list of files on the wire and waiting behind them.
@@ -274,6 +278,7 @@ class CaptionV2ActionRow extends StatelessWidget {
                 paths: burstPaths,
                 shortcut: showShortcuts ? _saveToBurstShortcut : null,
                 onSave: (selected) => onSaveToBurst!(selected, burstPaths),
+                onConfirmChanged: onBurstConfirmChanged,
               )
             : null;
         final thumbs = onThumbs == null
@@ -582,13 +587,18 @@ class _SaveToBurstButton extends StatefulWidget {
     required this.paths,
     required this.onSave,
     this.shortcut,
+    this.onConfirmChanged,
   });
 
-  /// Coherent burst with current first (Original); remaining frames — including
-  /// those before current in capture order — are optional extras.
+  /// Coherent burst with current first (Original); remaining frames are
+  /// optional extras.
   final List<String> paths;
   final ValueChanged<List<String>> onSave;
   final String? shortcut;
+
+  /// Called when the popover opens/closes so ⌘B can confirm the checked
+  /// selection instead of writing the full default set.
+  final ValueChanged<VoidCallback?>? onConfirmChanged;
 
   @override
   State<_SaveToBurstButton> createState() => _SaveToBurstButtonState();
@@ -623,6 +633,7 @@ class _SaveToBurstButtonState extends State<_SaveToBurstButton> {
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_onKey);
+    _publishConfirm(null);
     _focus.dispose();
     if (_portal.isShowing) _portal.hide();
     super.dispose();
@@ -644,9 +655,17 @@ class _SaveToBurstButtonState extends State<_SaveToBurstButton> {
           checkedExtras: _checked,
         ).length;
 
+  void _publishConfirm(VoidCallback? confirm) {
+    widget.onConfirmChanged?.call(confirm);
+  }
+
+  bool _committing = false;
+
   bool _onKey(KeyEvent event) {
     if (!_portal.isShowing) return false;
     if (event is! KeyDownEvent) return false;
+    // Enter / ⌘B are owned by the screen handler via [onConfirmChanged] so
+    // we never double-commit. Escape closes here.
     if (event.logicalKey != LogicalKeyboardKey.escape) return false;
     _close();
     return true;
@@ -656,6 +675,7 @@ class _SaveToBurstButtonState extends State<_SaveToBurstButton> {
     if (!_portal.isShowing) {
       _portal.show();
       _focus.requestFocus();
+      _publishConfirm(_commit);
     }
     // Defer rebuild so OverlayPortal show + setState don't race layout.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -665,6 +685,7 @@ class _SaveToBurstButtonState extends State<_SaveToBurstButton> {
 
   void _close() {
     if (_portal.isShowing) _portal.hide();
+    _publishConfirm(null);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) setState(() {});
     });
@@ -697,13 +718,19 @@ class _SaveToBurstButtonState extends State<_SaveToBurstButton> {
   }
 
   void _commit() {
-    if (!_canSave || widget.paths.isEmpty) return;
+    if (_committing || !_canSave || widget.paths.isEmpty) return;
+    _committing = true;
+    // Only Original + currently checked extras — never deselected frames.
     final paths = resolveBurstSaveTargets(
       dockPaths: widget.paths,
-      checkedExtras: _checked,
+      checkedExtras: Set<String>.from(_checked),
     );
     _close();
-    widget.onSave(paths);
+    try {
+      widget.onSave(paths);
+    } finally {
+      _committing = false;
+    }
   }
 
   @override
@@ -780,6 +807,10 @@ class _SaveToBurstButtonState extends State<_SaveToBurstButton> {
                       'Burst',
                       style: _barLabel(FfTokens.nocturneTx, size: 13),
                     ),
+                    if (widget.shortcut != null) ...[
+                      const SizedBox(width: 6),
+                      _ShortcutKeycap(label: widget.shortcut!),
+                    ],
                     const SizedBox(width: 6),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 5),

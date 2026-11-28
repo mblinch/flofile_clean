@@ -51,11 +51,14 @@ void main() {
       expect(loaded.segmentOrder.contains(CaptionSegment.state), isTrue);
     });
 
-    test('Getty preset renders city+state for US and city+country elsewhere',
-        () {
-      final t = CaptionTemplate.getty();
-      expect(t.segmentOrder.contains(CaptionSegment.location), isFalse);
-      expect(t.segmentOrder.where((s) => s == CaptionSegment.city).length, 2);
+    test('Getty USA keeps State/Province; International uses Country', () {
+      final usaTemplate = CaptionTemplate.getty();
+      final intlTemplate = CaptionTemplate.gettyInternational();
+      expect(usaTemplate.segmentOrder.contains(CaptionSegment.location), isFalse);
+      expect(
+        usaTemplate.segmentOrder.where((s) => s == CaptionSegment.city).length,
+        2,
+      );
 
       const us = GameInfo(
         city: 'Los Angeles',
@@ -67,7 +70,7 @@ void main() {
         photographerName: 'Jane Doe',
         agencyName: 'Getty Images',
       );
-      const intl = GameInfo(
+      const canada = GameInfo(
         city: 'Toronto',
         region: 'Ontario',
         regionCode: 'ON',
@@ -78,27 +81,29 @@ void main() {
         agencyName: 'Getty Images',
       );
 
-      final usLine = CaptionFormulaRenderer.render(
-        template: t,
-        game: us,
-        captionOverride: 'hits a home run',
-        sampleAgency: CreditSampleAgency.gettyImages,
-      );
-      final intlLine = CaptionFormulaRenderer.render(
-        template: t,
-        game: intl,
-        captionOverride: 'hits a home run',
-        sampleAgency: CreditSampleAgency.gettyImages,
-      );
+      String line(CaptionTemplate t, GameInfo g) => CaptionFormulaRenderer.render(
+            template: t,
+            game: g,
+            captionOverride: 'hits a home run',
+            sampleAgency: CreditSampleAgency.gettyImages,
+          );
 
-      expect(usLine, contains('LOS ANGELES'));
-      expect(usLine, contains('CALIFORNIA'));
-      expect(usLine.toUpperCase(), isNot(contains('UNITED STATES')));
+      final usaUs = line(usaTemplate, us);
+      expect(usaUs, contains('LOS ANGELES'));
+      expect(usaUs, contains('CALIFORNIA'));
+      expect(usaUs.toUpperCase(), isNot(contains('UNITED STATES')));
 
-      expect(intlLine, contains('TORONTO'));
-      expect(intlLine, contains('CANADA'));
-      // Auto-adapt hides province for international Getty.
-      expect(intlLine.toUpperCase(), isNot(contains('ONTARIO')));
+      // Getty USA wire locks City+State — Canadian games keep province.
+      final usaCanada = line(usaTemplate, canada);
+      expect(usaCanada, contains('TORONTO'));
+      expect(usaCanada.toUpperCase(), contains('ONTARIO'));
+      expect(usaCanada.toUpperCase(), isNot(contains('CANADA')));
+
+      // Getty International wire locks City+Country.
+      final intlCanada = line(intlTemplate, canada);
+      expect(intlCanada, contains('TORONTO'));
+      expect(intlCanada.toUpperCase(), contains('CANADA'));
+      expect(intlCanada.toUpperCase(), isNot(contains('ONTARIO')));
     });
 
     test('formatGeoField respects caps and country variant', () {

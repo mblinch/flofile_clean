@@ -752,6 +752,21 @@ class _AdminScreenState extends State<AdminScreen> {
     _gameIdBaselineJson[wire] = jsonEncode(_gameIdDrafts[wire] ?? const {});
   }
 
+  /// Caption editor finished load-time normalize for every wire. Accept those
+  /// drafts as the clean baseline so Save as default + X is not blocked by
+  /// hydrate-only diffs.
+  void _onCaptionEditorReady() {
+    for (final wire in _captionByWireAndSport.keys) {
+      _markSportPublished(wire, _captionSport);
+    }
+    final pending = _captionPendingCount > 0;
+    if (!mounted) {
+      _captionDirty = pending;
+      return;
+    }
+    setState(() => _captionDirty = pending);
+  }
+
   void _discardCaptionEdits() {
     _seedCaptionDraftsFromCatalog();
     _captureCaptionBaseline();
@@ -861,7 +876,9 @@ class _AdminScreenState extends State<AdminScreen> {
       _verbBundles[_verbSport] = Map<String, dynamic>.from(bundle);
       _verbBundles[_verbSport]!['favoriteVerbs'] = <String>[];
       if (!mounted) return false;
-      setState(() {});
+      // Clear immediately so X after Publish default does not warn; the editor
+      // also reports 0, but that path was post-frame and easy to race.
+      setState(() => _verbPendingBySport.remove(_verbSport));
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -1782,14 +1799,12 @@ class _AdminScreenState extends State<AdminScreen> {
       onRegisterSetAllDefaults: (setAll) => _setAllCaptionDefaults = setAll,
       onAdminSaveAsDefault: _setCaptionStructuresAsDefaults,
       onAdminDiscard: _discardCaptionEdits,
+      onAdminEditorReady: _onCaptionEditorReady,
     );
   }
 
-  bool get _hasUnpublishedEdits =>
-      _captionDirty || _verbPendingBySport.values.any((count) => count > 0);
-
   void _onVerbPendingChanges(String sport, int count) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    void apply() {
       if (!mounted) return;
       final current = _verbPendingBySport[sport] ?? 0;
       if (count <= 0) {
@@ -1799,12 +1814,27 @@ class _AdminScreenState extends State<AdminScreen> {
       }
       if (current == count) return;
       setState(() => _verbPendingBySport[sport] = count);
-    });
+    }
+
+    // Clears must apply now so Publish default → X in the same turn is clean.
+    // Increments stay post-frame to avoid setState during verb editor build.
+    if (count <= 0) {
+      apply();
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) => apply());
   }
 
   Future<void> _requestClose() async {
     if (_busy || _adminCloseConfirmed) return;
-    if (_hasUnpublishedEdits) {
+    // Caption editor is only mounted on that section — do not flush a disposed State.
+    if (_section == _AdminSection.captionStructures) {
+      await _flushCaptionBuilderDrafts();
+      if (!mounted) return;
+      _captionDirty = _captionPendingCount > 0;
+    }
+    if (_captionDirty ||
+        _verbPendingBySport.values.any((count) => count > 0)) {
       final ok = await showAppConfirmDialog(
         context: context,
         title: 'Close without saving?',

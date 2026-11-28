@@ -273,6 +273,33 @@ void main() {
     expect(overrides['Post Game Win']?['wantsOpponent'], isTrue);
   });
 
+  test('basketball factory seeds Passes and Fouls with teammateJoiner', () {
+    final factory = VerbDefaultsBundle.buildFactory('basketball');
+    final overrides =
+        Map<String, dynamic>.from(factory['verbOverrides'] as Map);
+    final passes = Map<String, dynamic>.from(overrides['Passes'] as Map);
+    expect(passes['withTeammates'], isTrue);
+    expect(passes['teammateJoiner'], 'to');
+    expect(passes['wantsOpponent'], isFalse);
+    expect(passes['omitAgainst'], isTrue);
+    expect((passes['opponentJoiner'] ?? '').toString(), isEmpty);
+    expect(passes['category'], 'Offense');
+
+    final fouls = Map<String, dynamic>.from(overrides['Fouls'] as Map);
+    expect(fouls['withTeammates'], isFalse);
+    expect(fouls['wantsOpponent'], isTrue);
+    expect(fouls['omitAgainst'], isTrue);
+    expect((fouls['opponentJoiner'] ?? '').toString(), isEmpty);
+    expect(fouls['category'], 'Defense');
+
+    final healed = VerbDefaultsBundle.ensureComplete(const {}, 'basketball');
+    final healedOverrides =
+        Map<String, dynamic>.from(healed['verbOverrides'] as Map);
+    expect(healedOverrides.containsKey('Passes'), isTrue);
+    expect(healedOverrides.containsKey('Fouls'), isTrue);
+    expect(healedOverrides['Passes']?['teammateJoiner'], 'to');
+  });
+
   test('renames legacy Pitching verb to Pitches and migrates hide list', () {
     final legacy = <String, dynamic>{
       'verbOverrides': {

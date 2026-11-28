@@ -21,6 +21,7 @@ class EffectiveVerb {
     required this.omitAgainst,
     required this.opponentJoiner,
     required this.withTeammates,
+    this.teammateJoiner = 'with',
     required this.subOptions,
     required this.authoring,
     required this.hasAuthoredModifiers,
@@ -43,8 +44,11 @@ class EffectiveVerb {
   final bool omitAgainst;
   /// Exact connector before the opponent (default `against`).
   final String opponentJoiner;
-  /// First same-team pick is the subject; later same-team picks become "with …".
+  /// First same-team pick is the subject; later same-team picks use
+  /// [teammateJoiner] (default `with`; Passes uses `to`).
   final bool withTeammates;
+  /// Connector before same-team recipients when [withTeammates] is true.
+  final String teammateJoiner;
   final VerbSubOptions subOptions;
   final VerbAuthoringData authoring;
   final bool hasAuthoredModifiers;
@@ -135,7 +139,25 @@ class EffectiveVerbCatalog {
     for (final entry in overrides.entries) {
       if (isDeleted(entry.key)) continue;
       if (!records.containsKey(entry.key)) {
-        // User-created verbs belong in customVerbs. Ignore stray override keys.
+        // Admin-published defaults can exist only in verbOverrides (not yet in
+        // the factory list). Personal customs still belong in customVerbs.
+        final label =
+            (entry.value['label'] ?? entry.key).toString().trim();
+        final category =
+            remapCategory((entry.value['category'] ?? '').toString().trim());
+        if (label.isEmpty ||
+            category.isEmpty ||
+            category == 'Favorites' ||
+            category == 'All') {
+          continue;
+        }
+        records[entry.key] = {
+          ...entry.value,
+          'label': label,
+          'category': category,
+          'isCustom': entry.value['isCustom'] == true,
+        };
+        factoryCategory.putIfAbsent(entry.key, () => category);
         continue;
       }
       final merged = {
@@ -425,6 +447,7 @@ class EffectiveVerbCatalog {
         omitAgainst: raw['omitAgainst'] == true,
         opponentJoiner: _opponentJoinerFromRecord(raw),
         withTeammates: _withTeammatesFromRecord(raw, entry.key),
+        teammateJoiner: _teammateJoinerFromRecord(raw),
         subOptions: subOptions,
         authoring: VerbAuthoringData.fromRecord(
           raw,
@@ -493,6 +516,12 @@ class EffectiveVerbCatalog {
   static bool _withTeammatesFromRecord(Map raw, String key) {
     if (raw['withTeammates'] is bool) return raw['withTeammates'] as bool;
     return key == 'Celebrates a Goal';
+  }
+
+  /// Default `with`. Passes (and similar) store `to`.
+  static String _teammateJoinerFromRecord(Map raw) {
+    final joiner = (raw['teammateJoiner'] ?? '').toString().trim();
+    return joiner.isEmpty ? 'with' : joiner;
   }
 
   /// A joiner is only the connector word. Blank still attaches the opposing
