@@ -12,8 +12,8 @@ const String kAppUpdateNotesTitle = 'What’s new';
 const String kAppUpdateNotesBody = '''
 Here is what changed in this version.
 
-Post Game Win and Loss now name the other team (“against …”).
-Players, Team, and Teammates insert into the caption like named athletes — without writing to Personality.
+Player Introductions is available for every sport.
+Save to Burst writes only the frames you leave checked — deselected frames keep their own captions and verbs.
 
 This message shows one time after you update. Tap OK or outside the box to close it.
 ''';
