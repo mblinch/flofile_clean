@@ -3,146 +3,238 @@ import 'package:flutter/material.dart';
 import '../../../theme/ff_tokens.dart';
 import '../data/caption_v2_controller.dart';
 
-/// Whole-side subjects. Quoted labels are the exact words written into the caption.
+/// Whole-side subjects in a History-style strip.
+///
+/// Matches the past-used verbs strip in the Verb Index: soft teal panel,
+/// accent icon column, and dotted clickable options on one row with the title.
 class TeamPlayersButton extends StatelessWidget {
   const TeamPlayersButton({
     super.key,
     required this.controller,
     required this.isHome,
     required this.tokens,
+    this.compactTop = false,
   });
 
   final CaptionV2Controller controller;
   final bool isHome;
   final FfTokens tokens;
 
+  /// Less top pad when stacked under the Coaching strip.
+  final bool compactTop;
+
+  static const _kRowSidePad = 6.0;
+  static const _kSepDotSize = 5.0;
+  /// Match Verb Index History: text-to-text gap 20, chip pad 6 each side.
+  static const _kGap = 20.0;
+  static const _kChipPad = 6.0;
+  static const _kWrapSpacing = _kGap - _kChipPad * 2; // 8
+  static const _kSepDotLeft = _kChipPad - _kGap / 2 - _kSepDotSize / 2; // -6.5
+  static const _kDot = Color(0xFF3A4148);
+  static const _kSelectedFill = Color(0xFF20313C);
+  static const _kSelectedEdge = Color(0xFF3A6076);
+  static const _kHoverWash = Color(0x0FE8EEF4);
+  static const _kPhraseInk = Color(0xFFD8DEE4);
+
   @override
   Widget build(BuildContext context) {
-    final active = controller.teamPlayersIsHome == isHome;
-    final stack = MediaQuery.sizeOf(context).width < 1100;
-    final nickname = _nickname(controller.teamNameLabel(isHome: isHome));
+    final playersOn = controller.isTeamSubjectSelected(
+      isHome: isHome,
+      kind: TeamSubjectKind.players,
+    );
+    final teamOn = controller.isTeamSubjectSelected(
+      isHome: isHome,
+      kind: TeamSubjectKind.name,
+    );
+    final teammatesOn = controller.withTeammatesIsHome == isHome ||
+        controller.isTeamSubjectSelected(
+          isHome: isHome,
+          kind: TeamSubjectKind.teammates,
+        );
+
+    final phrases = <({String label, bool selected, VoidCallback onTap})>[
+      (
+        label: 'Players',
+        selected: playersOn,
+        onTap: () => controller.toggleTeamSubject(
+          isHome: isHome,
+          kind: TeamSubjectKind.players,
+        ),
+      ),
+      (
+        label: 'Team',
+        selected: teamOn,
+        onTap: () => controller.toggleTeamSubject(
+          isHome: isHome,
+          kind: TeamSubjectKind.name,
+        ),
+      ),
+      (
+        label: 'Teammates',
+        selected: teammatesOn,
+        onTap: () => controller.toggleTeamSubject(
+          isHome: isHome,
+          kind: TeamSubjectKind.teammates,
+        ),
+      ),
+    ];
+
+    // Same as Verb Index History: preferred = index size − 2.
+    final chipFs = (controller.verbIndexFontSize - 2).clamp(
+      CaptionV2Controller.verbIndexFontSizeMin,
+      CaptionV2Controller.verbIndexFontSizeMax,
+    );
+
     return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
-      child: stack
-          ? Column(
-              children: [
-                _SubjectChip(
-                  label: '$nickname player',
-                  selected: active &&
-                      controller.teamSubjectKind == TeamSubjectKind.players,
-                  tokens: tokens,
-                  onTap: () => controller.toggleTeamSubject(
-                    isHome: isHome,
-                    kind: TeamSubjectKind.players,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                _SubjectChip(
-                  label: nickname,
-                  selected: active &&
-                      controller.teamSubjectKind == TeamSubjectKind.name,
-                  tokens: tokens,
-                  onTap: () => controller.toggleTeamSubject(
-                    isHome: isHome,
-                    kind: TeamSubjectKind.name,
-                  ),
-                ),
-              ],
-            )
-          : Row(
-              children: [
-                Expanded(
-                  child: _SubjectChip(
-                    label: '$nickname player',
-                    selected: active &&
-                      controller.teamSubjectKind == TeamSubjectKind.players,
-                    tokens: tokens,
-                    onTap: () => controller.toggleTeamSubject(
-                      isHome: isHome,
-                      kind: TeamSubjectKind.players,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: _SubjectChip(
-                    label: nickname,
-                    selected: active &&
-                      controller.teamSubjectKind == TeamSubjectKind.name,
-                    tokens: tokens,
-                    onTap: () => controller.toggleTeamSubject(
-                      isHome: isHome,
-                      kind: TeamSubjectKind.name,
-                    ),
-                  ),
-                ),
-              ],
+      padding: EdgeInsets.fromLTRB(4, compactTop ? 2 : 8, 4, 8),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: const Color(0x144A7A96), // rgba(74,122,150,.08)
+          borderRadius: BorderRadius.circular(7),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x2E4A7A96), // rgba(74,122,150,.18)
+              blurRadius: 0,
+              spreadRadius: 1,
             ),
+          ],
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(_kRowSidePad, 5, 8, 5),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              const Text(
+                'Subjects',
+                style: TextStyle(
+                  inherit: false,
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.4,
+                  height: 1,
+                  color: FfTokens.nocturneT3,
+                  decoration: TextDecoration.none,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (var i = 0; i < phrases.length; i++) ...[
+                        if (i > 0) const SizedBox(width: _kWrapSpacing),
+                        _QuickPhraseChip(
+                          label: phrases[i].label,
+                          selected: phrases[i].selected,
+                          showSep: i > 0,
+                          fontSize: chipFs,
+                          onTap: phrases[i].onTap,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
 
-String _nickname(String teamName) {
-  final parts = teamName.trim().split(RegExp(r'\s+'));
-  if (parts.isEmpty || parts.first.isEmpty) return 'Team';
-  if (parts.length == 1) return parts.first;
-  const two = <String>{
-    'maple leafs',
-    'blue jays',
-    'blue jackets',
-    'red sox',
-    'white sox',
-    'red wings',
-    'golden knights',
-    'trail blazers',
-  };
-  final lastTwo =
-      '${parts[parts.length - 2]} ${parts[parts.length - 1]}'.toLowerCase();
-  if (two.contains(lastTwo)) {
-    return '${parts[parts.length - 2]} ${parts[parts.length - 1]}';
-  }
-  return parts.last;
-}
-
-class _SubjectChip extends StatelessWidget {
-  const _SubjectChip({
+class _QuickPhraseChip extends StatefulWidget {
+  const _QuickPhraseChip({
     required this.label,
     required this.selected,
-    required this.tokens,
+    required this.showSep,
+    required this.fontSize,
     required this.onTap,
   });
 
   final String label;
   final bool selected;
-  final FfTokens tokens;
+  final bool showSep;
+  final double fontSize;
   final VoidCallback onTap;
 
   @override
+  State<_QuickPhraseChip> createState() => _QuickPhraseChipState();
+}
+
+class _QuickPhraseChipState extends State<_QuickPhraseChip> {
+  bool _hot = false;
+
+  @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      borderRadius: BorderRadius.circular(6),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(6),
-        child: Ink(
-          height: 38,
-          decoration: BoxDecoration(
-            color: selected ? tokens.text : tokens.sunken,
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Center(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: tokens.labelStyle.copyWith(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: selected ? tokens.bg : tokens.text,
+    final ink = widget.selected || _hot
+        ? Colors.white
+        : TeamPlayersButton._kPhraseInk;
+    final fill = widget.selected
+        ? TeamPlayersButton._kSelectedFill
+        : (_hot ? TeamPlayersButton._kHoverWash : Colors.transparent);
+    final edge = widget.selected
+        ? TeamPlayersButton._kSelectedEdge
+        : Colors.transparent;
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hot = true),
+      onExit: (_) => setState(() => _hot = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            if (widget.showSep)
+              const Positioned(
+                left: TeamPlayersButton._kSepDotLeft,
+                top: (18 / 2) - (TeamPlayersButton._kSepDotSize / 2) + 1,
+                child: SizedBox(
+                  width: TeamPlayersButton._kSepDotSize,
+                  height: TeamPlayersButton._kSepDotSize,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: TeamPlayersButton._kDot,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+              ),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: fill,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: edge),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: TeamPlayersButton._kChipPad,
+                  vertical: 2,
+                ),
+                child: Text(
+                  widget.label,
+                  style: TextStyle(
+                    inherit: false,
+                    fontFamily: FfTokens.fontFamily,
+                    fontSize: widget.fontSize,
+                    fontWeight: FontWeight.w400,
+                    height: 1.2,
+                    color: ink,
+                    decoration: TextDecoration.none,
+                    fontVariations: const [
+                      FontVariation('wght', 300),
+                      FontVariation('opsz', 22),
+                    ],
+                  ),
+                ),
               ),
             ),
-          ),
+          ],
         ),
       ),
     );

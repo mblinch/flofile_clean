@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+
 import 'caption_formula_renderer.dart';
 import 'caption_template.dart';
 import 'game_info.dart';
@@ -42,6 +44,33 @@ class CaptionStyleCatalog {
   static const String tokCp = 'wire:cp';
   static const String tokGettyIntl = 'wire:getty_international';
   static const String tokCustom = 'wire:custom';
+
+  /// Test-only catalog with Getty USA / International wire masters.
+  @visibleForTesting
+  factory CaptionStyleCatalog.forTerritoryTest({
+    CaptionTemplate? gettyWireDefault,
+    CaptionTemplate? gettyIntlWireDefault,
+  }) {
+    return CaptionStyleCatalog._(
+      options: const [
+        CaptionStyleOption(token: tokGetty, label: 'Getty'),
+      ],
+      activeToken: tokGetty,
+      sport: 'hockey',
+      gameIdByWire: const {},
+      gettyWireDefault: gettyWireDefault,
+      imagnWireDefault: null,
+      apWireDefault: null,
+      cpWireDefault: null,
+      gettyIntlWireDefault: gettyIntlWireDefault,
+      library: const [],
+      wireLabelGetty: null,
+      wireLabelImagn: null,
+      wireLabelAp: null,
+      wireLabelCp: null,
+      wireLabelGettyIntl: null,
+    );
+  }
 
   final List<CaptionStyleOption> options;
   final String activeToken;
@@ -489,8 +518,9 @@ class CaptionStyleCatalog {
       case tokCp:
         return WireStyle.cp;
       case tokGettyIntl:
-        // Legacy token from old sessions / favorites → unified Getty.
-        return WireStyle.getty;
+        // Menu still shows one "Getty" entry ([_wireToken]), but territory
+        // resolve ([resolveGettyForGame]) must load the International master.
+        return WireStyle.gettyInternational;
       case tokCustom:
         return WireStyle.custom;
       case tokGetty:

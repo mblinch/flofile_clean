@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
+import '../../../services/share_session_photos.dart';
 import '../../../widgets/oriented_file_preview.dart';
 import '../data/caption_v2_controller.dart';
 import 'mobile_design.dart';
@@ -44,6 +45,65 @@ class _MobilePhotosPageState extends State<MobilePhotosPage> {
 
   CaptionV2Controller get c => widget.controller;
 
+  Future<void> _importFromCard() async {
+    final result = await c.ingestFromCard();
+    if (!mounted || result == null || result.cancelled) return;
+    final message = c.cardIngestStatus ??
+        (result.error ??
+            'Imported ${result.copied} pick${result.copied == 1 ? '' : 's'}');
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  void _toggleSelecting() {
+    setState(() {
+      _selecting = !_selecting;
+      if (!_selecting) {
+        c.clearSelectedImagePaths();
+      }
+    });
+  }
+
+  void _togglePathSelected(String path) {
+    final next = {...c.selectedImagePaths};
+    if (next.contains(path)) {
+      next.remove(path);
+    } else {
+      next.add(path);
+    }
+    c.setSelectedImagePaths(next);
+  }
+
+  Future<void> _shareSelected(BuildContext buttonContext) async {
+    final paths = c.orderedSelectedImagePaths.isNotEmpty
+        ? c.orderedSelectedImagePaths
+        : [
+            if (c.currentPath != null) c.currentPath!,
+          ];
+    if (paths.isEmpty) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Select photos to share'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+    final ok = await shareSessionPhotos(buttonContext, paths);
+    if (!mounted || ok) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Nothing to share'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
@@ -65,13 +125,15 @@ class _MobilePhotosPageState extends State<MobilePhotosPage> {
               return !c.captionedImages.contains(path) &&
                   !c.savedImages.contains(path);
             case MobilePhotoFilter.flagged:
-              return false;
+              return c.isFlagged(path);
           }
         }).toList(growable: false);
 
         final captioned = c.imagePaths
-            .where((p) => c.captionedImages.contains(p) || c.savedImages.contains(p))
+            .where((p) =>
+                c.captionedImages.contains(p) || c.savedImages.contains(p))
             .length;
+        final selectedCount = c.orderedSelectedImagePaths.length;
         final title = widget.title ??
             () {
               final away = c.awayAbbr;
@@ -85,73 +147,120 @@ class _MobilePhotosPageState extends State<MobilePhotosPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SizedBox(
-                height: 52,
-                child: DecoratedBox(
-                  decoration: const BoxDecoration(
-                    border: Border(
-                      bottom: BorderSide(color: MobileDesign.divider),
-                    ),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Row(
-                      children: [
-                        IconButton(
-                          tooltip: 'Back',
-                          onPressed: widget.onBack ??
-                              () => Navigator.of(context).maybePop(),
-                          icon: const Icon(
-                            PhosphorIconsRegular.caretLeft,
-                            color: MobileDesign.text,
-                          ),
+              MobileSafeHeader(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        tooltip: 'Back',
+                        onPressed: widget.onBack ??
+                            () => Navigator.of(context).maybePop(),
+                        icon: const Icon(
+                          PhosphorIconsRegular.caretLeft,
+                          color: MobileDesign.text,
                         ),
-                        Expanded(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                title,
-                                style: const TextStyle(
-                                  fontFamily: MobileDesign.font,
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w800,
-                                  color: MobileDesign.text,
-                                ),
+                      ),
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              title,
+                              style: const TextStyle(
+                                fontFamily: MobileDesign.font,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800,
+                                color: MobileDesign.text,
                               ),
-                              Text(
-                                '${c.imagePaths.length} photos · $captioned captioned',
-                                style: const TextStyle(
-                                  fontFamily: MobileDesign.font,
-                                  fontSize: 11,
-                                  color: MobileDesign.textSecondary,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        TextButton(
-                          onPressed: () =>
-                              setState(() => _selecting = !_selecting),
-                          style: TextButton.styleFrom(
-                            foregroundColor: MobileDesign.link,
-                            minimumSize: const Size(44, 36),
-                          ),
-                          child: Text(
-                            _selecting ? 'Done' : 'Select',
-                            style: const TextStyle(
-                              fontFamily: MobileDesign.font,
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
                             ),
+                            Text(
+                              _selecting
+                                  ? '$selectedCount selected'
+                                  : '${c.imagePaths.length} photos · $captioned captioned',
+                              style: const TextStyle(
+                                fontFamily: MobileDesign.font,
+                                fontSize: 11,
+                                color: MobileDesign.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (!_selecting)
+                        IconButton(
+                          tooltip: 'Import from USB / SD card',
+                          onPressed: c.cardIngestBusy ? null : _importFromCard,
+                          icon: c.cardIngestBusy
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: MobileDesign.link,
+                                  ),
+                                )
+                              : const Icon(
+                                  PhosphorIconsRegular.hardDrive,
+                                  color: MobileDesign.link,
+                                ),
+                        ),
+                      if (_selecting && shareSessionPhotosSupported)
+                        Builder(
+                          builder: (buttonContext) {
+                            return TextButton(
+                              onPressed: () => _shareSelected(buttonContext),
+                              style: TextButton.styleFrom(
+                                foregroundColor: MobileDesign.link,
+                                minimumSize: const Size(44, 36),
+                              ),
+                              child: Text(
+                                selectedCount > 0
+                                    ? 'Share ($selectedCount)'
+                                    : 'Share',
+                                style: const TextStyle(
+                                  fontFamily: MobileDesign.font,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      TextButton(
+                        onPressed: _toggleSelecting,
+                        style: TextButton.styleFrom(
+                          foregroundColor: MobileDesign.link,
+                          minimumSize: const Size(44, 36),
+                        ),
+                        child: Text(
+                          _selecting ? 'Done' : 'Select',
+                          style: const TextStyle(
+                            fontFamily: MobileDesign.font,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
               ),
+              if (c.cardIngestBusy ||
+                  (c.cardIngestStatus != null &&
+                      c.cardIngestStatus!.isNotEmpty))
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                  child: Text(
+                    c.cardIngestStatus ?? 'Importing from card…',
+                    style: const TextStyle(
+                      fontFamily: MobileDesign.font,
+                      fontSize: 12,
+                      color: MobileDesign.textSecondary,
+                    ),
+                  ),
+                ),
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
@@ -204,14 +313,25 @@ class _MobilePhotosPageState extends State<MobilePhotosPage> {
                     final path = filtered[i];
                     final done = c.captionedImages.contains(path) ||
                         c.savedImages.contains(path);
+                    final fromCard = !done && c.isFromCard(path);
                     final current = path == c.currentPath;
+                    final selected = c.selectedImagePaths.contains(path);
                     final exists = File(path).existsSync();
+                    final statusColor = done
+                        ? MobileDesign.statusCaptioned
+                        : fromCard
+                            ? MobileDesign.statusNew
+                            : MobileDesign.statusTodo;
                     return Material(
                       color: MobileDesign.button,
                       borderRadius: BorderRadius.circular(6),
                       clipBehavior: Clip.antiAlias,
                       child: InkWell(
                         onTap: () {
+                          if (_selecting) {
+                            _togglePathSelected(path);
+                            return;
+                          }
                           final index = c.imagePaths.indexOf(path);
                           if (index >= 0) c.goToIndex(index);
                           if (widget.onBack == null) {
@@ -230,7 +350,7 @@ class _MobilePhotosPageState extends State<MobilePhotosPage> {
                               )
                             else
                               const ColoredBox(color: MobileDesign.button),
-                            if (current)
+                            if (current && !_selecting)
                               Positioned.fill(
                                 child: DecoratedBox(
                                   decoration: BoxDecoration(
@@ -242,32 +362,71 @@ class _MobilePhotosPageState extends State<MobilePhotosPage> {
                                   ),
                                 ),
                               ),
-                            Positioned(
-                              right: 4,
-                              top: 4,
-                              child: Container(
-                                width: 16,
-                                height: 16,
-                                alignment: Alignment.center,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: done
-                                      ? MobileDesign.statusCaptioned
-                                      : MobileDesign.statusTodo,
+                            if (_selecting && selected)
+                              Positioned.fill(
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    border: Border.all(
+                                      color: MobileDesign.link,
+                                      width: 2,
+                                    ),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
                                 ),
-                                child: done
-                                    ? const Text(
-                                        '✓',
-                                        style: TextStyle(
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.w800,
-                                          color: MobileDesign.selectedFg,
-                                          height: 1,
-                                        ),
-                                      )
-                                    : null,
                               ),
-                            ),
+                            if (_selecting)
+                              Positioned(
+                                left: 4,
+                                top: 4,
+                                child: Container(
+                                  width: 20,
+                                  height: 20,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: selected
+                                        ? MobileDesign.link
+                                        : MobileDesign.button,
+                                    border: Border.all(
+                                      color: selected
+                                          ? MobileDesign.link
+                                          : MobileDesign.textMuted,
+                                      width: 1.5,
+                                    ),
+                                  ),
+                                  child: selected
+                                      ? const Icon(
+                                          PhosphorIconsBold.check,
+                                          size: 12,
+                                          color: MobileDesign.selectedFg,
+                                        )
+                                      : null,
+                                ),
+                              )
+                            else
+                              Positioned(
+                                right: 4,
+                                top: 4,
+                                child: Container(
+                                  width: 16,
+                                  height: 16,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: statusColor,
+                                  ),
+                                  child: done
+                                      ? const Text(
+                                          '✓',
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w800,
+                                            color: MobileDesign.selectedFg,
+                                            height: 1,
+                                          ),
+                                        )
+                                      : null,
+                                ),
+                              ),
                           ],
                         ),
                       ),

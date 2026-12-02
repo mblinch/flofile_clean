@@ -2295,22 +2295,28 @@ class _PinnedSlotState extends State<_PinnedSlot> {
           children: [
             PhosphorIcon(
               PhosphorIconsRegular.pushPin,
-              size: 12,
+              size: 13,
               color: FfTokens.pinnedHint,
             ),
             SizedBox(width: 5),
             Text(
-              'CMD+Click to pin verb',
+              'CMD+',
               maxLines: 1,
               softWrap: false,
               style: TextStyle(
                 fontFamily: FfTokens.fontFamily,
-                fontSize: 11,
+                fontSize: 12,
                 fontWeight: FontWeight.w500,
                 height: 1,
                 color: FfTokens.pinnedHint,
                 decoration: TextDecoration.none,
               ),
+            ),
+            SizedBox(width: 1),
+            PhosphorIcon(
+              PhosphorIconsRegular.mouseLeftClick,
+              size: 14,
+              color: FfTokens.pinnedHint,
             ),
           ],
         ),

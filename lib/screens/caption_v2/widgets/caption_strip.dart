@@ -82,6 +82,7 @@ class CaptionStrip extends StatelessWidget {
     this.keywords,
     this.onKeywordsChanged,
     this.onCaptionChanged,
+    this.onCaptionEditingComplete,
     this.captionHint =
         'Caption will appear here as you add players and a verb.',
     this.onEditTap,
@@ -130,6 +131,9 @@ class CaptionStrip extends StatelessWidget {
 
   /// When set, [fullCaption] is shown in an editable field (mouse + keyboard).
   final ValueChanged<String>? onCaptionChanged;
+
+  /// Called when the caption field loses focus after typing.
+  final VoidCallback? onCaptionEditingComplete;
   final String captionHint;
 
   /// Current inning display (e.g. "2nd"). Null hides the inning controls.
@@ -321,6 +325,7 @@ class CaptionStrip extends StatelessWidget {
             provenanceSpans: provenanceSpans,
             unmatchedTip: unmatchedTip,
             onChanged: onCaptionChanged!,
+            onEditingComplete: onCaptionEditingComplete,
           )
         : fullCaption != null && fullCaption!.trim().isNotEmpty
             ? Text.rich(
@@ -611,6 +616,7 @@ class _CompactCaptionStrip extends StatelessWidget {
                             provenanceSpans: strip.provenanceSpans,
                             unmatchedTip: strip.unmatchedTip,
                             onChanged: strip.onCaptionChanged!,
+                            onEditingComplete: strip.onCaptionEditingComplete,
                           )
                         : Text(
                             text.isEmpty ? strip.captionHint : text,
@@ -688,6 +694,7 @@ class _CaptionEditor extends StatefulWidget {
     required this.hintText,
     required this.tokens,
     required this.onChanged,
+    this.onEditingComplete,
     this.fontSize = 17,
     this.highlightPhrases = const [],
     this.verbHighlightPhrases = const [],
@@ -701,6 +708,7 @@ class _CaptionEditor extends StatefulWidget {
   final FfTokens tokens;
   final double fontSize;
   final ValueChanged<String> onChanged;
+  final VoidCallback? onEditingComplete;
   final List<String> highlightPhrases;
   final List<String> verbHighlightPhrases;
   final String? pinnedVerbPhrase;
@@ -723,6 +731,9 @@ class _CaptionEditorState extends State<_CaptionEditor> {
   }
 
   void _onFocusChanged() {
+    if (!_focusNode.hasFocus) {
+      widget.onEditingComplete?.call();
+    }
     if (mounted) setState(() {});
   }
 

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
@@ -7,6 +9,7 @@ import '../../../theme/ff_tokens.dart';
 import '../data/caption_v2_controller.dart';
 import '../widgets/custom_name_entry.dart';
 import '../widgets/pinned_player_bar.dart';
+import '../widgets/roster_coach_footer.dart';
 import '../widgets/team_players_button.dart';
 import '../widgets/player_row.dart';
 import '../widgets/quiet_filter_field.dart';
@@ -54,6 +57,7 @@ class _RosterColumnState extends State<RosterColumn> {
     _seenPlayerSearchClearGeneration =
         widget.controller.playerSearchClearGeneration;
     widget.controller.addListener(_onController);
+    unawaited(widget.controller.ensureStaffLoaded());
   }
 
   @override
@@ -399,10 +403,16 @@ class _RosterColumnState extends State<RosterColumn> {
                 ),
               ),
             ),
+            RosterCoachFooter(
+              controller: c,
+              isHome: widget.isHome,
+              tokens: t,
+            ),
             TeamPlayersButton(
                 controller: c,
                 isHome: widget.isHome,
                 tokens: t,
+                compactTop: c.staffForSide(isHome: widget.isHome).isNotEmpty,
               ),
           ],
         ),

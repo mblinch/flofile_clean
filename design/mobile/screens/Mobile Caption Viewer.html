@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mobile Caption Viewer</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+<style>
+:root{--bg:#101315;--p:#181D22;--c:#1E242A;--hv:#2A3035;--in:#262D35;--tx:#E8EEF4;--t2:#959AA0;--t3:#6A6E73;--ln:rgba(232,238,244,.12);--ln2:rgba(232,238,244,.18);--ac:#4A7A96;--acs:#20313C;--ace:#3A6076;--gold:#E8C547;--ok:#7FD6A0;--warm:#E8763A}
+*{box-sizing:border-box;margin:0}
+body{background:#07090A;font-family:Inter,system-ui,sans-serif;color:var(--tx);min-height:100vh;display:flex;justify-content:center;align-items:flex-start;gap:56px;padding:40px 16px;flex-wrap:wrap;-webkit-font-smoothing:antialiased;font-feature-settings:"tnum"}
+a{color:#5A8EAB}a:hover{color:var(--tx)}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;-webkit-tap-highlight-color:transparent;text-align:left;padding:0}
+.col{display:flex;flex-direction:column;gap:14px;width:390px}
+.ttl{display:flex;align-items:baseline;gap:10px;padding:0 4px}.ttl b{font-size:15px;font-weight:700}.ttl span{font-size:12px;color:var(--t2)}
+.notes{display:flex;flex-direction:column;gap:6px;font-size:12px;line-height:17px;color:var(--t2);padding:0 4px}.notes b{color:var(--tx);font-weight:600}
+.lbl{font-size:10px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--t3)}
+.phone{width:390px;height:844px;border-radius:52px;background:#000;box-shadow:0 0 0 10px #000,0 0 0 12px #23292F,0 40px 80px rgba(0,0,0,.6);flex:none;overflow:hidden}
+.scr{width:100%;height:100%;background:var(--bg);display:flex;flex-direction:column;position:relative}
+.sb{height:50px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:8px 30px 0 40px;font-size:16px;font-weight:600;position:relative}
+.sb .isl{width:122px;height:36px;border-radius:20px;background:#000;position:absolute;left:50%;top:11px;transform:translateX(-50%)}
+.sb .rt{display:flex;gap:6px;align-items:center}
+.hdr{height:30px;display:flex;align-items:center;gap:4px;padding:0 8px 0 4px;flex:none}
+.hdr .m{flex:1;min-width:0;font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.hdr .m span{color:var(--t2);font-weight:500}
+.ib{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;color:var(--t2);font-size:19px;flex:none}
+.ctr{height:22px;padding:0 7px;border-radius:6px;background:var(--c);font-size:11px;font-weight:600;display:flex;align-items:center;color:var(--t2)}.ctr b{color:var(--tx);font-weight:600}
+.pic{background:#101418 url("uploads/IMG_0668.PNG") no-repeat;position:relative;flex:none;overflow:hidden}
+.ov{position:absolute;display:flex;gap:4px}
+.ov span,.ov button{height:24px;padding:0 7px;border-radius:6px;background:rgba(16,20,24,.82);font-size:11px;font-weight:600;display:flex;align-items:center;gap:4px;color:var(--tx)}
+.ov .sv{color:var(--ok)}
+.chip{height:26px;padding:0 8px;border-radius:7px;background:var(--acs);box-shadow:inset 0 0 0 1px var(--ace);font-size:12px;font-weight:600;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.pn{font-size:12px;font-weight:600;color:var(--t2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;display:flex;align-items:center;height:26px}.pn s{text-decoration:none;color:var(--t3);font-weight:500;margin-left:4px}.chip s{text-decoration:none;color:var(--t2);font-weight:500}
+.pp{height:26px;padding:0 6px 0 8px;border-radius:7px;background:var(--c);box-shadow:inset 0 0 0 1px var(--ln2);font-size:12px;font-weight:600;display:flex;align-items:center;gap:3px;flex:none;white-space:nowrap}.pp i{font-size:10px;color:var(--t2)}
+.capt{font-size:13px;line-height:18px;text-wrap:pretty;color:var(--tx)}.capt .v{color:var(--warm)}.capt .tp{color:var(--t2)}
+.full{font-size:11px;font-weight:600;color:var(--t2);display:flex;align-items:center;gap:3px;height:22px}
+.pmenu{position:absolute;z-index:5;background:var(--p);border-radius:11px;box-shadow:0 0 0 1px var(--ln2),0 16px 32px rgba(0,0,0,.5);padding:4px;display:none;grid-template-columns:repeat(4,52px);gap:2px}
+.pmenu.on{display:grid}
+.pmenu button{height:40px;border-radius:8px;font-size:13px;font-weight:600;color:var(--t2);text-align:center}
+.pmenu button.on{background:var(--acs);color:var(--tx);box-shadow:inset 0 0 0 1px var(--ac)}
+/* vertical */
+.vt{display:flex;gap:10px;padding:0 12px 10px;flex:none;align-items:flex-start}
+.vt .pic{width:160px;height:240px;border-radius:10px}
+.vt .r{flex:1;min-width:0;min-height:240px;display:flex;flex-direction:column;gap:4px}.vt .capt{font-size:12px;line-height:16px}
+.vt .r1{display:flex;flex-direction:column;align-items:flex-start;gap:4px}
+.pc{display:flex;flex-direction:column;gap:4px;flex:none;width:160px}
+.meta{display:flex;justify-content:space-between;gap:6px;font-size:10.5px;font-weight:500;color:var(--t3);white-space:nowrap}.meta span{display:flex;align-items:center;gap:3px;overflow:hidden;text-overflow:ellipsis}.meta i{font-size:11px}
+.meta{position:relative;align-items:center}.inf{width:28px;height:22px;display:grid;place-items:center;color:var(--t2);font-size:15px;border-radius:6px;flex:none;margin-right:-6px}.inf.on{color:var(--tx);background:var(--c)}
+.ipop{position:absolute;right:0;top:26px;z-index:6;background:var(--p);border-radius:10px;box-shadow:0 0 0 1px var(--ln2),0 12px 28px rgba(0,0,0,.5);padding:8px 12px;display:none;flex-direction:column;gap:2px;white-space:nowrap}.ipop.on{display:flex}.ipop b{font-size:15px;font-weight:600;color:var(--tx)}.ipop span:not(.lbl){font-size:11px;color:var(--t2)}
+.pc .meta{flex-direction:column;align-items:flex-start;gap:1px}
+.pb{display:flex;gap:4px}.pb button{flex:1;height:28px;padding:0 9px;border-radius:7px;background:var(--c);box-shadow:inset 0 0 0 1px var(--ln);font-size:11px;font-weight:600;color:var(--tx);display:flex;align-items:center;justify-content:center;gap:4px}.pb i{font-size:13px;color:var(--t2)}
+.pc .pb{margin-top:3px}
+.meta.hm{padding:6px 12px 0;font-size:11px;justify-content:flex-start;gap:10px}.meta.hm .pb button{flex:none}
+/* horizontal */
+.ht .pic{width:390px;height:260px}
+.hc{padding:4px 12px 8px;display:flex;flex-direction:column;gap:5px;flex:none}
+.hc .r1{display:flex;gap:8px;align-items:center}
+.hc .capt{font-size:12px;line-height:16px}
+.per{display:flex;align-items:center;gap:2px;padding:2px 12px 6px;flex:none}.per .lbl{margin:0 8px 0 2px}.per button{flex:1;height:32px;border-radius:8px;font-size:13px;font-weight:600;color:var(--t2);text-align:center}.per button.on{background:var(--hv);color:var(--tx);box-shadow:inset 0 0 0 1px var(--ln2)}
+.tb{display:flex;gap:6px;padding:0 12px;flex:none;align-items:center}
+.tabs{flex:1;display:flex;padding:2px;border-radius:10px;background:var(--p)}
+.tabs button{flex:1;height:34px;border-radius:8px;font-size:13px;font-weight:600;color:var(--t2);text-align:center}
+.tabs button.on{background:var(--c);color:var(--tx);box-shadow:inset 0 0 0 1px var(--ln2)}
+.tb .ib{width:38px;height:38px;background:var(--p);font-size:16px}
+.list{flex:1;min-height:0;overflow-y:auto;padding:8px 12px 6px;scrollbar-width:none}
+.rg{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}
+.pl{height:50px;border-radius:9px;background:var(--c);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;min-width:0;padding:0 3px}
+.pl span{font-size:8.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--t2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.pl b{font-size:18px;font-weight:700;line-height:20px}
+.pl.on{background:var(--acs);box-shadow:inset 0 0 0 1px var(--ac)}.pl.fav b{color:var(--gold)}
+.vg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:8px}
+.vr{height:44px;display:flex;align-items:center;padding:0 10px;font-size:14px;font-weight:500;border-bottom:1px solid var(--ln);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vr.sel{background:var(--acs);box-shadow:inset 0 0 0 1px var(--ace);border-radius:8px;border-color:transparent}
+.ab{display:flex;gap:6px;padding:6px 12px 0;border-top:1px solid var(--ln);flex:none}
+.ab .ib{width:40px;height:44px;background:var(--c);border-radius:11px;color:var(--tx);font-size:18px}
+.tg{display:flex;background:var(--c);border-radius:11px;padding:0 2px}
+.tg button{width:36px;height:44px;display:grid;place-items:center;font-size:18px;color:var(--tx);text-align:center}
+.tg .dv{width:1px;background:var(--ln);margin:12px 1px}
+.prim{flex:1;height:44px;border-radius:11px;background:linear-gradient(180deg,#243848,#15242E 60%,#0E181F);box-shadow:inset 0 0 0 1px rgba(74,122,150,.95),0 0 18px rgba(74,122,150,.25);color:#fff;font-size:15px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:4px}
+.ftp{width:48px;height:44px;border-radius:11px;background:var(--c);font-size:12px;font-weight:700;text-align:center}
+.home{height:26px;flex:none;display:grid;place-items:end center;padding-bottom:8px}.home i{width:134px;height:5px;border-radius:3px;background:var(--tx);opacity:.85}
+.fs{position:absolute;inset:0;background:#000;z-index:10;display:none;flex-direction:column}
+.fs.on{display:flex}.fs .pic{flex:1;margin-top:60px;background-color:#000}
+.fs .x{position:absolute;top:56px;right:12px;z-index:2;width:40px;height:40px;border-radius:10px;background:rgba(16,20,24,.7);display:grid;place-items:center;font-size:18px}
+.fs .bar{height:80px;display:grid;place-items:center;color:var(--t2);font-size:13px}
+</style></head><body>
+<div id="root" style="display:contents"></div>
+<script>
+const TOR=[["Shead",1],["Leonard",2],["Barnes",4],["Quickley",5],["Bradley",8],["Barrett",9],["McCullar",11],["Bittle",12],["Anderson",13],["Walter",14],["Smith",18],["Poeltl",19],["Graves",22],["Murray-Boyles",30],["Jackson-Davis",32],["Martin",55],["Battle",77]];
+const BKN=[["Brown Jr.",0],["Thomas",1],["Johnson",2],["Martin",3],["Porter",5],["Demin",8],["Wilson",12],["Saraf",13],["Sharpe",20],["Clowney",21],["Traoré",25],["Claxton",33]];
+const verbs=["Arrivals","Bench","Blocks","Celebrates","Defends","Dribbles","Drives","Dunks","Fouls","Free Throw","High Fives","Huddles","Looks On","Passes","Reacts","Rebounds","Shoots","Smiles","Steals","Warms Up"];
+const pers=["Pre","1st","2nd","3rd","4th","OT","Post"];
+const core='<b style="font-weight:600">Mikel Brown Jr. #0</b> of the Brooklyn Nets <span class="v">dribbles</span> against the Toronto Raptors during the first half';
+const tmpl='<span class="tp">TORONTO, CANADA – NOVEMBER 27: </span>'+core+'<span class="tp"> at Scotiabank Arena on November 27, 2026 in Toronto, Canada. NOTE TO USER: User expressly acknowledges and agrees that, by downloading and or using this photograph, User is consenting to the terms and conditions of the Getty Images License Agreement. (Photo by Mark Blinch/Getty Images)</span>';
+const sb='<div class="sb"><span>12:43</span><div class="isl"></div><div class="rt"><i class="ph-fill ph-cell-signal-full"></i><span style="font-size:14px">5G+</span><i class="ph-fill ph-battery-charging" style="color:var(--ok);font-size:22px"></i></div></div>';
+const hdr='<div class="hdr" style="padding-left:16px"><div class="m">BKN @ TOR <span>· Nov 27 · Getty</span></div><div class="ctr"><b>7</b>&nbsp;/ 9</div><button class="ib" style="width:30px;height:30px;font-size:16px"><i class="ph ph-gear-six"></i></button></div>';
+const ov='<div class="ov" style="left:6px;top:6px"><span class="sv"><i class="ph-bold ph-check"></i>Saved</span></div>';
+const pill='<button class="pp" data-pp>1st<i class="ph-bold ph-caret-down"></i></button>';
+const pm='<div class="pmenu" data-pm>'+pers.map(p=>`<button${p==='1st'?' class="on"':''}>${p}</button>`).join('')+'</div>';
+const rest=`<div class="per" data-per><span class="lbl">Period</span>${pers.map(p=>`<button${p==='1st'?' class="on"':''}>${p.replace(/^(\d)(st|nd|rd|th)$/,'$1')}</button>`).join('')}</div>
+<div class="tb"><div class="tabs" data-tabs><button data-t="TOR">TOR</button><button data-t="act">Actions</button><button class="on" data-t="BKN">BKN</button></div><button class="ib"><i class="ph ph-sliders-horizontal"></i></button></div>
+<div class="list" data-list></div>
+<div class="ab"><button class="ib"><i class="ph ph-caret-left"></i></button><div class="tg"><button><i class="ph ph-copy"></i></button><button><i class="ph ph-clipboard-text"></i></button><button><i class="ph ph-arrow-bend-down-left"></i></button><span class="dv"></span><button><i class="ph ph-clock-counter-clockwise"></i></button></div><button class="prim">Save<i class="ph ph-caret-right"></i></button><button class="ftp">FTP</button></div>
+<div class="home"><i></i></div>`;
+const fs=a=>`<div class="fs" data-fsv><button class="x" data-close><i class="ph ph-x"></i></button><div class="pic" data-ph="390,620" data-a="${a}" style="background-size:contain;background-position:center"></div><div class="bar">Swipe for prev / next · pinch to zoom</div></div>`;
+const V=`<div class="col"><div class="ttl"><b>Vertical</b><span>Whole photo left, caption right</span></div>
+<div class="phone" data-screen-label="Viewer vertical"><div class="scr">${sb}${hdr}
+<div class="vt"><div class="pc"><div class="pic" role="button" style="cursor:pointer" data-ph="160,240" data-a="0.6667" data-fs>${ov}</div><div class="meta"><span>MDB-261127-263822</span><span><i class="ph ph-clock"></i>7:42:18 PM</span></div><div class="pb"><button><i class="ph ph-tag"></i>IPTC</button><button><i class="ph ph-crop"></i>Edit</button></div></div>
+<div class="r"><div class="r1"><span class="pn">Mikel Brown Jr. <s>#0</s></span></div>
+<p class="capt" data-capt>${tmpl}</p></div></div>
+${rest}${fs(0.6667)}</div></div>
+<div class="notes"><span><b>Whole 2:3 frame</b>, 160×240 — no crop. Caption, player and period use the empty width beside it.</span><span>Roster: 5 cols × 6 rows visible.</span></div></div>`;
+const H=`<div class="col"><div class="ttl"><b>Horizontal</b><span>Whole photo full-width, caption under</span></div>
+<div class="phone" data-screen-label="Viewer horizontal"><div class="scr">${sb}${hdr}
+<div class="ht"><div class="pic" role="button" style="cursor:pointer" data-ph="390,260" data-a="1.5" data-fs>${ov}</div><div class="meta hm"><span>MDB-261127-263822</span><span><i class="ph ph-clock"></i>7:42:18 PM</span><span style="flex:1"></span><div class="pb"><button><i class="ph ph-tag"></i>IPTC</button><button><i class="ph ph-crop"></i>Edit</button></div></div></div>
+<div class="hc"><div class="r1"><span class="pn">Mikel Brown Jr. <s>#0</s></span></div>
+<p class="capt" data-capt>${tmpl}</p></div>
+${rest}${fs(1.5)}</div></div>
+<div class="notes"><span><b>Whole 3:2 frame</b> edge to edge (390×260). Full caption under it.</span><span>Roster: 5 cols × 4 rows visible; verbs 2 cols.</span></div></div>`;
+const N=`<div class="col" style="width:290px;padding-top:34px"><div class="notes"><span class="lbl">Changes from build</span>
+<span><b>"Saved" banner row → badge</b> on the photo. Saves 50px.</span>
+<span><b>Full caption always visible</b>, 12/16. Your part (player, verb, opponent, period) in white; template text in grey. Vertical: column grows past the photo if a caption is unusually long — never clipped.</span>
+<span><b>Period row</b> sits directly above the team / Actions tabs.</span>
+<span><b>Tabs:</b> plain TOR · Actions · BKN; the two "#⚙" jersey settings merge into one sliders button.</span>
+<span><b>Pager dots removed.</b></span>
+<span><b>Save is teal primary</b>, not white. Tool group: Copy · Paste · Paste last | History.</span>
+<span><b>Filename + time shot</b> under the photo: same line on horizontals, stacked on verticals.</span><span style="display:none"> IPTC + crop stay as overlays.</span>
+<span>BKN names are placeholders.</span></div></div>`;
+document.getElementById('root').innerHTML=V+H+N;
+document.querySelectorAll('[data-ph]').forEach(e=>{const[w,h]=e.dataset.ph.split(',').map(Number);if(e.closest('.fs')){const a=+e.dataset.a;e.style.backgroundImage='none';const i=document.createElement('div');const iw=Math.min(w,h*a),ih=iw/a;i.className='pic';i.style.cssText=`width:${iw}px;height:${ih}px;margin:auto`;i.dataset.ph=iw+','+ih;i.dataset.a=a;e.style.display='flex';e.appendChild(i);crop(i,iw,ih,a);return}crop(e,w,h,+e.dataset.a)});
+function crop(e,w,h,a){const H=a>1;const sh=H?415:528,sw=sh*a;const s=Math.max(h/sh,w/sw);const bw=1186*s;let x=-((H?640:600)*s-w/2);x=Math.min(0,Math.max(w-bw,x));e.style.backgroundSize=bw+'px auto';e.style.backgroundPosition=`${x}px ${-(393*s+(sh*s-h)/2)}px`}
+function fill(s,t){const l=s.querySelector('[data-list]');
+ if(t==='act')l.innerHTML='<div class="vg">'+verbs.map(v=>`<div class="vr${v==='Dribbles'?' sel':''}">${v}</div>`).join('')+'</div>';
+ else l.innerHTML='<div class="rg">'+(t==='TOR'?TOR:BKN).map(([n,j])=>`<div class="pl${t==='BKN'&&j===0?' on':''}${(t==='TOR'&&j===4)?' fav':''}"><span>${n}</span><b>${j}</b></div>`).join('')+'</div>';}
+document.querySelectorAll('.scr').forEach(s=>{fill(s,'BKN');
+ s.querySelector('[data-tabs]').onclick=e=>{const b=e.target.closest('button');if(!b)return;s.querySelectorAll('[data-tabs] button').forEach(x=>x.classList.toggle('on',x===b));fill(s,b.dataset.t)};
+ const per=s.querySelector('[data-per]');per.onclick=e=>{const b=e.target.closest('button');if(!b)return;per.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b))};
+ s.querySelector('[data-fs]').onclick=e=>{if(e.target.closest('.ov button'))return;s.querySelector('[data-fsv]').classList.add('on')};
+ s.querySelector('[data-close]').onclick=()=>s.querySelector('[data-fsv]').classList.remove('on');
+});
+</script>
+</body></html>

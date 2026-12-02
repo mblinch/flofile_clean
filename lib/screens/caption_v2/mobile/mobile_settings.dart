@@ -1,8 +1,11 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
+import '../../../services/admin_service.dart';
 import '../../../services/auth_service.dart';
 import '../../../services/preferences_service.dart';
+import '../../../widgets/app_styled_dialogs.dart';
 import '../../../widgets/bug_report_dialog.dart';
 import '../../../widgets/preferences_dialog.dart';
 import '../caption_v2_flag.dart';
@@ -15,17 +18,39 @@ class MobileSettingsPage extends StatefulWidget {
   const MobileSettingsPage({
     super.key,
     this.controller,
+    this.onLeaveSession,
+    this.onNewSession,
+    this.onGameInfo,
+    this.onToggleMobileLayout,
+    this.onEditRosters,
   });
 
   final CaptionV2Controller? controller;
+  final VoidCallback? onLeaveSession;
+  final VoidCallback? onNewSession;
+  final VoidCallback? onGameInfo;
+  final VoidCallback? onToggleMobileLayout;
+  final VoidCallback? onEditRosters;
 
   static Future<void> open(
     BuildContext context, {
     CaptionV2Controller? controller,
+    VoidCallback? onLeaveSession,
+    VoidCallback? onNewSession,
+    VoidCallback? onGameInfo,
+    VoidCallback? onToggleMobileLayout,
+    VoidCallback? onEditRosters,
   }) {
     return Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => MobileSettingsPage(controller: controller),
+        builder: (_) => MobileSettingsPage(
+          controller: controller,
+          onLeaveSession: onLeaveSession,
+          onNewSession: onNewSession,
+          onGameInfo: onGameInfo,
+          onToggleMobileLayout: onToggleMobileLayout,
+          onEditRosters: onEditRosters,
+        ),
       ),
     );
   }
@@ -99,43 +124,94 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SizedBox(
-            height: 52,
-            child: DecoratedBox(
-              decoration: const BoxDecoration(
-                border: Border(
-                  bottom: BorderSide(color: MobileDesign.divider),
+          MobileSafeHeader(
+            child: Row(
+              children: [
+                IconButton(
+                  tooltip: 'Back to captioning',
+                  onPressed: () => Navigator.of(context).maybePop(),
+                  icon: const Icon(
+                    PhosphorIconsRegular.caretLeft,
+                    color: MobileDesign.text,
+                  ),
                 ),
-              ),
-              child: Row(
-                children: [
-                  IconButton(
-                    tooltip: 'Back to captioning',
-                    onPressed: () => Navigator.of(context).maybePop(),
-                    icon: const Icon(
-                      PhosphorIconsRegular.caretLeft,
+                const Expanded(
+                  child: Text(
+                    'Settings',
+                    style: TextStyle(
+                      fontFamily: MobileDesign.font,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
                       color: MobileDesign.text,
                     ),
                   ),
-                  const Expanded(
-                    child: Text(
-                      'Settings',
-                      style: TextStyle(
-                        fontFamily: MobileDesign.font,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                        color: MobileDesign.text,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
           Expanded(
             child: ListView(
               padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
               children: [
+                if (widget.controller != null) ...[
+                  _section('SESSION', [
+                    _sessionMatchupRow(widget.controller!),
+                    if (widget.onGameInfo != null)
+                      _link('Game info', 'Search', () {
+                        widget.onGameInfo!();
+                      }),
+                    if (widget.onNewSession != null)
+                      _link('New session', 'Start', () async {
+                        final startNew = await showAppConfirmDialog(
+                          context: context,
+                          title: 'New session',
+                          message:
+                              'Leave this caption session and start a new one?',
+                          cancelLabel: 'Cancel',
+                          confirmLabel: 'New session',
+                        );
+                        if (startNew == true && mounted) {
+                          Navigator.of(context).pop();
+                          widget.onNewSession!();
+                        }
+                      }),
+                    if (widget.onLeaveSession != null)
+                      _link('Back to sessions', 'Leave', () {
+                        Navigator.of(context).pop();
+                        widget.onLeaveSession!();
+                      }),
+                    if (AdminService.isActuallyAdminSync())
+                      ValueListenableBuilder<bool>(
+                        valueListenable: AdminService.previewAsNonAdmin,
+                        builder: (context, preview, _) {
+                          final adminOn = !preview;
+                          return _toggle('Admin mode', adminOn, (v) {
+                            AdminService.setPreviewAsNonAdmin(!v);
+                          });
+                        },
+                      ),
+                    if (AdminService.isActuallyAdminSync() &&
+                        !kCaptionV2MobileDefine &&
+                        !kIsWeb &&
+                        (defaultTargetPlatform == TargetPlatform.macOS ||
+                            defaultTargetPlatform == TargetPlatform.windows ||
+                            defaultTargetPlatform == TargetPlatform.linux))
+                      ValueListenableBuilder<bool>(
+                        valueListenable: captionV2ForceMobilePreview,
+                        builder: (context, forced, _) {
+                          return _toggle('Phone layout preview', forced, (v) {
+                            if (widget.onToggleMobileLayout != null &&
+                                v != captionV2ForceMobilePreview.value) {
+                              widget.onToggleMobileLayout!();
+                            } else {
+                              captionV2ForceMobilePreview.value = v;
+                            }
+                          });
+                        },
+                      ),
+                  ]),
+                  const SizedBox(height: 18),
+                ],
                 _section('ACCOUNT', [
                   SizedBox(
                     height: 50,
@@ -275,7 +351,7 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
                   _link('FTP profiles', 'Open', () {
                     showDialog<void>(
                       context: context,
-                      builder: (_) => const PreferencesDialog(),
+                      builder: (_) => const PreferencesDialog(openFtp: true),
                     );
                   }),
                   _link(
@@ -287,7 +363,8 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
                     () {
                       showDialog<void>(
                         context: context,
-                        builder: (_) => const PreferencesDialog(openVerbs: true),
+                        builder: (_) =>
+                            const PreferencesDialog(openVerbs: true),
                       );
                     },
                   ),
@@ -297,16 +374,15 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
                     () {
                       showDialog<void>(
                         context: context,
-                        builder: (_) => const PreferencesDialog(),
+                        builder: (_) =>
+                            const PreferencesDialog(openCaption: true),
                       );
                     },
                   ),
-                  _link('Rosters', 'Open', () {
-                    showDialog<void>(
-                      context: context,
-                      builder: (_) => const PreferencesDialog(),
-                    );
-                  }),
+                  if (widget.onEditRosters != null)
+                    _link('Rosters', 'Open', () {
+                      widget.onEditRosters!();
+                    }),
                 ]),
                 const SizedBox(height: 18),
                 const Padding(
@@ -404,6 +480,55 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
     return body;
   }
 
+  Widget _sessionMatchupRow(CaptionV2Controller c) {
+    final away = c.awayAbbr.trim();
+    final home = c.homeAbbr.trim();
+    final matchup = away.isNotEmpty && home.isNotEmpty
+        ? '$away @ $home'
+        : (home.isNotEmpty ? home : away);
+    final date = c.currentGameInfoForCaption().gameDate;
+    final months = const [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    final dateBit = date == null
+        ? ''
+        : '${months[date.month - 1]} ${date.day}, ${date.year}';
+    final detail = [
+      if (matchup.isNotEmpty) matchup,
+      if (dateBit.isNotEmpty) dateBit,
+    ].join(' · ');
+    return SizedBox(
+      height: 50,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            detail.isEmpty ? 'No game selected' : detail,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontFamily: MobileDesign.font,
+              fontSize: 15,
+              color: MobileDesign.text,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _section(String title, List<Widget> rows) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -428,18 +553,21 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
             border: Border.all(color: MobileDesign.surfaceBorder),
           ),
           clipBehavior: Clip.antiAlias,
-          child: Column(
-            children: [
-              for (var i = 0; i < rows.length; i++) ...[
-                if (i > 0)
-                  const Divider(
-                    height: 1,
-                    thickness: 1,
-                    color: MobileDesign.surfaceBorder,
-                  ),
-                rows[i],
+          child: Material(
+            color: Colors.transparent,
+            child: Column(
+              children: [
+                for (var i = 0; i < rows.length; i++) ...[
+                  if (i > 0)
+                    const Divider(
+                      height: 1,
+                      thickness: 1,
+                      color: MobileDesign.surfaceBorder,
+                    ),
+                  rows[i],
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ],

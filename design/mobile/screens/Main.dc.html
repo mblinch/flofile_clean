@@ -42,7 +42,10 @@ a{color:#8fb6e0}a:hover{color:#b9d3ef}
   <div style="height: 196px; flex-shrink: 0; position: relative; background: #000">
     <img src="{{photo}}" alt="Current photo" style="width: 100%; height: 100%; object-fit: cover; display: block">
     <div style="position: absolute; left: 10px; bottom: 10px; font-size: 11px; font-weight: 600; color: #fff; background: rgba(0,0,0,0.55); padding: 4px 8px; border-radius: 6px">{{fileName}}</div>
-    <button aria-label="Edit photo" style="position: absolute; right: 10px; bottom: 8px; height: 32px; border: 0; border-radius: 8px; background: rgba(0,0,0,0.6); color: #fff; font-family: Inter, sans-serif; font-size: 12px; font-weight: 600; padding: 0 12px; cursor: pointer">Edit</button>
+    <div style="position: absolute; right: 10px; bottom: 8px; display: flex; gap: 6px">
+      <button aria-label="View IPTC" style="height: 32px; border: 0; border-radius: 8px; background: rgba(0,0,0,0.6); color: #fff; font-family: Inter, sans-serif; font-size: 12px; font-weight: 600; padding: 0 12px; cursor: pointer">IPTC</button>
+      <button aria-label="Edit photo" style="height: 32px; border: 0; border-radius: 8px; background: rgba(0,0,0,0.6); color: #fff; font-family: Inter, sans-serif; font-size: 12px; font-weight: 600; padding: 0 12px; cursor: pointer">Edit</button>
+    </div>
   </div>
 
   <div style="height: 30px; flex-shrink: 0; display: flex; align-items: center; padding: 0 14px; background: {{bannerBg}}; color: {{bannerFg}}; font-size: 12px; font-weight: 600">{{bannerText}}</div>

@@ -86,12 +86,112 @@ class AppDelegate: FlutterAppDelegate {
     invokeMenu("setWindowSize", arguments: ["width": 1600, "height": 1000])
   }
 
+  private var pendingIncomingPaths: [String] = []
+  private var incomingChannel: FlutterMethodChannel?
+
   override func applicationDidFinishLaunching(_ notification: Notification) {
     super.applicationDidFinishLaunching(notification)
     // Check for updates shortly after launch so the window is up first
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
       self?.updaterController.checkForUpdates(nil)
     }
+    // Install channel + flush launch-opened files once Flutter is ready.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+      self?.ensureIncomingFilesChannel()
+      self?.flushPendingIncomingFiles()
+    }
+  }
+
+  override func application(_ sender: NSApplication, openFile filename: String) -> Bool {
+    return ingestIncomingFiles([filename])
+  }
+
+  override func application(_ sender: NSApplication, openFiles filenames: [String]) {
+    if ingestIncomingFiles(filenames) {
+      sender.reply(toOpenOrPrint: .success)
+    } else {
+      sender.reply(toOpenOrPrint: .failure)
+    }
+  }
+
+  @discardableResult
+  private func ingestIncomingFiles(_ filenames: [String]) -> Bool {
+    let supported = Set(["jpg", "jpeg", "png", "tif", "tiff"])
+    var delivered: [String] = []
+    for filename in filenames {
+      let ext = (filename as NSString).pathExtension.lowercased()
+      guard supported.contains(ext) else { continue }
+      let url = URL(fileURLWithPath: filename)
+      do {
+        let dest = try copyIncomingFile(from: url)
+        delivered.append(dest.path)
+      } catch {
+        NSLog("IncomingFiles: failed to copy \(url.lastPathComponent): \(error)")
+      }
+    }
+    guard !delivered.isEmpty else { return false }
+    deliverIncomingPaths(delivered)
+    return true
+  }
+
+  private func copyIncomingFile(from url: URL) throws -> URL {
+    let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+    let inbox = docs.appendingPathComponent("Incoming", isDirectory: true)
+    try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+
+    var dest = inbox.appendingPathComponent(url.lastPathComponent)
+    if FileManager.default.fileExists(atPath: dest.path) {
+      let stamp = Int(Date().timeIntervalSince1970)
+      let base = dest.deletingPathExtension().lastPathComponent
+      let ext = dest.pathExtension
+      dest = inbox.appendingPathComponent("\(base)-\(stamp).\(ext)")
+    }
+    if FileManager.default.fileExists(atPath: dest.path) {
+      try FileManager.default.removeItem(at: dest)
+    }
+    try FileManager.default.copyItem(at: url, to: dest)
+    return dest
+  }
+
+  @discardableResult
+  private func ensureIncomingFilesChannel() -> FlutterMethodChannel? {
+    if let existing = incomingChannel { return existing }
+    guard let messenger = flutterMessenger else { return nil }
+    let channel = FlutterMethodChannel(
+      name: "caption_writer/incoming_files",
+      binaryMessenger: messenger
+    )
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      if call.method == "getPending" {
+        let paths = self.pendingIncomingPaths
+        self.pendingIncomingPaths.removeAll()
+        result(paths)
+        return
+      }
+      result(FlutterMethodNotImplemented)
+    }
+    incomingChannel = channel
+    return channel
+  }
+
+  private func deliverIncomingPaths(_ paths: [String]) {
+    guard !paths.isEmpty else { return }
+    guard let channel = ensureIncomingFilesChannel() else {
+      pendingIncomingPaths.append(contentsOf: paths)
+      return
+    }
+    channel.invokeMethod("openFiles", arguments: paths)
+  }
+
+  private func flushPendingIncomingFiles() {
+    guard !pendingIncomingPaths.isEmpty else { return }
+    let paths = pendingIncomingPaths
+    pendingIncomingPaths.removeAll()
+    deliverIncomingPaths(paths)
   }
 
   override func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

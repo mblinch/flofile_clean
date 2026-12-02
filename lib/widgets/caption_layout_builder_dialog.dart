@@ -74,9 +74,10 @@ class CaptionLayoutBuilderDialog extends StatefulWidget {
   /// Edits in-memory wire drafts instead of writing user preferences.
   final bool adminMode;
 
-  /// When false, built-in Getty / Imagn / AP / CP structures are read-only.
-  /// Users Duplicate to make an editable Custom copy. Defaults to [adminMode]
-  /// so session embeds can unlock for admins without flipping admin chrome.
+  /// When true, users may overwrite built-in wire baselines (admin publish /
+  /// local wire defaults). When false, users can still adjust the open wire
+  /// but saving must create a Custom / named library style. Defaults to
+  /// [adminMode] so session embeds unlock publish for admins only.
   final bool allowEditCoreStyles;
   final WireStyle? initialWire;
   final CaptionTemplate? initialTemplate;
@@ -1923,7 +1924,10 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
     }
     final prefs = await PreferencesService.getInstance();
     await prefs.saveCaptionTemplate(normalized);
+    // Never let regular users overwrite published admin wire masters.
     if (syncBuiltInWireDefault &&
+        !_requiresSaveAsNewStyle &&
+        (widget.adminMode || widget.allowEditCoreStyles) &&
         _isBuiltInWire(_selectedWire) &&
         _selectedSavedStyleId == null) {
       await prefs.saveCaptionTemplateWireDefault(_selectedWire, normalized);
@@ -2094,30 +2098,24 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
   }
 
   /// Built-in Getty / Imagn / AP / CP match the published admin originals.
-  /// Users cannot edit them in place — Duplicate (or a named save) creates an
-  /// editable Custom / library style. Admins pass [allowEditCoreStyles].
-  bool get _requiresSaveAsNewStyle => _coreStyleLocked;
-
-  /// Built-in wire styles are view-only unless the host allows core edits.
-  bool get _coreStyleLocked =>
+  /// Users may adjust them, but must Save as a new Custom / named style —
+  /// never overwrite the wire master. Admins pass [allowEditCoreStyles].
+  bool get _requiresSaveAsNewStyle =>
+      !widget.adminMode &&
       !widget.allowEditCoreStyles &&
       _selectedSavedStyleId == null &&
       _isBuiltInWire(_selectedWire);
 
-  bool _tokenIsLockedCore(String token) =>
-      !widget.allowEditCoreStyles && CaptionStyleCatalog.isCoreWireToken(token);
+  /// Editing is unlocked; published wires are protected at save time via
+  /// [_requiresSaveAsNewStyle]. Kept so call sites that still gate on this
+  /// name stay no-ops for the editable-but-protected UX.
+  bool get _coreStyleLocked => false;
 
-  /// Greys out and blocks interaction for read-only built-in styles.
-  Widget _lockableEditorSurface({required Widget child}) {
-    if (!_coreStyleLocked) return child;
-    return IgnorePointer(
-      ignoring: true,
-      child: Opacity(
-        opacity: 0.42,
-        child: child,
-      ),
-    );
-  }
+  /// Built-ins are editable; no longer shown as locked in the menu.
+  bool _tokenIsLockedCore(String token) => false;
+
+  /// No-op wrapper (built-ins are editable). Kept so call sites stay stable.
+  Widget _lockableEditorSurface({required Widget child}) => child;
 
   CaptionStyleLibraryEntry? _entryForSavedStyleToken(String token) {
     if (!token.startsWith('saved:')) return null;
@@ -3753,8 +3751,9 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
   }
 
   /// Applies the current layout as the active caption style and closes.
-  /// Built-in wires stay published originals — Duplicate first to edit.
-  /// Named library rows stay named. Use [_saveAsTemplate] for a new named style.
+  /// Built-in wire edits become [WireStyle.custom] so the published admin
+  /// originals stay intact. Named library rows stay named. Use
+  /// [_saveAsTemplate] for a new named style.
   Future<void> _done() async {
     if (!_prefsLoaded) {
       if (!mounted) return;
@@ -3770,9 +3769,11 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
       _autosaveDebounce?.cancel();
       _flushAllEditorsIntoTemplate();
 
-      // Built-in admin styles are read-only for users — apply the published
-      // baseline. Duplicate creates an editable Custom copy.
-      if (_coreStyleLocked) {
+      // Unchanged built-in wire: keep the published style. Dirty built-ins
+      // fall through and promote to Custom — do not overwrite wire masters.
+      if (!widget.adminMode &&
+          _requiresSaveAsNewStyle &&
+          _templateSnapshot() == _lastSavedTemplateSnapshot) {
         final prefs = await PreferencesService.getInstance();
         final baseline = _wiredBaseline(_selectedWire);
         await prefs.saveCaptionTemplate(baseline);
@@ -3782,10 +3783,9 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                'Using the published ${_wireStyleDropdownLabel(_selectedWire)} caption. '
-                'Duplicate to make your own editable structure.',
+                'Using the published ${_wireStyleDropdownLabel(_selectedWire)} caption.',
               ),
-              duration: const Duration(seconds: 3),
+              duration: const Duration(seconds: 2),
             ),
           );
           return;
@@ -3797,7 +3797,8 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
       final prefs = await PreferencesService.getInstance();
       var toSave = _template.normalizePerOccurrenceLists();
       // Only treat as a named library edit when the user actually selected a
-      // saved: menu row (template.id == library entry id).
+      // saved: menu row (template.id == library entry id). Built-in wires
+      // always promote to Custom on Done so admin masters stay protected.
       final libId = _selectedSavedStyleId;
       final editingNamedLibrary = libId != null && toSave.id == libId;
       final sourceWire = _selectedWire;
@@ -4023,6 +4024,8 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
             _selectedWire = _template.wireStyle;
             _markStructureSaved(applied);
           });
+          widget.onDraftChanged?.call(_selectedWire, applied!);
+          widget.onWireChanged?.call(_selectedWire);
           snackMessage = 'Saved "$trimmed" and applied it as the active caption style.';
           final shouldClose = _closeDialogAfterSaveAs;
           _closeDialogAfterSaveAs = false;
@@ -6331,7 +6334,13 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
   /// Host action: copy the current layout to an editable Custom style.
   void duplicateCaptionStyle() => _duplicateCaptionStyle();
 
-  /// True when the open built-in wire structure cannot be edited in place.
+  /// Host action: name and save the current layout as a user caption structure.
+  void saveAsNewCaptionStructure() => _saveAsTemplate();
+
+  /// True when the open built-in wire cannot be overwritten (Save as new only).
+  bool get requiresSaveAsNewStyle => _requiresSaveAsNewStyle;
+
+  /// Legacy alias — built-ins are editable; use [requiresSaveAsNewStyle].
   bool get isCoreStyleLocked => _coreStyleLocked;
 
   /// Whether Structure PREVIEW colour-codes resolved slots.
@@ -8053,49 +8062,8 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
                   color: t.textTertiary,
                 ),
               ),
-              if (_coreStyleLocked) ...[
-                const SizedBox(width: 6),
-                PhosphorIcon(
-                  PhosphorIconsRegular.lock,
-                  size: 12,
-                  color: t.text.withValues(alpha: 0.45),
-                ),
-              ],
               const Spacer(),
-              if (embed && _coreStyleLocked)
-                Material(
-                  color: Colors.transparent,
-                  borderRadius: BorderRadius.circular(8),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(8),
-                    onTap: _duplicateCaptionStyle,
-                    child: Container(
-                      height: 28,
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          PhosphorIcon(
-                            PhosphorIconsRegular.copy,
-                            size: 12,
-                            color: t.accent,
-                          ),
-                          const SizedBox(width: 5),
-                          Text(
-                            'Make my own',
-                            style: TextStyle(
-                              fontFamily: FfTokens.fontFamily,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: t.accent,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                )
-              else if (embed)
+              if (embed)
                 Material(
                   color: _structureInsertPaletteOpen
                       ? t.selected
@@ -8159,14 +8127,12 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
                 Expanded(
                   child: _nocturneStructureFormulaField(expands: true),
                 ),
-                if (!_coreStyleLocked) ...[
-                  if (embed && _structureInsertPaletteOpen) ...[
-                    const SizedBox(height: 6),
-                    _nocturneStructureAddPalette(forceInline: true),
-                  ] else if (!embed) ...[
-                    const SizedBox(height: 8),
-                    _nocturneStructureAddPalette(),
-                  ],
+                if (embed && _structureInsertPaletteOpen) ...[
+                  const SizedBox(height: 6),
+                  _nocturneStructureAddPalette(forceInline: true),
+                ] else if (!embed) ...[
+                  const SizedBox(height: 8),
+                  _nocturneStructureAddPalette(),
                 ],
               ],
             ),
@@ -8193,8 +8159,14 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
         });
         return;
       }
+      // Regular users cannot overwrite admin wire masters — name a new style.
+      if (_requiresSaveAsNewStyle) {
+        _saveAsTemplate();
+        return;
+      }
       await _persistCaptionLayoutToPreferences(
-        syncBuiltInWireDefault: _selectedSavedStyleId == null,
+        syncBuiltInWireDefault: _selectedSavedStyleId == null &&
+            (widget.adminMode || widget.allowEditCoreStyles),
         allowSkipIfUnchanged: false,
       );
       if (!mounted) return;
@@ -8306,13 +8278,18 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
   Widget _nocturneStructureFooter() {
     final t = _ffOf(context);
     final dirty = _structureEditorDirty;
-    final showSaveAsDefault = widget.adminMode || dirty;
+    final saveAsNew = _requiresSaveAsNewStyle;
+    // Admin: publish wire master. Users on a built-in: Save as new profile.
+    // Users on Custom / named: optional Save as default is not shown.
+    final showSecondarySave = widget.adminMode || (dirty && saveAsNew);
     // Pencil / layout dialog: Save applies the selected wire (or edits) and
     // closes. Admin embed keeps Save as default as the publish action.
     final showApplySave = !widget.adminMode;
     final cleanLabel = widget.adminMode
         ? 'Saved as default'
         : 'Using ${_wireStyleDropdownLabel(_selectedWire)}';
+    final secondaryLabel =
+        saveAsNew ? 'Save as new…' : 'Save as default';
     return SizedBox(
       width: double.infinity,
       height: 56,
@@ -8340,7 +8317,9 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
                       const SizedBox(width: 8),
                       Flexible(
                         child: Text(
-                          'Unsaved changes',
+                          saveAsNew
+                              ? 'Unsaved — admin structure stays unchanged'
+                              : 'Unsaved changes',
                           softWrap: false,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -8399,9 +8378,9 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
                     ),
                     const SizedBox(width: 8),
                   ],
-                  if (showSaveAsDefault) ...[
+                  if (showSecondarySave) ...[
                     _nocturneFooterAction(
-                      label: 'Save as default',
+                      label: secondaryLabel,
                       enabled: dirty,
                       primary: !showApplySave,
                       onTap: () => unawaited(_saveStructureAsDefault()),

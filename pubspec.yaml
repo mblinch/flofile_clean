@@ -70,13 +70,17 @@ dependencies:
   timezone: ^0.10.1
   firebase_auth: ^6.5.1
   google_sign_in: ^7.2.0
-  google_mlkit_text_recognition: ^0.17.1
+  # google_mlkit_text_recognition: blocked on Apple Silicon iOS simulators
+  # (no arm64). Jersey OCR uses macOS Vision instead. Re-add for device builds
+  # if the unused TextRecognitionPage is wired up again.
   image_picker: ^1.2.4
   firebase_remote_config: ^6.7.0
   sentry_flutter: ^9.30.1
   flutter_secure_storage: ^10.3.4
   cloud_functions: ^6.5.1
   uuid: ^4.6.0
+  # System share sheet (AirDrop) on iOS / macOS
+  share_plus: ^10.1.4
 
 dev_dependencies:
   flutter_test:

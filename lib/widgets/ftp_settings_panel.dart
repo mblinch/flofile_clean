@@ -582,23 +582,38 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
   }
 
   Widget _twoUp({required Widget left, required Widget right, double rightWidth = 0}) {
-    if (rightWidth > 0) {
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(child: left),
-          const SizedBox(width: 10),
-          SizedBox(width: rightWidth, child: right),
-        ],
-      );
-    }
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(child: left),
-        const SizedBox(width: 10),
-        Expanded(child: right),
-      ],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final stack = constraints.maxWidth < 420;
+        if (stack) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              left,
+              const SizedBox(height: 10),
+              right,
+            ],
+          );
+        }
+        if (rightWidth > 0) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: left),
+              const SizedBox(width: 10),
+              SizedBox(width: rightWidth, child: right),
+            ],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: left),
+            const SizedBox(width: 10),
+            Expanded(child: right),
+          ],
+        );
+      },
     );
   }
 
@@ -649,106 +664,136 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
 
   Widget _buildBody() {
     const gap = 10.0;
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _nameController,
-                  autofocus: _creatingNew,
-                  style: const TextStyle(
-                    fontFamily: FfTokens.fontFamily,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: FfTokens.sessionTx,
-                  ),
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    border: InputBorder.none,
-                    contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                  ),
-                  onChanged: (_) => setState(() {}),
-                ),
-              ),
-              if (!_creatingNew && _currentProfile != null) ...[
-                _IconTextBtn(
-                  icon: PhosphorIconsRegular.copy,
-                  label: 'Duplicate',
-                  onTap: _duplicateProfile,
-                ),
-                _IconTextBtn(
-                  icon: PhosphorIconsRegular.trash,
-                  label: 'Delete',
-                  danger: true,
-                  onTap: _testing ? null : _delete,
-                ),
-              ],
-            ],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final phone = constraints.maxWidth < 420;
+        return SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+            phone ? 12 : 20,
+            16,
+            phone ? 12 : 20,
+            18,
           ),
-          const SizedBox(height: 16),
-          AppDialogFfStyle(
-            enabled: true,
-            child: Column(
-              children: [
-                _twoUp(
-                  rightWidth: 92,
-                  left: AppDialogLabeledTextField(
-                    label: 'Host',
-                    controller: _hostController,
-                    required: true,
-                    bottomGap: gap,
-                  ),
-                  right: AppDialogLabeledTextField(
-                    label: 'Port',
-                    controller: _portController,
-                    keyboardType: TextInputType.number,
-                    bottomGap: gap,
-                  ),
-                ),
-                _twoUp(
-                  left: AppDialogLabeledTextField(
-                    label: 'Username',
-                    controller: _usernameController,
-                    required: true,
-                    bottomGap: gap,
-                  ),
-                  right: AppDialogLabeledTextField(
-                    label: 'Password',
-                    controller: _passwordController,
-                    obscureText: true,
-                    required: true,
-                    bottomGap: gap,
-                  ),
-                ),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Expanded(
-                      child: AppDialogLabeledTextField(
-                        label: 'Remote path',
-                        controller: _remotePathController,
-                        bottomGap: 0,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _nameController,
+                      autofocus: _creatingNew,
+                      style: const TextStyle(
+                        fontFamily: FfTokens.fontFamily,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: FfTokens.sessionTx,
                       ),
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        border: InputBorder.none,
+                        contentPadding:
+                            EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      ),
+                      onChanged: (_) => setState(() {}),
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: SizedBox(
-                        height: kAppDialogControlHeight,
-                        child: _PassiveToggle(
-                          value: _passiveMode,
-                          onChanged: (v) => setState(() => _passiveMode = v),
-                        ),
-                      ),
+                  ),
+                  if (!_creatingNew && _currentProfile != null) ...[
+                    _IconTextBtn(
+                      icon: PhosphorIconsRegular.copy,
+                      label: 'Duplicate',
+                      onTap: _duplicateProfile,
+                    ),
+                    _IconTextBtn(
+                      icon: PhosphorIconsRegular.trash,
+                      label: 'Delete',
+                      danger: true,
+                      onTap: _testing ? null : _delete,
                     ),
                   ],
+                ],
+              ),
+              const SizedBox(height: 16),
+              AppDialogFfStyle(
+                enabled: true,
+                child: Column(
+                  children: [
+                    _twoUp(
+                      rightWidth: 92,
+                      left: AppDialogLabeledTextField(
+                        label: 'Host',
+                        controller: _hostController,
+                        required: true,
+                        bottomGap: gap,
+                      ),
+                      right: AppDialogLabeledTextField(
+                        label: 'Port',
+                        controller: _portController,
+                        keyboardType: TextInputType.number,
+                        bottomGap: gap,
+                      ),
+                    ),
+                    _twoUp(
+                      left: AppDialogLabeledTextField(
+                        label: 'Username',
+                        controller: _usernameController,
+                        required: true,
+                        bottomGap: gap,
+                      ),
+                      right: AppDialogLabeledTextField(
+                        label: 'Password',
+                        controller: _passwordController,
+                        obscureText: true,
+                        required: true,
+                        bottomGap: gap,
+                      ),
+                    ),
+                    if (phone)
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          AppDialogLabeledTextField(
+                            label: 'Remote path',
+                            controller: _remotePathController,
+                            bottomGap: gap,
+                          ),
+                          SizedBox(
+                            height: kAppDialogControlHeight,
+                            child: _PassiveToggle(
+                              value: _passiveMode,
+                              onChanged: (v) =>
+                                  setState(() => _passiveMode = v),
+                            ),
+                          ),
+                        ],
+                      )
+                    else
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Expanded(
+                            child: AppDialogLabeledTextField(
+                              label: 'Remote path',
+                              controller: _remotePathController,
+                              bottomGap: 0,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: SizedBox(
+                              height: kAppDialogControlHeight,
+                              child: _PassiveToggle(
+                                value: _passiveMode,
+                                onChanged: (v) =>
+                                    setState(() => _passiveMode = v),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                  ],
                 ),
-              ],
-            ),
-          ),
+              ),
           const SizedBox(height: 16),
           const Divider(height: 1, color: FfTokens.sessionLn),
           const SizedBox(height: 16),
@@ -866,20 +911,22 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
               ),
             ),
           ),
-          const SizedBox(height: 6),
-          Text(
-            _renamePreview,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontFamily: 'JetBrains Mono',
-              fontSize: 11,
-              fontWeight: FontWeight.w500,
-              color: FfTokens.sessionT3,
-            ),
+              const SizedBox(height: 6),
+              Text(
+                _renamePreview,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontFamily: 'JetBrains Mono',
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                  color: FfTokens.sessionT3,
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -903,56 +950,114 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
       statusText = '';
     }
 
+    final actions = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _SessionBtn(
+          icon: PhosphorIconsRegular.plugsConnected,
+          label: _testing ? 'Testing…' : 'Test',
+          onTap: _testing ? null : _testConnection,
+        ),
+        if (!widget.embedded) ...[
+          const SizedBox(width: 8),
+          _SessionBtn(
+            label: 'Cancel',
+            ghost: true,
+            onTap: () async {
+              if (!await confirmLeave()) return;
+              widget.onClose?.call();
+            },
+          ),
+        ],
+        const SizedBox(width: 8),
+        _SessionBtn(
+          label: 'Save',
+          primary: true,
+          onTap: _testing ? null : () => _save(),
+        ),
+      ],
+    );
+
     return Container(
-      padding: const EdgeInsets.fromLTRB(18, 10, 14, 10),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       decoration: const BoxDecoration(
         border: Border(top: BorderSide(color: FfTokens.sessionLn)),
       ),
-      child: Row(
-        children: [
-          Expanded(
-            child: statusText.isEmpty
-                ? const SizedBox.shrink()
-                : Row(
-                    children: [
-                      PhosphorIcon(statusIcon, size: 15, color: statusColor),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          statusText,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontFamily: FfTokens.fontFamily,
-                            fontSize: 12,
-                            color: statusColor,
-                          ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final stack = constraints.maxWidth < 420;
+          final status = statusText.isEmpty
+              ? const SizedBox.shrink()
+              : Row(
+                  children: [
+                    PhosphorIcon(statusIcon, size: 15, color: statusColor),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        statusText,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: FfTokens.fontFamily,
+                          fontSize: 12,
+                          color: statusColor,
                         ),
                       ),
-                    ],
-                  ),
-          ),
-          _SessionBtn(
-            icon: PhosphorIconsRegular.plugsConnected,
-            label: _testing ? 'Testing…' : 'Test connection',
-            onTap: _testing ? null : _testConnection,
-          ),
-          if (!widget.embedded) ...[
-            const SizedBox(width: 8),
-            _SessionBtn(
-              label: 'Cancel',
-              ghost: true,
-              onTap: () async {
-                if (!await confirmLeave()) return;
-                widget.onClose?.call();
-              },
+                    ),
+                  ],
+                );
+          if (stack) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                status,
+                if (statusText.isNotEmpty) const SizedBox(height: 8),
+                Align(alignment: Alignment.centerRight, child: actions),
+              ],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(child: status),
+              actions,
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildMobileProfilePicker() {
+    final names = _profiles.keys.toList();
+    return SizedBox(
+      height: 48,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+        children: [
+          if (_creatingNew)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: _MobileProfileChip(
+                label: _newProfileLabel,
+                selected: true,
+                onTap: () {},
+              ),
             ),
-          ],
-          const SizedBox(width: 8),
-          _SessionBtn(
-            label: 'Save',
-            primary: true,
-            onTap: _testing ? null : () => _save(),
+          for (final name in names)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: _MobileProfileChip(
+                label: name,
+                selected: !_creatingNew && name == _currentProfile,
+                onTap: () => _selectProfile(name),
+              ),
+            ),
+          _MobileProfileChip(
+            label: 'Add',
+            selected: false,
+            onTap: _startNewProfile,
+            accent: true,
           ),
         ],
       ),
@@ -961,58 +1066,114 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // Header
-        SizedBox(
-          height: 52,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(18, 0, 10, 0),
-            child: Row(
-              children: [
-                const PhosphorIcon(
-                  PhosphorIconsRegular.cloudArrowUp,
-                  size: 18,
-                  color: FfTokens.accentHover,
-                ),
-                const SizedBox(width: 10),
-                const Expanded(
-                  child: Text(
-                    'FTP profiles',
-                    style: TextStyle(
-                      fontFamily: FfTokens.fontFamily,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: FfTokens.sessionTx,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final phone = constraints.maxWidth < 640;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              height: phone ? 44 : 52,
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(phone ? 12 : 18, 0, 10, 0),
+                child: Row(
+                  children: [
+                    const PhosphorIcon(
+                      PhosphorIconsRegular.cloudArrowUp,
+                      size: 18,
+                      color: FfTokens.accentHover,
                     ),
-                  ),
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      child: Text(
+                        'FTP profiles',
+                        style: TextStyle(
+                          fontFamily: FfTokens.fontFamily,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: FfTokens.sessionTx,
+                        ),
+                      ),
+                    ),
+                    if (!widget.embedded)
+                      _CloseIconButton(
+                        onTap: () async {
+                          if (!await confirmLeave()) return;
+                          widget.onClose?.call();
+                        },
+                      ),
+                  ],
                 ),
-                if (!widget.embedded)
-                  _CloseIconButton(
-                    onTap: () async {
-                      if (!await confirmLeave()) return;
-                      widget.onClose?.call();
-                    },
-                  ),
-              ],
+              ),
+            ),
+            const Divider(height: 1, color: FfTokens.sessionLn),
+            if (phone) ...[
+              _buildMobileProfilePicker(),
+              const Divider(height: 1, color: FfTokens.sessionLn),
+              Expanded(child: _buildBody()),
+            ] else
+              Expanded(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _buildSidebar(),
+                    const VerticalDivider(width: 1, color: FfTokens.sessionLn),
+                    Expanded(child: _buildBody()),
+                  ],
+                ),
+              ),
+            _buildFooter(),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _MobileProfileChip extends StatelessWidget {
+  const _MobileProfileChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.accent = false,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final bool accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = selected
+        ? FfTokens.sessionOnSoft
+        : (accent ? FfTokens.sessionBg : FfTokens.sessionHv);
+    final fg = selected ? FfTokens.sessionTx : FfTokens.sessionT2;
+    return Material(
+      color: bg,
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(999),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: selected ? FfTokens.accentHover : FfTokens.sessionLn,
+            ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontFamily: FfTokens.fontFamily,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: fg,
             ),
           ),
         ),
-        const Divider(height: 1, color: FfTokens.sessionLn),
-        // Body: sidebar + form
-        Expanded(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _buildSidebar(),
-              const VerticalDivider(width: 1, color: FfTokens.sessionLn),
-              Expanded(child: _buildBody()),
-            ],
-          ),
-        ),
-        _buildFooter(),
-      ],
+      ),
     );
   }
 }

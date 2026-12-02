@@ -339,6 +339,66 @@ class RosterFirestoreService {
     }
   }
 
+  /// Reads coach fields from `teams/{teamId}` (`headCoach`, etc.).
+  /// Returns null when Firebase is unavailable or the team doc is missing.
+  /// Returns a map with null values when the doc exists but has no coaches yet.
+  static Future<Map<String, String?>?> readTeamCoachStaff({
+    required String sportId,
+    required String teamId,
+    String rootCollection = leagueRootCollection,
+  }) async {
+    if (!isAvailable) return null;
+    final snap = await teamsCollection(
+      sportId,
+      rootCollection: rootCollection,
+    ).doc(teamId).get();
+    if (!snap.exists) return null;
+    final data = snap.data() ?? const <String, dynamic>{};
+    String? pick(String key) {
+      final v = (data[key] as String?)?.trim();
+      return (v != null && v.isNotEmpty) ? v : null;
+    }
+
+    return {
+      for (final key in _coachKeys) key: pick(key),
+    };
+  }
+
+  /// Resolves [teamName] then reads coach fields. Tries [rootCollection] first,
+  /// then the other known root when [alsoTryOtherRoot] is true.
+  static Future<Map<String, String?>?> readTeamCoachStaffByDisplayName({
+    required String sportId,
+    required String teamName,
+    String rootCollection = leagueRootCollection,
+    bool alsoTryOtherRoot = true,
+  }) async {
+    if (!isAvailable) return null;
+    final roots = <String>[rootCollection];
+    if (alsoTryOtherRoot) {
+      final other = rootCollection == tank01RootCollection
+          ? leagueRootCollection
+          : tank01RootCollection;
+      roots.add(other);
+    }
+    for (final root in roots) {
+      final teamId = await findTeamIdByDisplayName(
+        sportId: sportId,
+        teamName: teamName,
+        rootCollection: root,
+      );
+      if (teamId == null) continue;
+      final staff = await readTeamCoachStaff(
+        sportId: sportId,
+        teamId: teamId,
+        rootCollection: root,
+      );
+      if (staff == null) continue;
+      final hasAny = staff.values.any((v) => (v?.trim().isNotEmpty ?? false));
+      if (hasAny) return staff;
+    }
+    return null;
+  }
+
   /// Reads the team doc first and writes only changed coach fields. Never
   /// blanks out an existing coach — blank / null incoming values are ignored.
   /// Advances `coachStaffUpdatedAt` only when at least one value changed.

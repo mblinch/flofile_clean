@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:dropdown_flutter/custom_dropdown.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../screens/caption_v2/caption_v2_flag.dart';
 import '../services/admin_service.dart';
 import '../services/auth_service.dart';
 import '../services/camera_serial_service.dart';
@@ -44,6 +45,12 @@ class PreferencesDialog extends StatefulWidget {
   /// Open on the Account tab (subscription, devices, delete).
   final bool openAccount;
 
+  /// Open on the FTP tab.
+  final bool openFtp;
+
+  /// Open on the Caption template tab.
+  final bool openCaption;
+
   /// Fired as soon as the verb editor bundle changes.
   final void Function(String sport, Map<String, dynamic> bundle)?
       onVerbCatalogChanged;
@@ -58,6 +65,8 @@ class PreferencesDialog extends StatefulWidget {
     this.initialVerbKey,
     this.createVerbOnOpen = false,
     this.openAccount = false,
+    this.openFtp = false,
+    this.openCaption = false,
     this.onVerbCatalogChanged,
     this.onVerbCatalogPersisted,
   });
@@ -88,9 +97,47 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
   bool _isLoading = true;
   bool _isAdmin = false;
   late _PrefsCategory _selectedCategory;
+  /// On phone: false = category list, true = selected category content.
+  late bool _mobileInCategory;
   Offset _dialogOffset = Offset.zero;
 
   FfTokens get _t => Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
+
+  bool get _isPhone => useIsMobile(context);
+
+  String _categoryLabel(_PrefsCategory c) {
+    switch (c) {
+      case _PrefsCategory.account:
+        return 'Account';
+      case _PrefsCategory.application:
+        return 'Application';
+      case _PrefsCategory.sounds:
+        return 'Sounds';
+      case _PrefsCategory.ftp:
+        return 'FTP';
+      case _PrefsCategory.verbs:
+        return 'Verbs';
+      case _PrefsCategory.caption:
+        return 'Caption';
+    }
+  }
+
+  IconData _categoryIcon(_PrefsCategory c) {
+    switch (c) {
+      case _PrefsCategory.account:
+        return PhosphorIconsRegular.userCircle;
+      case _PrefsCategory.application:
+        return PhosphorIconsRegular.slidersHorizontal;
+      case _PrefsCategory.sounds:
+        return PhosphorIconsRegular.speakerHigh;
+      case _PrefsCategory.ftp:
+        return PhosphorIconsRegular.cloudArrowUp;
+      case _PrefsCategory.verbs:
+        return PhosphorIconsRegular.listBullets;
+      case _PrefsCategory.caption:
+        return PhosphorIconsRegular.textAa;
+    }
+  }
 
   @override
   void initState() {
@@ -99,9 +146,17 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
       _selectedCategory = _PrefsCategory.verbs;
     } else if (widget.openAccount) {
       _selectedCategory = _PrefsCategory.account;
+    } else if (widget.openFtp) {
+      _selectedCategory = _PrefsCategory.ftp;
+    } else if (widget.openCaption) {
+      _selectedCategory = _PrefsCategory.caption;
     } else {
       _selectedCategory = _PrefsCategory.application;
     }
+    _mobileInCategory = widget.openVerbs ||
+        widget.openAccount ||
+        widget.openFtp ||
+        widget.openCaption;
     _initializePreferences();
   }
 
@@ -194,32 +249,230 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
     );
   }
 
+  Future<void> _leaveOrPop() async {
+    final ftp = _ftpPanelKey.currentState;
+    if (ftp != null && !await ftp.confirmLeave()) return;
+    await _captionEditorKey.currentState?.persistEmbeddedEdits();
+    if (!mounted) return;
+    Navigator.of(context).pop();
+  }
+
+  Future<void> _selectCategory(_PrefsCategory category) async {
+    if (_selectedCategory == _PrefsCategory.ftp &&
+        category != _PrefsCategory.ftp) {
+      final ftp = _ftpPanelKey.currentState;
+      if (ftp != null && !await ftp.confirmLeave()) return;
+    }
+    if (_selectedCategory == _PrefsCategory.caption &&
+        category != _PrefsCategory.caption) {
+      await _captionEditorKey.currentState?.persistEmbeddedEdits();
+    }
+    if (!mounted) return;
+    setState(() {
+      _selectedCategory = category;
+      _mobileInCategory = true;
+    });
+  }
+
+  Future<void> _mobileBackToList() async {
+    if (_selectedCategory == _PrefsCategory.ftp) {
+      final ftp = _ftpPanelKey.currentState;
+      if (ftp != null && !await ftp.confirmLeave()) return;
+    }
+    if (_selectedCategory == _PrefsCategory.caption) {
+      await _captionEditorKey.currentState?.persistEmbeddedEdits();
+    }
+    if (!mounted) return;
+    setState(() => _mobileInCategory = false);
+  }
+
   @override
   Widget build(BuildContext context) {
-    const sidebarWidth = 168.0;
-    const contentPadding = 16.0;
-    final size = MediaQuery.sizeOf(context);
-    final width = math.min(1400.0, size.width * 0.94);
-    final height = math.min(720.0, size.height * 0.90);
-
     return AppDialogFfStyle(
       enabled: true,
       child: PopScope(
         canPop: false,
         onPopInvokedWithResult: (didPop, _) async {
           if (didPop) return;
-          final ftp = _ftpPanelKey.currentState;
-          if (ftp != null && !await ftp.confirmLeave()) return;
-          await _captionEditorKey.currentState?.persistEmbeddedEdits();
-          if (!context.mounted) return;
-          Navigator.of(context).pop();
+          if (_isPhone && _mobileInCategory) {
+            await _mobileBackToList();
+            return;
+          }
+          await _leaveOrPop();
         },
-        child: Dialog(
-        backgroundColor: Colors.transparent,
-        insetPadding: const EdgeInsets.all(20),
-        child: Transform.translate(
-          offset: _dialogOffset,
-          child: Container(
+        child: _isPhone ? _buildPhoneShell() : _buildDesktopShell(),
+      ),
+    );
+  }
+
+  Widget _buildPhoneShell() {
+    final size = MediaQuery.sizeOf(context);
+    final pad = MediaQuery.paddingOf(context);
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: EdgeInsets.zero,
+      child: Container(
+        width: size.width,
+        height: size.height,
+        color: _t.bg,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(height: pad.top),
+            SizedBox(
+              height: 52,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(4, 0, 8, 0),
+                child: Row(
+                  children: [
+                    IconButton(
+                      tooltip: _mobileInCategory ? 'Back' : 'Close',
+                      onPressed: () async {
+                        if (_mobileInCategory) {
+                          await _mobileBackToList();
+                        } else {
+                          await _leaveOrPop();
+                        }
+                      },
+                      icon: Icon(
+                        _mobileInCategory
+                            ? PhosphorIconsRegular.caretLeft
+                            : PhosphorIconsRegular.x,
+                        color: _t.text,
+                        size: 20,
+                      ),
+                    ),
+                    Expanded(
+                      child: Text(
+                        _mobileInCategory
+                            ? _categoryLabel(_selectedCategory)
+                            : 'Preferences',
+                        style: TextStyle(
+                          fontFamily: FfTokens.fontFamily,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: _t.text,
+                        ),
+                      ),
+                    ),
+                    if (_mobileInCategory)
+                      IconButton(
+                        tooltip: 'Close',
+                        onPressed: () => unawaited(_leaveOrPop()),
+                        icon: Icon(
+                          PhosphorIconsRegular.x,
+                          color: _t.textSecondary,
+                          size: 18,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            Divider(height: 1, thickness: 1, color: _t.divider),
+            Expanded(
+              child: _isLoading
+                  ? Center(
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: _t.accent,
+                      ),
+                    )
+                  : _mobileInCategory
+                      ? _buildPhoneCategoryBody()
+                      : _buildPhoneCategoryList(),
+            ),
+            SizedBox(height: pad.bottom),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPhoneCategoryList() {
+    const cats = _PrefsCategory.values;
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
+      itemCount: cats.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 2),
+      itemBuilder: (context, i) {
+        final cat = cats[i];
+        return Material(
+          color: _t.surface,
+          borderRadius: BorderRadius.circular(12),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () => unawaited(_selectCategory(cat)),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+              child: Row(
+                children: [
+                  PhosphorIcon(
+                    _categoryIcon(cat),
+                    size: 18,
+                    color: _t.text,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      _categoryLabel(cat),
+                      style: TextStyle(
+                        fontFamily: FfTokens.fontFamily,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: _t.text,
+                      ),
+                    ),
+                  ),
+                  PhosphorIcon(
+                    PhosphorIconsRegular.caretRight,
+                    size: 14,
+                    color: _t.textSecondary,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildPhoneCategoryBody() {
+    switch (_selectedCategory) {
+      case _PrefsCategory.verbs:
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+          child: _buildVerbsContent(),
+        );
+      case _PrefsCategory.caption:
+        return _buildCaptionContent();
+      case _PrefsCategory.ftp:
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+          child: _buildFtpContent(fill: true),
+        );
+      default:
+        return SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
+          child: _buildCategoryContent(),
+        );
+    }
+  }
+
+  Widget _buildDesktopShell() {
+    const sidebarWidth = 168.0;
+    const contentPadding = 16.0;
+    final size = MediaQuery.sizeOf(context);
+    final width = math.min(1400.0, size.width * 0.94);
+    final height = math.min(720.0, size.height * 0.90);
+
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.all(20),
+      child: Transform.translate(
+        offset: _dialogOffset,
+        child: Container(
           width: width,
           height: height,
           decoration: BoxDecoration(
@@ -255,7 +508,7 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
                       Material(
                         color: Colors.transparent,
                         child: InkWell(
-                          onTap: () => Navigator.maybePop(context),
+                          onTap: () => unawaited(_leaveOrPop()),
                           borderRadius: BorderRadius.circular(8),
                           hoverColor: _t.hover,
                           child: SizedBox(
@@ -289,36 +542,12 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
                               child: ListView(
                                 padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
                                 children: [
-                                  _buildSidebarTile(
-                                    _PrefsCategory.account,
-                                    'Account',
-                                    PhosphorIconsRegular.userCircle,
-                                  ),
-                                  _buildSidebarTile(
-                                    _PrefsCategory.application,
-                                    'Application',
-                                    PhosphorIconsRegular.slidersHorizontal,
-                                  ),
-                                  _buildSidebarTile(
-                                    _PrefsCategory.sounds,
-                                    'Sounds',
-                                    PhosphorIconsRegular.speakerHigh,
-                                  ),
-                                  _buildSidebarTile(
-                                    _PrefsCategory.ftp,
-                                    'FTP',
-                                    PhosphorIconsRegular.cloudArrowUp,
-                                  ),
-                                  _buildSidebarTile(
-                                    _PrefsCategory.verbs,
-                                    'Verbs',
-                                    PhosphorIconsRegular.listBullets,
-                                  ),
-                                  _buildSidebarTile(
-                                    _PrefsCategory.caption,
-                                    'Caption',
-                                    PhosphorIconsRegular.textAa,
-                                  ),
+                                  for (final cat in _PrefsCategory.values)
+                                    _buildSidebarTile(
+                                      cat,
+                                      _categoryLabel(cat),
+                                      _categoryIcon(cat),
+                                    ),
                                 ],
                               ),
                             ),
@@ -339,11 +568,24 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
                                     : _selectedCategory ==
                                             _PrefsCategory.caption
                                         ? _buildCaptionContent()
-                                        : SingleChildScrollView(
-                                        padding: const EdgeInsets.all(
-                                            contentPadding),
-                                        child: _buildCategoryContent(),
-                                      ),
+                                        : _selectedCategory ==
+                                                _PrefsCategory.ftp
+                                            ? Padding(
+                                                padding:
+                                                    const EdgeInsets.all(
+                                                  contentPadding,
+                                                ),
+                                                child: _buildFtpContent(
+                                                  fill: true,
+                                                ),
+                                              )
+                                            : SingleChildScrollView(
+                                                padding:
+                                                    const EdgeInsets.all(
+                                                  contentPadding,
+                                                ),
+                                                child: _buildCategoryContent(),
+                                              ),
                               ),
                             ),
                           ],
@@ -352,8 +594,6 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
               ],
             ),
           ),
-        ),
-        ),
         ),
       ),
     );
@@ -371,19 +611,7 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
         color: selected ? _t.hover : Colors.transparent,
         borderRadius: BorderRadius.circular(8),
         child: InkWell(
-          onTap: () async {
-            if (_selectedCategory == _PrefsCategory.ftp &&
-                category != _PrefsCategory.ftp) {
-              final ftp = _ftpPanelKey.currentState;
-              if (ftp != null && !await ftp.confirmLeave()) return;
-            }
-            if (_selectedCategory == _PrefsCategory.caption &&
-                category != _PrefsCategory.caption) {
-              await _captionEditorKey.currentState?.persistEmbeddedEdits();
-            }
-            if (!mounted) return;
-            setState(() => _selectedCategory = category);
-          },
+          onTap: () => unawaited(_selectCategory(category)),
           borderRadius: BorderRadius.circular(8),
           hoverColor: _t.hover,
           child: Container(
@@ -855,8 +1083,10 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  SizedBox(
-                    width: 320,
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: _isPhone ? double.infinity : 320,
+                    ),
                     child: Row(
                       children: [
                         Expanded(
@@ -911,8 +1141,10 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                SizedBox(
-                  width: 320,
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: _isPhone ? double.infinity : 320,
+                  ),
                   child: TextField(
                     controller: _mlbInningTzController,
                     style: TextStyle(fontSize: 11, color: _t.text),
@@ -985,8 +1217,10 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  SizedBox(
-                    width: 220,
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: _isPhone ? double.infinity : 220,
+                    ),
                     child: DropdownFlutter<String>(
                       hintText: 'Select sport',
                       items: const [
@@ -1087,11 +1321,65 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
     );
   }
 
+  Widget _unwrapFlexChild(Widget child) {
+    if (child is Expanded) return child.child;
+    if (child is Flexible) return child.child;
+    return child;
+  }
+
   Widget _buildInlineRow(
     String label, {
     required Widget child,
     bool adminOnly = false,
   }) {
+    final labelCol = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w500,
+            color: _t.text,
+          ),
+        ),
+        if (adminOnly) ...[
+          const SizedBox(height: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 6,
+              vertical: 2,
+            ),
+            decoration: BoxDecoration(
+              color: FfTokens.gold,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: const Text(
+              'Admin only',
+              style: TextStyle(
+                fontSize: 9,
+                fontWeight: FontWeight.w600,
+                color: FfTokens.inkOnGold,
+                height: 1.1,
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+    if (_isPhone) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 10, bottom: 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            labelCol,
+            const SizedBox(height: 8),
+            _unwrapFlexChild(child),
+          ],
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.only(top: 10, bottom: 10),
       child: Row(
@@ -1101,41 +1389,7 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
             width: 160,
             child: Padding(
               padding: const EdgeInsets.only(top: 2),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    label,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w500,
-                      color: _t.text,
-                    ),
-                  ),
-                  if (adminOnly) ...[
-                    const SizedBox(height: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: FfTokens.gold,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: const Text(
-                        'Admin only',
-                        style: TextStyle(
-                          fontSize: 9,
-                          fontWeight: FontWeight.w600,
-                          color: FfTokens.inkOnGold,
-                          height: 1.1,
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
+              child: labelCol,
             ),
           ),
           const SizedBox(width: 16),
@@ -1260,27 +1514,28 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
     );
   }
 
-  Widget _buildFtpContent() {
+  Widget _buildFtpContent({bool fill = false}) {
+    final panel = DecoratedBox(
+      decoration: BoxDecoration(
+        color: FfTokens.sessionPanel,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: FfTokens.sessionLn),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: FtpSettingsPanel(
+          key: _ftpPanelKey,
+          embedded: true,
+        ),
+      ),
+    );
+    if (fill) {
+      return panel;
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SizedBox(
-          height: 520,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: FfTokens.sessionPanel,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: FfTokens.sessionLn),
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: FtpSettingsPanel(
-                key: _ftpPanelKey,
-                embedded: true,
-              ),
-            ),
-          ),
-        ),
+        SizedBox(height: 520, child: panel),
       ],
     );
   }
@@ -1445,17 +1700,21 @@ class _PrefsModeBuffButton extends StatelessWidget {
                 color: enabled ? t.text : t.textSecondary,
               ),
               const SizedBox(width: 10),
-              Text(
-                label,
-                style: TextStyle(
-                  fontFamily: FfTokens.fontFamily,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                  color: t.text,
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: FfTokens.fontFamily,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    color: t.text,
+                  ),
                 ),
               ),
               if (editLabel != null && onEdit != null) ...[
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
                 Material(
                   color: t.sunken,
                   borderRadius: BorderRadius.circular(6),
@@ -1484,7 +1743,7 @@ class _PrefsModeBuffButton extends StatelessWidget {
                   ),
                 ),
               ],
-              const Spacer(),
+              const SizedBox(width: 4),
               Switch(
                 value: enabled,
                 onChanged: (_) => onToggle(),

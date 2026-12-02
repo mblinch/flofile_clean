@@ -513,7 +513,16 @@ class _StartupDialogState extends State<StartupDialog> {
   /// Persists IPTC template + apply mode; returns normalized preset for immediate use.
   /// Preset keys whose template value is blank — to be cleared from files on import.
   Set<String> _computeClearedFields() {
-    const neverClear = {'Time and Date', 'Date', 'Time'};
+    // Caption / Personality / Keywords stay on the photos — never treat blank
+    // template slots as “clear this field” on load, save, or FTP.
+    const neverClear = {
+      'Time and Date',
+      'Date',
+      'Time',
+      'Caption',
+      'Personality',
+      'Keywords',
+    };
     return WireIptcSpecs.fieldsForPanel(_iptcWireStyle)
         .map((s) => s.storageKey)
         .where((k) => !neverClear.contains(k))

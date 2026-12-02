@@ -2,8 +2,11 @@
  * Nightly roster sync (Firebase Cloud Functions v2).
  *
  * - `nightlyRosterSync`: scheduled daily at 06:00 America/New_York (DST-safe).
+ *    Players + displayName only — coaches refresh on `weeklyCoachSync`.
  * - `runRosterSyncNow`: callable trigger for manual runs from `firebase functions:shell`
  *    or the Firebase console. Requires an authenticated caller (admin-only by default).
+ * - `weeklyCoachSync`: coaching staff → sports (+ sports_tank01 mirror), Mondays 07:00 ET.
+ * - `runCoachSyncNow`: admin callable for a manual coach refresh.
  * - `tank01RosterSync`: Tank01 → sports_tank01, daily at 11:00 ET; emails
  *    `dev@flofilecaptions.com` (same Resend setup as nightly roster sync).
  * - `tank01VenueSync`: league-API stadium names → sports_tank01, monthly
@@ -38,10 +41,12 @@ import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions/v2";
 
 import {
+  CoachSyncTotals,
   SyncJob,
   SyncTotals,
   fetchAllSportsJobs,
   fetchMlbAllTeamJobs,
+  syncCoachJobs,
   syncJobs,
 } from "./roster-sync";
 import {
@@ -726,6 +731,7 @@ async function runTank01Sync(trigger: SyncTrigger): Promise<{
 /**
  * Scheduled nightly run. 06:00 America/New_York — Cloud Scheduler handles DST
  * automatically, so it's always 6 AM Eastern regardless of the time of year.
+ * Players only; coaches refresh on weeklyCoachSync.
  */
 export const nightlyRosterSync = onSchedule(
   {
@@ -742,6 +748,72 @@ export const nightlyRosterSync = onSchedule(
       return;
     }
     logger.info("Scheduled run complete", {
+      jobCount: result.jobCount,
+      totals: result.totals,
+    });
+  },
+);
+
+async function runCoachSync(trigger: SyncTrigger): Promise<{
+  ok: boolean;
+  reason?: string;
+  totals?: CoachSyncTotals;
+  jobCount?: number;
+}> {
+  const db = getFirestore();
+  let cfg: RosterSyncConfig = { enabled: true, syncAllSports: true };
+  const snap = await db.doc("roster_sync/config").get();
+  const data = (snap.exists ? snap.data() : null) as RosterSyncConfig | null;
+  cfg = data ?? { enabled: true, syncAllSports: true };
+  if (cfg.enabled === false) {
+    logger.info("roster_sync/config.enabled is false — skipping coach sync.");
+    return { ok: false, reason: "disabled" };
+  }
+
+  let items: SyncJob[] = Array.isArray(cfg.items) ? cfg.items : [];
+  if (cfg.syncAllSports === true || items.length === 0) {
+    logger.info("Coach sync: loading all team IDs for MLB, NBA, WNBA, NHL, MLS");
+    items = await fetchAllSportsJobs();
+  } else if (cfg.syncAllMlb === true) {
+    items = await fetchMlbAllTeamJobs();
+  }
+  if (items.length === 0) {
+    logger.warn("Coach sync: nothing to sync.");
+    return { ok: false, reason: "no-items" };
+  }
+
+  const delayMs = 400;
+  logger.info(`Coach sync starting (${trigger})`, { jobCount: items.length });
+  const totals = await syncCoachJobs(db, items, {
+    delayBetweenJobsMs: delayMs,
+  });
+  logger.info(`Coach sync finished (${trigger})`, {
+    teams: totals.teams,
+    changed: totals.teamsChanged,
+    mirrored: totals.tank01Mirrored,
+    errors: totals.errors.length,
+  });
+  return { ok: true, totals, jobCount: items.length };
+}
+
+/**
+ * Coaching staff → sports (+ sports_tank01 mirror), Mondays 07:00 ET.
+ */
+export const weeklyCoachSync = onSchedule(
+  {
+    schedule: "0 7 * * 1",
+    timeZone: "America/New_York",
+    memory: "512MiB",
+    timeoutSeconds: 540,
+    retryCount: 1,
+  },
+  async () => {
+    const result = await runCoachSync("scheduled");
+    if (!result.ok) {
+      logger.info(`Weekly coach sync noop: ${result.reason}`);
+      return;
+    }
+    logger.info("Weekly coach sync complete", {
       jobCount: result.jobCount,
       totals: result.totals,
     });
@@ -1009,6 +1081,25 @@ export const runRosterSyncNow = onCall(
     }
     const result = await runSync("manual");
     return result;
+  },
+);
+
+export const runCoachSyncNow = onCall(
+  { memory: "512MiB", timeoutSeconds: 540 },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError(
+        "unauthenticated",
+        "Sign in as an admin to run the coach sync manually.",
+      );
+    }
+    if (!isAdminCaller(request.auth)) {
+      throw new HttpsError(
+        "permission-denied",
+        "Only admin accounts may run manual coach sync.",
+      );
+    }
+    return runCoachSync("manual");
   },
 );
 

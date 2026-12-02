@@ -13,6 +13,7 @@ import 'package:path/path.dart' as p;
 import '../../photo_edit/photo_edit_panel.dart';
 import '../../photo_edit/photo_edit_session.dart';
 import '../../services/admin_service.dart';
+import '../../services/incoming_files_service.dart';
 import '../../services/verb_admin_choice.dart';
 import '../../services/auth_service.dart';
 import '../../services/mlb_api_service.dart';
@@ -38,6 +39,7 @@ import 'data/team_abbrev.dart';
 import 'layout/duplicate_jersey_dialog.dart';
 import 'layout/caption_v2_search.dart';
 import 'layout/caption_v2_iptc_dialog.dart';
+import 'layout/caption_v2_photo_actions.dart';
 import 'layout/caption_v2_startup_screen.dart';
 import 'layout/desktop_drum_picker.dart';
 import 'layout/frame_review_route.dart';
@@ -98,6 +100,9 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
     },
   );
   bool _burstSaveDialogOpen = false;
+  StreamSubscription<List<String>>? _incomingFilesSub;
+  bool _incomingIngestInFlight = false;
+  bool _incomingNeedsSessionSnackShown = false;
 
   @override
   void reassemble() {
@@ -173,7 +178,72 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
     _jerseyShortcutChannel.setMethodCallHandler(_handleNativeShortcut);
     _syncNativeJerseyShortcuts();
     _installMacMenuHandlers();
+    _installIncomingFilesListener();
     _controller.bootstrap();
+  }
+
+  void _installIncomingFilesListener() {
+    if (!IncomingFilesService.isApplePlatform) return;
+    IncomingFilesService.ensureListening();
+    _incomingFilesSub = IncomingFilesService.stream.listen((_) {
+      unawaited(_drainIncomingFiles());
+    });
+    // Cold-start files may already be queued before this screen mounts.
+    unawaited(_drainIncomingFiles());
+  }
+
+  Future<void> _drainIncomingFiles() async {
+    if (!IncomingFilesService.isApplePlatform) return;
+    if (_incomingIngestInFlight) return;
+    if (!IncomingFilesService.hasPending) return;
+
+    final folder = _controller.sessionFolderPath;
+    final ready = _controller.sessionReady &&
+        !_controller.sessionLoading &&
+        folder != null &&
+        folder.isNotEmpty;
+
+    if (!ready) {
+      if (mounted && !_incomingNeedsSessionSnackShown) {
+        _incomingNeedsSessionSnackShown = true;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Start or open a game session to import AirDropped photos',
+            ),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return;
+    }
+
+    _incomingNeedsSessionSnackShown = false;
+    final paths = IncomingFilesService.takePending();
+    if (paths.isEmpty) return;
+
+    _incomingIngestInFlight = true;
+    try {
+      final result = await _controller.ingestExternalFiles(paths);
+      if (!mounted) return;
+      final message = result.error ??
+          _controller.cardIngestStatus ??
+          (result.copied > 0
+              ? 'Imported ${result.copied} photo${result.copied == 1 ? '' : 's'}'
+              : 'No new photos to import');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(message),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      _incomingIngestInFlight = false;
+      // Session may have become ready while more files arrived.
+      if (IncomingFilesService.hasPending) {
+        unawaited(_drainIncomingFiles());
+      }
+    }
   }
 
   void _installMacMenuHandlers() {
@@ -258,6 +328,11 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
 
   void _onController() {
     if (!mounted) return;
+    if (IncomingFilesService.hasPending &&
+        _controller.sessionReady &&
+        !_controller.sessionLoading) {
+      unawaited(_drainIncomingFiles());
+    }
     if (_searchText.text != _controller.searchQuery) {
       final query = _controller.searchQuery;
       _searchText.value = TextEditingValue(
@@ -447,6 +522,11 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
       singleTeamMode: result.singleTeamMode,
       homeWearsDark: result.homeWearsDark,
       homeWearsDarkAnswered: !result.singleTeamMode,
+      venue: result.venue,
+      city: result.city,
+      region: result.region,
+      country: result.country,
+      countryCode: result.countryCode,
       chooseOlderRoster: (gameDate, teams) => OlderRosterDialog.show(
         context,
         gameDate: gameDate,
@@ -532,6 +612,8 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
   void dispose() {
     _jerseyBufferTimer?.cancel();
     _playerCodes.dispose();
+    unawaited(_incomingFilesSub?.cancel());
+    _incomingFilesSub = null;
     HardwareKeyboard.instance.removeHandler(_handleHardwareKey);
     FocusManager.instance.removeListener(_syncNativeJerseyShortcuts);
     _jerseyShortcutChannel.setMethodCallHandler(null);
@@ -1445,11 +1527,43 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
       _controller.setSelectedImagePaths(const []);
     }
 
+    // Decode the destination frame while ExifTool writes, so Save & Next
+    // paints from cache instead of stalling on a cold decode.
+    final phone = useIsMobile(context) || captionV2ForceMobilePreview.value;
+    final previewW = phone
+        ? OrientedImageBytes.mobilePreviewMaxWidth
+        : OrientedImageBytes.previewMaxWidth;
+    Future<Uint8List?>? destWarm;
+    if (advance) {
+      final paths = _controller.imagePaths;
+      final i = paths.indexOf(path);
+      if (i >= 0) {
+        final dest = next
+            ? (i + 1 < paths.length ? paths[i + 1] : null)
+            : (i > 0 ? paths[i - 1] : null);
+        if (dest != null) {
+          destWarm = OrientedImageBytes.load(
+            dest,
+            maxWidth: previewW,
+            priority: true,
+          );
+        }
+      }
+    }
+
     _controller.selectionRepairEpoch++;
-    final result = await _controller.savePaths(
+    final saveFuture = _controller.savePaths(
       [path],
       allowIncomplete: forceIncomplete,
     );
+    // Finish save + next-frame decode together so the advance paints hot.
+    late final CaptionSaveResult result;
+    if (destWarm != null) {
+      final pair = await Future.wait<Object?>([saveFuture, destWarm]);
+      result = pair[0]! as CaptionSaveResult;
+    } else {
+      result = await saveFuture;
+    }
     if (!mounted) return;
     if (transmit) unawaited(_transmitSaved(result));
     if (result.anySucceeded && advance && mounted) {
@@ -1458,7 +1572,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
       } else {
         _controller.prevFrame(keepSearchOpen: keepFirebar);
       }
-      if (useIsMobile(context) || captionV2ForceMobilePreview.value) {
+      if (phone) {
         _controller.setColumnFocus(0);
       }
       restoreFirebarFocus();
@@ -1838,20 +1952,14 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (mobile && sessionActive)
-          _MobileTopBar(
-            controller: _controller,
-            onMenu: _controller.resetToStartup,
-            onFirebar: () => _openMobileFirebarSheet(),
-            onGear: () => _TopChrome._openPreferences(context, _controller),
-          )
-        else if (sessionActive)
+        // Mobile session chrome lives in the workspace header / Settings.
+        if (!mobile && sessionActive)
           _UnifiedTitleBar(
             controller: _controller,
             onResetSession: _controller.resetToStartup,
             onToggleMobileLayout: _toggleMobileLayoutPreview,
           )
-        else
+        else if (!mobile && !sessionActive)
           _TopChrome(
             controller: null,
             onResetSession: null,
@@ -1926,25 +2034,34 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
 
     if (c.sessionLoading) {
       final startupChrome = !c.sessionReady;
-      final loading = _withChrome(
-        c.awaitingJerseyColors
-            ? _JerseyColorGate(controller: c, tokens: t)
-            : _SessionLoadingPane(
-                tokens: t,
-                label: c.sessionLoadingLabel ?? 'Loading…',
-                onStop: (c.sessionLoadingLabel ?? '')
-                        .startsWith('Text recognition')
-                    ? c.stopJerseyOcrPrescan
-                    : null,
-              ),
-        title: c.sessionReady ? 'Loading folder' : 'New session',
-        sessionChrome: startupChrome,
-      );
       return Scaffold(
         backgroundColor: startupChrome ? FfTokens.nocturneBg : t.bg,
-        body: startupChrome
-            ? ColoredBox(color: FfTokens.nocturneBg, child: loading)
-            : _onGround(t, loading),
+        body: ValueListenableBuilder<bool>(
+          valueListenable: captionV2ForceMobilePreview,
+          builder: (context, forceMobile, _) {
+            final phone = forceMobile ||
+                MediaQuery.sizeOf(context).width < kCaptionV2MobileBreakpoint;
+            final loading = _withChrome(
+              c.awaitingJerseyColors
+                  ? _JerseyColorGate(controller: c, tokens: t)
+                  : _SessionLoadingPane(
+                      tokens: t,
+                      label: c.sessionLoadingLabel ?? 'Loading…',
+                      onStop: (c.sessionLoadingLabel ?? '')
+                              .startsWith('Text recognition')
+                          ? c.stopJerseyOcrPrescan
+                          : null,
+                    ),
+              title: c.sessionReady ? 'Loading folder' : 'New session',
+              sessionChrome: startupChrome,
+              // Phone New Session owns its header (avatar menu).
+              mobile: startupChrome && phone,
+            );
+            return startupChrome
+                ? ColoredBox(color: FfTokens.nocturneBg, child: loading)
+                : _onGround(t, loading);
+          },
+        ),
       );
     }
 
@@ -1955,11 +2072,15 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
           color: FfTokens.nocturneBg,
           child: ValueListenableBuilder<bool>(
             valueListenable: captionV2ForceMobilePreview,
-            builder: (context, _, __) {
+            builder: (context, forceMobile, _) {
+              final phone = forceMobile ||
+                  MediaQuery.sizeOf(context).width < kCaptionV2MobileBreakpoint;
               return _withChrome(
                 CaptionV2StartupScreen(onComplete: _onStartupComplete),
                 title: 'New session',
                 sessionChrome: true,
+                // Phone layout builds its own New session header.
+                mobile: phone,
               );
             },
           ),
@@ -2107,6 +2228,11 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
                       // stale width-only check when the admin toggle flips.
                       final useMobile = forceMobile ||
                           constraints.maxWidth < kCaptionV2MobileBreakpoint;
+                      c.setPreviewWarmMaxWidth(
+                        useMobile
+                            ? OrientedImageBytes.mobilePreviewMaxWidth
+                            : OrientedImageBytes.previewMaxWidth,
+                      );
                       return _withChrome(
                         _PhotoEditShell(
                           session: _photoEdit,
@@ -2120,8 +2246,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
                           buildMobile: () => _buildMobileWorkspace(c),
                         ),
                         sessionActive: true,
-                        // Keep desktop chrome (with the toggle) while previewing.
-                        mobile: false,
+                        mobile: useMobile,
                       );
                     },
                   );
@@ -2250,14 +2375,36 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
         _lastSyncedColumnFocus = i;
         c.setColumnFocus(i);
       },
-      onBack: c.resetToStartup,
-      onSettings: () => unawaited(MobileSettingsPage.open(context, controller: c)),
+      onSettings: () => unawaited(
+        MobileSettingsPage.open(
+          context,
+          controller: c,
+          onLeaveSession: c.resetToStartup,
+          onNewSession: c.resetToStartup,
+          onGameInfo: () => unawaited(_openGameGoogleSearch(c)),
+          onToggleMobileLayout: _toggleMobileLayoutPreview,
+          onEditRosters: _editRosters,
+        ),
+      ),
+      onNewSession: c.resetToStartup,
+      onGameInfo: () => unawaited(_openGameGoogleSearch(c)),
       onEditPhoto: () {
         if (!_photoEdit.editing) _photoEdit.toggleEditing();
       },
+      onViewIptc: () {
+        final paths = c.imagePaths;
+        if (paths.isEmpty) return;
+        final path = paths[c.currentIndex.clamp(0, paths.length - 1)];
+        unawaited(showCaptionV2MetadataEditor(context, c, path));
+      },
       onOpenPhoto: _openFrameReview,
       onSavePrevious: _saveAndPrevious,
+      onCopy: () => unawaited(_copySelection()),
+      onPaste: () => unawaited(_pasteSelection()),
       onPasteLast: () => unawaited(_pastePreviousSelection()),
+      captionHistory: List<CaptionHistoryEntry>.from(c.captionHistory),
+      onCaptionHistorySelect: (entry) =>
+          unawaited(_applyCaptionHistoryEntry(entry)),
       onSaveNext: _saveAndNext,
       onFtp: c.ftpModeEnabled
           ? () => unawaited(_saveAndFtpCurrent())
@@ -2404,7 +2551,8 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
       captionHint: hasLiveCaption
           ? 'Caption will appear here as you add players and a verb.'
           : 'No caption embedded in image.',
-      onCaptionChanged: c.setManualCaption,
+      onCaptionChanged: (value) => c.setManualCaption(value, notify: false),
+      onCaptionEditingComplete: c.commitManualCaptionEdits,
       personality: c.personality,
       onPersonalityChanged: c.showPersonalityField ? c.setPersonality : null,
       headline: compact
@@ -2832,10 +2980,12 @@ class _UnifiedTitleBar extends StatelessWidget {
         return AnimatedBuilder(
           animation: controller,
           builder: (context, _) {
+            final topInset = MediaQuery.viewPaddingOf(context).top;
             return Material(
               color: FfTokens.nocturneBg,
               child: Container(
-                height: kFloUnifiedTitleBarHeight,
+                height: kFloUnifiedTitleBarHeight + topInset,
+                padding: EdgeInsets.only(top: topInset),
                 decoration: BoxDecoration(
                   color: FfTokens.nocturneBg,
                   border: Border(
@@ -2948,9 +3098,10 @@ class _TopChrome extends StatelessWidget {
       builder: (context, previewAsNonAdmin, _) {
         final adminOn =
             AdminService.isActuallyAdminSync() && !previewAsNonAdmin;
+        final topInset = MediaQuery.viewPaddingOf(context).top;
         return Container(
-          height: kFloUnifiedTitleBarHeight,
-          padding: EdgeInsets.fromLTRB(trafficInset, 0, 10, 0),
+          height: kFloUnifiedTitleBarHeight + topInset,
+          padding: EdgeInsets.fromLTRB(trafficInset, topInset, 10, 0),
           decoration: BoxDecoration(
             color: FfTokens.nocturneBg,
             border: Border(
@@ -3088,9 +3239,10 @@ class _TopChrome extends StatelessWidget {
       builder: (context, previewAsNonAdmin, _) {
         final adminOn =
             AdminService.isActuallyAdminSync() && !previewAsNonAdmin;
+        final topInset = MediaQuery.viewPaddingOf(context).top;
         return Container(
-          height: kFloUnifiedTitleBarHeight,
-          padding: EdgeInsets.fromLTRB(trafficInset, 0, 10, 0),
+          height: kFloUnifiedTitleBarHeight + topInset,
+          padding: EdgeInsets.fromLTRB(trafficInset, topInset, 10, 0),
           decoration: BoxDecoration(
             color: FfTokens.nocturneBg,
             border: Border(
@@ -4155,24 +4307,6 @@ class _TitleAccountChipState extends State<_TitleAccountChip> {
   }
 }
 
-String _shortMonthDay(DateTime date) {
-  const months = <String>[
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ];
-  return '${months[date.month - 1]} ${date.day}';
-}
-
 const _windowSizeOptions = <(String, String)>[
   ('1280x800', '1280 × 800'),
   ('1400x900', '1400 × 900'),
@@ -4428,109 +4562,6 @@ class _MobileThumbsOverlayState extends State<_MobileThumbsOverlay> {
           ),
         ),
       ],
-    );
-  }
-}
-
-/// Mobile top bar from the mock — menu, matchup, Firebar, gear.
-class _MobileTopBar extends StatelessWidget {
-  const _MobileTopBar({
-    required this.controller,
-    required this.onMenu,
-    required this.onFirebar,
-    required this.onGear,
-  });
-
-  final CaptionV2Controller controller;
-  final VoidCallback? onMenu;
-  final VoidCallback onFirebar;
-  final VoidCallback onGear;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
-    final matchup = _gameMatchupLabel(controller);
-    final date = controller.currentGameInfoForCaption().gameDate;
-    final dateBit = date == null ? '' : _shortMonthDay(date);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
-      child: Row(
-        children: [
-          _MobileIconButton(
-            icon: PhosphorIconsRegular.list,
-            onTap: onMenu,
-            tokens: t,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text.rich(
-              TextSpan(
-                style: TextStyle(
-                  fontFamily: FfTokens.fontFamily,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: t.text,
-                ),
-                children: [
-                  TextSpan(text: matchup.isEmpty ? 'Game' : matchup),
-                  if (dateBit.isNotEmpty)
-                    TextSpan(
-                      text: '  $dateBit',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w500,
-                        fontSize: 13,
-                        color: t.textTertiary,
-                      ),
-                    ),
-                ],
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          _MobileIconButton(
-            icon: PhosphorIconsFill.fire,
-            color: FfTokens.firebar,
-            onTap: onFirebar,
-            tokens: t,
-          ),
-          _MobileIconButton(
-            icon: PhosphorIconsRegular.gearSix,
-            onTap: onGear,
-            tokens: t,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _MobileIconButton extends StatelessWidget {
-  const _MobileIconButton({
-    required this.icon,
-    required this.onTap,
-    required this.tokens,
-    this.color,
-  });
-
-  final IconData icon;
-  final VoidCallback? onTap;
-  final FfTokens tokens;
-  final Color? color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(10),
-        child: SizedBox(
-          width: 36,
-          height: 36,
-          child: Icon(icon, size: 19, color: color ?? tokens.textSecondary),
-        ),
-      ),
     );
   }
 }

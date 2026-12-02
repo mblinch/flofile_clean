@@ -228,20 +228,31 @@ class _PhotoGradePainter extends CustomPainter {
     );
     if (dest.width <= 0 || dest.height <= 0) return;
 
+    // Impeller evaluates FlutterFragCoord() in the draw-rect's local space
+    // (0,0…size), not the CustomPaint canvas. Bind dest at the origin after
+    // translating so UVs match.
     PhotoGradeEngine.bindGradeUniforms(
       shader,
       image: image,
       mask: mask,
       adjustments: adjustments,
       crop: crop,
-      dest: dest,
+      dest: Offset.zero & dest.size,
       debugMask: debugMask,
       dither: true,
     );
 
     canvas.save();
-    canvas.clipRect(Offset.zero & size);
-    canvas.drawRect(dest, Paint()..shader = shader);
+    canvas.clipRect(dest);
+    canvas.translate(dest.left, dest.top);
+    canvas.drawRect(
+      Offset.zero & dest.size,
+      Paint()
+        ..isAntiAlias = false
+        ..filterQuality = FilterQuality.low
+        ..blendMode = BlendMode.src
+        ..shader = shader,
+    );
     canvas.restore();
   }
 

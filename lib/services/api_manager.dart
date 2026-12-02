@@ -430,11 +430,37 @@ class ApiManager {
   }
 
   /// Fetch key staff names for a team. Keys may be null depending on sport/API.
+  ///
+  /// Prefers weekly-synced Firestore coach fields (`sports_tank01` then `sports`),
+  /// then falls back to live MLB / ESPN.
   /// - baseball: headCoach(manager), pitchingCoach, firstBaseCoach, thirdBaseCoach
-  /// - basketball: headCoach from ESPN roster `coach` field
-  /// - hockey: headCoach from ESPN NHL roster `coach` (name string)
-  /// - soccer: same map key `headCoach` (person name); UI labels this role Manager.
+  /// - basketball/wnba/hockey: headCoach
+  /// - soccer: headCoach (UI labels Manager)
   Future<Map<String, String?>> fetchTeamStaff(String teamName) async {
+    final empty = <String, String?>{
+      'headCoach': null,
+      'pitchingCoach': null,
+      'firstBaseCoach': null,
+      'thirdBaseCoach': null,
+    };
+    try {
+      final preferTank01 = await _useTank01Firebase();
+      final cached = await RosterFirestoreService.readTeamCoachStaffByDisplayName(
+        sportId: _currentSport,
+        teamName: teamName,
+        rootCollection: preferTank01
+            ? RosterFirestoreService.tank01RootCollection
+            : RosterFirestoreService.leagueRootCollection,
+      );
+      if (cached != null) {
+        final hasAny =
+            cached.values.any((v) => (v?.trim().isNotEmpty ?? false));
+        if (hasAny) return {...empty, ...cached};
+      }
+    } catch (e) {
+      print('API Manager: Firestore staff read failed for "$teamName": $e');
+    }
+
     switch (_currentSport) {
       case 'baseball':
         return await _mlbService.fetchKeyStaffByTeamName(teamName);
@@ -467,12 +493,7 @@ class ApiManager {
           'thirdBaseCoach': null,
         };
       default:
-        return {
-          'headCoach': null,
-          'pitchingCoach': null,
-          'firstBaseCoach': null,
-          'thirdBaseCoach': null,
-        };
+        return empty;
     }
   }
 

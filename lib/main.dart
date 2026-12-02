@@ -21,6 +21,7 @@ import 'screens/caption_v2/caption_v2_flag.dart';
 import 'screens/caption_v2/caption_v2_screen.dart';
 import 'services/auth_service.dart';
 import 'services/crash_reporting_service.dart';
+import 'services/incoming_files_service.dart';
 import 'services/mac_menu_bridge.dart';
 import 'widgets/app_auth_shell.dart';
 import 'widgets/click_hand_cursor.dart';
@@ -72,6 +73,9 @@ Future<void> main() async {
 
   // File / Edit / View / Window / Help menu actions from MainMenu.xib
   MacMenuBridge.install(appNavigatorKey);
+
+  // AirDrop / Open-in file deliveries (Apple only; no-op elsewhere).
+  IncomingFilesService.ensureListening();
 
   const lifecycleChannel = MethodChannel('caption_writer/lifecycle');
   lifecycleChannel.setMethodCallHandler((MethodCall call) async {
@@ -249,7 +253,7 @@ class _MyAppState extends State<MyApp> {
           ),
         },
         child: MaterialApp(
-          title: 'Caption Writer',
+          title: 'Flo File',
           navigatorKey: appNavigatorKey,
           debugShowCheckedModeBanner: false,
           builder: (context, child) => ClickHandCursor(

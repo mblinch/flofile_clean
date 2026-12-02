@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../photo_edit/photo_edit_session.dart';
 import '../../../theme/ff_tokens.dart';
+import '../../../utils/oriented_image_bytes.dart';
 import '../../../widgets/oriented_file_preview.dart';
 import '../data/caption_v2_controller.dart';
 import '../widgets/frame_status_dot.dart';
@@ -86,7 +87,8 @@ class FrameReviewRoute extends StatelessWidget {
                               path: path,
                               version: controller.imageContentStamp(path),
                               fit: BoxFit.contain,
-                              cacheWidth: 1400,
+                              cacheWidth:
+                                  OrientedImageBytes.mobileFullscreenMaxWidth,
                               adjustments: grade.isNeutral ? null : grade,
                               viewCrop: editSession.cropFor(path).isFull
                                   ? null

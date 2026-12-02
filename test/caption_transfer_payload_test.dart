@@ -63,6 +63,24 @@ void main() {
     );
   });
 
+  test('infers source photographer from the credit when payload omits it', () {
+    const source =
+        'Maria Lopez #12 scores a goal. (Photo by John Smith/Getty Images)';
+
+    expect(
+      CaptionTransferPayload.photographerFromCaptionCredit(source),
+      'John Smith',
+    );
+    expect(
+      CaptionTransferPayload.captionForDestinationPhotographer(
+        caption: source,
+        sourcePhotographer: '',
+        destinationPhotographer: 'Jane Doe',
+      ),
+      'Maria Lopez #12 scores a goal. (Photo by Jane Doe/Getty Images)',
+    );
+  });
+
   test('replaces only the byline when the photographer is also in the play',
       () {
     const source =

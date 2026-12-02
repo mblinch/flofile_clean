@@ -92,15 +92,51 @@ void main() {
     controller.toggleTeamSubject(isHome: true, kind: TeamSubjectKind.players);
     controller.selectVerb('Celebrates');
 
-    // Getty teamAfter: same shape as a named athlete lead.
-    expect(controller.buildCaptionBody(), startsWith('players of the Toronto FC'));
-    expect(controller.displayedCaption, contains('players of the Toronto FC'));
+    // Group subject: team name first ("Toronto FC players"), not "players of".
+    expect(controller.buildCaptionBody(), startsWith('Toronto FC players'));
+    expect(controller.displayedCaption, contains('Toronto FC players'));
     expect(controller.buildCaptionBody(), contains('celebrate against'));
     expect(
       controller.buildCaptionBody(),
       contains('against the New York City FC'),
     );
     expect(controller.personality, isEmpty);
+
+    // Both sides Players: first click stays subject; second is opponent.
+    controller.toggleTeamSubject(isHome: false, kind: TeamSubjectKind.players);
+    expect(controller.teamPlayersIsHome, isTrue);
+    expect(controller.opposingTeamPlayersIsHome, isFalse);
+    expect(
+      controller.buildCaptionBody(),
+      startsWith('Toronto FC players'),
+    );
+    expect(
+      controller.buildCaptionBody(),
+      contains('against New York City FC players'),
+    );
+
+    // Reverse click order: away first, then home.
+    controller.toggleTeamSubject(isHome: true, kind: TeamSubjectKind.players);
+    controller.toggleTeamSubject(isHome: false, kind: TeamSubjectKind.players);
+    controller.toggleTeamSubject(isHome: false, kind: TeamSubjectKind.players);
+    controller.toggleTeamSubject(isHome: true, kind: TeamSubjectKind.players);
+    expect(controller.teamPlayersIsHome, isFalse);
+    expect(controller.opposingTeamPlayersIsHome, isTrue);
+    expect(
+      controller.buildCaptionBody(),
+      startsWith('New York City FC players'),
+    );
+    expect(
+      controller.buildCaptionBody(),
+      contains('against Toronto FC players'),
+    );
+
+    // Home-only Players for the rest of the test.
+    controller.toggleTeamSubject(isHome: true, kind: TeamSubjectKind.players);
+    controller.toggleTeamSubject(isHome: false, kind: TeamSubjectKind.players);
+    controller.toggleTeamSubject(isHome: true, kind: TeamSubjectKind.players);
+    controller.selectVerb('Celebrates');
+    expect(controller.buildCaptionBody(), startsWith('Toronto FC players'));
 
     controller.toggleTeamSubject(isHome: true, kind: TeamSubjectKind.name);
     expect(controller.buildCaptionBody(), startsWith('Toronto FC celebrates'));
@@ -111,7 +147,7 @@ void main() {
     controller.toggleTeamSubject(isHome: true, kind: TeamSubjectKind.teammates);
     expect(controller.hasTeamPlayersSubject, isTrue);
     expect(controller.teamSubjectKind, TeamSubjectKind.teammates);
-    expect(controller.buildCaptionBody(), startsWith('teammates of the Toronto FC'));
+    expect(controller.buildCaptionBody(), startsWith('Toronto FC teammates'));
     expect(controller.personality, isEmpty);
 
     // Named pick + Teammates: fold into the lead like another player.
@@ -365,6 +401,23 @@ void main() {
     expect(body, contains('New York Islanders players'));
     expect(body, contains('celebrate after the Toronto Maple Leafs'));
     expect(body.toLowerCase(), isNot(contains('their team')));
+  });
+
+  test('custom "after their team won" keeps subjects team and Post timing', () {
+    final controller = CaptionV2Controller()
+      ..sport = 'hockey'
+      ..homeTeam = 'Toronto Maple Leafs'
+      ..awayTeam = 'Philadelphia Flyers';
+    controller.selectPlayer(player('Kirill Marchenko', '86'), isHome: true);
+    controller.selectPlayer(player('Dakota Joshua', '81'), isHome: true);
+    controller.setPost(true);
+    controller.setCustomVerbPhrase('leave the ice after their team won');
+
+    final body = controller.buildCaptionBody();
+    expect(body, contains('leave the ice after their team won'));
+    expect(body, contains('against the Philadelphia Flyers'));
+    expect(body.toLowerCase(), isNot(contains('philadelphia flyers won')));
+    expect(body.toLowerCase(), isNot(contains('won after the game')));
   });
 
   test('Post Game Win keeps authored wording and can name the opponent', () {
@@ -973,6 +1026,46 @@ void main() {
       controller.currentGameInfoForCaption().photographerName,
       isEmpty,
     );
+  });
+
+  test('pin-only keeps embedded Personality until a real frame pick', () {
+    final pinned = player('Pinned Player', '1');
+    final other = player('Other Player', '2');
+    final controller = CaptionV2Controller()
+      ..showPersonalityField = true
+      ..homeTeam = 'Toronto Blue Jays'
+      ..homeRoster = [pinned, other];
+
+    controller.setPersonality('Embedded From File');
+    controller.togglePlayerPin(pinned, isHome: true);
+
+    expect(controller.pinnedPlayer?.player.fullName, 'Pinned Player');
+    expect(controller.personality, 'Embedded From File');
+
+    controller.selectPlayer(other, isHome: true);
+    expect(
+      controller.personality,
+      'Pinned Player;Other Player',
+    );
+  });
+
+  test('goToIndex with pin leaves Personality empty until IPTC load', () {
+    final pinned = player('Pinned Player', '1');
+    final controller = CaptionV2Controller()
+      ..showPersonalityField = true
+      ..homeTeam = 'Toronto Blue Jays'
+      ..homeRoster = [pinned]
+      ..imagePaths = ['/one.jpg', '/two.jpg'];
+
+    controller.togglePlayerPin(pinned, isHome: true);
+    controller.setPersonality('Embedded From File');
+    expect(controller.personality, 'Embedded From File');
+
+    controller.goToIndex(1);
+
+    expect(controller.selectedPlayers.single.player.fullName, 'Pinned Player');
+    // Must not invent the pin name as Personality before frame IPTC arrives.
+    expect(controller.personality, isEmpty);
   });
 
   test('photographerNameFromMetadata ignores EXIF Artist alone', () {
@@ -1917,6 +2010,37 @@ void main() {
     expect(controller.selectedVerb, isNull);
   });
 
+  test('pinned verb wins over last-used burst memory ghost on next frame', () {
+    final bo = player('Bo Bichette', '11');
+    final controller = CaptionV2Controller()
+      ..sport = 'baseball'
+      ..imagePaths = ['/a.jpg', '/b.jpg']
+      ..burstDetectionEnabled = true
+      ..homeRoster = [bo]
+      ..homeTeam = 'Toronto Blue Jays'
+      ..awayTeam = 'New York Yankees'
+      ..captureByPath.addAll({
+        '/a.jpg': DateTime(2026, 9, 7, 12),
+        '/b.jpg': DateTime(2026, 9, 7, 12, 0, 1),
+      });
+
+    controller.toggleVerbPin('Double');
+    controller.selectPlayer(bo, isHome: true);
+    // Use a different verb for this frame — becomes last-used / burst memory.
+    controller.selectVerb('Single');
+    expect(controller.burstMemoryVerb, 'Single');
+
+    controller.goToIndex(1);
+    expect(controller.selectedVerb, 'Double');
+    expect(controller.pinnedVerb, 'Double');
+    expect(controller.verbGhostPreview, isNull);
+
+    controller.selectPlayer(bo, isHome: true);
+    final body = controller.buildCaptionBody();
+    expect(body.toLowerCase(), contains('double'));
+    expect(body.toLowerCase(), isNot(contains('single')));
+  });
+
   test('Firebar hides verbs on photo land until Firebar is opened', () {
     final controller = CaptionV2Controller()
       ..imagePaths = ['/one.jpg', '/two.jpg']
@@ -2344,6 +2468,45 @@ void main() {
     expect(controller.buildCaptionSentence(), '  Exact edited caption  ');
   });
 
+  test('Paste last keeps player and verb after empty-frame Save & Next',
+      () async {
+    final bo = player('Bo Bichette', '11');
+    final writer = _FakeCaptionWriter({'/one.jpg', '/two.jpg'});
+    final controller = CaptionV2Controller(writer: writer)
+      ..imagePaths = ['/one.jpg', '/two.jpg']
+      ..homeTeam = 'Toronto Blue Jays'
+      ..awayTeam = 'New York Yankees'
+      ..homeRoster = [bo]
+      ..photographerName = 'Mark Blinch';
+
+    controller.selectPlayer(bo, isHome: true);
+    controller.selectVerb('Single');
+    final saved = await controller.savePaths(['/one.jpg']);
+    expect(saved.anySucceeded, isTrue);
+    expect(controller.previousCaption?.clicks?.verb, 'Single');
+    expect(
+      controller.previousCaption?.clicks?.players.single.fullName,
+      'Bo Bichette',
+    );
+
+    // Save & Next onto an untouched frame used to overwrite Paste last with
+    // a no-op "success" and drop the stored button clicks.
+    controller.goToIndex(1);
+    expect(controller.selectedPlayers, isEmpty);
+    expect(controller.selectedVerb, isNull);
+    final skipped = await controller.savePaths(['/two.jpg']);
+    expect(skipped.anySucceeded, isTrue);
+    expect(writer.calls, 1);
+    expect(controller.previousCaption?.clicks?.verb, 'Single');
+
+    expect(await controller.applyPreviousCaption(), isTrue);
+    expect(
+      controller.selectedPlayers.map((row) => row.player.fullName),
+      ['Bo Bichette'],
+    );
+    expect(controller.selectedVerb, 'Single');
+  });
+
   test('paste keeps the destination photo photographer from IPTC', () async {
     final controller = CaptionV2Controller()..photographerName = 'Jane Doe';
     const payload = CaptionTransferPayload(
@@ -2357,6 +2520,38 @@ void main() {
       controller.buildCaptionSentence(),
       'Alex Smith scores. (Photo by Jane Doe/Getty Images)',
     );
+  });
+
+  test('paste with clicks credits the destination photographer', () async {
+    final bo = player('Bo Bichette', '11');
+    final controller = CaptionV2Controller()
+      ..homeTeam = 'Toronto Blue Jays'
+      ..awayTeam = 'New York Yankees'
+      ..homeRoster = [bo]
+      ..photographerName = 'Jane Doe'
+      ..agencyName = 'Getty Images';
+    final payload = CaptionTransferPayload(
+      caption: 'Bo Bichette singles. (Photo by John Smith/Getty Images)',
+      photographerName: 'John Smith',
+      clicks: CaptionClickSnapshot(
+        players: [
+          CaptionClickPlayer(
+            fullName: 'Bo Bichette',
+            jerseyNumber: '11',
+            isHome: true,
+          ),
+        ],
+        verb: 'Single',
+      ),
+    );
+
+    await controller.applyTransferredCaption(payload);
+
+    expect(controller.selectedVerb, 'Single');
+    expect(controller.photographerName, 'Jane Doe');
+    final caption = controller.buildCaptionSentence();
+    expect(caption, contains('Jane Doe'));
+    expect(caption, isNot(contains('John Smith')));
   });
 
   test('Firebar offers an unmatched phrase as a custom verb', () {

@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../metadata/jpeg/dart_jpeg_metadata_reader.dart';
+import 'flofile_storage_service.dart';
 import '../utils/exiftool_helper.dart';
 
 class _GettyIimParseResult {
@@ -269,14 +271,29 @@ class IptcTemplateImportService {
     ];
 
   /// Reads metadata from [filePath] for apply skip-if-unchanged checks.
-  static Future<Map<String, dynamic>?> readMetadata(String filePath) =>
-      _readMetadataViaExiftool(filePath);
+  static Future<Map<String, dynamic>?> readMetadata(String filePath) async {
+    if (FloFileStorage.isMobilePlatform) {
+      return DartJpegMetadataReader.readFile(filePath);
+    }
+    return _readMetadataViaExiftool(filePath);
+  }
 
   /// One ExifTool pass for many files (used before batch IPTC apply on import).
+  /// On mobile, reads each JPEG via the pure-Dart IPTC/XMP parser.
   static Future<Map<String, Map<String, dynamic>>> readMetadataBatch(
     List<String> filePaths,
   ) async {
     if (filePaths.isEmpty) return {};
+    if (FloFileStorage.isMobilePlatform) {
+      final out = <String, Map<String, dynamic>>{};
+      for (final path in filePaths) {
+        final meta = await DartJpegMetadataReader.readFile(path);
+        if (meta == null || meta.isEmpty) continue;
+        out[path] = meta;
+        out[path.replaceAll('\\', '/')] = meta;
+      }
+      return out;
+    }
     final proc = await ExiftoolHelper.run([
       '-a',
       '-j',
@@ -509,8 +526,12 @@ class IptcTemplateImportService {
     return _first(meta, const [
       'IPTC:By-line',
       'By-line',
+      'Creator',
       'XMP-dc:Creator',
       'XMP:Creator',
+      'Photographer',
+      'IPTC:Photographer',
+      'XMP:Photographer',
     ]);
   }
 

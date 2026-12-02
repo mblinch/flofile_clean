@@ -1,55 +1,118 @@
 import 'package:flutter/material.dart';
 
-/// Exact colours / sizes from `design/mobile` (phone mockups).
+/// Nocturne tokens / sizes from `design/mobile/screens/Mobile Caption Viewer.html`.
 abstract final class MobileDesign {
-  static const bg = Color(0xFF0F1114);
-  static const surface = Color(0xFF181B1F);
-  static const surfaceBorder = Color(0xFF23272D);
-  static const button = Color(0xFF1D2126);
-  static const input = Color(0xFF22262C);
-  static const divider = Color(0xFF1F2328);
-  static const otherBorder = Color(0xFF2C3138);
-  static const barBg = Color(0xFF121418);
-  static const chipOn = Color(0xFF2A2F36);
+  static const bg = Color(0xFF101315);
+  static const panel = Color(0xFF181D22);
+  static const chip = Color(0xFF1E242A);
+  static const hover = Color(0xFF2A3035);
+  static const input = Color(0xFF262D35);
+  static const photoChrome = Color(0xFF101418);
 
-  static const text = Color(0xFFE9EDF2);
-  static const textSecondary = Color(0xFF8A929C);
-  static const textMuted = Color(0xFFA3ABB5);
-  static const textDim = Color(0xFF6F7781);
-  static const textSoft = Color(0xFFC7CDD4);
-  static const textIdle = Color(0xFF7D858F);
-  static const otherText = Color(0xFFD6DBE1);
-  static const letter = Color(0xFF6F7781);
-  static const dotIdle = Color(0xFF3A4048);
+  static const text = Color(0xFFE8EEF4);
+  static const textSecondary = Color(0xFF959AA0);
+  static const textMuted = Color(0xFF6A6E73);
 
-  static const selectedBg = Color(0xFFF2F4F7);
-  static const selectedFg = Color(0xFF0F1114);
-  static const link = Color(0xFF8FB6E0);
+  static const line = Color(0x1EE8EEF4); // .12
+  static const line2 = Color(0x2EE8EEF4); // .18
 
-  static const warnBg = Color(0xFF2D2614);
-  static const warnFg = Color(0xFFF0CF7A);
+  static const accent = Color(0xFF4A7A96);
+  static const accentSoft = Color(0xFF20313C);
+  static const accentEdge = Color(0xFF3A6076);
+  static const gold = Color(0xFFE8C547);
+  static const ok = Color(0xFF7FD6A0);
+  static const warm = Color(0xFFE8763A);
+
   static const errorBg = Color(0xFF3A1D1F);
   static const errorFg = Color(0xFFF3A49D);
-  static const successBg = Color(0xFF15291F);
-  static const successFg = Color(0xFF7FD9A8);
 
+  /// Legacy aliases used by sibling mobile screens.
+  static const surface = panel;
+  static const surfaceBorder = Color(0xFF23272D);
+  static const button = chip;
+  static const divider = line;
+  static const otherBorder = Color(0xFF2C3138);
+  static const barBg = bg;
+  static const chipOn = hover;
+  static const textDim = textMuted;
+  static const textSoft = textSecondary;
+  static const textIdle = textSecondary;
+  static const otherText = text;
+  static const letter = textMuted;
+  static const dotIdle = Color(0xFF3A4048);
+  static const selectedBg = accentSoft;
+  static const selectedFg = text;
+  static const link = accent;
+  static const warnBg = Color(0xFF2D2614);
+  static const warnFg = Color(0xFFF0CF7A);
+  static const successBg = Color(0xFF15291F);
+  static const successFg = ok;
   static const statusCaptioned = Color(0xFF4CC38A);
   static const statusTodo = Color(0xFFE2B84A);
   static const statusNew = Color(0xFF8FB6E0);
 
-  static const headerH = 48.0;
+  static const headerH = 30.0;
   static const photoH = 196.0;
   static const bannerH = 30.0;
   static const captionBoxH = 72.0;
-  static const tabH = 44.0;
-  static const playerH = 54.0;
+  static const tabH = 38.0;
+  static const playerH = 50.0;
   static const otherH = 44.0;
   static const actionRowH = 44.0;
   static const searchH = 40.0;
-  static const dockH = 48.0;
-  static const playerGap = 6.0;
-  static const playerRadius = 10.0;
-  static const dockRadius = 12.0;
+  static const dockH = 44.0;
+  static const playerGap = 5.0;
+  static const playerRadius = 9.0;
+  static const dockRadius = 11.0;
+  /// Portrait thumb width (was 160 in the HTML mock).
+  static const verticalPhotoW = 128.0;
+
+  /// Landscape preview as a fraction of screen width (whole frame, no crop).
+  static const horizontalPhotoScale = 0.78;
 
   static const font = 'Inter';
+
+  static const tabular = [FontFeature.tabularFigures()];
+
+  static TextStyle textStyle({
+    double size = 12,
+    FontWeight weight = FontWeight.w500,
+    Color color = text,
+    double? height,
+    double? letterSpacing,
+  }) {
+    return TextStyle(
+      fontFamily: font,
+      fontSize: size,
+      fontWeight: weight,
+      color: color,
+      height: height,
+      letterSpacing: letterSpacing,
+      fontFeatures: tabular,
+    );
+  }
+}
+
+/// Top chrome that clears the status bar / Dynamic Island.
+class MobileSafeHeader extends StatelessWidget {
+  const MobileSafeHeader({
+    super.key,
+    required this.child,
+    this.height = 30,
+  });
+
+  final Widget child;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      bottom: false,
+      child: SizedBox(
+        height: height,
+        width: double.infinity,
+        child: child,
+      ),
+    );
+  }
 }

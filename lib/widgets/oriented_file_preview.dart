@@ -80,13 +80,19 @@ class _OrientedFilePreviewState extends State<OrientedFilePreview> {
     return (next - previous).abs() / previous > 0.2;
   }
 
+  /// Exact size first; otherwise any warm preview/thumb so Edit / Save & Next
+  /// never flash an empty black frame while the target size finishes decoding.
+  Uint8List? _peekPaintBytes() {
+    return OrientedImageBytes.peekBestCached(
+      widget.path,
+      preferredMaxWidth: widget.cacheWidth,
+    );
+  }
+
   void _load({required bool notify}) {
     final t = ++_token;
     // Paint immediately when already warmed — avoids spinner flash on scroll.
-    final cached = OrientedImageBytes.peekCached(
-      widget.path,
-      maxWidth: widget.cacheWidth,
-    );
+    final cached = _peekPaintBytes();
     if (notify) {
       setState(() => _bytes = cached);
     } else {
@@ -118,13 +124,17 @@ class _OrientedFilePreviewState extends State<OrientedFilePreview> {
   @override
   Widget build(BuildContext context) {
     if (_bytes == null) {
-      return Container(
-        color: Colors.grey.shade200,
-        alignment: Alignment.center,
-        child: const SizedBox(
-          width: 20,
-          height: 20,
-          child: CircularProgressIndicator(strokeWidth: 2),
+      return const ColoredBox(
+        color: Color(0xFF101418),
+        child: Center(
+          child: SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: Color(0xFF6A6E73),
+            ),
+          ),
         ),
       );
     }

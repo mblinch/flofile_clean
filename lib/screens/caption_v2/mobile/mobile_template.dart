@@ -41,74 +41,66 @@ class MobileTemplatePage extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SizedBox(
-            height: 52,
-            child: DecoratedBox(
-              decoration: const BoxDecoration(
-                border: Border(
-                  bottom: BorderSide(color: MobileDesign.divider),
-                ),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: Row(
-                  children: [
-                    IconButton(
-                      onPressed: () => Navigator.of(context).maybePop(),
-                      icon: const Icon(
-                        PhosphorIconsRegular.caretLeft,
-                        color: MobileDesign.text,
-                      ),
+          MobileSafeHeader(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Row(
+                children: [
+                  IconButton(
+                    onPressed: () => Navigator.of(context).maybePop(),
+                    icon: const Icon(
+                      PhosphorIconsRegular.caretLeft,
+                      color: MobileDesign.text,
                     ),
-                    Expanded(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'IPTC template',
-                            style: TextStyle(
-                              fontFamily: MobileDesign.font,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800,
-                              color: MobileDesign.text,
-                            ),
+                  ),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'IPTC template',
+                          style: TextStyle(
+                            fontFamily: MobileDesign.font,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: MobileDesign.text,
                           ),
-                          Text(
-                            '$wireLabel · $subtitle',
-                            style: const TextStyle(
-                              fontFamily: MobileDesign.font,
-                              fontSize: 11,
-                              color: MobileDesign.textSecondary,
-                            ),
+                        ),
+                        Text(
+                          '$wireLabel · $subtitle',
+                          style: const TextStyle(
+                            fontFamily: MobileDesign.font,
+                            fontSize: 11,
+                            color: MobileDesign.textSecondary,
                           ),
-                        ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => MobileTemplatePage.open(
+                      context,
+                      folderPath: folderPath,
+                    ),
+                    style: TextButton.styleFrom(
+                      backgroundColor: MobileDesign.input,
+                      foregroundColor: MobileDesign.text,
+                      minimumSize: const Size(0, 36),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
                       ),
                     ),
-                    TextButton(
-                      onPressed: () => MobileTemplatePage.open(
-                        context,
-                        folderPath: folderPath,
-                      ),
-                      style: TextButton.styleFrom(
-                        backgroundColor: MobileDesign.input,
-                        foregroundColor: MobileDesign.text,
-                        minimumSize: const Size(0, 36),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                      ),
-                      child: const Text(
-                        'Import',
-                        style: TextStyle(
-                          fontFamily: MobileDesign.font,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
+                    child: const Text(
+                      'Import',
+                      style: TextStyle(
+                        fontFamily: MobileDesign.font,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ),

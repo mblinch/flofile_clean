@@ -5,6 +5,7 @@ import '../../../photo_edit/photo_adjust_config.dart';
 import '../../../photo_edit/photo_adjustments.dart';
 import '../../../photo_edit/photo_crop_overlay.dart';
 import '../../../photo_edit/photo_edit_session.dart';
+import '../../../utils/oriented_image_bytes.dart';
 import '../../../widgets/oriented_file_preview.dart';
 import '../data/caption_v2_controller.dart';
 import 'mobile_design.dart';
@@ -47,72 +48,65 @@ class MobileEditPhoto extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SizedBox(
+              MobileSafeHeader(
                 height: 52,
-                child: DecoratedBox(
-                  decoration: const BoxDecoration(
-                    border: Border(
-                      bottom: BorderSide(color: MobileDesign.divider),
-                    ),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Row(
-                      children: [
-                        TextButton(
-                          onPressed: cancel,
-                          style: TextButton.styleFrom(
-                            foregroundColor: MobileDesign.text,
-                            minimumSize: const Size(44, 44),
-                          ),
-                          child: const Text(
-                            'Cancel',
-                            style: TextStyle(
-                              fontFamily: MobileDesign.font,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                            ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Row(
+                    children: [
+                      TextButton(
+                        onPressed: cancel,
+                        style: TextButton.styleFrom(
+                          foregroundColor: MobileDesign.text,
+                          minimumSize: const Size(44, 44),
+                        ),
+                        child: const Text(
+                          'Cancel',
+                          style: TextStyle(
+                            fontFamily: MobileDesign.font,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
-                        const Expanded(
-                          child: Text(
-                            'Edit photo',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontFamily: MobileDesign.font,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800,
-                              color: MobileDesign.text,
-                            ),
+                      ),
+                      const Expanded(
+                        child: Text(
+                          'Edit photo',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontFamily: MobileDesign.font,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: MobileDesign.text,
                           ),
                         ),
-                        Material(
-                          color: MobileDesign.selectedBg,
+                      ),
+                      Material(
+                        color: MobileDesign.selectedBg,
+                        borderRadius: BorderRadius.circular(8),
+                        child: InkWell(
+                          onTap: path == null || session.saving ? null : save,
                           borderRadius: BorderRadius.circular(8),
-                          child: InkWell(
-                            onTap: path == null || session.saving ? null : save,
-                            borderRadius: BorderRadius.circular(8),
-                            child: const SizedBox(
-                              height: 36,
-                              child: Padding(
-                                padding: EdgeInsets.symmetric(horizontal: 14),
-                                child: Center(
-                                  child: Text(
-                                    'Save',
-                                    style: TextStyle(
-                                      fontFamily: MobileDesign.font,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w800,
-                                      color: MobileDesign.selectedFg,
-                                    ),
+                          child: const SizedBox(
+                            height: 36,
+                            child: Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 14),
+                              child: Center(
+                                child: Text(
+                                  'Save',
+                                  style: TextStyle(
+                                    fontFamily: MobileDesign.font,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w800,
+                                    color: MobileDesign.selectedFg,
                                   ),
                                 ),
                               ),
                             ),
                           ),
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -131,10 +125,11 @@ class MobileEditPhoto extends StatelessWidget {
                               ),
                               path: path,
                               version: controller.imageContentStamp(path),
-                              fit: session.cropping
-                                  ? BoxFit.contain
-                                  : BoxFit.cover,
-                              cacheWidth: 780,
+                              fit: BoxFit.contain,
+                              // Same width as the caption-band preview so Edit
+                              // opens on a warm cache hit instead of a black frame.
+                              cacheWidth:
+                                  OrientedImageBytes.mobilePreviewMaxWidth,
                               adjustments: session.comparing || grade.isNeutral
                                   ? null
                                   : grade,
@@ -144,6 +139,7 @@ class MobileEditPhoto extends StatelessWidget {
                                       final crop = session.cropFor(path);
                                       return crop.isFull ? null : crop;
                                     }(),
+                              quarterTurns: session.rotationFor(path),
                             ),
                             if (session.cropping)
                               PhotoCropOverlay(

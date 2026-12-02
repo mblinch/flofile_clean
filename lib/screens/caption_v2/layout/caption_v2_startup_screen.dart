@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter;
+import 'dart:ui' show FontFeature, ImageFilter;
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
@@ -20,7 +20,9 @@ import '../../../caption_style/wire_iptc_specs.dart';
 import '../../../services/admin_service.dart';
 import '../../../services/api_manager.dart';
 import '../../../services/app_defaults_firestore_service.dart';
+import '../../../services/auth_service.dart';
 import '../../../services/current_user_service.dart';
+import '../../../services/flofile_storage_service.dart';
 import '../../../services/iptc_template_apply_service.dart';
 import '../../../services/iptc_template_import_service.dart';
 import '../../../services/jersey_ocr_channel.dart';
@@ -36,6 +38,7 @@ import '../../../widgets/ff_menu.dart';
 import '../../../widgets/ftp_settings_panel.dart';
 import '../../../widgets/file_rename_dialog.dart';
 import '../../../widgets/caption_layout_builder_dialog.dart';
+import '../../../widgets/preferences_dialog.dart';
 import '../caption_v2_flag.dart';
 import '../data/team_abbrev.dart';
 import '../mobile/mobile_design.dart';
@@ -59,6 +62,11 @@ class CaptionV2StartupResult {
     this.awayRoster,
     this.singleTeamMode = false,
     this.homeWearsDark,
+    this.venue = '',
+    this.city = '',
+    this.region = '',
+    this.country = '',
+    this.countryCode = '',
   });
 
   final String sport;
@@ -74,6 +82,14 @@ class CaptionV2StartupResult {
   /// Which bench wears the dark jersey tonight (OCR home/away tie-break).
   /// Null → the controller's sport default.
   final bool? homeWearsDark;
+
+  /// Location seeded from home-team place / IPTC so Getty USA vs International
+  /// can resolve before photo metadata is loaded.
+  final String venue;
+  final String city;
+  final String region;
+  final String country;
+  final String countryCode;
 }
 
 /// Sport default for "home wears dark" — hockey yes, basketball/baseball no.
@@ -109,6 +125,8 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
   final _awayFocus = FocusNode();
   final _homeFocus = FocusNode();
   final _captionBuilderKey = GlobalKey<CaptionLayoutBuilderDialogState>();
+  final _phoneScrollController = ScrollController();
+  final _phoneIptcSession = IptcPhoneSessionController();
   Future<void> Function()? _flushCaptionBuilder;
   bool _savingCaptionDefault = false;
   PreferencesService? _prefs;
@@ -447,6 +465,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
 
   @override
   void dispose() {
+    _phoneScrollController.dispose();
     _rootFocus.dispose();
     _awayFocus.dispose();
     _homeFocus.dispose();
@@ -495,6 +514,11 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
   Future<void> _bootstrap() async {
     try {
       _prefs = await PreferencesService.getInstance();
+      // Mobile: create FloFile/games/ under app Documents on first launch so
+      // Files (iOS) / app storage (Android) already has the session home.
+      if (FloFileStorage.isMobilePlatform) {
+        unawaited(FloFileStorage.ensureGamesRoot());
+      }
       // Match legacy StartupDialog: fetch public appDefaults so skip-sign-in
       // users get Firebase verbs, caption styles, IPTC catalog, game IDs.
       await _prefs!.ensureAppDefaultsHydrated();
@@ -853,6 +877,21 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     return bits.join(' · ');
   }
 
+  /// Getty family auto-picks USA vs International from [game] territory.
+  /// Saved / custom styles are left unchanged.
+  CaptionTemplate? _captionTemplateForGame(GameInfo game) {
+    final active = _captionTemplate;
+    if (active == null) return null;
+    final catalog = _styleCatalog;
+    final token = _selectedStyleToken ?? catalog?.activeToken;
+    if (catalog == null || token == null) return active;
+    return catalog.resolveGettyForGame(
+      active: active,
+      game: game,
+      activeToken: token,
+    );
+  }
+
   /// Sample [GameInfo] for caption style preview / layout editor.
   /// City/state from the selected home team; Location from IPTC when set,
   /// otherwise the league API stadium for home.
@@ -881,7 +920,15 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
         info = place.applyTo(info);
       }
     }
-    // Prefer IPTC City / Province / Country when the template or folder has them.
+    // Prefer IPTC City / Province when the template or folder has them.
+    // Country only overrides a known home-team place when it came from the
+    // photos or the user typed it — template defaults like "United States"
+    // must not pin Getty USA for Toronto / Montreal / etc.
+    final countryFromFiles = _iptcKeysFoundInFiles.contains('Country') ||
+        _iptcKeysFoundInFiles.contains('Country Code');
+    final countryTyped = _iptcTemplateTypedKeys.contains('Country') ||
+        _iptcTemplateTypedKeys.contains('Country Code');
+    final preferIptcCountry = countryFromFiles || countryTyped;
     if (fromPanel.city.trim().isNotEmpty ||
         fromPanel.region.trim().isNotEmpty ||
         fromPanel.country.trim().isNotEmpty) {
@@ -889,10 +936,12 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
         city: fromPanel.city.trim().isNotEmpty ? fromPanel.city : info.city,
         region:
             fromPanel.region.trim().isNotEmpty ? fromPanel.region : info.region,
-        country: fromPanel.country.trim().isNotEmpty
+        country: fromPanel.country.trim().isNotEmpty &&
+                (preferIptcCountry || info.country.trim().isEmpty)
             ? fromPanel.country
             : info.country,
-        countryCode: fromPanel.countryCode.trim().isNotEmpty
+        countryCode: fromPanel.countryCode.trim().isNotEmpty &&
+                (preferIptcCountry || info.countryCode.trim().isEmpty)
             ? fromPanel.countryCode
             : info.countryCode,
       );
@@ -941,8 +990,17 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
         final prefs = await SharedPreferences.getInstance();
         last = prefs.getString('last_images_folder');
       } catch (_) {}
+      String? initial = last;
+      if (FloFileStorage.isMobilePlatform) {
+        final games = await FloFileStorage.ensureGamesRoot();
+        if (initial == null ||
+            initial.isEmpty ||
+            !Directory(initial).existsSync()) {
+          initial = games;
+        }
+      }
       final result = await NativeFilePicker.pickDirectory(
-        initialDirectory: last,
+        initialDirectory: initial,
       );
       if (result == null) {
         if (mounted) setState(() => _pickingFolder = false);
@@ -955,6 +1013,37 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
         _pickingFolder = false;
         _error = 'Could not open folder: $e';
       });
+    }
+  }
+
+  /// Mobile New Session: put photos in `FloFile/games/YYYY-MM-DD Home vs Away`
+  /// once both teams are chosen. Reuses the folder if it already exists.
+  /// Change folder still opens the picker for a custom path.
+  Future<void> _ensureMobileGameFolder() async {
+    if (!FloFileStorage.isMobilePlatform) return;
+    if (_pickingFolder) return;
+    if (!_bothTeamsChosen) return;
+    try {
+      if (_folderChosen) {
+        final current = _folderPath!;
+        final managedRoot =
+            await FloFileStorage.isFloFileManagedRoot(current);
+        final underGames = await FloFileStorage.isUnderGames(current);
+        // Leave a user-picked path outside FloFile/games alone.
+        if (!managedRoot && !underGames) return;
+      }
+
+      final path = await FloFileStorage.ensureGameFolder(
+        date: _previewPhotoDate,
+        homeTeam: _homeTeam!,
+        awayTeam: _awayTeam!,
+      );
+      if (!mounted) return;
+      if (_folderPath == path) return;
+      await _setFolder(path);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = 'Could not create game folder: $e');
     }
   }
 
@@ -1548,9 +1637,10 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       final effective = _writeIptc
           ? _iptcPanelForPreview
           : Map<String, String>.from(fromFiles);
+      final game = _buildPreviewGameInfo();
       final missing = CaptionFormulaRenderer.missingCaptionIptcLabels(
-        template: captionTemplate,
-        game: IptcTemplateApplyService.gameInfoFromPanelValues(effective),
+        template: _captionTemplateForGame(game) ?? captionTemplate,
+        game: game,
         includeCreator: false,
       );
       final filingMissing =
@@ -1770,9 +1860,10 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     }
     final wire = _iptcInlineWire;
     final effective = _iptcPanelForPreview;
+    final game = _buildPreviewGameInfo();
     final missing = CaptionFormulaRenderer.missingCaptionIptcLabels(
-      template: captionTemplate,
-      game: IptcTemplateApplyService.gameInfoFromPanelValues(effective),
+      template: _captionTemplateForGame(game) ?? captionTemplate,
+      game: game,
       includeCreator: false,
     );
     final filingMissing =
@@ -1828,9 +1919,12 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     if (!_captionIptcReady) _iptcOpenedForStyleToken = null;
   }
 
-  /// Caption style box just unlocked (both teams chosen).
+  /// Caption style box unlocked / teams changed — keep the game folder in sync.
   void _onCaptionStepUnlocked({required bool wasUnlocked}) {
-    if (wasUnlocked || !_postTeamsUnlocked) return;
+    if (!_postTeamsUnlocked) return;
+    // First unlock or a later team change under FloFile/games → dated folder.
+    unawaited(_ensureMobileGameFolder());
+    if (wasUnlocked) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       unawaited(_maybeOpenIptcAfterWirePick());
@@ -2120,6 +2214,35 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       awayRoster = _awayRoster;
     }
 
+    // Mobile: land the session in FloFile/games/<date> <matchup>/ when the
+    // current path is still the FloFile root or an older auto game folder.
+    if (FloFileStorage.isMobilePlatform) {
+      try {
+        final current = _folderPath?.trim() ?? '';
+        final managed = current.isEmpty ||
+            await FloFileStorage.isFloFileManagedRoot(current) ||
+            await FloFileStorage.isUnderGames(current);
+        if (managed) {
+          final gamePath = await FloFileStorage.ensureGameFolder(
+            date: _previewPhotoDate,
+            homeTeam: home,
+            awayTeam: away,
+          );
+          if (_folderPath != gamePath) {
+            await _setFolder(gamePath);
+          }
+        }
+      } catch (e) {
+        if (!mounted) return;
+        setState(() {
+          _going = false;
+          _error = 'Could not create game folder: $e';
+        });
+        return;
+      }
+      if (!mounted) return;
+    }
+
     if (_sport != null && away.isNotEmpty) {
       await _prefs?.saveStartupLastTeams(
         sport: _sport!,
@@ -2128,16 +2251,32 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       );
     }
 
+    final folder = _folderPath?.trim() ?? '';
+    if (folder.isEmpty) {
+      if (!mounted) return;
+      setState(() {
+        _going = false;
+        _error = 'Choose an images folder';
+      });
+      return;
+    }
+
+    final location = _buildPreviewGameInfo();
     widget.onComplete(
       CaptionV2StartupResult(
         sport: _sport!,
-        folderPath: _folderPath!,
+        folderPath: folder,
         homeTeam: home,
         awayTeam: away,
         homeRoster: homeRoster,
         awayRoster: awayRoster,
         singleTeamMode: single,
         homeWearsDark: single ? null : _homeWearsDark,
+        venue: location.venue,
+        city: location.city,
+        region: location.region,
+        country: location.country,
+        countryCode: location.countryCode,
       ),
     );
   }
@@ -2428,19 +2567,24 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
             child: _buildEmbeddedCaptionBuilder(showAdminSave: false),
           ),
           const SizedBox(height: 10),
-          Row(
-            children: [
-              const Expanded(
-                child: _FooterStatus(
-                  icon: PhosphorIconsRegular.textAa,
-                  iconColor: FfTokens.sessionT3,
-                  text: 'Edit caption template',
+          Padding(
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.viewPaddingOf(context).bottom,
+            ),
+            child: Row(
+              children: [
+                const Expanded(
+                  child: _FooterStatus(
+                    icon: PhosphorIconsRegular.textAa,
+                    iconColor: FfTokens.sessionT3,
+                    text: 'Edit caption template',
+                  ),
                 ),
-              ),
-              _buildStepBackButton(
-                onPressed: _going ? null : () => _showSetupStep(1),
-              ),
-            ],
+                _buildStepBackButton(
+                  onPressed: _going ? null : () => _showSetupStep(1),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -2453,18 +2597,65 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     required bool narrow,
     bool phone = false,
   }) {
+    // Phone: scroll content; fixed header + footer (Mobile New Session.html).
+    if (phone) {
+      return ColoredBox(
+        color: FfTokens.sessionBg,
+        child: DefaultTextStyle.merge(
+          style: const TextStyle(
+            fontFamily: FfTokens.fontFamily,
+            fontFeatures: [FontFeature.tabularFigures()],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildPhoneNewSessionHeader(),
+              Expanded(
+                child: ListView(
+                  controller: _phoneScrollController,
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+                  children: [
+                    _buildPhoneGameRow(),
+                    const SizedBox(height: 22),
+                    _buildPhonePhotosSection(),
+                    const SizedBox(height: 22),
+                    _buildPhoneWireSection(),
+                    const SizedBox(height: 22),
+                    _buildPhoneIptcSection(),
+                  ],
+                ),
+              ),
+              _buildPhoneFooter(),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final imagesField = _setupGate(
+      unlocked: _imagesUnlocked,
+      child: _buildV5ImagesField(compact: !narrow),
+    );
     final game = _buildV6SetupRow(
       label: 'Game',
       narrow: narrow,
-      child: _buildV6GameField(narrow: narrow),
-    );
-    final images = _buildV6SetupRow(
-      label: 'Images',
-      narrow: narrow,
-      child: _setupGate(
-        unlocked: _imagesUnlocked,
-        child: _buildV5ImagesField(),
-      ),
+      child: narrow
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildV6GameField(narrow: true),
+                const SizedBox(height: 8),
+                imagesField,
+              ],
+            )
+          : Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: _buildV6GameField(narrow: false)),
+                const SizedBox(width: 12),
+                SizedBox(width: _templateBtnWidth, child: imagesField),
+              ],
+            ),
     );
     final wire = _buildV6SetupRow(
       label: 'Wire',
@@ -2478,40 +2669,16 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       label: 'IPTC',
       narrow: narrow,
       showDivider: false,
-      expand: !phone,
+      expand: true,
       child: _setupGate(
         unlocked: _iptcUnlocked,
-        child: _buildV6IptcField(narrow: narrow, phone: phone),
+        child: _buildV6IptcField(narrow: narrow),
       ),
     );
     final go = _buildV6ActionRow(
       showBack: false,
       onGo: () => unawaited(_goTimeFromSetup()),
     );
-
-    // Phone: scroll the whole setup — no Expanded/fixed IPTC height.
-    if (phone) {
-      return ColoredBox(
-        color: MobileDesign.bg,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
-                children: [
-                  game,
-                  images,
-                  wire,
-                  iptc,
-                ],
-              ),
-            ),
-            go,
-          ],
-        ),
-      );
-    }
 
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -2524,12 +2691,1020 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             game,
-            images,
             wire,
             Expanded(child: iptc),
             go,
           ],
         ),
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Phone New Session (Mobile New Session.html)
+  // ---------------------------------------------------------------------------
+
+  static const _kPhoneSectionLabel = TextStyle(
+    fontFamily: FfTokens.fontFamily,
+    fontSize: 11,
+    fontWeight: FontWeight.w600,
+    letterSpacing: 1.32, // .12em at 11px
+    color: FfTokens.sessionT3,
+  );
+
+  static const _kPhoneFieldLabel = TextStyle(
+    fontFamily: FfTokens.fontFamily,
+    fontSize: 10,
+    fontWeight: FontWeight.w600,
+    letterSpacing: 1.2, // .12em at 10px
+    color: FfTokens.sessionT3,
+    height: 1.2,
+  );
+
+  String _phoneUserInitials() {
+    final user = AuthService.instance.currentUser;
+    final name = user?.displayName?.trim() ??
+        CurrentUserService.currentDisplayName()?.trim() ??
+        '';
+    if (name.isNotEmpty) {
+      final parts = name.split(RegExp(r'\s+')).where((p) => p.isNotEmpty);
+      final letters = parts.map((p) => p[0]).take(2).join();
+      if (letters.isNotEmpty) return letters.toUpperCase();
+    }
+    final local = (user?.email ?? '').split('@').first.trim();
+    if (local.length >= 2) return local.substring(0, 2).toUpperCase();
+    if (local.isNotEmpty) return local.toUpperCase();
+    return 'MB';
+  }
+
+  /// Friendly photos title — never raw `/var/mobile/…` paths on iOS.
+  String _phonePhotosTitle() {
+    if (!_folderChosen) return 'Choose photos';
+    final path = _folderPath!;
+    var base = p.basename(path);
+    // Dated game folders already read as "2026-11-30 Home vs Away".
+    final isDatedGame = RegExp(r'^\d{4}-\d{2}-\d{2}\b').hasMatch(base);
+    if (isDatedGame) return base;
+
+    final looksSandbox = path.contains('/var/mobile/') ||
+        path.contains('/Containers/') ||
+        path.contains('/Application/') ||
+        path.contains('/data/user/');
+    if (looksSandbox || base.isEmpty) {
+      final lower = base.toLowerCase();
+      if (lower == 'flofile' || lower == 'flo file') {
+        base = 'FloFile';
+      } else if (lower == 'games') {
+        base = 'Games';
+      } else if (lower == 'dcim' || lower == 'camera roll' || lower == '100apple') {
+        base = 'Camera Roll';
+      } else if (looksSandbox) {
+        base = 'Photos';
+      }
+    }
+    final date = _phoneFolderDateLabel(path);
+    if (date == null) return base;
+    return '$base · $date';
+  }
+
+  String? _phoneFolderDateLabel(String path) {
+    try {
+      final mod = Directory(path).statSync().modified.toLocal();
+      const months = [
+        'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+        'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+      ];
+      return '${months[mod.month - 1]} ${mod.day}';
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String get _phoneCaptionTemplateName {
+    final token = _selectedStyleToken;
+    if (token != null && CaptionStyleCatalog.isCustomMenuToken(token)) {
+      return _styleCatalog?.labelFor(token) ?? 'Custom';
+    }
+    return 'Default';
+  }
+
+  String get _phoneIptcHint {
+    switch (_iptcSource) {
+      case _IptcSourceMode.apply:
+        return 'Every photo gets the wire\'s IPTC template.';
+      case _IptcSourceMode.fill:
+        return 'Keeps each photo\'s IPTC; fills only empty fields from the '
+            'template.';
+      case _IptcSourceMode.files:
+        return 'Reads place and date from each photo\'s own IPTC. FloFile '
+            'writes caption, headline, keywords and personality on save.';
+    }
+  }
+
+  Widget _buildPhoneNewSessionHeader() {
+    final topInset = MediaQuery.viewPaddingOf(context).top;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, topInset + 4, 12, 10),
+      child: Row(
+        children: [
+          const Expanded(
+            child: Text(
+              'New session',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 22,
+                fontWeight: FontWeight.w700,
+                height: 1.1,
+                color: FfTokens.sessionTx,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+          _buildPhoneAvatarPill(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPhoneAvatarPill() {
+    final initials = _phoneUserInitials();
+    return ValueListenableBuilder<bool>(
+      valueListenable: AdminService.previewAsNonAdmin,
+      builder: (context, previewAsNonAdmin, _) {
+        return ValueListenableBuilder<bool>(
+          valueListenable: captionV2ForceMobilePreview,
+          builder: (context, mobileOn, _) {
+            final isAdmin = AdminService.isActuallyAdminSync();
+            final adminOn = isAdmin && !previewAsNonAdmin;
+            return MenuAnchor(
+              alignmentOffset: const Offset(0, 6),
+              consumeOutsideTap: true,
+              style: const MenuStyle(
+                backgroundColor: WidgetStatePropertyAll(FfTokens.nocturneSf),
+                surfaceTintColor: WidgetStatePropertyAll(Colors.transparent),
+                elevation: WidgetStatePropertyAll(12),
+                padding: WidgetStatePropertyAll(EdgeInsets.all(5)),
+                shape: WidgetStatePropertyAll(
+                  RoundedRectangleBorder(
+                    borderRadius: BorderRadius.all(Radius.circular(10)),
+                    side: BorderSide(color: FfTokens.nocturneLn2),
+                  ),
+                ),
+                shadowColor: WidgetStatePropertyAll(Color(0x80000000)),
+              ),
+              builder: (context, controller, _) {
+                return _Pressable(
+                  height: 36,
+                  radius: 18,
+                  padding: const EdgeInsets.fromLTRB(3, 0, 4, 0),
+                  color: FfTokens.nocturneSf,
+                  hoverColor: FfTokens.sessionHv,
+                  semanticLabel: 'Account menu',
+                  onPressed: () {
+                    if (controller.isOpen) {
+                      controller.close();
+                    } else {
+                      controller.open();
+                    }
+                  },
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        width: 30,
+                        height: 30,
+                        child: Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            Container(
+                              width: 30,
+                              height: 30,
+                              alignment: Alignment.center,
+                              decoration: const BoxDecoration(
+                                color: FfTokens.nocturneAccentDeep,
+                                shape: BoxShape.circle,
+                              ),
+                              child: Text(
+                                initials,
+                                style: const TextStyle(
+                                  fontFamily: FfTokens.fontFamily,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  height: 1,
+                                  color: FfTokens.sessionTx,
+                                ),
+                              ),
+                            ),
+                            Positioned(
+                              right: -1,
+                              bottom: -1,
+                              child: Container(
+                                width: 9,
+                                height: 9,
+                                decoration: BoxDecoration(
+                                  color: FfTokens.gold,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: FfTokens.nocturneSf,
+                                    width: 2,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      const PhosphorIcon(
+                        PhosphorIconsRegular.caretDown,
+                        size: 16,
+                        color: FfTokens.sessionT2,
+                      ),
+                    ],
+                  ),
+                );
+              },
+              menuChildren: [
+                if (isAdmin)
+                  MenuItemButton(
+                    onPressed: () {
+                      AdminService.setPreviewAsNonAdmin(adminOn);
+                    },
+                    child: SizedBox(
+                      width: 220,
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              adminOn ? 'Admin on' : 'Admin off',
+                              style: TextStyle(
+                                fontFamily: FfTokens.fontFamily,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: adminOn
+                                    ? FfTokens.gold
+                                    : FfTokens.sessionTx,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            adminOn ? 'On' : 'Off',
+                            style: TextStyle(
+                              fontFamily: FfTokens.fontFamily,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                              color: adminOn
+                                  ? FfTokens.gold
+                                  : FfTokens.sessionT3,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                if (isAdmin && adminOn)
+                  MenuItemButton(
+                    onPressed: () {
+                      captionV2ForceMobilePreview.value = !mobileOn;
+                    },
+                    child: SizedBox(
+                      width: 220,
+                      child: Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              'Layout',
+                              style: TextStyle(
+                                fontFamily: FfTokens.fontFamily,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: FfTokens.sessionTx,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            mobileOn ? 'Phone' : 'Desktop',
+                            style: const TextStyle(
+                              fontFamily: FfTokens.fontFamily,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                              color: FfTokens.sessionT3,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                MenuItemButton(
+                  onPressed: () {
+                    unawaited(
+                      showDialog<void>(
+                        context: context,
+                        builder: (_) => const PreferencesDialog(),
+                      ),
+                    );
+                  },
+                  child: const SizedBox(
+                    width: 220,
+                    child: Text(
+                      'Settings',
+                      style: TextStyle(
+                        fontFamily: FfTokens.fontFamily,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: FfTokens.sessionTx,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildPhoneGameFieldLabel({
+    required String text,
+    bool favorite = false,
+  }) {
+    return SizedBox(
+      height: 12,
+      child: Row(
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 2),
+            child: Text(text, style: _kPhoneFieldLabel),
+          ),
+          if (favorite) ...[
+            const SizedBox(width: 4),
+            const PhosphorIcon(
+              PhosphorIconsFill.star,
+              size: 10,
+              color: FfTokens.gold,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPhoneGameRow() {
+    final awayFav = _awayTeam != null &&
+        (_favoriteAway == _awayTeam ||
+            _favoriteTeamNames.contains(_awayTeam));
+    final homeFav = _homeTeam != null &&
+        (_favoriteHome == _homeTeam ||
+            _favoriteTeamNames.contains(_homeTeam));
+
+    final league = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _buildPhoneGameFieldLabel(text: 'LEAGUE'),
+        const SizedBox(height: 6),
+        _buildPhoneLeagueBox(),
+      ],
+    );
+
+    final away = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildPhoneGameFieldLabel(text: 'AWAY', favorite: awayFav),
+        const SizedBox(height: 6),
+        _TeamDropdown(
+          menuId: 0,
+          openMenuId: _openMenuId,
+          label: 'Away',
+          value: _awayTeam,
+          teams: _sortedTeams(exclude: _homeTeam),
+          enabled: _teamsUnlocked && !_loadingTeams,
+          sideFavorite: _favoriteAway,
+          favoriteNames: _favoriteTeamNames,
+          focusNode: _awayFocus,
+          hideLabel: true,
+          abbrOnly: true,
+          fieldHeight: 52,
+          hintText: _sportChosen ? '—' : '—',
+          onChanged: _setAwayTeam,
+          onToggleFavorite: (team) =>
+              unawaited(_toggleFavoriteTeam(team, isHome: false)),
+          onMenuOpenChanged: (open) => setState(() {
+            _openMenuId = open ? 0 : (_openMenuId == 0 ? null : _openMenuId);
+          }),
+        ),
+      ],
+    );
+
+    final home = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildPhoneGameFieldLabel(text: 'HOME', favorite: homeFav),
+        const SizedBox(height: 6),
+        _TeamDropdown(
+          menuId: 1,
+          openMenuId: _openMenuId,
+          label: 'Home',
+          value: _homeTeam,
+          teams: _sortedTeams(exclude: _awayTeam),
+          enabled: _teamsUnlocked && !_loadingTeams,
+          sideFavorite: _favoriteHome,
+          favoriteNames: _favoriteTeamNames,
+          focusNode: _homeFocus,
+          hideLabel: true,
+          abbrOnly: true,
+          fieldHeight: 52,
+          hintText: _sportChosen ? '—' : '—',
+          onChanged: _setHomeTeam,
+          onToggleFavorite: (team) =>
+              unawaited(_toggleFavoriteTeam(team, isHome: true)),
+          onMenuOpenChanged: (open) => setState(() {
+            _openMenuId = open ? 1 : (_openMenuId == 1 ? null : _openMenuId);
+          }),
+        ),
+      ],
+    );
+
+    final swap = Padding(
+      padding: const EdgeInsets.only(bottom: 11),
+      child: _Pressable(
+        height: 30,
+        width: 30,
+        radius: 15,
+        padding: EdgeInsets.zero,
+        color: FfTokens.nocturneSf,
+        hoverColor: FfTokens.sessionHv,
+        borderColor: FfTokens.sessionLn2,
+        borderWidth: 1,
+        semanticLabel: 'Swap home and away',
+        onPressed: _teamsUnlocked ? _swapTeams : null,
+        child: const PhosphorIcon(
+          PhosphorIconsRegular.arrowsLeftRight,
+          size: 14,
+          color: FfTokens.sessionT2,
+        ),
+      ),
+    );
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        league,
+        const SizedBox(width: 6),
+        Expanded(child: _setupGate(unlocked: _teamsUnlocked, child: away)),
+        const SizedBox(width: 6),
+        swap,
+        const SizedBox(width: 6),
+        Expanded(child: _setupGate(unlocked: _teamsUnlocked, child: home)),
+      ],
+    );
+  }
+
+  Widget _buildPhoneLeagueBox() {
+    return ValueListenableBuilder<bool>(
+      valueListenable: AdminService.previewAsNonAdmin,
+      builder: (context, _, __) {
+        final label = _sportChosen ? _leagueLabel(_sport!) : 'League';
+        return Builder(
+          builder: (fieldContext) {
+            return _Pressable(
+              height: 52,
+              radius: 12,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              color: FfTokens.sessionEl,
+              hoverColor: FfTokens.sessionHv,
+              semanticLabel: 'League',
+              onPressed: _leagueUnlocked
+                  ? () async {
+                      final box =
+                          fieldContext.findRenderObject() as RenderBox?;
+                      if (box == null || !box.hasSize) return;
+                      final origin = box.localToGlobal(Offset.zero);
+                      final picked = await showFfMenu<String>(
+                        context: fieldContext,
+                        anchorGlobal: origin & box.size,
+                        width: math.max(box.size.width, 180),
+                        colors: FfMenuColors.session,
+                        choices: [
+                          for (final sport in _sports)
+                            FfMenuChoice<String>(
+                              value: sport,
+                              selected: sport == _sport,
+                              child: Text(
+                                _leagueLabel(sport),
+                                style: const TextStyle(
+                                  fontFamily: FfTokens.fontFamily,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                        ],
+                      );
+                      if (picked?.value == null) return;
+                      _selectSport(picked!.value!);
+                    }
+                  : null,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  PhosphorIcon(
+                    _sportIcon(_sport),
+                    size: 17,
+                    color: FfTokens.sessionT2,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontFamily: FfTokens.fontFamily,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: _sportChosen
+                          ? FfTokens.sessionTx
+                          : FfTokens.sessionT3,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  const PhosphorIcon(
+                    PhosphorIconsRegular.caretDown,
+                    size: 12,
+                    color: FfTokens.sessionT3,
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildPhoneSectionLabel(String text) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Text(text.toUpperCase(), style: _kPhoneSectionLabel),
+    );
+  }
+
+  Widget _buildPhoneField({
+    required IconData icon,
+    required String title,
+    String? trailing,
+    required IconData caret,
+    required VoidCallback? onPressed,
+  }) {
+    return _Pressable(
+      height: 50,
+      radius: 12,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      color: FfTokens.sessionEl,
+      hoverColor: FfTokens.sessionHv,
+      onPressed: onPressed,
+      child: Row(
+        children: [
+          PhosphorIcon(icon, size: 18, color: FfTokens.sessionT2),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 15,
+                fontWeight: FontWeight.w500,
+                color: FfTokens.sessionTx,
+              ),
+            ),
+          ),
+          if (trailing != null) ...[
+            const SizedBox(width: 8),
+            Text(
+              trailing,
+              style: const TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                color: FfTokens.sessionT2,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+          const SizedBox(width: 6),
+          PhosphorIcon(caret, size: 14, color: FfTokens.sessionT3),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPhonePhotosSection() {
+    final chosen = _folderChosen;
+    final photoLabel = !chosen
+        ? null
+        : (_imageCount == 1 ? '1 photo' : '$_imageCount photos');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildPhoneSectionLabel('Photos'),
+        _setupGate(
+          unlocked: _imagesUnlocked,
+          child: _buildPhoneField(
+            icon: PhosphorIconsRegular.images,
+            title: _pickingFolder ? 'Opening…' : _phonePhotosTitle(),
+            trailing: photoLabel,
+            caret: PhosphorIconsRegular.caretRight,
+            onPressed: _pickingFolder ? null : _pickFolder,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPhoneWireSection() {
+    final options = _wireStepOptions;
+    final selected = _selectedStyleToken;
+    final current = options.any((o) => o.$1 == selected)
+        ? selected
+        : (options.isNotEmpty ? options.first.$1 : null);
+    final wireLabel = current == null
+        ? (_loadingStyles ? 'Loading…' : 'Select wire')
+        : options
+            .where((o) => o.$1 == current)
+            .map((o) => o.$2)
+            .firstOrNull ??
+            'Select wire';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildPhoneSectionLabel('Wire'),
+        _setupGate(
+          unlocked: _wireUnlocked,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Builder(
+                builder: (fieldContext) {
+                  return _Pressable(
+                    height: 50,
+                    radius: 12,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    color: FfTokens.sessionEl,
+                    hoverColor: FfTokens.sessionHv,
+                    semanticLabel: 'Wire',
+                    onPressed: !_loadingStyles && options.isNotEmpty
+                        ? () async {
+                            final box =
+                                fieldContext.findRenderObject() as RenderBox?;
+                            if (box == null || !box.hasSize) return;
+                            final origin = box.localToGlobal(Offset.zero);
+                            final picked = await showFfMenu<String>(
+                              context: fieldContext,
+                              anchorGlobal: origin & box.size,
+                              width: box.size.width,
+                              colors: FfMenuColors.session,
+                              choices: [
+                                for (final o in options)
+                                  FfMenuChoice<String>(
+                                    value: o.$1,
+                                    selected: o.$1 == current,
+                                    child: Text(
+                                      o.$2,
+                                      style: const TextStyle(
+                                        fontFamily: FfTokens.fontFamily,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            );
+                            if (picked?.value == null) return;
+                            unawaited(_selectStyle(picked!.value!));
+                          }
+                        : null,
+                    child: Row(
+                      children: [
+                        PhosphorIcon(
+                          _wireIconFor(current),
+                          size: 18,
+                          color: FfTokens.sessionT2,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            wireLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontFamily: FfTokens.fontFamily,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w500,
+                              color: current != null
+                                  ? FfTokens.sessionTx
+                                  : FfTokens.sessionT3,
+                            ),
+                          ),
+                        ),
+                        const PhosphorIcon(
+                          PhosphorIconsRegular.caretDown,
+                          size: 14,
+                          color: FfTokens.sessionT3,
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 8),
+              _buildPhoneField(
+                icon: PhosphorIconsRegular.textAa,
+                title: 'Caption template',
+                trailing: _phoneCaptionTemplateName,
+                caret: PhosphorIconsRegular.caretRight,
+                onPressed:
+                    _canOpenCaptionTemplate ? _toggleCaptionTemplateStep : null,
+              ),
+              const SizedBox(height: 8),
+              _buildPhoneCaptionExample(),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPhoneCaptionExample() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: FfTokens.sessionPanel,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'EXAMPLE',
+            style: TextStyle(
+              fontFamily: FfTokens.fontFamily,
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 1.2,
+              color: FfTokens.sessionT3,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Builder(
+            builder: (context) {
+              final game = _buildPreviewGameInfo();
+              return _CaptionPreviewLive(
+                sport: _sport,
+                awayTeam: _awayTeam,
+                homeTeam: _homeTeam,
+                gameInfo: game,
+                previewPlayers: _captionPreviewPlayers,
+                sampleSeed: _captionPreviewSeed,
+                template: _captionTemplateForGame(game) ?? _captionTemplate,
+                gettyNbaeNote: _gettyNoteIsNbae,
+                fontSize: 13,
+                maxLines: 3,
+                phoneExample: true,
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPhoneIptcSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildPhoneSectionLabel('IPTC'),
+        _setupGate(
+          unlocked: _iptcUnlocked,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _PhoneIptcSegmented(
+                value: _iptcSource,
+                onChanged: (next) => unawaited(_setIptcSource(next)),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                _phoneIptcHint,
+                style: const TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: 12,
+                  height: 16 / 12,
+                  color: FfTokens.sessionT2,
+                ),
+              ),
+              const SizedBox(height: 8),
+              _buildPhoneInlineIptc(),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Phone New Session IPTC cards — no outer chrome (Mobile IPTC.html).
+  Widget _buildPhoneInlineIptc() {
+    if (!_folderChosen) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 12),
+        child: Text(
+          'Choose photos to see IPTC fields.',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontFamily: FfTokens.fontFamily,
+            fontSize: 12,
+            color: FfTokens.sessionT3,
+          ),
+        ),
+      );
+    }
+    if (_scanningIptc) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 20),
+        child: Center(
+          child: SizedBox(
+            width: 16,
+            height: 16,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        ),
+      );
+    }
+    final source = _iptcSource;
+    final fromFiles = source == _IptcSourceMode.files;
+    final onTemplate = !fromFiles;
+    final applyMode = source == _IptcSourceMode.apply;
+    final styleLabel = _styleCatalog == null
+        ? 'IPTC template'
+        : _styleCatalog!.labelFor(
+            _selectedStyleToken ?? _styleCatalog!.activeToken,
+          );
+    return IptcTemplateEditor(
+      key: ValueKey(
+        'phone-iptc-${_iptcInlineWire.name}-'
+        '${applyMode ? 'apply' : 'keep'}',
+      ),
+      wire: _iptcInlineWire,
+      templates: const [],
+      selectedTemplateId: '',
+      values: _inlineIptcDisplayValues,
+      foundInFilesKeys: _iptcKeysFoundInFiles,
+      templateUpdateKeys: source == _IptcSourceMode.fill
+          ? _iptcFillUpdateKeys
+          : const {},
+      revision: _iptcInlineRevision,
+      fieldsEnabled: true,
+      onTemplateSelected: (_) {},
+      onValueChanged: _onInlineIptcValueChanged,
+      onLoadTemplate: applyMode ? _loadExternalIptcTemplate : null,
+      onClearTemplate: fromFiles ? null : _clearInlineIptcTemplate,
+      onSaveTemplate: null,
+      loadEnabled: applyMode && !_loadingExternalIptc,
+      clearEnabled: onTemplate,
+      loadingTemplate: _loadingExternalIptc,
+      embedded: true,
+      phoneLayout: true,
+      showTemplateControls: false,
+      templatePageHeader: false,
+      title: fromFiles ? 'From files' : 'TEMPLATE PAGE',
+      subtitle: null,
+      captionTemplate: _captionTemplate,
+      captionStyleLabel: styleLabel,
+      initialMissingHighlight: null,
+      phoneSessionController: _phoneIptcSession,
+      onCancel: () {},
+      onDone: () {},
+    );
+  }
+
+  void _jumpPhoneToMissingIptc() {
+    if (_iptcSource == _IptcSourceMode.files) {
+      unawaited(_setIptcSource(_IptcSourceMode.fill, refresh: false));
+    }
+    _phoneIptcSession.focusFirstMissing(_preferredMissingHighlight);
+  }
+
+  Widget _buildPhoneFooter() {
+    final missingCount =
+        _missingCaptionIptc.length + _missingFilingIptc.length;
+    final setupReady = _setupStep == 1 &&
+        _sportChosen &&
+        _awayFilled &&
+        _homeFilled &&
+        _folderChosen &&
+        _wireChosen;
+    final showMissing = setupReady && _hasMissingIptcFields;
+    final showAllSet = setupReady && !_hasMissingIptcFields;
+    final bottom = MediaQuery.viewPaddingOf(context).bottom;
+
+    Widget status;
+    if (showMissing) {
+      final fieldWord = missingCount == 1 ? 'field' : 'fields';
+      status = _Pressable(
+        height: 28,
+        radius: 8,
+        padding: EdgeInsets.zero,
+        color: Colors.transparent,
+        hoverColor: Colors.transparent,
+        onPressed: _jumpPhoneToMissingIptc,
+        child: Row(
+          children: [
+            const PhosphorIcon(
+              PhosphorIconsFill.warningCircle,
+              size: 16,
+              color: FfTokens.gold,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                '$missingCount IPTC $fieldWord missing for $_filingWireLabel',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.left,
+                style: const TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: FfTokens.gold,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+            const PhosphorIcon(
+              PhosphorIconsRegular.caretRight,
+              size: 14,
+              color: FfTokens.sessionT3,
+            ),
+          ],
+        ),
+      );
+    } else if (showAllSet) {
+      status = Row(
+        children: [
+          const PhosphorIcon(
+            PhosphorIconsFill.checkCircle,
+            size: 16,
+            color: FfTokens.sessionOk,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'All $_filingWireLabel IPTC fields set',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                color: FfTokens.sessionOk,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ],
+      );
+    } else {
+      status = _buildV6Status();
+    }
+
+    return Container(
+      decoration: const BoxDecoration(
+        border: Border(
+          top: BorderSide(color: FfTokens.sessionLn),
+        ),
+      ),
+      padding: EdgeInsets.fromLTRB(12, 8, 12, 10 + bottom),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          status,
+          const SizedBox(height: 10),
+          _GoTimeButton(
+            enabled: _canGo,
+            loading: _going,
+            compact: false,
+            fullWidth: true,
+            height: 52,
+            label: 'Go time',
+            shortcut: '',
+            showShortcut: false,
+            onPressed: () => unawaited(_goTimeFromSetup()),
+          ),
+        ],
       ),
     );
   }
@@ -2690,14 +3865,15 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
   }
 
   Widget _buildV6WireCaptionPreview({bool fillHeight = false}) {
+    final game = _buildPreviewGameInfo();
     final previewText = _CaptionPreviewLive(
       sport: _sport,
       awayTeam: _awayTeam,
       homeTeam: _homeTeam,
-      gameInfo: _buildPreviewGameInfo(),
+      gameInfo: game,
       previewPlayers: _captionPreviewPlayers,
       sampleSeed: _captionPreviewSeed,
-      template: _captionTemplate,
+      template: _captionTemplateForGame(game) ?? _captionTemplate,
       gettyNbaeNote: _gettyNoteIsNbae,
       fontSize: 12,
       maxLines: fillHeight ? 4 : 2,
@@ -2895,127 +4071,17 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
   }
 
   Widget _buildV6IptcNote() {
-    final missingCount =
-        _missingCaptionIptc.length + _missingFilingIptc.length;
-    final IconData icon;
-    final Color iconColor;
-    final List<InlineSpan> spans;
+    final warn = _iptcSource == _IptcSourceMode.files
+        ? _hasMissingIptcFields
+        : _hasIptcFieldWarnings;
+    if (!warn) return const SizedBox.shrink();
 
-    if (_iptcSource == _IptcSourceMode.files) {
-      final warn = _hasMissingIptcFields;
-      icon = warn
-          ? PhosphorIconsFill.warningCircle
-          : PhosphorIconsRegular.fileMagnifyingGlass;
-      iconColor = warn ? FfTokens.sessionWarn : FfTokens.sessionOk;
-      final scanWarn =
-          _iptcScanTotal > 0 && _iptcScanWithCityDate < _iptcScanTotal;
-      spans = [
-        const TextSpan(
-          text:
-              'Captions read place and date from each photo’s own IPTC. ',
-        ),
-        const TextSpan(
-          text: 'On save FloFile writes',
-          style: TextStyle(
-            color: FfTokens.sessionTx,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        const TextSpan(
-          text:
-              ' the caption, headline, keywords, and personality — not the template IPTC fields. ',
-        ),
-        if (warn) ...[
-          TextSpan(
-            text: 'Still need for $_filingWireLabel: ',
-            style: const TextStyle(
-              color: FfTokens.sessionT2,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          ..._missingIptcNameSpans(),
-          const TextSpan(
-            text: '. Type a missing field to fill gaps.',
-          ),
-        ] else if (_iptcScanTotal > 0)
-          TextSpan(
-            text:
-                '$_iptcScanWithCityDate of $_iptcScanTotal have city and date.',
-            style: TextStyle(
-              color: scanWarn ? FfTokens.sessionWarn : FfTokens.sessionOk,
-              fontWeight: FontWeight.w600,
-            ),
-          )
-        else if (_scanningIptc)
-          const TextSpan(text: 'Scanning folder…')
-        else
-          const TextSpan(text: 'Choose a folder to scan IPTC.'),
-      ];
-    } else if (_iptcSource == _IptcSourceMode.apply) {
-      final warn = _hasIptcFieldWarnings;
-      icon = PhosphorIconsFill.warningCircle;
-      iconColor = FfTokens.nocturneAc;
-      spans = [
-        const TextSpan(
-          text: 'Overwrites IPTC already on each photo with this template. ',
-          style: TextStyle(
-            color: FfTokens.nocturneAc,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        if (warn)
-          TextSpan(
-            text: '$missingCount fields missing for $_filingWireLabel.',
-          )
-        else
-          const TextSpan(text: 'Template complete.'),
-      ];
-    } else {
-      final warn = _hasIptcFieldWarnings;
-      icon = warn
-          ? PhosphorIconsFill.warningCircle
-          : PhosphorIconsFill.checkCircle;
-      iconColor = warn
-          ? (_missingCaptionIptc.isNotEmpty
-              ? _captionWarnColor
-              : _filingWarnColor)
-          : FfTokens.sessionOk;
-      spans = [
-        const TextSpan(
-          text: 'Fills empty fields only — anything already in a file is kept. ',
-        ),
-        const TextSpan(
-          text: 'Highlighted fields will update on ingest. ',
-          style: TextStyle(
-            color: FfTokens.sessionTx,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        if (warn) ...[
-          TextSpan(
-            text: 'Still need for $_filingWireLabel: ',
-            style: const TextStyle(
-              color: FfTokens.sessionT2,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          ..._missingIptcNameSpans(),
-          const TextSpan(text: '.'),
-        ] else
-          const TextSpan(
-            text: 'Template complete.',
-            style: TextStyle(
-              color: FfTokens.sessionOk,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-      ];
-    }
-
+    final iconColor = _iptcSource == _IptcSourceMode.apply
+        ? FfTokens.nocturneAc
+        : (_missingCaptionIptc.isNotEmpty
+            ? _captionWarnColor
+            : _filingWarnColor);
     final applyMode = _iptcSource == _IptcSourceMode.apply;
-    final fillMissing = _hasMissingIptcFields &&
-        (_iptcSource == _IptcSourceMode.fill ||
-            _iptcSource == _IptcSourceMode.files);
     return Container(
       padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
       decoration: BoxDecoration(
@@ -3026,7 +4092,11 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          PhosphorIcon(icon, size: 14, color: iconColor),
+          PhosphorIcon(
+            PhosphorIconsFill.warningCircle,
+            size: 14,
+            color: iconColor,
+          ),
           const SizedBox(width: 8),
           Expanded(
             child: Text.rich(
@@ -3037,9 +4107,18 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                   height: 1.3,
                   color: FfTokens.sessionT2,
                 ),
-                children: spans,
+                children: [
+                  const TextSpan(
+                    text: 'Fields missing: ',
+                    style: TextStyle(
+                      color: FfTokens.sessionTx,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  ..._missingIptcNameSpans(),
+                ],
               ),
-              maxLines: fillMissing ? 3 : 2,
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
           ),
@@ -3053,28 +4132,35 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     required VoidCallback onGo,
   }) {
     return Container(
-      padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
       decoration: const BoxDecoration(
         border: Border(top: BorderSide(color: FfTokens.sessionLn)),
       ),
-      child: Row(
-        children: [
-          Expanded(child: _buildV6Status()),
-          if (showBack) ...[
-            _buildStepBackButton(
-              onPressed: _going ? null : () => _showSetupStep(1),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          8,
+          8,
+          8,
+          4 + MediaQuery.viewPaddingOf(context).bottom,
+        ),
+        child: Row(
+          children: [
+            Expanded(child: _buildV6Status()),
+            if (showBack) ...[
+              _buildStepBackButton(
+                onPressed: _going ? null : () => _showSetupStep(1),
+              ),
+              const SizedBox(width: 8),
+            ],
+            _GoTimeButton(
+              enabled: _canGo,
+              loading: _going,
+              compact: false,
+              label: 'Go time',
+              shortcut: '⌘↵',
+              onPressed: onGo,
             ),
-            const SizedBox(width: 8),
           ],
-          _GoTimeButton(
-            enabled: _canGo,
-            loading: _going,
-            compact: false,
-            label: 'Go time',
-            shortcut: '⌘↵',
-            onPressed: onGo,
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -3288,7 +4374,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     );
   }
 
-  Widget _buildV5ImagesField() {
+  Widget _buildV5ImagesField({bool compact = false}) {
     final chosen = _folderChosen;
     final buttonLabel = _pickingFolder
         ? 'Opening…'
@@ -3297,53 +4383,74 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     final photoLabel = chosen
         ? (_imageCount == 1 ? '1 photo' : '$_imageCount photos')
         : '';
-    return DropTarget(
-      onDragEntered: (_) => setState(() => _folderDragOver = true),
-      onDragExited: (_) => setState(() => _folderDragOver = false),
-      onDragDone: _onFolderDropped,
+    final button = _Pressable(
+      height: 34,
+      radius: 8,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      color: _folderDragOver ? FfTokens.sessionOnSoft : FfTokens.sessionEl,
+      hoverColor: FfTokens.sessionHv,
+      borderColor: _folderDragOver ? FfTokens.sessionOn : Colors.transparent,
+      borderWidth: _folderDragOver ? 1 : 0,
+      onPressed: _pickingFolder ? null : _pickFolder,
       child: Row(
         children: [
-          SizedBox(
-            width: _templateBtnWidth,
-            child: _Pressable(
-              height: 34,
-              radius: 8,
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              color: _folderDragOver
-                  ? FfTokens.sessionOnSoft
-                  : FfTokens.sessionEl,
-              hoverColor: FfTokens.sessionHv,
-              borderColor:
-                  _folderDragOver ? FfTokens.sessionOn : Colors.transparent,
-              borderWidth: _folderDragOver ? 1 : 0,
-              onPressed: _pickingFolder ? null : _pickFolder,
-              child: Row(
-                children: [
-                  PhosphorIcon(
-                    chosen
-                        ? PhosphorIconsRegular.folder
-                        : PhosphorIconsRegular.folderSimpleDashed,
-                    size: 15,
-                    color: FfTokens.sessionT3,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      buttonLabel,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontFamily: FfTokens.fontFamily,
-                        fontSize: 13,
-                        fontWeight: chosen ? FontWeight.w600 : FontWeight.w500,
-                        color: chosen ? FfTokens.sessionTx : FfTokens.sessionT3,
-                      ),
-                    ),
-                  ),
-                ],
+          PhosphorIcon(
+            chosen
+                ? PhosphorIconsRegular.folder
+                : PhosphorIconsRegular.folderSimpleDashed,
+            size: 15,
+            color: FfTokens.sessionT3,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              buttonLabel,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 13,
+                fontWeight: chosen ? FontWeight.w600 : FontWeight.w500,
+                color: chosen ? FfTokens.sessionTx : FfTokens.sessionT3,
               ),
             ),
           ),
+        ],
+      ),
+    );
+    final Widget body;
+    if (compact) {
+      // Sits beside Game: button aligns with teams, caption with Away/Home.
+      final caption = chosen
+          ? (photoLabel.isEmpty ? p.basename(path) : photoLabel)
+          : 'Images';
+      body = Tooltip(
+        message: chosen ? path : 'Choose an images folder',
+        waitDuration: const Duration(milliseconds: 400),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            button,
+            const SizedBox(height: 4),
+            Text(
+              caption,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.right,
+              style: const TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+                color: FfTokens.sessionT3,
+              ),
+            ),
+          ],
+        ),
+      );
+    } else {
+      body = Row(
+        children: [
+          SizedBox(width: _templateBtnWidth, child: button),
           if (chosen) ...[
             const SizedBox(width: 10),
             Expanded(
@@ -3371,7 +4478,13 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
             ),
           ],
         ],
-      ),
+      );
+    }
+    return DropTarget(
+      onDragEntered: (_) => setState(() => _folderDragOver = true),
+      onDragExited: (_) => setState(() => _folderDragOver = false),
+      onDragDone: _onFolderDropped,
+      child: body,
     );
   }
 
@@ -3654,9 +4767,11 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       ),
       clipBehavior: Clip.antiAlias,
       child: !_folderChosen
-          ? const Center(
+          ? const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 12, vertical: 20),
               child: Text(
                 'Choose a folder to see IPTC fields.',
+                textAlign: TextAlign.center,
                 style: TextStyle(
                   fontFamily: FfTokens.fontFamily,
                   fontSize: 12,
@@ -3665,11 +4780,14 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
               ),
             )
           : scanning
-              ? const Center(
-                  child: SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+              ? const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 20),
+                  child: Center(
+                    child: SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
                   ),
                 )
               : IptcTemplateEditor(
@@ -4608,9 +5726,11 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
         _captionBuilderKey.currentState?.structurePreviewColorCode ?? false;
     final structureDirty =
         _captionBuilderKey.currentState?.structureEditorDirty ?? false;
-    final coreLocked =
-        _captionBuilderKey.currentState?.isCoreStyleLocked ?? false;
+    final requiresSaveAsNew =
+        _captionBuilderKey.currentState?.requiresSaveAsNewStyle ?? false;
     final showSave = showAdminSave && structureDirty;
+    final showSaveAsNew =
+        !showAdminSave && structureDirty && requiresSaveAsNew;
 
     return Row(
       children: [
@@ -4638,10 +5758,12 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
               onChanged: (token) => unawaited(_selectStyle(token)),
             ),
           ),
-        if (coreLocked) ...[
+        if (showSaveAsNew) ...[
           const SizedBox(width: 6),
           Tooltip(
-            message: 'Copy this wire into your own editable caption structure',
+            message:
+                'Save your adjusted layout as a new user caption structure. '
+                'The admin wire stays unchanged.',
             waitDuration: const Duration(milliseconds: 350),
             child: _Pressable(
               height: 30,
@@ -4652,16 +5774,16 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
               hoverForeground: true,
               foreground: FfTokens.accentHover,
               onPressed: () {
-                _captionBuilderKey.currentState?.duplicateCaptionStyle();
+                _captionBuilderKey.currentState?.saveAsNewCaptionStructure();
                 setState(() {});
               },
               child: const Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  PhosphorIcon(PhosphorIconsRegular.copy, size: 13),
+                  PhosphorIcon(PhosphorIconsRegular.floppyDisk, size: 13),
                   SizedBox(width: 5),
                   Text(
-                    'Make my own',
+                    'Save as…',
                     style: TextStyle(
                       fontFamily: FfTokens.fontFamily,
                       fontSize: 12,
@@ -5048,9 +6170,19 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
 
   void _onEmbeddedCaptionDraft(WireStyle wire, CaptionTemplate template) {
     if (!mounted) return;
+    final savedToken =
+        (template.id.startsWith('saved_') || template.id.startsWith('saved:'))
+            ? 'saved:${template.id.replaceFirst(RegExp(r'^saved[_:]'), '')}'
+            : null;
     setState(() {
       _captionTemplate = template;
-      _selectedStyleToken = _tokenForWire(wire);
+      if (savedToken != null) {
+        _selectedStyleToken = savedToken;
+      } else if (template.isUserAuthoredCaptionStyle) {
+        _selectedStyleToken = CaptionStyleCatalog.tokCustom;
+      } else {
+        _selectedStyleToken = _tokenForWire(wire);
+      }
     });
     // Never persist structure edits onto admin built-ins for regular users —
     // those stay published originals. Custom / named styles save normally.
@@ -5060,6 +6192,16 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     unawaited(() async {
       final prefs = _prefs ?? await PreferencesService.getInstance();
       await prefs.saveCaptionTemplate(template);
+      // New named styles need the wire picker catalog refreshed.
+      if (savedToken != null) {
+        final catalog = await CaptionStyleCatalog.load(prefs, sport: _sport);
+        if (mounted) {
+          setState(() {
+            _styleCatalog = catalog;
+            _selectedStyleToken = savedToken;
+          });
+        }
+      }
       await _refreshIptcCaptionWarning();
     }());
   }
@@ -5230,7 +6372,8 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       embedded: true,
       adminMode: false,
       // Admins can edit published wire structures here and Save as default.
-      // Regular users must Duplicate → Custom / named style to edit.
+      // Regular users can adjust wires too, but Save as… creates their own
+      // named structure — admin masters are never overwritten.
       allowEditCoreStyles: AdminService.isCurrentUserAdminSync(),
       initialSport: _sport,
       initialTemplate: _captionTemplate,
@@ -5487,9 +6630,10 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     }
 
     // Back lives on each stage panel. Footer: status (+ Go time on step 3).
+    final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
     if (_setupStep != 3) {
       return Container(
-        padding: const EdgeInsets.fromLTRB(24, 10, 24, 10),
+        padding: EdgeInsets.fromLTRB(24, 10, 24, 10 + bottomInset),
         decoration: const BoxDecoration(
           color: FfTokens.sessionPanel,
           border: Border(top: BorderSide(color: FfTokens.sessionLn)),
@@ -5499,7 +6643,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     }
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(24, 10, 24, 10),
+      padding: EdgeInsets.fromLTRB(24, 10, 24, 10 + bottomInset),
       decoration: const BoxDecoration(
         color: FfTokens.sessionPanel,
         border: Border(top: BorderSide(color: FfTokens.sessionLn)),
@@ -5713,6 +6857,7 @@ class _CaptionPreviewLive extends StatelessWidget {
     required this.gettyNbaeNote,
     required this.fontSize,
     this.maxLines = 6,
+    this.phoneExample = false,
   });
 
   final String? sport;
@@ -5725,6 +6870,9 @@ class _CaptionPreviewLive extends StatelessWidget {
   final bool gettyNbaeNote;
   final double fontSize;
   final int maxLines;
+
+  /// Phone New Session example card: tertiary body, bold team names.
+  final bool phoneExample;
 
   static const _awayPlaceholder = 'Away team';
   static const _homePlaceholder = 'Home team';
@@ -5825,16 +6973,19 @@ class _CaptionPreviewLive extends StatelessWidget {
       if (!hasSport) _leaguePlaceholder,
     ];
 
+    final bodyColor =
+        phoneExample ? FfTokens.sessionT2 : FfTokens.sessionTx;
     return Text.rich(
       TextSpan(
         children: _spanCaption(
           caption,
           filled: filled,
           missing: missing,
-          text: FfTokens.sessionTx,
-          hot: FfTokens.sessionHot,
+          text: bodyColor,
+          hot: phoneExample ? Colors.transparent : FfTokens.sessionHot,
           missingColor: FfTokens.sessionT3,
           rule: FfTokens.sessionLn2,
+          filledColor: phoneExample ? FfTokens.sessionTx : null,
         ),
       ),
       maxLines: maxLines,
@@ -5842,8 +6993,8 @@ class _CaptionPreviewLive extends StatelessWidget {
       style: TextStyle(
         fontFamily: FfTokens.fontFamily,
         fontSize: fontSize,
-        height: 1.35,
-        color: FfTokens.sessionTx,
+        height: phoneExample ? 19 / 13 : 1.35,
+        color: bodyColor,
       ),
     );
   }
@@ -5883,6 +7034,7 @@ class _CaptionPreviewLive extends StatelessWidget {
     required Color hot,
     required Color missingColor,
     required Color rule,
+    Color? filledColor,
   }) {
     final markers = <_Mark>[];
     for (final f in filled) {
@@ -5929,9 +7081,10 @@ class _CaptionPreviewLive extends StatelessWidget {
         text: caption.substring(m.start, m.end),
         style: m.filled
             ? TextStyle(
-                color: text,
+                color: filledColor ?? text,
                 fontWeight: FontWeight.w600,
-                backgroundColor: hot,
+                backgroundColor:
+                    hot.a == 0 ? null : hot,
               )
             : TextStyle(
                 color: missingColor,
@@ -5950,6 +7103,74 @@ class _CaptionPreviewLive extends StatelessWidget {
       ));
     }
     return spans;
+  }
+}
+
+/// Phone New Session IPTC 3-way control (Template · Fill gaps · Existing).
+class _PhoneIptcSegmented extends StatelessWidget {
+  const _PhoneIptcSegmented({
+    required this.value,
+    required this.onChanged,
+  });
+
+  final _IptcSourceMode value;
+  final ValueChanged<_IptcSourceMode> onChanged;
+
+  static const _options = <(_IptcSourceMode, String)>[
+    (_IptcSourceMode.apply, 'Template'),
+    (_IptcSourceMode.fill, 'Fill gaps'),
+    (_IptcSourceMode.files, 'Existing'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: FfTokens.sessionPanel,
+        borderRadius: BorderRadius.circular(11),
+      ),
+      child: Row(
+        children: [
+          for (final option in _options)
+            Expanded(
+              child: _Pressable(
+                height: 36,
+                radius: 8,
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                color: option.$1 == value
+                    ? FfTokens.nocturneAccentSoft
+                    : Colors.transparent,
+                borderColor: option.$1 == value
+                    ? FfTokens.nocturneAc
+                    : Colors.transparent,
+                borderWidth: option.$1 == value ? 1 : 0,
+                hoverColor: FfTokens.sessionHv,
+                hoverForeground: option.$1 != value,
+                foreground: option.$1 == value
+                    ? FfTokens.sessionTx
+                    : FfTokens.sessionT2,
+                semanticLabel: option.$2,
+                semanticSelected: option.$1 == value,
+                onPressed: () => onChanged(option.$1),
+                child: Center(
+                  child: Text(
+                    option.$2,
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.visible,
+                    style: const TextStyle(
+                      fontFamily: FfTokens.fontFamily,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
   }
 }
 
@@ -6932,6 +8153,7 @@ class _TeamDropdown extends StatefulWidget {
     required this.focusNode,
     this.hideLabel = false,
     this.fieldHeight = 32,
+    this.abbrOnly = false,
   });
 
   final int menuId;
@@ -6949,6 +8171,9 @@ class _TeamDropdown extends StatefulWidget {
   final FocusNode focusNode;
   final bool hideLabel;
   final double fieldHeight;
+
+  /// Phone New Session: centered abbr + caret pinned right (no chip/name).
+  final bool abbrOnly;
 
   @override
   State<_TeamDropdown> createState() => _TeamDropdownState();
@@ -7085,8 +8310,20 @@ class _TeamDropdownState extends State<_TeamDropdown> {
     Overlay.of(context).insert(_entry!);
     _open = true;
     widget.onMenuOpenChanged(true);
+    _focusSearch();
+  }
+
+  void _focusSearch() {
+    void tryFocus() {
+      if (!mounted || !_open) return;
+      if (!_searchFocus.canRequestFocus) return;
+      _searchFocus.requestFocus();
+    }
+
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _open) _searchFocus.requestFocus();
+      tryFocus();
+      // Overlay + translucent dismiss layer can steal first focus; retry once.
+      WidgetsBinding.instance.addPostFrameCallback((_) => tryFocus());
     });
   }
 
@@ -7115,26 +8352,34 @@ class _TeamDropdownState extends State<_TeamDropdown> {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
-            child: TextField(
-              controller: _searchController,
-              focusNode: _searchFocus,
-              autofocus: true,
-              style: const TextStyle(
-                fontFamily: FfTokens.fontFamily,
-                fontSize: 13,
-                color: FfTokens.sessionTx,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: FfTokens.sessionEl,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: FfTokens.sessionLn),
               ),
-              cursorColor: FfTokens.nocturneAc,
-              decoration: const InputDecoration(
-                isDense: true,
-                border: InputBorder.none,
-                contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+              child: TextField(
+                controller: _searchController,
+                focusNode: _searchFocus,
+                autofocus: true,
+                style: const TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: 13,
+                  color: FfTokens.sessionTx,
+                ),
+                cursorColor: FfTokens.nocturneAc,
+                decoration: const InputDecoration(
+                  isDense: true,
+                  border: InputBorder.none,
+                  contentPadding:
+                      EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                ),
+                onChanged: (value) {
+                  _searchQuery = value;
+                  _entry?.markNeedsBuild();
+                },
+                onSubmitted: (_) => _selectSingleSearchMatch(),
               ),
-              onChanged: (value) {
-                _searchQuery = value;
-                _entry?.markNeedsBuild();
-              },
-              onSubmitted: (_) => _selectSingleSearchMatch(),
             ),
           ),
           Flexible(
@@ -7148,7 +8393,6 @@ class _TeamDropdownState extends State<_TeamDropdown> {
                   for (final name in favorites) _menuRow(name),
                 ],
                 if (rest.isNotEmpty) ...[
-                  const _MenuHeader('All teams'),
                   for (final name in rest) _menuRow(name),
                 ],
                 if (favorites.isEmpty && rest.isEmpty)
@@ -7187,30 +8431,25 @@ class _TeamDropdownState extends State<_TeamDropdown> {
           hoverColor: FfTokens.nocturneHv,
           borderRadius: BorderRadius.circular(8),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
+            padding: EdgeInsets.fromLTRB(widget.abbrOnly ? 10 : 16, 8, 8, 8),
             child: Row(
               children: [
-                SizedBox(
-                  width: 36,
-                  child: Text(
-                    mlbTeamAbbreviation(name),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontFamily: FfTokens.fontFamily,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      color: FfTokens.sessionT2,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    name,
+                    widget.abbrOnly
+                        ? mlbTeamAbbreviation(name)
+                        : name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: _kBody.copyWith(fontSize: 13),
+                    style: TextStyle(
+                      fontFamily: FfTokens.fontFamily,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: FfTokens.sessionTx,
+                      fontFeatures: widget.abbrOnly
+                          ? const [FontFeature.tabularFigures()]
+                          : null,
+                    ),
                   ),
                 ),
                 GestureDetector(
@@ -7241,6 +8480,66 @@ class _TeamDropdownState extends State<_TeamDropdown> {
     final favorited = hasValue &&
         (widget.sideFavorite == value ||
             widget.favoriteNames.contains(value));
+    final Widget fieldChild;
+    if (widget.abbrOnly) {
+      fieldChild = Stack(
+        alignment: Alignment.center,
+        children: [
+          Text(
+            hasValue ? mlbTeamAbbreviation(value) : '—',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontFamily: FfTokens.fontFamily,
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: hasValue ? FfTokens.sessionTx : FfTokens.sessionT3,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          const Positioned(
+            right: 10,
+            child: PhosphorIcon(
+              PhosphorIconsRegular.caretDown,
+              size: 12,
+              color: FfTokens.sessionT3,
+            ),
+          ),
+        ],
+      );
+    } else {
+      fieldChild = Row(
+        children: [
+          Expanded(
+            child: Text(
+              hasValue ? value : '—',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: hasValue ? FfTokens.sessionTx : FfTokens.sessionT3,
+              ),
+            ),
+          ),
+          if (favorited) ...[
+            const PhosphorIcon(
+              PhosphorIconsFill.star,
+              size: 14,
+              color: FfTokens.sessionWarn,
+            ),
+            const SizedBox(width: 6),
+          ],
+          const PhosphorIcon(
+            PhosphorIconsRegular.caretDown,
+            size: 12,
+            color: FfTokens.sessionT3,
+          ),
+        ],
+      );
+    }
     final field = CompositedTransformTarget(
           link: _link,
           child: Focus(
@@ -7256,71 +8555,17 @@ class _TeamDropdownState extends State<_TeamDropdown> {
             },
             child: _Pressable(
               height: widget.fieldHeight,
-              radius: 9,
-              padding: const EdgeInsets.fromLTRB(4, 0, 8, 0),
+              radius: widget.abbrOnly ? 12 : 9,
+              padding: widget.abbrOnly
+                  ? EdgeInsets.zero
+                  : const EdgeInsets.fromLTRB(12, 0, 8, 0),
               color: FfTokens.sessionEl,
               hoverColor: FfTokens.sessionHv,
               semanticLabel: hasValue
                   ? '${widget.label} team, $value'
                   : '${widget.label} team',
               onPressed: widget.enabled ? _toggle : null,
-              child: Row(
-                children: [
-                  Container(
-                    width: 40,
-                    height: 24,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: FfTokens.sessionPanel,
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      hasValue ? mlbTeamAbbreviation(value) : '—',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontFamily: FfTokens.fontFamily,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.4,
-                        color: hasValue
-                            ? FfTokens.sessionTx
-                            : FfTokens.sessionT3,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      hasValue ? value : widget.hintText,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontFamily: FfTokens.fontFamily,
-                        fontSize: 13,
-                        fontWeight:
-                            hasValue ? FontWeight.w600 : FontWeight.w500,
-                        color: hasValue
-                            ? FfTokens.sessionTx
-                            : FfTokens.sessionT3,
-                      ),
-                    ),
-                  ),
-                  if (favorited) ...[
-                    const PhosphorIcon(
-                      PhosphorIconsFill.star,
-                      size: 14,
-                      color: FfTokens.sessionWarn,
-                    ),
-                    const SizedBox(width: 6),
-                  ],
-                  const PhosphorIcon(
-                    PhosphorIconsRegular.caretDown,
-                    size: 12,
-                    color: FfTokens.sessionT3,
-                  ),
-                ],
-              ),
+              child: fieldChild,
             ),
           ),
         );
@@ -7433,16 +8678,22 @@ class _GoTimeButton extends StatefulWidget {
     required this.loading,
     required this.onPressed,
     this.compact = false,
+    this.fullWidth = false,
+    this.height,
     this.label = 'Go time',
     this.shortcut = '↵',
+    this.showShortcut = true,
   });
 
   final bool enabled;
   final bool loading;
   final VoidCallback onPressed;
   final bool compact;
+  final bool fullWidth;
+  final double? height;
   final String label;
   final String shortcut;
+  final bool showShortcut;
 
   @override
   State<_GoTimeButton> createState() => _GoTimeButtonState();
@@ -7514,7 +8765,8 @@ class _GoTimeButtonState extends State<_GoTimeButton> {
           onTap: enabled ? widget.onPressed : null,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 100),
-            height: widget.compact ? 32 : 36,
+            width: widget.fullWidth ? double.infinity : null,
+            height: widget.height ?? (widget.compact ? 32 : 36),
             padding: const EdgeInsets.symmetric(horizontal: 14),
             alignment: Alignment.center,
             decoration: BoxDecoration(
@@ -7522,7 +8774,9 @@ class _GoTimeButtonState extends State<_GoTimeButton> {
                   ? null
                   : const Color(0xFF15242E).withValues(alpha: 0.55),
               gradient: gradient,
-              borderRadius: BorderRadius.circular(FfTokens.radiusChip),
+              borderRadius: BorderRadius.circular(
+                widget.fullWidth ? 12 : FfTokens.radiusChip,
+              ),
               border: Border.all(
                 color: !active
                     ? FfTokens.nocturneLn
@@ -7537,20 +8791,24 @@ class _GoTimeButtonState extends State<_GoTimeButton> {
                   : null,
             ),
             child: Row(
-              mainAxisSize: MainAxisSize.min,
+              mainAxisSize:
+                  widget.fullWidth ? MainAxisSize.max : MainAxisSize.min,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Text(
                   widget.loading ? 'Starting…' : widget.label,
                   style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                    letterSpacing: -0.2,
+                    fontSize: widget.fullWidth ? 15 : 13,
+                    fontWeight:
+                        widget.fullWidth ? FontWeight.w600 : FontWeight.w500,
+                    letterSpacing: widget.fullWidth ? 0 : -0.2,
                     color: fg,
                   ),
                 ),
-                if (!widget.loading) ...[
+                if (!widget.loading &&
+                    widget.showShortcut &&
+                    widget.shortcut.isNotEmpty) ...[
                   const SizedBox(width: 10),
                   _KbdHint(widget.shortcut, onDark: true),
                 ],

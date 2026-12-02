@@ -3,8 +3,10 @@ import '../caption_style/caption_template.dart';
 import '../caption_style/game_info.dart';
 import '../caption_style/wire_iptc_specs.dart';
 import '../helpers.dart';
+import '../metadata/jpeg/dart_jpeg_caption_writer.dart';
 import '../utils/exiftool_helper.dart';
 import 'flo_caption_mark.dart';
+import 'flofile_storage_service.dart';
 import 'iptc_template_import_service.dart';
 
 /// Fields to write when applying a preset to one image (skip-unchanged path).
@@ -598,6 +600,14 @@ class IptcTemplateApplyService {
     final v = value.trim();
     if (v.isEmpty) return true;
 
+    if (FloFileStorage.isMobilePlatform) {
+      return const DartJpegCaptionWriter().writeToFile(imagePath, {
+        'IPTC:ObjectName': v,
+        'ObjectName': v,
+        'XMP:Title': v,
+      });
+    }
+
     final args = <String>[
       exiftoolWriteArg('IPTC:ObjectName', v),
       exiftoolWriteArg('ObjectName', v),
@@ -605,6 +615,9 @@ class IptcTemplateApplyService {
       '-charset',
       'iptc=UTF8',
       '-overwrite_original',
+      // Keep filesystem mtime so the session folder watch does not treat this
+      // as a new picture and re-decode the preview (same as caption saves).
+      '-P',
       imagePath,
     ];
 
@@ -894,15 +907,14 @@ class IptcTemplateApplyService {
         ? resolvedObjectName
         : null;
 
-    // Compute non-supp-cat, non-keyword fields that need clearing.
+    // Compute non-supp-cat fields that need clearing. Keywords are never
+    // cleared from a blank template slot (same policy as Caption / Personality
+    // in the IPTC dialog) — only rewritten when the preset has a value.
     final toClear = <String>{};
     if (fieldsToClear != null) {
       for (final key in fieldsToClear) {
         if (key.startsWith('Supp Cat')) continue; // handled via suppCatsToClear
-        if (key == 'Keywords') {
-          toClear.add(key);
-          continue;
-        }
+        if (key == 'Keywords') continue;
         toClear.add(key);
       }
     }
@@ -927,6 +939,8 @@ class IptcTemplateApplyService {
   /// Uses repeated `=` (not `+=`) after clears — ExifTool ignores an IPTC
   /// clear when `+=` follows in the same invocation. Never writes a joined
   /// `-Subject=A, B` string.
+  ///
+  /// On mobile, uses [DartJpegCaptionWriter] instead of ExifTool.
   static Future<void> applyKeywords(
       String imagePath, String keywordsValue) async {
     final cleanValue = keywordsValue.trim();
@@ -939,6 +953,20 @@ class IptcTemplateApplyService {
     final kw = dedupeMetadataListValues(
       keywordsValue.split(RegExp(r'[,;]')),
     );
+    final joined = kw.join(', ');
+
+    if (FloFileStorage.isMobilePlatform) {
+      final ok = await const DartJpegCaptionWriter().writeToFile(imagePath, {
+        'IPTC:Keywords': joined,
+        'Keywords': joined,
+        'XMP-dc:Subject': joined,
+        'XMP:Subject': joined,
+      });
+      if (!ok) {
+        throw Exception('Failed to write keywords (dart jpeg)');
+      }
+      return;
+    }
 
     final args = <String>[
       '-IPTC:Keywords=',
@@ -953,6 +981,7 @@ class IptcTemplateApplyService {
         '-XMP-dc:Subject=$keyword',
       ],
       '-overwrite_original',
+      '-P',
       imagePath,
     ];
     final proc = await ExiftoolHelper.run(args);
@@ -1032,12 +1061,19 @@ class IptcTemplateApplyService {
     Set<String> preserveKeys = const {},
   }) async {
     try {
+      if (FloFileStorage.isMobilePlatform) {
+        return _clearIptcForReplaceViaDart(
+          imagePath,
+          preserveKeys: preserveKeys,
+        );
+      }
       final config = await FloCaptionMark.configPath();
       final args = <String>[
         '-config',
         config,
         ..._replaceClearArgs(preserveKeys: preserveKeys),
         '-overwrite_original',
+        '-P',
         imagePath,
       ];
       final proc = await ExiftoolHelper.run(args);
@@ -1052,6 +1088,126 @@ class IptcTemplateApplyService {
       print('IPTC clear error for $imagePath: $e');
       return false;
     }
+  }
+
+  /// Clears IPTC/XMP fields FloFile writes, via [DartJpegCaptionWriter].
+  static Future<bool> _clearIptcForReplaceViaDart(
+    String imagePath, {
+    Set<String> preserveKeys = const {},
+  }) async {
+    final preserve = {
+      for (final key in preserveKeys) toPresetKey(key),
+    };
+    final tags = <String, String>{};
+    void clear(String tag) => tags[tag] = '';
+
+    if (!preserve.contains('Keywords')) {
+      clear('IPTC:Keywords');
+      clear('Keywords');
+      clear('XMP-dc:Subject');
+      clear('XMP:Subject');
+    }
+    clear('IPTC:SupplementalCategories');
+    clear('SupplementalCategories');
+    clear('SupplementalCategories1');
+    clear('SupplementalCategories2');
+    clear('SupplementalCategories3');
+
+    const keys = [
+      'Creator',
+      'MEID',
+      'Description Writers',
+      "Creator's Job Title",
+      'Copyright',
+      'Credit',
+      'Source',
+      'Headline',
+      'Category',
+      'Object Name',
+      'Stadium',
+      'City',
+      'Province/State',
+      'Country',
+      'Country Code',
+      'Special Instructions',
+      'Personality',
+      'Caption',
+      'Urgency',
+    ];
+    for (final key in keys) {
+      if (preserve.contains(key)) continue;
+      final probe = <String, String>{};
+      addExiftoolTagsForPresetKey(probe, key, '_CLEAR_');
+      for (final tag in probe.keys) {
+        clear(tag);
+      }
+      // Ensure DartJpeg recognizes at least one clear key per field.
+      switch (key) {
+        case 'Creator':
+          clear('IPTC:By-line');
+          clear('XMP-dc:Creator');
+        case 'MEID':
+          clear('IPTC:OriginalTransmissionReference');
+          clear('TransmissionReference');
+        case 'Description Writers':
+          clear('IPTC:Writer-Editor');
+          clear('XMP-photoshop:CaptionWriter');
+        case "Creator's Job Title":
+          clear('IPTC:By-lineTitle');
+          clear('By-lineTitle');
+        case 'Copyright':
+          clear('IPTC:CopyrightNotice');
+          clear('XMP-dc:Rights');
+        case 'Credit':
+          clear('IPTC:Credit');
+          clear('Credit');
+        case 'Source':
+          clear('IPTC:Source');
+          clear('Source');
+        case 'Headline':
+          clear('IPTC:Headline');
+          clear('Headline');
+        case 'Category':
+          clear('IPTC:Category');
+          clear('Category');
+        case 'Object Name':
+          clear('IPTC:ObjectName');
+          clear('ObjectName');
+          clear('XMP:Title');
+        case 'Stadium':
+          clear('IPTC:Sub-location');
+          clear('SubLocation');
+          clear('Location');
+        case 'City':
+          clear('IPTC:City');
+          clear('City');
+        case 'Province/State':
+          clear('IPTC:Province-State');
+          clear('ProvinceState');
+          clear('State');
+        case 'Country':
+          clear('IPTC:Country-PrimaryLocationName');
+          clear('Country');
+        case 'Country Code':
+          clear('IPTC:Country-PrimaryLocationCode');
+          clear('CountryCode');
+          clear('XMP-iptcCore:CountryCode');
+        case 'Special Instructions':
+          clear('IPTC:SpecialInstructions');
+          clear('XMP:Instructions');
+        case 'Personality':
+          clear('XMP-getty:Personality');
+        case 'Caption':
+          clear('IPTC:Caption-Abstract');
+          clear('Description');
+          clear('XMP-dc:Description');
+        case 'Urgency':
+          clear('IPTC:Urgency');
+          clear('Urgency');
+      }
+    }
+
+    return const DartJpegCaptionWriter().writeToFile(imagePath, tags);
   }
 
   /// Applies [template] (preset display keys) to [imagePath].
@@ -1189,6 +1345,18 @@ class IptcTemplateApplyService {
     }
 
     try {
+      if (FloFileStorage.isMobilePlatform) {
+        return await _applyToImageViaDartJpeg(
+          imagePath,
+          fieldsToWrite: fieldsToWrite,
+          keywordsToWrite: keywordsToWrite,
+          objectNameToWrite: objectNameToWrite,
+          planFieldsToClear: planFieldsToClear,
+          preset: preset,
+          meta: meta,
+        );
+      }
+
       // Handle keywords: either clear (blank template) or write new value.
       if (planFieldsToClear.contains('Keywords')) {
         await applyKeywords(imagePath, '');
@@ -1304,6 +1472,8 @@ class IptcTemplateApplyService {
         } else {
           args.addAll(['-charset', 'iptc=UTF8']);
           args.add('-overwrite_original');
+          // Preserve mtime — folder watch reloads the preview on clock changes.
+          args.add('-P');
           args.add(imagePath);
 
           final copyrightInPlan = fieldsToWrite.keys.any(
@@ -1331,5 +1501,118 @@ class IptcTemplateApplyService {
       print('IPTC template apply error for $imagePath: $e');
       return const IptcApplyToImageResult(success: false);
     }
+  }
+
+  /// Mobile apply path: one [DartJpegCaptionWriter] pass (no ExifTool).
+  static Future<IptcApplyToImageResult> _applyToImageViaDartJpeg(
+    String imagePath, {
+    required Map<String, String> fieldsToWrite,
+    required String? keywordsToWrite,
+    required String? objectNameToWrite,
+    required Set<String> planFieldsToClear,
+    required Map<String, String> preset,
+    required Map<String, dynamic>? meta,
+  }) async {
+    final tags = <String, String>{};
+
+    if (planFieldsToClear.contains('Keywords')) {
+      tags['IPTC:Keywords'] = '';
+      tags['Keywords'] = '';
+      tags['XMP-dc:Subject'] = '';
+      tags['XMP:Subject'] = '';
+    } else if (keywordsToWrite != null) {
+      var kw = keywordsToWrite.trim();
+      if (kw.startsWith('[') && kw.endsWith(']')) {
+        kw = kw.substring(1, kw.length - 1);
+      }
+      final joined = dedupeMetadataListValues(kw.split(RegExp(r'[,;]'))).join(', ');
+      tags['IPTC:Keywords'] = joined;
+      tags['Keywords'] = joined;
+      tags['XMP-dc:Subject'] = joined;
+      tags['XMP:Subject'] = joined;
+    }
+
+    if (objectNameToWrite != null && objectNameToWrite.trim().isNotEmpty) {
+      final v = objectNameToWrite.trim();
+      tags['IPTC:ObjectName'] = v;
+      tags['ObjectName'] = v;
+      tags['XMP:Title'] = v;
+    }
+
+    for (final key in planFieldsToClear) {
+      if (key.startsWith('Supp Cat') ||
+          key == 'Keywords' ||
+          key == 'Object Name' ||
+          key == 'ObjectName') {
+        continue;
+      }
+      final probe = <String, String>{};
+      addExiftoolTagsForPresetKey(probe, toPresetKey(key), '_CLEAR_');
+      for (final tag in probe.keys) {
+        tags.putIfAbsent(tag, () => '');
+      }
+    }
+
+    fieldsToWrite.forEach((key, value) {
+      if (value.trim().isEmpty) return;
+      if (key == 'Supp Cat 1') {
+        tags['SupplementalCategories1'] = value;
+      } else if (key == 'Supp Cat 2') {
+        tags['SupplementalCategories2'] = value;
+      } else if (key == 'Supp Cat 3') {
+        tags['SupplementalCategories3'] = value;
+      } else if (key == 'Country Code') {
+        tags['IPTC:Country-PrimaryLocationCode'] = value;
+        tags['CountryCode'] = value;
+        tags['XMP-iptcCore:CountryCode'] = value;
+      } else {
+        addExiftoolTagsForPresetKey(tags, key, value);
+      }
+    });
+
+    final hasSuppCatClearSlot =
+        planFieldsToClear.any((k) => k.startsWith('Supp Cat'));
+    final needsSuppCatBlock =
+        fieldsToWrite.keys.any((k) => k.startsWith('Supp Cat')) ||
+            hasSuppCatClearSlot;
+    if (needsSuppCatBlock) {
+      final existing = meta != null
+          ? IptcTemplateImportService.panelValuesFromExiftool(meta)
+          : <String, String>{};
+      final slots = <String>[];
+      for (var i = 1; i <= 3; i++) {
+        final key = 'Supp Cat $i';
+        final value = fieldsToWrite[key] ??
+            preset[key]?.trim() ??
+            (hasSuppCatClearSlot ? '' : existing[key] ?? '');
+        if (value.isNotEmpty) {
+          tags['SupplementalCategories$i'] = value;
+          slots.add(value);
+        }
+      }
+      tags['IPTC:SupplementalCategories'] = slots.join(', ');
+      tags['SupplementalCategories'] = slots.join(', ');
+      if (slots.isEmpty) {
+        tags['IPTC:SupplementalCategories'] = '';
+        tags['SupplementalCategories'] = '';
+        tags['SupplementalCategories1'] = '';
+        tags['SupplementalCategories2'] = '';
+        tags['SupplementalCategories3'] = '';
+      }
+    }
+
+    if (planFieldsToClear.contains('Country Code') &&
+        !fieldsToWrite.containsKey('Country Code')) {
+      tags['IPTC:Country-PrimaryLocationCode'] = '';
+      tags['CountryCode'] = '';
+      tags['XMP-iptcCore:CountryCode'] = '';
+    }
+
+    if (tags.isEmpty) {
+      return const IptcApplyToImageResult(success: true, skipped: true);
+    }
+
+    final ok = await const DartJpegCaptionWriter().writeToFile(imagePath, tags);
+    return IptcApplyToImageResult(success: ok);
   }
 }

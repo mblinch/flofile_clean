@@ -88,6 +88,19 @@ class XmpPacket {
           final t = personality.innerText.trim();
           if (t.isNotEmpty) fields['personality'] = t;
         }
+      } else {
+        // Some writers stamp Personality as a Description attribute.
+        for (final attr in desc.attributes) {
+          if (attr.localName != 'Personality') continue;
+          if (attr.namespaceUri != null &&
+              attr.namespaceUri != nsGetty &&
+              attr.name.prefix != 'GettyImagesGIFT') {
+            continue;
+          }
+          final t = attr.value.trim();
+          if (t.isNotEmpty) fields['personality'] = t;
+          break;
+        }
       }
     }
     return XmpPacket(fields: fields);

@@ -181,6 +181,9 @@ class PreferencesService {
   static const String _keyVerbListAll = 'verb_list_all';
   /// Verb Index sort: "letter" (default) or "category".
   static const String _keyVerbIndexSort = 'verb_index_sort';
+  /// One-time: force Letter grouping as the shipped default for existing installs.
+  static const String _keyVerbIndexSortLetterDefaultV1 =
+      'verb_index_sort_letter_default_v1';
   /// Verb Index font step: 0→13px / 1→15px / 2→17px.
   static const String _keyVerbIndexFontStep = 'verb_index_font_step';
   static const String _keyVerbIndexShowSuggestions =
@@ -2290,17 +2293,30 @@ class PreferencesService {
 
   Future<bool> getVerbListAll() async {
     final prefs = await _getPrefs();
+    await _ensureVerbIndexLetterDefault(prefs);
     return prefs.getBool(_keyVerbListAll) ?? false;
   }
 
   Future<void> saveVerbListAll(bool value) async {
     final prefs = await _getPrefs();
     await prefs.setBool(_keyVerbListAll, value);
+    if (prefs.getBool(_keyVerbIndexSortLetterDefaultV1) != true) {
+      await prefs.setBool(_keyVerbIndexSortLetterDefaultV1, true);
+    }
     _afterLocalPreferencesChanged();
+  }
+
+  /// Ships Index + Group by Letter once for existing installs.
+  Future<void> _ensureVerbIndexLetterDefault(SharedPreferences prefs) async {
+    if (prefs.getBool(_keyVerbIndexSortLetterDefaultV1) == true) return;
+    await prefs.setBool(_keyVerbListAll, false);
+    await prefs.setString(_keyVerbIndexSort, 'letter');
+    await prefs.setBool(_keyVerbIndexSortLetterDefaultV1, true);
   }
 
   Future<String> getVerbIndexSort() async {
     final prefs = await _getPrefs();
+    await _ensureVerbIndexLetterDefault(prefs);
     // Letter (A–W) is the polish default; category remains optional.
     final raw = (prefs.getString(_keyVerbIndexSort) ?? 'letter').trim();
     return raw == 'category' ? 'category' : 'letter';
@@ -2312,6 +2328,10 @@ class PreferencesService {
       _keyVerbIndexSort,
       value == 'category' ? 'category' : 'letter',
     );
+    // Choosing either side after ship counts as migrated.
+    if (prefs.getBool(_keyVerbIndexSortLetterDefaultV1) != true) {
+      await prefs.setBool(_keyVerbIndexSortLetterDefaultV1, true);
+    }
     _afterLocalPreferencesChanged();
   }
 

@@ -16,6 +16,7 @@ import '../../../services/preferences_service.dart';
 import '../../../theme/ff_tokens.dart';
 import '../../../utils/native_file_picker.dart';
 import '../../../widgets/app_styled_dialogs.dart';
+import '../caption_v2_flag.dart';
 import 'iptc_template_editor.dart';
 export 'iptc_template_editor.dart' show IptcMissingHighlight;
 
@@ -894,6 +895,7 @@ class _CaptionV2IptcDialogState extends State<CaptionV2IptcDialog> {
                   wireLabels: Map<WireStyle, String>.from(_wireLabels),
                   initialFocusField: widget.initialFocusField,
                   initialMissingHighlight: widget.initialMissingHighlight,
+                  phoneLayout: useCaptionV2MobileLayout(size.width),
                   onCancel: () => Navigator.of(context).pop(),
                   onDone: _done,
                 ),

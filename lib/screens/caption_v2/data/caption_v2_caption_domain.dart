@@ -180,10 +180,35 @@ class CaptionV2CaptionDomain {
     if (target.isEmpty || !action.toLowerCase().contains('their team')) {
       return action;
     }
+    if (keepsAuthoredTheirTeam(action)) return action;
     return action.replaceAll(
       RegExp(r'\btheir team\b', caseSensitive: false),
       target,
     );
+  }
+
+  /// True when "their team" is real English about the subjects' club outcome
+  /// (e.g. "leave the ice after their team won"), not an opposing-club blank.
+  static bool keepsAuthoredTheirTeam(String action) {
+    return RegExp(
+      r'\btheir team\s+'
+      r'(won|lost|defeated|beat|beaten|tied|ties|wins|loses)\b',
+      caseSensitive: false,
+    ).hasMatch(action);
+  }
+
+  /// True when the action already carries its own game timing / outcome clause,
+  /// so Pre/Post should not append a second "before/after the game".
+  static bool ownsGameTiming(String action) {
+    final lower = action.toLowerCase();
+    if (lower.contains('before the game') || lower.contains('after the game')) {
+      return true;
+    }
+    if (keepsAuthoredTheirTeam(action)) return true;
+    return RegExp(
+      r'\b(before|after)\s+their team\b',
+      caseSensitive: false,
+    ).hasMatch(action);
   }
 
   /// Pre + opposing team (no named opposing player) folds timing into this

@@ -2348,8 +2348,15 @@ class _PinnedVerbSlot extends StatelessWidget {
           Expanded(
             child: hasVerb
                 ? CmdClick(
-                    onTap: () => controller.toggleVerbPin(verb!.key),
-                    onCmdTap: () => controller.toggleVerbPin(verb!.key),
+                    // Tap selects / re-arms the pin; ⌘-click unpins.
+                    onTap: () {
+                      onVerbArmed?.call();
+                      controller.selectVerb(verb!.key);
+                    },
+                    onCmdTap: () {
+                      onVerbArmed?.call();
+                      controller.toggleVerbPin(verb!.key);
+                    },
                     child: Align(
                       alignment: Alignment.centerLeft,
                       child: Text(
@@ -2368,19 +2375,30 @@ class _PinnedVerbSlot extends StatelessWidget {
                       ),
                     ),
                   )
-                : Align(
+                // Pin icon already leads the bar; hint is just CMD + click.
+                : const Align(
                     alignment: Alignment.centerLeft,
-                    child: Text(
-                      'CMD+Click to pin verb',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontFamily: FfTokens.labelFamily,
-                        fontWeight: FontWeight.w400,
-                        fontSize: 11,
-                        height: 1.0,
-                        color: FfTokens.pinnedHint,
-                      ),
+                    child: Row(
+                      children: [
+                        Text(
+                          'CMD+',
+                          maxLines: 1,
+                          softWrap: false,
+                          style: TextStyle(
+                            fontFamily: FfTokens.labelFamily,
+                            fontWeight: FontWeight.w400,
+                            fontSize: 12,
+                            height: 1.0,
+                            color: FfTokens.pinnedHint,
+                          ),
+                        ),
+                        SizedBox(width: 1),
+                        PhosphorIcon(
+                          PhosphorIconsRegular.mouseLeftClick,
+                          size: 14,
+                          color: FfTokens.pinnedHint,
+                        ),
+                      ],
                     ),
                   ),
           ),

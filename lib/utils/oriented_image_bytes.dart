@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
@@ -16,6 +17,57 @@ class OrientedPrefetchJob {
 
   final String path;
   final int maxWidth;
+}
+
+/// Payload for [_decodeOrientedFileInIsolate] (must be isolate-sendable).
+class _OrientedDecodeRequest {
+  const _OrientedDecodeRequest({
+    required this.path,
+    required this.maxWidth,
+    required this.fullRes,
+    required this.thumb,
+  });
+
+  final String path;
+  final int? maxWidth;
+  final bool fullRes;
+  final bool thumb;
+}
+
+/// CPU-heavy JPEG decode / orient / resize — runs off the UI isolate so the
+/// loading spinner can keep animating on iOS (no CoreGraphics path there).
+Uint8List? _decodeOrientedFileInIsolate(_OrientedDecodeRequest req) {
+  try {
+    final raw = File(req.path).readAsBytesSync();
+    final decoded = img.decodeImage(raw);
+    if (decoded == null) return null;
+
+    // JPEG decode already bakes EXIF into pixels and clears the tag.
+    // Only call [bakeOrientation] when a non-default tag is still present.
+    final hasExifOrientation = decoded.exif.imageIfd.hasOrientation &&
+        decoded.exif.imageIfd.orientation != null &&
+        decoded.exif.imageIfd.orientation != 1;
+    var oriented =
+        hasExifOrientation ? img.bakeOrientation(decoded) : decoded;
+
+    final maxWidth = req.maxWidth;
+    if (!req.fullRes &&
+        maxWidth != null &&
+        maxWidth > 0 &&
+        oriented.width > maxWidth) {
+      oriented = img.copyResize(
+        oriented,
+        width: maxWidth,
+        interpolation: img.Interpolation.average,
+      );
+    }
+
+    return Uint8List.fromList(
+      img.encodeJpg(oriented, quality: req.thumb ? 82 : 88),
+    );
+  } catch (_) {
+    return null;
+  }
 }
 
 /// Decodes a photo and applies EXIF orientation so pixels match how the shot
@@ -43,6 +95,14 @@ class OrientedImageBytes {
 
   /// Main Caption V2 preview decode width.
   static const int previewMaxWidth = 2200;
+
+  /// Phone caption band / filmstrip main photo — retina phone width, not
+  /// desktop pane size. Faster decode so Save & Next paints immediately.
+  static const int mobilePreviewMaxWidth = 1080;
+
+  /// Phone fullscreen tap-to-zoom preview. Large enough for a sharp phone
+  /// display, small enough that first open isn't a multi-second full-JPEG decode.
+  static const int mobileFullscreenMaxWidth = 1600;
 
   /// Loupe hold / 100% view — `0` means no downscale (full pixels).
   static const int loupeMaxWidth = 0;
@@ -105,6 +165,35 @@ class OrientedImageBytes {
     }
   }
 
+  /// Best already-warmed bytes for [path], preferring [preferredMaxWidth].
+  ///
+  /// Edit / loupe / caption often request different widths; painting a nearby
+  /// warm size avoids a black frame while the exact decode finishes.
+  static Uint8List? peekBestCached(String path, {int? preferredMaxWidth}) {
+    final exact = peekCached(path, maxWidth: preferredMaxWidth);
+    if (exact != null) return exact;
+
+    // Prefer larger warm previews over thumbs when the caller wants detail.
+    final want = preferredMaxWidth;
+    final wantDetail = want == null || want <= 0 || want > thumbMaxWidth;
+    if (wantDetail) {
+      for (final w in <int?>[
+        mobileFullscreenMaxWidth,
+        mobilePreviewMaxWidth,
+        previewMaxWidth,
+        780,
+        1600,
+        null,
+      ]) {
+        if (w == preferredMaxWidth) continue;
+        final hit = peekCached(path, maxWidth: w);
+        if (hit != null) return hit;
+      }
+    }
+
+    return peekCached(path, maxWidth: thumbMaxWidth);
+  }
+
   /// True when this path+size is already warm (no disk/decode needed).
   static bool isCached(String path, {int? maxWidth}) =>
       peekCached(path, maxWidth: maxWidth) != null;
@@ -132,7 +221,7 @@ class OrientedImageBytes {
     try {
       final again = _readCache(key, thumb: thumb);
       if (again != null) return again;
-      return await _decodeUncached(file, path, maxWidth, key, thumb: thumb);
+      return await _decodeUncached(path, maxWidth, key, thumb: thumb);
     } finally {
       _releaseDecode();
     }
@@ -183,7 +272,6 @@ class OrientedImageBytes {
   }
 
   static Future<Uint8List?> _decodeUncached(
-    File file,
     String path,
     int? maxWidth,
     String key, {
@@ -208,33 +296,20 @@ class OrientedImageBytes {
       } catch (_) {}
     }
 
+    // iOS / fallback: package:image decode is CPU-heavy — never run it on the
+    // UI isolate or the CircularProgressIndicator freezes mid-spin.
     try {
-      final raw = await file.readAsBytes();
-      final decoded = img.decodeImage(raw);
-      if (decoded == null) return null;
-
-      // JPEG decode already bakes EXIF into pixels and clears the tag.
-      // Only call [bakeOrientation] when a non-default tag is still present.
-      final hasExifOrientation = decoded.exif.imageIfd.hasOrientation &&
-          decoded.exif.imageIfd.orientation != null &&
-          decoded.exif.imageIfd.orientation != 1;
-      var oriented =
-          hasExifOrientation ? img.bakeOrientation(decoded) : decoded;
-
-      if (!fullRes &&
-          maxWidth != null &&
-          maxWidth > 0 &&
-          oriented.width > maxWidth) {
-        oriented = img.copyResize(
-          oriented,
-          width: maxWidth,
-          interpolation: img.Interpolation.average,
-        );
-      }
-
-      final out = Uint8List.fromList(
-        img.encodeJpg(oriented, quality: thumb ? 82 : 88),
+      final out = await Isolate.run(
+        () => _decodeOrientedFileInIsolate(
+          _OrientedDecodeRequest(
+            path: path,
+            maxWidth: maxWidth,
+            fullRes: fullRes,
+            thumb: thumb,
+          ),
+        ),
       );
+      if (out == null || out.isEmpty) return null;
       _writeCache(key, out, thumb: thumb);
       return out;
     } catch (_) {

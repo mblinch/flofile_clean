@@ -1323,27 +1323,39 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
-    final screenH = MediaQuery.sizeOf(context).height;
+    final size = MediaQuery.sizeOf(context);
+    final screenH = size.height;
+    final phone = size.width < 600;
+    final inset = phone
+        ? EdgeInsets.zero
+        : const EdgeInsets.symmetric(horizontal: 16, vertical: 16);
+    final dialogH = phone
+        ? screenH
+        : (screenH * 0.88).clamp(600.0, screenH - 32);
     return Dialog(
       backgroundColor: Colors.transparent,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      insetPadding: inset,
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxWidth: 1150,
-          minHeight: (screenH * 0.82).clamp(560.0, 900.0),
-          maxHeight: screenH - 32,
+          maxWidth: phone ? size.width : 1150,
+          minHeight: phone ? screenH : (screenH * 0.82).clamp(560.0, 900.0),
+          maxHeight: phone ? screenH : screenH - 32,
         ),
         child: Material(
           color: t.surface,
           elevation: 8,
           shadowColor: Colors.black.withValues(alpha: 0.55),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(FfTokens.radiusWindow),
-            side: const BorderSide(color: FfTokens.panelOutline),
+            borderRadius: BorderRadius.circular(
+              phone ? 0 : FfTokens.radiusWindow,
+            ),
+            side: phone
+                ? BorderSide.none
+                : const BorderSide(color: FfTokens.panelOutline),
           ),
           clipBehavior: Clip.antiAlias,
           child: SizedBox(
-            height: (screenH * 0.88).clamp(600.0, screenH - 32),
+            height: dialogH,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -1479,24 +1491,47 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
   }
 
   Widget _buildPreviewAndSequence(FfTokens t) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _sectionLabel(t, 'Preview'),
-        IntrinsicHeight(
-          child: Row(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final phone = constraints.maxWidth < 560;
+        if (phone) {
+          return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SizedBox(width: 420, child: _buildPreviewCard(t)),
-              const SizedBox(width: 12),
-              SizedBox(width: 120, child: _buildInitialsCard(t)),
-              const SizedBox(width: 12),
-              SizedBox(width: 340, child: _buildSequenceCard(t)),
-              const Spacer(),
+              _sectionLabel(t, 'Preview'),
+              _buildPreviewCard(t),
+              const SizedBox(height: 10),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: _buildInitialsCard(t)),
+                  const SizedBox(width: 10),
+                  Expanded(flex: 2, child: _buildSequenceCard(t)),
+                ],
+              ),
             ],
-          ),
-        ),
-      ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _sectionLabel(t, 'Preview'),
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(width: 420, child: _buildPreviewCard(t)),
+                  const SizedBox(width: 12),
+                  SizedBox(width: 120, child: _buildInitialsCard(t)),
+                  const SizedBox(width: 12),
+                  SizedBox(width: 340, child: _buildSequenceCard(t)),
+                  const Spacer(),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -2187,70 +2222,110 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: Row(
-            children: [
-              Text(
-                'ADD TO NAME',
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final phone = constraints.maxWidth < 480;
+            final sepField = SizedBox(
+              width: 56,
+              height: 32,
+              child: TextField(
+                controller: _defaultSepCtrl,
+                textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontFamily: FfTokens.fontFamily,
-                  fontSize: 11,
+                  fontFamily: 'JetBrains Mono',
+                  fontSize: 13,
                   fontWeight: FontWeight.w600,
-                  letterSpacing: 0.1 * 11,
-                  color: t.textTertiary,
+                  color: t.text,
                 ),
-              ),
-              const Spacer(),
-              _caseButton(
-                t,
-                label: FtpRenameCaseFormats.labelOf(_globalCase),
-                onTap: _stepGlobalCase,
-              ),
-              const SizedBox(width: 8),
-              Text(
-                'Separator between variables',
-                style: TextStyle(
-                  fontFamily: FfTokens.fontFamily,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: t.textSecondary,
-                ),
-              ),
-              const SizedBox(width: 6),
-              SizedBox(
-                width: 56,
-                height: 32,
-                child: TextField(
-                  controller: _defaultSepCtrl,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontFamily: 'JetBrains Mono',
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: t.text,
+                inputFormatters: [
+                  LengthLimitingTextInputFormatter(8),
+                  FilteringTextInputFormatter.deny(RegExp('[$_badChars]')),
+                ],
+                decoration: InputDecoration(
+                  isDense: true,
+                  filled: true,
+                  fillColor: t.sunken,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 8,
                   ),
-                  inputFormatters: [
-                    LengthLimitingTextInputFormatter(8),
-                    FilteringTextInputFormatter.deny(RegExp('[$_badChars]')),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(6),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+              ),
+            );
+            final title = Text(
+              'ADD TO NAME',
+              style: TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.1 * 11,
+                color: t.textTertiary,
+              ),
+            );
+            final caseBtn = _caseButton(
+              t,
+              label: FtpRenameCaseFormats.labelOf(_globalCase),
+              onTap: _stepGlobalCase,
+            );
+            final sepLabel = Text(
+              'Separator',
+              style: TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: t.textSecondary,
+              ),
+            );
+            if (phone) {
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(child: title),
+                        caseBtn,
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(child: sepLabel),
+                        sepField,
+                      ],
+                    ),
                   ],
-                  decoration: InputDecoration(
-                    isDense: true,
-                    filled: true,
-                    fillColor: t.sunken,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 8,
-                    ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(6),
-                      borderSide: BorderSide.none,
+                ),
+              );
+            }
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  title,
+                  const Spacer(),
+                  caseBtn,
+                  const SizedBox(width: 8),
+                  Text(
+                    'Separator between variables',
+                    style: TextStyle(
+                      fontFamily: FfTokens.fontFamily,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: t.textSecondary,
                     ),
                   ),
-                ),
+                  const SizedBox(width: 6),
+                  sepField,
+                ],
               ),
-            ],
-          ),
+            );
+          },
         ),
         LayoutBuilder(
           builder: (context, constraints) {

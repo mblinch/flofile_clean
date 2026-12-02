@@ -25,8 +25,14 @@ import '../../../caption_style/verb_index_filter_mode.dart';
 import '../../../caption_style/verb_sort_mode.dart';
 import '../../../caption_style/verb_sub_options.dart';
 import '../../../caption_style/wire_iptc_specs.dart';
+import '../../../metadata/caption_metadata_writer.dart';
+import '../../../metadata/jpeg/dart_jpeg_caption_writer.dart';
+import '../../../metadata/jpeg/dart_jpeg_metadata_reader.dart';
+import '../../../metadata/jpeg/jpeg_pick_flags.dart';
 import '../../../services/api_manager.dart';
+import '../../../services/flofile_storage_service.dart';
 import '../../../services/burst_detection_sound.dart';
+import '../../../services/card_ingest_service.dart';
 import '../../../services/ftp_complete_sound.dart';
 import '../../../services/ftp_rename_template.dart';
 import '../../../services/ftpclient_service.dart';
@@ -47,6 +53,7 @@ import '../../../config/tank01_config.dart';
 import '../../../utils/exiftool_helper.dart';
 import '../../../utils/default_verb_keywords.dart';
 import '../../../utils/image_file_operations.dart';
+import 'staff_line.dart';
 import '../../../utils/image_file_ready.dart';
 import '../../../utils/native_file_picker.dart';
 import '../../../utils/oriented_image_bytes.dart';
@@ -518,13 +525,16 @@ class _FtpSendJob {
 class CaptionV2Controller extends ChangeNotifier {
   CaptionV2Controller({
     ApiManager? apiManager,
-    IptcCaptionWriter? writer,
+    CaptionMetadataWriter? writer,
   })  : _api = apiManager ?? ApiManager(),
-        _writer = writer ?? const IptcCaptionWriter(),
+        _writer = writer ??
+            (FloFileStorage.isMobilePlatform
+                ? const DartJpegCaptionWriter()
+                : const IptcCaptionWriter()),
         _mlbTimestamp = MlbInningFromTimestampService();
 
   final ApiManager _api;
-  final IptcCaptionWriter _writer;
+  final CaptionMetadataWriter _writer;
   final MlbInningFromTimestampService _mlbTimestamp;
   PreferencesService? _prefs;
   EffectiveVerbRepository? _verbRepository;
@@ -726,6 +736,8 @@ class CaptionV2Controller extends ChangeNotifier {
 
   List<Player> homeRoster = const [];
   List<Player> awayRoster = const [];
+  List<StaffLine> homeStaff = const [];
+  List<StaffLine> awayStaff = const [];
   bool rostersLoading = false;
   String? rosterError;
 
@@ -738,10 +750,18 @@ class CaptionV2Controller extends ChangeNotifier {
   bool selectedIsHome = true;
 
   /// When set, the caption subject is the whole side instead of named athletes.
+  /// First side clicked wins — same rule as named players.
   bool? teamPlayersIsHome;
 
-  /// Players, the team name, or teammates.
+  /// Players, the team name, or teammates (subject side).
   TeamSubjectKind teamSubjectKind = TeamSubjectKind.players;
+
+  /// Second whole-side click (other club). Caption order follows click order:
+  /// subject first, then this as the opposing group.
+  bool? opposingTeamPlayersIsHome;
+
+  /// Players / Team / Teammates for [opposingTeamPlayersIsHome].
+  TeamSubjectKind opposingTeamSubjectKind = TeamSubjectKind.players;
 
   /// Teammates is an extra pick on this side: the selected player stays the
   /// subject and the caption gains a trailing "with teammates".
@@ -818,6 +838,12 @@ class CaptionV2Controller extends ChangeNotifier {
   final Set<String> captionedImages = {};
   final Set<String> sentImages = {};
   final Set<String> selectedImagePaths = {};
+  /// Paths copied in by [ingestFromCard] (mobile "New from card" status).
+  final Set<String> cardIngestedImages = {};
+  /// Pick flags (rated / tagged / locked) keyed by session path.
+  final Map<String, JpegPickFlags> pickFlagsByPath = {};
+  bool cardIngestBusy = false;
+  String? cardIngestStatus;
   bool burstDetectionEnabled = false;
   bool serialBylinesEnabled = false;
   bool loadingImages = false;
@@ -832,6 +858,17 @@ class CaptionV2Controller extends ChangeNotifier {
   /// Independent of [_previewWarmGeneration] so flipping frames doesn't cancel
   /// the full-folder thumb preload.
   int _thumbWarmGeneration = 0;
+
+  /// Decode width for neighbor preview warmup. Phone uses
+  /// [OrientedImageBytes.mobilePreviewMaxWidth] so Save & Next hits cache.
+  int previewWarmMaxWidth = OrientedImageBytes.previewMaxWidth;
+
+  /// Switch preview warmup size when the layout flips phone ↔ desktop.
+  void setPreviewWarmMaxWidth(int maxWidth) {
+    if (previewWarmMaxWidth == maxWidth) return;
+    previewWarmMaxWidth = maxWidth;
+    _schedulePreviewWarmup();
+  }
   String? _watchedFolder;
   final Set<String> _pendingIngest = {};
   final Map<String, int> _imageContentStamp = {};
@@ -1802,6 +1839,15 @@ class CaptionV2Controller extends ChangeNotifier {
   void syncBurstMemoryForCurrentFrame() {
     if (burstMemoryVerb == null) return;
     if (!burstDetectionEnabled) return;
+    // A pinned verb owns the next frame. Last-used / burst memory must not
+    // ghost over it in the caption or Actions panel.
+    if (pinnedVerb != null && selectedVerb == pinnedVerb) {
+      if (verbGhostPreview != null) {
+        verbGhostPreview = null;
+        notifyListeners();
+      }
+      return;
+    }
     final path = currentPath;
     final chain = path == null ? const <String>[] : forwardBurstChain;
     final burstId = chain.length > 1 ? chain.join('|') : path;
@@ -2471,7 +2517,10 @@ class CaptionV2Controller extends ChangeNotifier {
 
   String get playerChipLabel {
     if (hasTeamPlayersSubject && selectedPlayers.isEmpty) {
-      return teamSubjectLabel(isHome: teamPlayersIsHome!);
+      final lead = teamSubjectLabel(isHome: teamPlayersIsHome!);
+      final opp = opposingTeamPlayersIsHome;
+      if (opp == null) return lead;
+      return '$lead + ${_teamGroupLabel(isHome: opp, kind: opposingTeamSubjectKind)}';
     }
     final names = selectedPlayers.map((row) {
       final j = row.player.jerseyNumber ?? '';
@@ -2522,7 +2571,14 @@ class CaptionV2Controller extends ChangeNotifier {
   }
 
   String teamSubjectLabel({required bool isHome}) {
-    switch (teamSubjectKind) {
+    return _teamGroupLabel(isHome: isHome, kind: teamSubjectKind);
+  }
+
+  String _teamGroupLabel({
+    required bool isHome,
+    required TeamSubjectKind kind,
+  }) {
+    switch (kind) {
       case TeamSubjectKind.players:
         return teamPlayersLabel(isHome: isHome);
       case TeamSubjectKind.teammates:
@@ -2532,10 +2588,28 @@ class CaptionV2Controller extends ChangeNotifier {
     }
   }
 
+  /// Whether this side's Players / Team / Teammates dock chip is lit.
+  bool isTeamSubjectSelected({
+    required bool isHome,
+    required TeamSubjectKind kind,
+  }) {
+    if (teamPlayersIsHome == isHome && teamSubjectKind == kind) return true;
+    if (opposingTeamPlayersIsHome == isHome &&
+        opposingTeamSubjectKind == kind) {
+      return true;
+    }
+    return false;
+  }
+
   bool get _captionSubjectIsHome {
     if (teamPlayersIsHome != null) return teamPlayersIsHome!;
     if (selectedPlayers.isNotEmpty) return selectedPlayers.first.isHome;
     return selectedIsHome;
+  }
+
+  void _clearTeamPlayersSubject() {
+    teamPlayersIsHome = null;
+    opposingTeamPlayersIsHome = null;
   }
 
   void toggleTeamSubject({
@@ -2554,7 +2628,7 @@ class CaptionV2Controller extends ChangeNotifier {
       } else {
         withTeammatesIsHome = isHome;
         if (hasTeamPlayersSubject) {
-          teamPlayersIsHome = null;
+          _clearTeamPlayersSubject();
         }
       }
       _syncPersonality();
@@ -2563,20 +2637,57 @@ class CaptionV2Controller extends ChangeNotifier {
       return;
     }
     withTeammatesIsHome = null;
-    final same = hasTeamPlayersSubject &&
+
+    // Toggle off the subject chip → promote opposing side if present.
+    if (hasTeamPlayersSubject &&
         teamPlayersIsHome == isHome &&
-        teamSubjectKind == kind;
-    if (same) {
-      teamPlayersIsHome = null;
-      captionSelectionStarted = selectedPlayers.isNotEmpty;
-    } else {
-      teamPlayersIsHome = isHome;
-      teamSubjectKind = kind;
+        teamSubjectKind == kind) {
+      if (opposingTeamPlayersIsHome != null) {
+        teamPlayersIsHome = opposingTeamPlayersIsHome;
+        teamSubjectKind = opposingTeamSubjectKind;
+        opposingTeamPlayersIsHome = null;
+        selectedIsHome = teamPlayersIsHome!;
+      } else {
+        teamPlayersIsHome = null;
+        captionSelectionStarted = selectedPlayers.isNotEmpty;
+      }
+      _syncPersonality();
+      _syncKeywords();
+      notifyListeners();
+      return;
+    }
+
+    // Toggle off the opposing chip.
+    if (opposingTeamPlayersIsHome == isHome &&
+        opposingTeamSubjectKind == kind) {
+      opposingTeamPlayersIsHome = null;
+      _syncPersonality();
+      _syncKeywords();
+      notifyListeners();
+      return;
+    }
+
+    // Other side while a subject is already set → second click is opponent.
+    if (hasTeamPlayersSubject && teamPlayersIsHome != isHome) {
+      opposingTeamPlayersIsHome = isHome;
+      opposingTeamSubjectKind = kind;
       selectedPlayers.clear();
       selectedPlayer = null;
-      selectedIsHome = isHome;
       playerSearchClearGeneration++;
+      _syncPersonality();
+      _syncKeywords();
+      notifyListeners();
+      return;
     }
+
+    // First whole-side click (or same side, different kind).
+    teamPlayersIsHome = isHome;
+    teamSubjectKind = kind;
+    opposingTeamPlayersIsHome = null;
+    selectedPlayers.clear();
+    selectedPlayer = null;
+    selectedIsHome = isHome;
+    playerSearchClearGeneration++;
     _syncPersonality();
     _syncKeywords();
     notifyListeners();
@@ -2935,29 +3046,45 @@ class CaptionV2Controller extends ChangeNotifier {
         ? _teamPlayersLead(captionTemplate)
         : _playerLead(captionTemplate);
     // Verb Index ghost: preview the focused match / burst memory in the caption.
+    // Never let that ghost replace an active pin — pin is the armed verb.
     final ghost = _verbIndexResolve(verbGhostPreview);
+    final pinHolds =
+        pinnedVerb != null && selectedVerb != null && selectedVerb == pinnedVerb;
     final usingGhost = ghost != null &&
+        !pinHolds &&
         (selectedVerb == null || selectedVerb != ghost.key) &&
         customVerbPhrase.trim().isEmpty;
+    late final String raw;
     if (!hasVerbSelection && !usingGhost) {
-      return '$lead ${_incompleteContextPhrase()}'
+      raw = '$lead ${_incompleteContextPhrase()}'
           .replaceAll(RegExp(r'\s+'), ' ')
           .trim();
-    }
-    if (customVerbPhrase.trim().isNotEmpty) {
-      return '$lead ${_customActionPhrase()}'
+    } else if (customVerbPhrase.trim().isNotEmpty) {
+      raw = '$lead ${_customActionPhrase()}'
           .replaceAll(RegExp(r'\s+'), ' ')
           .trim();
-    }
-    if (usingGhost) {
+    } else if (usingGhost) {
       final saved = selectedVerb;
       selectedVerb = ghost.key;
       final action = _actionPhrase();
       selectedVerb = saved;
-      return '$lead $action'.replaceAll(RegExp(r'\s+'), ' ').trim();
+      raw = '$lead $action'.replaceAll(RegExp(r'\s+'), ' ').trim();
+    } else {
+      final action = _actionPhrase();
+      raw = '$lead $action'.replaceAll(RegExp(r'\s+'), ' ').trim();
     }
-    final action = _actionPhrase();
-    return '$lead $action'.replaceAll(RegExp(r'\s+'), ' ').trim();
+    // e.g. "head coach Jim Hiller …" → "Head coach Jim Hiller …"
+    return _capitalizeSentenceStart(raw);
+  }
+
+  /// Uppercase the first letter when a lowercase title opens the sentence.
+  static String _capitalizeSentenceStart(String text) {
+    if (text.isEmpty) return text;
+    final i = text.indexOf(RegExp(r'[A-Za-z]'));
+    if (i < 0) return text;
+    final ch = text[i];
+    if (ch != ch.toLowerCase()) return text;
+    return '${text.substring(0, i)}${ch.toUpperCase()}${text.substring(i + 1)}';
   }
 
   /// Full caption using the user's saved caption style (Getty / Imagn / …).
@@ -3086,7 +3213,9 @@ class CaptionV2Controller extends ChangeNotifier {
     };
     // Keyword mode off → leave Keywords / Subject on the file alone (do not
     // clear or rewrite). When on, always include the keys so empty can clear.
-    if (showKeywordsField) {
+    // Mobile has no Keywords editor — never stamp/clear Keywords on caption
+    // save (template apply can still write them when the preset has values).
+    if (showKeywordsField && !FloFileStorage.isMobilePlatform) {
       values['IPTC:Keywords'] = keywords;
       values['Keywords'] = keywords;
       values['XMP:Subject'] = keywords;
@@ -3098,7 +3227,7 @@ class CaptionV2Controller extends ChangeNotifier {
     // Write ONE Getty tag only — bare Personality / XMP:Personality are
     // aliases for the same bag and would create duplicate rdf:li entries.
     if (showPersonalityField) {
-      values['XMP-getty:Personality'] = personality;
+      values['XMP-getty:Personality'] = _normalizeGettyPersonality(personality);
     }
     return values;
   }
@@ -3112,17 +3241,20 @@ class CaptionV2Controller extends ChangeNotifier {
     final leadRows =
         _verbUsesLeadWithTeammates(selectedVerb) ? [rows.first] : rows;
     var teamName = leadRows.first.isHome ? homeTeam : awayTeam;
-    final playerLabels = leadRows.map((row) {
-      var playerName = row.player.fullName;
-      if (template.removeDiacritics) {
-        playerName = CaptionTextNormalize.stripDiacritics(playerName);
+    if (template.removeDiacritics) {
+      teamName = CaptionTextNormalize.stripDiacritics(teamName);
+    }
+    final allStaff = leadRows.every((r) => StaffLine.isStaffPlayer(r.player));
+    if (allStaff) {
+      final subjectLead = _formatStaffRowsWithTeam(leadRows, template, teamName);
+      if ((preGame || postGame) && opposingPlayers.isNotEmpty) {
+        final oppLead = _formatPlayersWithTeam(opposingPlayers, template);
+        if (oppLead.isNotEmpty) return '$subjectLead and $oppLead';
       }
-      final jersey = row.player.jerseyNumber?.trim() ?? '';
-      if (jersey.isEmpty) return playerName;
-      final numText = template.numberFormat == NumberFormatStyle.hash
-          ? '#$jersey'
-          : '($jersey)';
-      return '$playerName $numText';
+      return subjectLead;
+    }
+    final playerLabels = leadRows.map((row) {
+      return _captionFragmentForRosterHit(row, template);
     }).toList();
     // Teammates chip: fold into the lead like another named pick
     // ("Matthews #34 and teammates of the Leafs"), not a trailing clause —
@@ -3133,9 +3265,6 @@ class CaptionV2Controller extends ChangeNotifier {
       playerLabels.add('teammates');
     }
     final playersText = _joinNames(playerLabels);
-    if (template.removeDiacritics) {
-      teamName = CaptionTextNormalize.stripDiacritics(teamName);
-    }
     final subjectLead = switch (template.captionTeamOrder) {
       CaptionTeamOrder.teamAfter => '$playersText of the $teamName',
       CaptionTeamOrder.teamBefore => '$teamName $playersText',
@@ -3149,23 +3278,42 @@ class CaptionV2Controller extends ChangeNotifier {
     return subjectLead;
   }
 
-  /// Players / Teammates use the same team-order pattern as named athletes
-  /// ("players of the Team" / "Team players"). Team name is the subject itself.
+  /// Players / Teammates always read "Toronto Maple Leafs players" (team
+  /// name first). Named athletes still follow [CaptionTemplate.captionTeamOrder].
+  /// First-clicked side is the lead; second-clicked side joins for Pre/Post.
   String _teamPlayersLead(CaptionTemplate template) {
-    final isHome = teamPlayersIsHome!;
+    final subjectLead = _teamGroupPhrase(
+      template: template,
+      isHome: teamPlayersIsHome!,
+      kind: teamSubjectKind,
+    );
+    final opp = opposingTeamPlayersIsHome;
+    if (opp == null) return subjectLead;
+    // Pre/Post + both sides: name both groups in the lead (click order).
+    if (preGame || postGame) {
+      final oppLead = _teamGroupPhrase(
+        template: template,
+        isHome: opp,
+        kind: opposingTeamSubjectKind,
+      );
+      return '$subjectLead and $oppLead';
+    }
+    return subjectLead;
+  }
+
+  String _teamGroupPhrase({
+    required CaptionTemplate template,
+    required bool isHome,
+    required TeamSubjectKind kind,
+  }) {
     var teamName = teamNameLabel(isHome: isHome);
     if (template.removeDiacritics) {
       teamName = CaptionTextNormalize.stripDiacritics(teamName);
     }
-    final subjectWord = switch (teamSubjectKind) {
-      TeamSubjectKind.players => 'players',
-      TeamSubjectKind.teammates => 'teammates',
-      TeamSubjectKind.name => null,
-    };
-    if (subjectWord == null) return teamName;
-    return switch (template.captionTeamOrder) {
-      CaptionTeamOrder.teamAfter => '$subjectWord of the $teamName',
-      CaptionTeamOrder.teamBefore => '$teamName $subjectWord',
+    return switch (kind) {
+      TeamSubjectKind.players => '$teamName players',
+      TeamSubjectKind.teammates => '$teamName teammates',
+      TeamSubjectKind.name => teamName,
     };
   }
 
@@ -3260,8 +3408,10 @@ class CaptionV2Controller extends ChangeNotifier {
     final forceAgainstFallback = isTeammateTargetVerb &&
         !hasTeammateRecipient &&
         hasOpponentTeam;
+    // Only Passes-style recipient verbs drop the opposing-club clause.
+    // Celebrates a Goal keeps "with teammates" AND "against the other team".
     final includeOpponent = hasOpponentTeam &&
-        !hasTeammateRecipient &&
+        !(isTeammateTargetVerb && hasTeammateRecipient) &&
         (wantsOpponent || hasNamedOpposingPlayers || forceAgainstFallback);
     final opponentName = hasOpponentTeam ? opponentTeam.trim() : '';
     final opponentTarget = hasNamedOpposingPlayers
@@ -3355,7 +3505,13 @@ class CaptionV2Controller extends ChangeNotifier {
     final opponentTarget = hasNamedOpposingPlayers
         ? namedOpponents
         : (opponentName.isEmpty ? '' : 'the $opponentName');
-    action = CaptionV2CaptionDomain.fillTheirTeam(action, opponentTarget);
+    // "leave the ice after their team won" keeps "their team" as English
+    // (subjects' club), same as Post Game Win. Incomplete stand-ins like
+    // "celebrate after their team" still fill with the opposing club.
+    final keepsTheirTeam = CaptionV2CaptionDomain.keepsAuthoredTheirTeam(action);
+    if (!keepsTheirTeam) {
+      action = CaptionV2CaptionDomain.fillTheirTeam(action, opponentTarget);
+    }
     final skipOpponentJoiner =
         (preGame || postGame) && hasNamedOpposingPlayers;
     if (opponentTarget.isNotEmpty && !skipOpponentJoiner) {
@@ -3368,6 +3524,8 @@ class CaptionV2Controller extends ChangeNotifier {
       if (!alreadyNamed && !alreadyTeam) {
         final alreadyJoined =
             lower.contains(' against ') || lower.contains(' playing ');
+        // Outcome customs already have timing ("after their team won") —
+        // name the other club with plain "against", not "after the game against".
         action = alreadyJoined
             ? '$action ${hasNamedOpposingPlayers ? namedOpponents : 'the $opponentName'}'
             : CaptionV2CaptionDomain.withOpponent(
@@ -3376,16 +3534,24 @@ class CaptionV2Controller extends ChangeNotifier {
                 opponentTeam: opponentName,
                 opposingPlayers:
                     hasNamedOpposingPlayers ? namedOpponents : null,
-                preGame: CaptionV2CaptionDomain.usePreGameOpponentJoiner(
-                  preGame: preGame,
-                  hasNamedOpposingPlayers: hasNamedOpposingPlayers,
-                ),
-                postGame: CaptionV2CaptionDomain.usePostGameOpponentJoiner(
-                  postGame: postGame,
-                  hasNamedOpposingPlayers: hasNamedOpposingPlayers,
-                ),
+                preGame: keepsTheirTeam
+                    ? false
+                    : CaptionV2CaptionDomain.usePreGameOpponentJoiner(
+                        preGame: preGame,
+                        hasNamedOpposingPlayers: hasNamedOpposingPlayers,
+                      ),
+                postGame: keepsTheirTeam
+                    ? false
+                    : CaptionV2CaptionDomain.usePostGameOpponentJoiner(
+                        postGame: postGame,
+                        hasNamedOpposingPlayers: hasNamedOpposingPlayers,
+                      ),
               );
       }
+    }
+    // Authored outcome / timing in the custom phrase owns the clause.
+    if (CaptionV2CaptionDomain.ownsGameTiming(action)) {
+      return action;
     }
     if (preGame) {
       // Team-only Pre already folded timing into "before the game against …".
@@ -3461,9 +3627,17 @@ class CaptionV2Controller extends ChangeNotifier {
     }
   }
 
-  /// Names of selected opposing players, without a blank "of the" when the
-  /// other club has no stored name.
+  /// Names of selected opposing players, or the other side's Players/Team
+  /// group when both docks are armed. First click stays the subject.
   String _namedOpponentsForCaption() {
+    final oppSide = opposingTeamPlayersIsHome;
+    if (oppSide != null) {
+      return _teamGroupPhrase(
+        template: captionTemplate,
+        isHome: oppSide,
+        kind: opposingTeamSubjectKind,
+      );
+    }
     if (opposingPlayers.isEmpty) return '';
     return _formatPlayersWithTeam(opposingPlayers, captionTemplate);
   }
@@ -3477,17 +3651,12 @@ class CaptionV2Controller extends ChangeNotifier {
     if (template.removeDiacritics) {
       team = CaptionTextNormalize.stripDiacritics(team);
     }
-    final labels = rows.map((row) {
-      var name = row.player.fullName;
-      if (template.removeDiacritics) {
-        name = CaptionTextNormalize.stripDiacritics(name);
-      }
-      final jersey = row.player.jerseyNumber?.trim() ?? '';
-      if (jersey.isEmpty) return name;
-      return template.numberFormat == NumberFormatStyle.hash
-          ? '$name #$jersey'
-          : '$name ($jersey)';
-    }).toList();
+    if (rows.every((r) => StaffLine.isStaffPlayer(r.player))) {
+      return _formatStaffRowsWithTeam(rows, template, team);
+    }
+    final labels = rows
+        .map((row) => _captionFragmentForRosterHit(row, template))
+        .toList();
     final names = _joinNames(labels);
     if (team.trim().isEmpty) return names;
     return '$names of the $team';
@@ -3499,18 +3668,80 @@ class CaptionV2Controller extends ChangeNotifier {
     CaptionTemplate template,
   ) {
     if (rows.isEmpty) return '';
-    final labels = rows.map((row) {
-      var name = row.player.fullName;
-      if (template.removeDiacritics) {
-        name = CaptionTextNormalize.stripDiacritics(name);
-      }
-      final jersey = row.player.jerseyNumber?.trim() ?? '';
-      if (jersey.isEmpty) return name;
-      return template.numberFormat == NumberFormatStyle.hash
-          ? '$name #$jersey'
-          : '$name ($jersey)';
-    }).toList();
+    final labels = rows
+        .map((row) => _captionFragmentForRosterHit(row, template))
+        .toList();
     return _joinNames(labels);
+  }
+
+  String _captionFragmentForRosterHit(
+    RosterHit row,
+    CaptionTemplate template,
+  ) {
+    if (StaffLine.isStaffPlayer(row.player)) {
+      return _staffCaptionFragment(row.player, template);
+    }
+    var name = row.player.fullName;
+    if (template.removeDiacritics) {
+      name = CaptionTextNormalize.stripDiacritics(name);
+    }
+    final jersey = row.player.jerseyNumber?.trim() ?? '';
+    if (jersey.isEmpty) return name;
+    return template.numberFormat == NumberFormatStyle.hash
+        ? '$name #$jersey'
+        : '$name ($jersey)';
+  }
+
+  String _staffRolePhrase(Player player) {
+    final token = player.displayName.trim();
+    final name = player.fullName.trim();
+    if (token.length > name.length &&
+        token.toLowerCase().startsWith(name.toLowerCase())) {
+      final role = token.substring(name.length).trim().toLowerCase();
+      if (role.isNotEmpty) return role;
+    }
+    final pos = player.position?.trim().toLowerCase() ?? '';
+    switch (pos) {
+      case 'mgr':
+        return 'manager';
+      case 'hc':
+        return 'head coach';
+      case 'pic':
+        return 'pitching coach';
+      case '1bc':
+        return 'first base coach';
+      case '3bc':
+        return 'third base coach';
+      default:
+        return pos.isNotEmpty ? pos : 'coach';
+    }
+  }
+
+  /// Always title before name, lowercase role (`head coach Jim Hiller`).
+  String _staffCaptionFragment(Player player, CaptionTemplate template) {
+    var name = player.fullName.trim();
+    if (template.removeDiacritics) {
+      name = CaptionTextNormalize.stripDiacritics(name);
+    }
+    return '${_staffRolePhrase(player)} $name';
+  }
+
+  String _formatStaffRowsWithTeam(
+    List<RosterHit> rows,
+    CaptionTemplate template,
+    String team,
+  ) {
+    final labels = rows
+        .map((row) => _staffCaptionFragment(row.player, template))
+        .toList();
+    final names = _joinNames(labels);
+    if (team.trim().isEmpty) return names;
+    // team-after / Getty: `head coach Jim Hiller of the Team`
+    // team-before: `Team head coach Jim Hiller`
+    return switch (template.captionTeamOrder) {
+      CaptionTeamOrder.teamAfter => '$names of the $team',
+      CaptionTeamOrder.teamBefore => '$team $names',
+    };
   }
 
   static String _joinNames(List<String> names) {
@@ -3785,7 +4016,7 @@ class CaptionV2Controller extends ChangeNotifier {
     captionSelectionStarted = false;
     selectedPlayers.clear();
     selectedPlayer = null;
-    teamPlayersIsHome = null;
+    _clearTeamPlayersSubject();
     withTeammatesIsHome = null;
     selectedIsHome = true;
     selectedVerb = null;
@@ -3831,8 +4062,8 @@ class CaptionV2Controller extends ChangeNotifier {
     await _checkSerialBylinesBeforeSession();
 
     // loadFolder awaits saved/uploaded marks + preview EXIF before returning.
-    // Still on the loading screen: pre-warm thumbs (+ OCR when enabled) so the
-    // session opens snappy instead of catching up in the background.
+    // Warm only what the first screen needs; the rest of the strip finishes
+    // after open so big folders don't sit on "Preparing session".
     await _refreshJerseyOcrEnabled();
     await _preloadSessionDuringLoad();
     await applyDatedRosterHistory(chooseOlderRoster: chooseOlderRoster);
@@ -3841,20 +4072,21 @@ class CaptionV2Controller extends ChangeNotifier {
     sessionLoadingLabel = null;
     sessionReady = true;
     notifyListeners();
-    // Load already warmed thumbs + OCR. Only finish leftovers / neighbors.
+    // First-wave thumbs + preview already warm; finish the strip / OCR after.
     _schedulePreviewWarmup();
+    _scheduleThumbWarmup();
     if (_jerseyOcrPrescanned.length < imagePaths.length) {
       _kickJerseyOcrPrescan();
     }
   }
 
-  /// Blocking folder warm while [sessionLoading] is true — updates the loading
-  /// label. Thumbs always; jersey OCR only when text recognition is on.
+  /// Blocking warm while [sessionLoading] is true — first-wave thumbs, the
+  /// current preview, optional jersey pick, and OCR for the opening frame.
   Future<void> _preloadSessionDuringLoad() async {
     if (imagePaths.isEmpty || !sessionLoading) return;
     final generation = sessionGeneration;
 
-    // 1) Grid thumbs — kills the spinner circles when the strip opens.
+    // 1) Enough strip thumbs that the filmstrip isn't all spinners.
     await _preloadThumbsDuringLoad(generation);
     if (generation != sessionGeneration || !sessionLoading) return;
 
@@ -3907,6 +4139,10 @@ class CaptionV2Controller extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Thumbs decoded on the loading screen before the session UI opens.
+  /// Remainder continues via [_scheduleThumbWarmup] after [sessionReady].
+  static const int _loadThumbBudget = 48;
+
   Future<void> _preloadThumbsDuringLoad(int generation) async {
     final paths = List<String>.from(imagePaths);
     if (paths.isEmpty) return;
@@ -3917,17 +4153,19 @@ class CaptionV2Controller extends ChangeNotifier {
     ];
     final thumbGen = ++_thumbWarmGeneration;
     const wave = 24;
+    final budget = ordered.length < _loadThumbBudget
+        ? ordered.length
+        : _loadThumbBudget;
     var done = 0;
-    final total = ordered.length;
-    _setSessionLoadingLabel('Warming thumbnails 0/$total…');
+    _setSessionLoadingLabel('Warming thumbnails 0/$budget…');
 
-    for (var i = 0; i < ordered.length; i += wave) {
+    for (var i = 0; i < budget; i += wave) {
       if (generation != sessionGeneration ||
           thumbGen != _thumbWarmGeneration ||
           !sessionLoading) {
         return;
       }
-      final end = (i + wave).clamp(0, ordered.length);
+      final end = (i + wave).clamp(0, budget);
       final slice = ordered.sublist(i, end);
       await OrientedImageBytes.prefetchAll(
         [
@@ -3943,7 +4181,7 @@ class CaptionV2Controller extends ChangeNotifier {
             sessionLoading,
       );
       done = end;
-      _setSessionLoadingLabel('Warming thumbnails $done/$total…');
+      _setSessionLoadingLabel('Warming thumbnails $done/$budget…');
     }
   }
 
@@ -4025,28 +4263,58 @@ class CaptionV2Controller extends ChangeNotifier {
     String? awayTeamName,
     List<Player>? awayPlayers,
   }) {
+    var homeNameChanged = false;
+    var awayNameChanged = false;
     if (homePlayers != null) {
       homeRoster = _sortPlayers(homePlayers);
     }
     if (homeTeamName != null && homeTeamName.trim().isNotEmpty) {
-      homeTeam = homeTeamName.trim();
+      final next = homeTeamName.trim();
+      homeNameChanged = next != homeTeam;
+      homeTeam = next;
     }
 
     if (awayPlayers != null) {
       awayRoster = _sortPlayers(awayPlayers);
       singleTeamMode = false;
       if (awayTeamName != null && awayTeamName.trim().isNotEmpty) {
-        awayTeam = awayTeamName.trim();
+        final next = awayTeamName.trim();
+        awayNameChanged = next != awayTeam;
+        awayTeam = next;
       }
     } else if (awayTeamName != null && awayTeamName.trim().isNotEmpty) {
-      awayTeam = awayTeamName.trim();
+      final next = awayTeamName.trim();
+      awayNameChanged = next != awayTeam;
+      awayTeam = next;
       singleTeamMode = false;
     } else if (homePlayers != null && awayPlayers == null) {
       singleTeamMode = true;
       awayTeam = '';
       awayRoster = const [];
+      awayStaff = const [];
     }
 
+    _reconcileSelectedPlayersAfterRosterChange();
+    notifyListeners();
+    if (homeNameChanged || awayNameChanged) {
+      unawaited(_reloadStaffAfterTeamRename(
+        reloadHome: homeNameChanged,
+        reloadAway: awayNameChanged,
+      ));
+    }
+  }
+
+  Future<void> _reloadStaffAfterTeamRename({
+    required bool reloadHome,
+    required bool reloadAway,
+  }) async {
+    _api.setSport(sport);
+    if (reloadHome) {
+      homeStaff = await _loadStaffLines(homeTeam);
+    }
+    if (reloadAway && !singleTeamMode && hasOpponentTeam) {
+      awayStaff = await _loadStaffLines(awayTeam);
+    }
     _reconcileSelectedPlayersAfterRosterChange();
     notifyListeners();
   }
@@ -4059,6 +4327,14 @@ class CaptionV2Controller extends ChangeNotifier {
     }
     final kept = <RosterHit>[];
     for (final row in selectedPlayers) {
+      if (StaffLine.isStaffPlayer(row.player)) {
+        final staff = row.isHome ? homeStaff : awayStaff;
+        final stillThere = staff.any(
+          (line) => line.playerId == row.player.playerId,
+        );
+        if (stillThere) kept.add(row);
+        continue;
+      }
       final match = _findRosterPlayer(row.player, isHome: row.isHome);
       if (match != null) {
         kept.add(row.copyWith(player: match));
@@ -4109,12 +4385,14 @@ class CaptionV2Controller extends ChangeNotifier {
     selectedImagePaths.clear();
     homeRoster = const [];
     awayRoster = const [];
+    homeStaff = const [];
+    awayStaff = const [];
     _clearJerseyOcrState(clearCache: true);
     singleTeamMode = false;
     captionSelectionStarted = false;
     selectedPlayers.clear();
     selectedPlayer = null;
-    teamPlayersIsHome = null;
+    _clearTeamPlayersSubject();
     withTeammatesIsHome = null;
     selectedVerb = null;
     pinnedVerb = null;
@@ -4147,9 +4425,18 @@ class CaptionV2Controller extends ChangeNotifier {
       final apiSource = _rosterSourceFor(sport, useTank01Fb);
       if (singleTeamMode || !hasOpponentTeam) {
         rosterSourceLabel = homeOverride != null ? 'Pasted roster' : apiSource;
-        final home = homeOverride ?? await _api.fetchTeamRoster(homeTeam);
-        homeRoster = _sortPlayers(home);
+        final results = await Future.wait([
+          homeOverride == null
+              ? _api.fetchTeamRoster(homeTeam)
+              : Future.value(homeOverride),
+          _loadStaffLines(homeTeam),
+        ]);
+        homeRoster = _sortPlayers(results[0] as List<Player>);
+        homeStaff = results[1] as List<StaffLine>;
         awayRoster = const [];
+        awayStaff = const [];
+        _staffFetchedHomeTeam = homeTeam.trim();
+        _staffFetchedAwayTeam = null;
       } else {
         rosterSourceLabel = homeOverride != null && awayOverride != null
             ? 'Pasted rosters'
@@ -4163,25 +4450,78 @@ class CaptionV2Controller extends ChangeNotifier {
           awayOverride == null
               ? _api.fetchTeamRoster(awayTeam)
               : Future.value(awayOverride),
+          _loadStaffLines(homeTeam),
+          _loadStaffLines(awayTeam),
         ]);
-        homeRoster = _sortPlayers(results[0]);
-        awayRoster = _sortPlayers(results[1]);
+        homeRoster = _sortPlayers(results[0] as List<Player>);
+        awayRoster = _sortPlayers(results[1] as List<Player>);
+        homeStaff = results[2] as List<StaffLine>;
+        awayStaff = results[3] as List<StaffLine>;
+        _staffFetchedHomeTeam = homeTeam.trim();
+        _staffFetchedAwayTeam = awayTeam.trim();
       }
     } catch (e) {
       rosterError = e.toString();
       // Keep empty rosters on failure — never invent players from another sport.
       homeRoster = homeOverride == null ? const [] : _sortPlayers(homeOverride);
+      homeStaff = const [];
+      _staffFetchedHomeTeam = null;
       if (singleTeamMode || !hasOpponentTeam) {
         awayRoster = const [];
+        awayStaff = const [];
+        _staffFetchedAwayTeam = null;
       } else {
         awayRoster =
             awayOverride == null ? const [] : _sortPlayers(awayOverride);
+        awayStaff = const [];
+        _staffFetchedAwayTeam = null;
       }
     } finally {
       rostersLoading = false;
       notifyListeners();
       _scheduleJerseyOcr();
     }
+  }
+
+  Future<List<StaffLine>> _loadStaffLines(String teamName) async {
+    final name = teamName.trim();
+    if (name.isEmpty) return const [];
+    try {
+      final staff = await _api.fetchTeamStaff(name);
+      return StaffLine.fromStaffMap(staff, sport);
+    } catch (e) {
+      print('CaptionV2: staff load failed for "$name": $e');
+      return const [];
+    }
+  }
+
+  String? _staffFetchedHomeTeam;
+  String? _staffFetchedAwayTeam;
+
+  /// Reloads coaching staff when missing after a hot reload / team rename.
+  Future<void> ensureStaffLoaded() async {
+    if (!sessionReady) return;
+    _api.setSport(sport);
+    var changed = false;
+    final homeKey = homeTeam.trim();
+    if (homeKey.isNotEmpty && _staffFetchedHomeTeam != homeKey) {
+      homeStaff = await _loadStaffLines(homeKey);
+      _staffFetchedHomeTeam = homeKey;
+      changed = true;
+    }
+    if (!singleTeamMode && hasOpponentTeam) {
+      final awayKey = awayTeam.trim();
+      if (awayKey.isNotEmpty && _staffFetchedAwayTeam != awayKey) {
+        awayStaff = await _loadStaffLines(awayKey);
+        _staffFetchedAwayTeam = awayKey;
+        changed = true;
+      }
+    } else if (awayStaff.isNotEmpty || _staffFetchedAwayTeam != null) {
+      awayStaff = const [];
+      _staffFetchedAwayTeam = null;
+      changed = true;
+    }
+    if (changed) notifyListeners();
   }
 
   String? _sessionGameDateYmd() {
@@ -4353,6 +4693,216 @@ class CaptionV2Controller extends ChangeNotifier {
     await loadFolder(dir);
   }
 
+  /// True when the frame was camera/PM tagged, protected, or star-rated.
+  bool isFlagged(String path) {
+    final flags = pickFlagsByPath[path];
+    if (flags != null) return flags.isPick;
+    return false;
+  }
+
+  bool isFromCard(String path) => cardIngestedImages.contains(path);
+
+  /// Copy externally opened / AirDropped images into the open session folder.
+  ///
+  /// Unlike [ingestFromCard], every supported image is copied (no pick-flag
+  /// filter). Same basename already in the session is skipped.
+  Future<CardIngestResult> ingestExternalFiles(
+    List<String> sourcePaths, {
+    CardIngestProgress? onProgress,
+  }) async {
+    final folder = _openFolderPath;
+    if (folder == null || folder.isEmpty) {
+      return const CardIngestResult(
+        scanned: 0,
+        matched: 0,
+        copiedPaths: [],
+        skippedExisting: 0,
+        error: 'Open a session folder before importing photos',
+      );
+    }
+    if (sourcePaths.isEmpty) {
+      return const CardIngestResult(
+        scanned: 0,
+        matched: 0,
+        copiedPaths: [],
+        skippedExisting: 0,
+      );
+    }
+
+    cardIngestBusy = true;
+    cardIngestStatus = 'Importing photos…';
+    notifyListeners();
+
+    try {
+      final dest = Directory(folder);
+      if (!await dest.exists()) {
+        await dest.create(recursive: true);
+      }
+
+      var scanned = 0;
+      var matched = 0;
+      var skippedExisting = 0;
+      final copied = <String>[];
+
+      for (final srcPath in sourcePaths) {
+        scanned++;
+        final name = p.basename(srcPath);
+        final ext = p.extension(srcPath).toLowerCase();
+        onProgress?.call(
+          scanned: scanned,
+          matched: matched,
+          copied: copied.length,
+          currentName: name,
+        );
+        cardIngestStatus = 'Importing… $name';
+        notifyListeners();
+
+        if (!_sessionImageExtensions.contains(ext)) continue;
+        final src = File(srcPath);
+        if (!await src.exists()) continue;
+        matched++;
+
+        final destPath = p.join(folder, name);
+        if (await File(destPath).exists()) {
+          skippedExisting++;
+          continue;
+        }
+
+        try {
+          await src.copy(destPath);
+          copied.add(destPath);
+          onProgress?.call(
+            scanned: scanned,
+            matched: matched,
+            copied: copied.length,
+            currentName: name,
+          );
+        } catch (_) {
+          // Skip unreadable / busy sources (AirDrop inbox races).
+        }
+      }
+
+      for (final path in copied) {
+        cardIngestedImages.add(path);
+        try {
+          pickFlagsByPath[path] = await JpegPickFlagsReader.readFile(path);
+        } catch (_) {
+          pickFlagsByPath[path] = const JpegPickFlags(tagged: true);
+        }
+      }
+
+      if (copied.isNotEmpty) {
+        cardIngestStatus =
+            'Imported ${copied.length} photo${copied.length == 1 ? '' : 's'}';
+        await refreshOpenFolder();
+      } else if (matched == 0) {
+        cardIngestStatus = 'No supported photos to import';
+      } else {
+        cardIngestStatus =
+            'Nothing new to import ($matched already in session)';
+      }
+
+      return CardIngestResult(
+        scanned: scanned,
+        matched: matched,
+        copiedPaths: copied,
+        skippedExisting: skippedExisting,
+      );
+    } catch (e) {
+      cardIngestStatus = e.toString();
+      return CardIngestResult(
+        scanned: 0,
+        matched: 0,
+        copiedPaths: const [],
+        skippedExisting: 0,
+        error: e.toString(),
+      );
+    } finally {
+      cardIngestBusy = false;
+      notifyListeners();
+    }
+  }
+
+  /// USB/SD card ingest for mobile: system folder picker → copy only
+  /// tagged / locked / rated JPEGs into the open session folder.
+  Future<CardIngestResult?> ingestFromCard({
+    CardIngestProgress? onProgress,
+  }) async {
+    final folder = _openFolderPath;
+    if (folder == null || folder.isEmpty) {
+      return const CardIngestResult(
+        scanned: 0,
+        matched: 0,
+        copiedPaths: [],
+        skippedExisting: 0,
+        error: 'Open a session folder before importing from a card',
+      );
+    }
+    if (cardIngestBusy) return null;
+
+    cardIngestBusy = true;
+    cardIngestStatus = 'Choose USB or SD card…';
+    notifyListeners();
+
+    try {
+      final result = await CardIngestService.ingestFromUsbPicker(
+        destFolder: folder,
+        onProgress: ({
+          required int scanned,
+          required int matched,
+          required int copied,
+          required String? currentName,
+        }) {
+          cardIngestStatus = currentName == null
+              ? 'Scanning card…'
+              : 'Importing picks… $copied copied ($scanned scanned)';
+          onProgress?.call(
+            scanned: scanned,
+            matched: matched,
+            copied: copied,
+            currentName: currentName,
+          );
+          notifyListeners();
+        },
+      );
+
+      if (result.cancelled) {
+        cardIngestStatus = null;
+        return result;
+      }
+      if (result.error != null) {
+        cardIngestStatus = result.error;
+        return result;
+      }
+
+      for (final path in result.copiedPaths) {
+        cardIngestedImages.add(path);
+        try {
+          pickFlagsByPath[path] = await JpegPickFlagsReader.readFile(path);
+        } catch (_) {
+          pickFlagsByPath[path] = const JpegPickFlags(tagged: true);
+        }
+      }
+
+      // Folder watch / poll will pick up copies; nudge a scan so they appear now.
+      if (result.copiedPaths.isNotEmpty) {
+        cardIngestStatus =
+            'Imported ${result.copied} of ${result.matched} picks';
+        await refreshOpenFolder();
+      } else if (result.matched == 0) {
+        cardIngestStatus =
+            'No tagged, locked, or rated photos on this card (${result.scanned} scanned)';
+      } else {
+        cardIngestStatus =
+            'Nothing new to import (${result.matched} picks already in session)';
+      }
+      return result;
+    } finally {
+      cardIngestBusy = false;
+      notifyListeners();
+    }
+  }
+
   void _setSessionLoadingLabel(String label) {
     if (!sessionLoading) return;
     if (sessionLoadingLabel == label) return;
@@ -4414,6 +4964,8 @@ class CaptionV2Controller extends ChangeNotifier {
       savedImages.clear();
       captionedImages.clear();
       sentImages.clear();
+      cardIngestedImages.clear();
+      pickFlagsByPath.clear();
       captureByPath.clear();
       currentIptcMeta = {};
       _imageContentStamp.clear();
@@ -4462,7 +5014,7 @@ class CaptionV2Controller extends ChangeNotifier {
     }
 
     _setSessionLoadingLabel(
-      'Reading capture times (${imagePaths.length} photos)…',
+      'Reading capture times 0/${imagePaths.length}…',
     );
     await _loadCaptureTimes();
     if (generation != _folderWatchGeneration) return;
@@ -4532,10 +5084,20 @@ class CaptionV2Controller extends ChangeNotifier {
       jobs.add(OrientedPrefetchJob(path: path, maxWidth: maxWidth));
     }
 
-    // Current + neighbors at preview size (main photo pane).
+    // Current + neighbors at the layout's preview size (phone band or desktop).
+    final warmWidth = previewWarmMaxWidth;
     for (final i in [index, index + 1, index - 1, index + 2, index + 3]) {
       if (i < 0 || i >= paths.length) continue;
-      addJob(paths[i], OrientedImageBytes.previewMaxWidth);
+      addJob(paths[i], warmWidth);
+    }
+
+    // Phone: also warm the fullscreen tap size for current ±1 so the first
+    // enlarge isn't a cold full-JPEG decode.
+    if (warmWidth == OrientedImageBytes.mobilePreviewMaxWidth) {
+      for (final i in [index, index + 1, index - 1]) {
+        if (i < 0 || i >= paths.length) continue;
+        addJob(paths[i], OrientedImageBytes.mobileFullscreenMaxWidth);
+      }
     }
 
     await OrientedImageBytes.prefetchAll(
@@ -4987,7 +5549,10 @@ class CaptionV2Controller extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       final list =
           prefs.getStringList('selected_metadata_preset_cleared_fields');
-      return list?.toSet() ?? {};
+      // Caption / Personality / Keywords stay on photos — blank template slots
+      // must not wipe them on import, save, or FTP (stale prefs may still list
+      // them from older builds).
+      return FloCaptionMark.withoutProtectedClears(list?.toSet() ?? {});
     } catch (_) {
       return {};
     }
@@ -5000,17 +5565,18 @@ class CaptionV2Controller extends ChangeNotifier {
       if (!mode.appliesOnLoad) return;
       final preset = await _loadSelectedIptcPreset();
       if (preset.isEmpty) return;
-      final label = 'Writing IPTC template to ${imagePaths.length} images…';
-      if (sessionLoading) {
-        sessionLoadingLabel = label;
-      } else {
-        statusMessage = label;
-      }
-      notifyListeners();
+      final total = imagePaths.length;
       final cleared = await _loadIptcClearedFields();
       final fillGaps = await _prefs!.getIptcFillGapsOnly();
       var i = 0;
       for (final path in imagePaths) {
+        final label = 'Writing IPTC template ${i + 1}/$total…';
+        if (sessionLoading) {
+          _setSessionLoadingLabel(label);
+        } else {
+          statusMessage = label;
+          notifyListeners();
+        }
         final result = await IptcTemplateApplyService.applyToImage(
           path,
           preset,
@@ -5032,15 +5598,19 @@ class CaptionV2Controller extends ChangeNotifier {
     }
   }
 
+  /// Applies the IPTC template when Apply-on-save is on.
+  ///
+  /// Returns true only when a template was actually written. Skipped modes
+  /// (off / empty preset) return false so callers do not treat them as writes.
   Future<bool> _applyIptcTemplateOnSaveIfEnabled(String imagePath) async {
-    if (_prefs == null) return true;
+    if (_prefs == null) return false;
     try {
       if (!(await _prefs!.getIptcApplyMode()).appliesOnSave) {
-        return true;
+        return false;
       }
       final preset = await _loadSelectedIptcPreset();
       final cleared = await _loadIptcClearedFields();
-      if (preset.isEmpty && cleared.isEmpty) return true;
+      if (preset.isEmpty && cleared.isEmpty) return false;
       final index = imagePaths.indexOf(imagePath);
       final result = await IptcTemplateApplyService.applyToImage(
         imagePath,
@@ -5081,8 +5651,10 @@ class CaptionV2Controller extends ChangeNotifier {
   Future<void> _loadCaptureTimes() async {
     final paths = List<String>.from(imagePaths);
     const chunk = 40;
+    final total = paths.length;
     for (var i = 0; i < paths.length; i += chunk) {
       final end = i + chunk > paths.length ? paths.length : i + chunk;
+      _setSessionLoadingLabel('Reading capture times $end/$total…');
       final slice = paths.sublist(i, end);
       final parsed = await _captureTimesFor(slice);
       for (final path in slice) {
@@ -5406,9 +5978,10 @@ class CaptionV2Controller extends ChangeNotifier {
     required bool isHome,
     PlayerInputSource source = PlayerInputSource.user,
     String? recognitionDetail,
+    bool advanceTab = true,
   }) {
     captionSelectionStarted = true;
-    teamPlayersIsHome = null;
+    _clearTeamPlayersSubject();
     final hadVerb = hasVerbSelection;
     final existingIndex = selectedPlayers.indexWhere(
       (row) => row.isHome == isHome && _samePlayer(row.player, player),
@@ -5423,19 +5996,41 @@ class CaptionV2Controller extends ChangeNotifier {
         source: source,
         recognitionDetail: recognitionDetail,
       ));
-      _rememberRecentPick(player, isHome: isHome);
-      _learnJerseyToneFromPick(player, isHome: isHome);
+      if (!StaffLine.isStaffPlayer(player)) {
+        _rememberRecentPick(player, isHome: isHome);
+        _learnJerseyToneFromPick(player, isHome: isHome);
+      }
     }
     manualCaptionOverride = null;
     _syncPrimaryPlayer();
     _dropTeammatesIfSubjectLeft();
     _syncKeywords();
-    if (autoAdvanceTabs && !removed && !hadVerb) {
+    if (advanceTab && autoAdvanceTabs && !removed && !hadVerb) {
       // Player first, no verb yet → Verbs tab (same order as desktop columns).
       columnFocus = 1;
     }
     notifyListeners();
   }
+
+  /// Toggle a coaching-staff line into [selectedPlayers] (synthetic [Player]).
+  void toggleStaffLine(
+    StaffLine line, {
+    required bool isHome,
+    bool advanceTab = true,
+  }) {
+    selectPlayer(
+      line.toSyntheticPlayer(),
+      isHome: isHome,
+      advanceTab: advanceTab,
+    );
+  }
+
+  bool isStaffSelected(StaffLine line, {required bool isHome}) {
+    return isPlayerSelected(line.toSyntheticPlayer(), isHome: isHome);
+  }
+
+  List<StaffLine> staffForSide({required bool isHome}) =>
+      isHome ? homeStaff : awayStaff;
 
   static String _ocrPlayerKey(Player player, {required bool isHome}) =>
       '${isHome ? 'h' : 'a'}|${player.playerId ?? player.fullName}|'
@@ -5825,6 +6420,18 @@ class CaptionV2Controller extends ChangeNotifier {
       merged.add(trimmed);
     }
 
+    // Pin-only (session default, not this frame's clicks): keep embedded IPTC
+    // Personality. Fall through to selected players only when the file had none.
+    if (!_frameHasUserClicks && !hasTeamPlayersSubject) {
+      if (_basePersonalityNames.isNotEmpty) {
+        for (final name in _basePersonalityNames) {
+          add(name);
+        }
+        personality = _normalizeGettyPersonality(merged.join(';'));
+        return;
+      }
+    }
+
     // Once FloFile captioning is active, Personality is the selected players
     // only — same as classic V1. Do not keep IPTC leftovers such as Photo
     // Mechanic's "PLAYERS IN FRAME" reminder text.
@@ -5833,19 +6440,19 @@ class CaptionV2Controller extends ChangeNotifier {
       for (final row in selectedPlayers) {
         add(row.player.fullName);
       }
-      personality = merged.join(';');
+      personality = _normalizeGettyPersonality(merged.join(';'));
       return;
     }
 
     for (final name in _basePersonalityNames) {
       add(name);
     }
-    personality = merged.join(';');
+    personality = _normalizeGettyPersonality(merged.join(';'));
   }
 
   void setSelectedPlayers(Iterable<RosterHit> players) {
     captionSelectionStarted = true;
-    teamPlayersIsHome = null;
+    _clearTeamPlayersSubject();
     selectedPlayers.clear();
     for (final row in players) {
       if (!isPlayerSelected(row.player, isHome: row.isHome)) {
@@ -5858,10 +6465,10 @@ class CaptionV2Controller extends ChangeNotifier {
   }
 
   void setPersonality(String value) {
-    personality = value;
+    personality = _normalizeGettyPersonality(value);
     _basePersonalityNames
       ..clear()
-      ..addAll(_parseMetadataList(value).where(
+      ..addAll(_parseMetadataList(personality).where(
         (name) => !selectedPlayers.any(
           (row) => row.player.fullName.toLowerCase() == name.toLowerCase(),
         ),
@@ -5896,10 +6503,20 @@ class CaptionV2Controller extends ChangeNotifier {
     caseSensitive: false,
   );
 
-  void setManualCaption(String? value) {
+  /// Sets the typed caption override.
+  ///
+  /// Pass [notify]: false while the caption field is focused so each keystroke
+  /// does not rebuild the whole Caption V2 tree (rosters, verbs, photo column).
+  /// Call [commitManualCaptionEdits] on focus loss to refresh provenance UI.
+  /// Jersey-token expansion always notifies so roster selection stays in sync.
+  void setManualCaption(String? value, {bool notify = true}) {
     if (value == null) {
+      if (manualCaptionOverride == null) {
+        if (notify) notifyListeners();
+        return;
+      }
       manualCaptionOverride = null;
-      notifyListeners();
+      if (notify) notifyListeners();
       return;
     }
 
@@ -5916,11 +6533,21 @@ class CaptionV2Controller extends ChangeNotifier {
       }
       _syncPrimaryPlayer();
       _syncKeywords();
+      // Roster / formula changes must always reach the UI.
       notifyListeners();
       return;
     }
 
+    if (manualCaptionOverride == value) {
+      if (notify) notifyListeners();
+      return;
+    }
     manualCaptionOverride = value;
+    if (notify) notifyListeners();
+  }
+
+  /// Flushes caption-presentation listeners after silent typing (focus loss).
+  void commitManualCaptionEdits() {
     notifyListeners();
   }
 
@@ -6032,7 +6659,7 @@ class CaptionV2Controller extends ChangeNotifier {
     _ensurePlayerSelected(found, isHome: isHome);
     captionSelectionStarted = true;
     manualCaptionOverride = null;
-    teamPlayersIsHome = null;
+    _clearTeamPlayersSubject();
     _rememberRecentPick(found, isHome: isHome);
     _syncPrimaryPlayer();
     _syncKeywords();
@@ -6047,30 +6674,56 @@ class CaptionV2Controller extends ChangeNotifier {
     // The copied byline names the source photographer — swap in this frame's
     // IPTC photographer so a shared moment keeps the right credit.
     final path = currentPath;
-    if (path != null) {
-      final fromFile = await photographerNameForPath(path);
-      if (fromFile.isNotEmpty) {
-        photographerName = fromFile;
-        _photographerProvenance = _BylineProvenance.iptc;
-      }
+    // Prefer already-loaded Creator so paste is not blocked on another ExifTool
+    // pass (that read was racing the preview decode and felt like a hang).
+    var destinationPhotographer = photographerName.trim();
+    if (destinationPhotographer.isEmpty) {
+      destinationPhotographer =
+          photographerNameFromMetadata(currentIptcMeta).trim();
     }
+    if (destinationPhotographer.isEmpty && path != null) {
+      destinationPhotographer = (await photographerNameForPath(path)).trim();
+    }
+    if (destinationPhotographer.isNotEmpty) {
+      photographerName = destinationPhotographer;
+      _photographerProvenance = _BylineProvenance.iptc;
+    }
+    final sourcePhotographer = payload.photographerName.trim().isNotEmpty
+        ? payload.photographerName.trim()
+        : (CaptionTransferPayload.photographerFromCaptionCredit(
+                payload.caption) ??
+            '');
     final clicks = payload.clicks;
     final applied = clicks != null && applyCaptionClicks(clicks);
     if (!applied) {
       manualCaptionOverride =
           CaptionTransferPayload.captionForDestinationPhotographer(
         caption: payload.caption,
-        sourcePhotographer: payload.photographerName,
+        sourcePhotographer: sourcePhotographer,
         destinationPhotographer: photographerName,
         removeDiacritics: captionTemplate.removeDiacritics,
       );
-      personality = payload.personality;
+      personality = _normalizeGettyPersonality(payload.personality);
       if (payload.keywords.isNotEmpty || showKeywordsField) {
         keywords = payload.keywords;
         _baseKeywordKeys
           ..clear()
           ..addAll(_parseMetadataList(keywords).map((e) => e.toLowerCase()));
         _managedKeywordKeys.clear();
+      }
+    } else if (sourcePhotographer.isNotEmpty &&
+        photographerName.trim().isNotEmpty) {
+      // Buttons rebuilt the caption with this frame's Creator. If a stale
+      // byline somehow still names the source shooter, swap it in place.
+      final live = buildCaptionSentence();
+      final swapped = CaptionTransferPayload.captionForDestinationPhotographer(
+        caption: live,
+        sourcePhotographer: sourcePhotographer,
+        destinationPhotographer: photographerName,
+        removeDiacritics: captionTemplate.removeDiacritics,
+      );
+      if (swapped != live) {
+        manualCaptionOverride = swapped;
       }
     }
     if (payload.headline.isNotEmpty || showHeadlineField) {
@@ -6155,7 +6808,11 @@ class CaptionV2Controller extends ChangeNotifier {
   /// True when this frame's buttons differ from the pins that return on every
   /// picture. Pin-only state is not stored, so a pin does not become a paste.
   bool get _frameHasUserClicks {
-    if (teamPlayersIsHome != null || withTeammatesIsHome != null) return true;
+    if (teamPlayersIsHome != null ||
+        opposingTeamPlayersIsHome != null ||
+        withTeammatesIsHome != null) {
+      return true;
+    }
     if (preGame || postGame) return true;
     if (celebrationType != null && celebrationType!.trim().isNotEmpty) {
       return true;
@@ -6175,6 +6832,12 @@ class CaptionV2Controller extends ChangeNotifier {
   /// those buttons rather than typed over.
   CaptionClickSnapshot? captionClicksForTransfer() {
     if (manualCaptionOverride != null) return null;
+    return _captionClicksSnapshot();
+  }
+
+  /// Live player/verb/team buttons, including when the caption strip was typed
+  /// over. Used so Paste last can restore selections after a save.
+  CaptionClickSnapshot? _captionClicksSnapshot() {
     final players = <CaptionClickPlayer>[
       for (var i = 0; i < selectedPlayers.length; i++)
         CaptionClickPlayer(
@@ -6205,6 +6868,10 @@ class CaptionV2Controller extends ChangeNotifier {
       timingHalf: timingHalf,
       teamPlayersIsHome: teamPlayersIsHome,
       teamSubjectKind: teamPlayersIsHome == null ? null : teamSubjectKind.name,
+      opposingTeamPlayersIsHome: opposingTeamPlayersIsHome,
+      opposingTeamSubjectKind: opposingTeamPlayersIsHome == null
+          ? null
+          : opposingTeamSubjectKind.name,
       withTeammatesIsHome: withTeammatesIsHome,
     );
     return snapshot.hasButtons ? snapshot : null;
@@ -6269,6 +6936,20 @@ class CaptionV2Controller extends ChangeNotifier {
       }
     }
 
+    bool? opposingSide;
+    TeamSubjectKind? opposingKind;
+    if (teamSide != null && clicks.opposingTeamPlayersIsHome != null) {
+      final side = clicks.opposingTeamPlayersIsHome!;
+      if (side != teamSide) {
+        final team = side ? homeTeam : awayTeam;
+        if (team.trim().isNotEmpty) {
+          opposingSide = side;
+          opposingKind =
+              _teamSubjectKindFromName(clicks.opposingTeamSubjectKind);
+        }
+      }
+    }
+
     bool? teammatesSide;
     if (teamSide == null && clicks.withTeammatesIsHome != null) {
       final side = clicks.withTeammatesIsHome!;
@@ -6288,6 +6969,8 @@ class CaptionV2Controller extends ChangeNotifier {
       ..addAll(nextPlayers);
     teamPlayersIsHome = teamSide;
     if (teamKind != null) teamSubjectKind = teamKind;
+    opposingTeamPlayersIsHome = opposingSide;
+    if (opposingKind != null) opposingTeamSubjectKind = opposingKind;
     withTeammatesIsHome = teammatesSide;
     _dropTeammatesIfSubjectLeft();
 
@@ -6518,7 +7201,7 @@ class CaptionV2Controller extends ChangeNotifier {
     captionSelectionStarted = false;
     selectedPlayers.clear();
     selectedPlayer = null;
-    teamPlayersIsHome = null;
+    _clearTeamPlayersSubject();
     withTeammatesIsHome = null;
     selectedVerb = null;
     customVerbPhrase = '';
@@ -6605,7 +7288,7 @@ class CaptionV2Controller extends ChangeNotifier {
   void clearFrameCaption() {
     selectedPlayers.clear();
     selectedPlayer = null;
-    teamPlayersIsHome = null;
+    _clearTeamPlayersSubject();
     withTeammatesIsHome = null;
     selectedVerb = null;
     customVerbPhrase = '';
@@ -9437,6 +10120,11 @@ class CaptionV2Controller extends ChangeNotifier {
     _applyRosterSort(order[(index + 1) % order.length], rosterSortAscending);
   }
 
+  void setRosterSortField(RosterSortMode mode) {
+    if (rosterSort == mode) return;
+    _applyRosterSort(mode, rosterSortAscending);
+  }
+
   /// Steps the sort field without wrapping. Negative moves toward jersey number.
   void stepRosterSortField(int delta) {
     if (delta == 0) return;
@@ -9553,7 +10241,7 @@ class CaptionV2Controller extends ChangeNotifier {
     _restoreRememberedClicks();
     syncBurstMemoryForCurrentFrame();
     // Each new photo opens on the Home players page (phone TOR tab).
-    // Player tap still auto-advances to Actions via [selectPlayer].
+    // Mobile drum selects in place; user swipes to Actions.
     columnFocus = 0;
     // On photo change the Firebar clears and stays focused for the next line.
     final wasSearchOpen = searchOpen || keepSearchOpen;
@@ -10842,10 +11530,10 @@ class CaptionV2Controller extends ChangeNotifier {
   }
 
   /// Folder for the loaded session images (IPTC dialog populate / write).
-  String? get sessionFolderPath {
-    if (imagePaths.isEmpty) return null;
-    return p.dirname(imagePaths.first);
-  }
+  ///
+  /// Prefer the watched/open folder so an empty game directory (mobile session
+  /// with no photos yet) can still receive AirDropped files.
+  String? get sessionFolderPath => _openFolderPath;
 
   /// Writes the saved IPTC template onto every session image (replace or
   /// fill-gaps from prefs). Used after the in-session IPTC pad is filled —
@@ -11103,22 +11791,15 @@ class CaptionV2Controller extends ChangeNotifier {
     return photographerNameFromMetadata(metadata);
   }
 
-  /// IPTC/XMP Creator only — never EXIF Artist.
+  /// IPTC/XMP Creator / By-line / Photographer only.
   ///
-  /// Cameras often stamp Artist independently of By-line / Creator. Using it
-  /// for caption bylines made "empty" IPTC files show another session's name
-  /// (e.g. gaptest `C_empty.jpg` → Artist "creator test").
+  /// Never uses EXIF Artist — cameras often stamp Artist independently, and
+  /// that must not satisfy the save gate or skip writing IPTC Creator.
   static String photographerNameFromMetadata(Map<dynamic, dynamic> raw) {
     final meta = <String, dynamic>{
       for (final e in raw.entries) e.key.toString(): e.value,
     };
-    final primary =
-        IptcTemplateImportService.creatorPrimaryFromExiftool(meta).trim();
-    if (primary.isNotEmpty) return primary;
-    // Bare Creator from exiftool -j (XMP/IPTC collapsed name). Not Artist.
-    return _stringFromMeta(raw['Creator']) ??
-        _stringFromMeta(raw['Byline']) ??
-        '';
+    return IptcTemplateImportService.creatorPrimaryFromExiftool(meta).trim();
   }
 
   static String? serialNumberFromMetadata(Map<dynamic, dynamic> raw) {
@@ -11535,6 +12216,102 @@ class CaptionV2Controller extends ChangeNotifier {
     _photographerSerialUsed = null;
   }
 
+  /// Frame IPTC/XMP (+ EXIF when ExifTool is available).
+  ///
+  /// Mobile has no ExifTool — use the pure-Dart JPEG reader so Creator /
+  /// By-line / location still load. Desktop uses ExifTool only (no full-file
+  /// Dart fallback — reading a 20–40MB sports JPEG on miss was too slow).
+  Future<Map<String, dynamic>?> _readFrameMetadataRaw(String path) async {
+    if (FloFileStorage.isMobilePlatform) {
+      return DartJpegMetadataReader.readFile(path);
+    }
+    final proc = await ExiftoolHelper.run([
+      '-a',
+      '-j',
+      '-DateTimeOriginal',
+      '-CreateDate',
+      '-ModifyDate',
+      '-IPTC:Description',
+      '-Description',
+      '-Caption-Abstract',
+      '-IPTC:Caption-Abstract',
+      '-ImageDescription',
+      '-XMP:Description',
+      '-Model',
+      '-Make',
+      '-ImageWidth',
+      '-ImageHeight',
+      '-ExifImageWidth',
+      '-ExifImageHeight',
+      '-PixelXDimension',
+      '-PixelYDimension',
+      '-ImageSize',
+      '-ShutterSpeed',
+      '-FNumber',
+      '-ISO',
+      '-LensID',
+      '-LensModel',
+      '-Lens',
+      '-FocalLength',
+      '-IPTC:By-line',
+      '-By-line',
+      '-Byline',
+      '-Creator',
+      '-XMP-dc:Creator',
+      '-XMP:Creator',
+      '-Artist',
+      '-Photographer',
+      '-IPTC:Photographer',
+      '-XMP:Photographer',
+      '-SerialNumber',
+      '-BodySerialNumber',
+      '-InternalSerialNumber',
+      '-CameraSerialNumber',
+      '-IPTC:Credit',
+      '-Credit',
+      '-IPTC:City',
+      '-City',
+      '-XMP:City',
+      '-IPTC:ProvinceState',
+      '-Province-State',
+      '-ProvinceState',
+      '-XMP:State',
+      '-IPTC:CountryPrimaryLocationName',
+      '-CountryPrimaryLocationName',
+      '-Country',
+      '-XMP:Country',
+      '-IPTC:CountryPrimaryLocationCode',
+      '-CountryPrimaryLocationCode',
+      '-CountryCode',
+      '-IPTC:SubLocation',
+      '-IPTC:Sub-location',
+      '-Sub-location',
+      '-SubLocation',
+      '-Location',
+      '-IPTC:Location',
+      '-XMP:Location',
+      '-XMP-iptcCore:Location',
+      '-XMP-getty:Personality',
+      '-Personality',
+      '-IPTC:Headline',
+      '-Headline',
+      '-XMP:Headline',
+      '-IPTC:Keywords',
+      '-Keywords',
+      '-XMP:Subject',
+      '-XMP-dc:Subject',
+      path,
+    ]);
+    if (!proc.isSuccess) return null;
+    try {
+      final List data = jsonDecode(proc.stdoutText);
+      if (data.isNotEmpty && data.first is Map) {
+        return Map<String, dynamic>.from(data.first as Map);
+      }
+    } catch (_) {}
+    return null;
+  }
+
   /// Load the current frame's header EXIF plus caption-related IPTC.
   Future<void> _refreshFrameIptc() async {
     final path = currentPath;
@@ -11547,84 +12324,9 @@ class CaptionV2Controller extends ChangeNotifier {
     }
 
     try {
-      final proc = await ExiftoolHelper.run([
-        '-a',
-        '-j',
-        '-DateTimeOriginal',
-        '-CreateDate',
-        '-ModifyDate',
-        '-IPTC:Description',
-        '-Description',
-        '-Caption-Abstract',
-        '-IPTC:Caption-Abstract',
-        '-ImageDescription',
-        '-XMP:Description',
-        '-Model',
-        '-Make',
-        '-ImageWidth',
-        '-ImageHeight',
-        '-ExifImageWidth',
-        '-ExifImageHeight',
-        '-PixelXDimension',
-        '-PixelYDimension',
-        '-ImageSize',
-        '-ShutterSpeed',
-        '-FNumber',
-        '-ISO',
-        '-LensID',
-        '-LensModel',
-        '-Lens',
-        '-FocalLength',
-        '-IPTC:By-line',
-        '-By-line',
-        '-Byline',
-        '-Creator',
-        '-XMP:Creator',
-        '-Artist',
-        '-Photographer',
-        '-IPTC:Photographer',
-        '-XMP:Photographer',
-        '-SerialNumber',
-        '-BodySerialNumber',
-        '-InternalSerialNumber',
-        '-CameraSerialNumber',
-        '-IPTC:Credit',
-        '-Credit',
-        '-IPTC:City',
-        '-City',
-        '-XMP:City',
-        '-IPTC:ProvinceState',
-        '-Province-State',
-        '-ProvinceState',
-        '-XMP:State',
-        '-IPTC:CountryPrimaryLocationName',
-        '-CountryPrimaryLocationName',
-        '-Country',
-        '-XMP:Country',
-        '-IPTC:CountryPrimaryLocationCode',
-        '-CountryPrimaryLocationCode',
-        '-CountryCode',
-        '-IPTC:SubLocation',
-        '-IPTC:Sub-location',
-        '-Sub-location',
-        '-SubLocation',
-        '-Location',
-        '-IPTC:Location',
-        '-XMP:Location',
-        '-XMP-iptcCore:Location',
-        '-XMP-getty:Personality',
-        '-Personality',
-        '-IPTC:Headline',
-        '-Headline',
-        '-XMP:Headline',
-        '-IPTC:Keywords',
-        '-Keywords',
-        '-XMP:Subject',
-        '-XMP-dc:Subject',
-        path,
-      ]);
+      final loaded = await _readFrameMetadataRaw(path);
       if (gen != _iptcLoadGen) return;
-      if (!proc.isSuccess) {
+      if (loaded == null || loaded.isEmpty) {
         final pixels = await _encodedPixelSize(path);
         if (gen != _iptcLoadGen) return;
         currentIptcMeta = pixels == null
@@ -11640,17 +12342,7 @@ class CaptionV2Controller extends ChangeNotifier {
         notifyListeners();
         return;
       }
-      final List data = jsonDecode(proc.stdoutText);
-      if (data.isEmpty || data.first is! Map) {
-        currentIptcMeta = {};
-        photographerName = '';
-        agencyName = '';
-        _photographerProvenance = _BylineProvenance.none;
-        _photographerSerialUsed = null;
-        notifyListeners();
-        return;
-      }
-      final raw = Map<String, dynamic>.from(data.first as Map);
+      final raw = Map<String, dynamic>.from(loaded);
       final meta = <String, String>{};
       raw.forEach((key, value) {
         if (key == 'SourceFile') return;
@@ -11680,13 +12372,20 @@ class CaptionV2Controller extends ChangeNotifier {
       agencyName = _stringFromMeta(raw['IPTC:Credit']) ??
           _stringFromMeta(raw['Credit']) ??
           '';
-      personality = _metadataListFromRaw(
-        raw['XMP-getty:Personality'] ?? raw['Personality'],
-        separator: ';',
+      personality = _normalizeGettyPersonality(
+        _metadataListFromRaw(
+          raw['XMP-getty:Personality'] ?? raw['Personality'],
+          separator: ';',
+        ),
       );
       _basePersonalityNames
         ..clear()
         ..addAll(_parseMetadataList(personality));
+      // Real frame picks win over IPTC leftovers. Pin-only must not wipe the
+      // embedded Personality we just loaded (same rule as [_frameHasUserClicks]).
+      if (_frameHasUserClicks || hasTeamPlayersSubject) {
+        _syncPersonality();
+      }
       headline = _stringFromMeta(raw['IPTC:Headline']) ??
           _stringFromMeta(raw['Headline']) ??
           _stringFromMeta(raw['XMP:Headline']) ??
@@ -11746,6 +12445,7 @@ class CaptionV2Controller extends ChangeNotifier {
   Future<void> _storePreviousCaption({
     required String caption,
     required String personality,
+    CaptionClickSnapshot? clicks,
   }) async {
     final payload = CaptionTransferPayload(
       caption: caption,
@@ -11753,7 +12453,10 @@ class CaptionV2Controller extends ChangeNotifier {
       headline: headline,
       keywords: keywords,
       photographerName: photographerName,
-      clicks: captionClicksForTransfer(),
+      // Prefer the snapshot taken while the saved selection was still live.
+      // Fall back to live buttons (including under a typed caption) so Paste
+      // last can re-press players/verbs instead of text-only.
+      clicks: clicks ?? _captionClicksSnapshot(),
     );
     previousCaption = payload;
     await _prefs?.saveLastSavedMetadata(payload.toJson());
@@ -11862,6 +12565,26 @@ class CaptionV2Controller extends ChangeNotifier {
 
     // Generated caption would use the "Photographer" byline placeholder.
     // Refuse unless overridden (Shift / "Save anyway").
+    // Re-read from disk first — async IPTC load / ExifTool misses can leave
+    // [photographerName] empty even when Creator/By-line is on the file.
+    if (hasMissingPhotographerForCaption && !allowIncomplete) {
+      final open = currentPath;
+      if (open != null && targets.contains(open)) {
+        final fromFile = (await photographerNameForPath(open)).trim();
+        if (fromFile.isNotEmpty) {
+          photographerName = fromFile;
+          _photographerProvenance = _BylineProvenance.iptc;
+          if (statusMessage == missingPhotographerWarning) {
+            statusMessage = null;
+          }
+          currentIptcMeta = {
+            ...currentIptcMeta,
+            'By-line': fromFile,
+            'Creator': fromFile,
+          };
+        }
+      }
+    }
     if (hasMissingPhotographerForCaption && !allowIncomplete) {
       statusMessage = missingPhotographerWarning;
       notifyListeners();
@@ -11874,6 +12597,9 @@ class CaptionV2Controller extends ChangeNotifier {
     final manualCaption = manualCaptionOverride?.trim().isNotEmpty == true;
     final generatedCaption = hasCaptionSubject;
     if (generatedCaption && selectedVerb != null) rememberCombo();
+    // Snapshot buttons before async IPTC/write work, and before any later
+    // frame advance clears the live selection.
+    final clicksForPrevious = _captionClicksSnapshot();
     final openPath = currentPath;
     if (openPath != null && targets.contains(openPath)) {
       _rememberLeavingFrame(openPath);
@@ -11893,36 +12619,47 @@ class CaptionV2Controller extends ChangeNotifier {
         values[key] = originalCaption;
       }
     }
-    final templateSucceeded = <String>[];
+    final templateApplied = <String>[];
     for (final pth in targets) {
       if (await _applyIptcTemplateOnSaveIfEnabled(pth)) {
-        templateSucceeded.add(pth);
+        templateApplied.add(pth);
       }
     }
 
+    // Untouched frame (no caption/metadata write): still succeed so Save &
+    // Next can advance, without pretending a template no-op was a write.
     final succeeded = shouldWriteValues
         ? await _writer.writeCaptionToPaths(paths: targets, values: values)
-        : templateSucceeded;
+        : List<String>.from(targets);
     if (succeeded.isNotEmpty) {
       // Any successful write of a new/edited caption counts as captioned —
       // including multi-select apply — so thumbs show saved, not todo.
       final wroteCaption =
           shouldWriteCaption || generatedCaption || manualCaption;
-      await markPathsSaved(succeeded, captioned: wroteCaption);
-      for (final pth in succeeded) {
-        await _syncFileSig(pth);
+      if (shouldWriteValues) {
+        await markPathsSaved(succeeded, captioned: wroteCaption);
+        for (final pth in succeeded) {
+          await _syncFileSig(pth);
+        }
+        metadataDirty = false;
+      } else if (templateApplied.isNotEmpty) {
+        // Apply-on-save wrote template fields on an otherwise untouched frame.
+        await markPathsSaved(templateApplied, captioned: false);
       }
-      metadataDirty = false;
-      await _storePreviousCaption(
-        caption: shouldWriteCaption
-            ? values['IPTC:Caption-Abstract'] ?? ''
-            : originalCaption,
-        personality: shouldWriteCaption
-            ? values['XMP-getty:Personality'] ?? ''
-            : personality,
-      );
-      // History registers the verb only once it's actually saved / FTPed.
+      // Only a real caption write updates Paste last. Skipping / metadata-only
+      // / empty-frame Save & Next must not wipe the previous player+verb
+      // buttons — that was why Paste last came back text-only.
       if (wroteCaption) {
+        await _storePreviousCaption(
+          caption: shouldWriteCaption
+              ? values['IPTC:Caption-Abstract'] ?? ''
+              : originalCaption,
+          personality: shouldWriteCaption
+              ? values['XMP-getty:Personality'] ?? ''
+              : personality,
+          clicks: clicksForPrevious,
+        );
+        // History registers the verb only once it's actually saved / FTPed.
         final used = selectedVerb?.trim();
         if (used != null && used.isNotEmpty) {
           rememberVerbIndexPick(used);
@@ -11936,7 +12673,7 @@ class CaptionV2Controller extends ChangeNotifier {
       }
       // Drop unpinned custom verbs after a successful save so the next frame
       // starts clean (pinned custom verbs intentionally survive).
-      if (!customVerbPinned && customVerbPhrase.isNotEmpty) {
+      if (wroteCaption && !customVerbPinned && customVerbPhrase.isNotEmpty) {
         customVerbPhrase = '';
       }
     }
@@ -12051,6 +12788,7 @@ class CaptionV2Controller extends ChangeNotifier {
       await _storePreviousCaption(
         caption: writtenCaption,
         personality: values['XMP-getty:Personality'] ?? '',
+        clicks: stampedClicks,
       );
       if (usedVerb != null && usedVerb.isNotEmpty) {
         rememberVerbIndexPick(usedVerb);
@@ -12169,13 +12907,16 @@ class CaptionV2Controller extends ChangeNotifier {
   void _clearCaptionSelection() {
     selectedPlayers.clear();
     selectedPlayer = null;
-    teamPlayersIsHome = null;
+    _clearTeamPlayersSubject();
     withTeammatesIsHome = null;
     playerSearchClearGeneration++;
     // Pinned catalog verb always comes back on the next frame, even if the
     // user picked a different verb for the frame they just saved.
     if (pinnedVerb != null) {
       selectedVerb = pinnedVerb;
+      // Drop any leftover last-used / Verb Index ghost so the pin is what
+      // the caption and Actions panel show on the next frame.
+      verbGhostPreview = null;
       if (!customVerbPinned) {
         customVerbPhrase = '';
       }
@@ -12188,6 +12929,7 @@ class CaptionV2Controller extends ChangeNotifier {
     }
     celebrationType = null;
     personality = '';
+    _basePersonalityNames.clear();
     manualCaptionOverride = null;
     rbi = 0;
     selectedBase = null;
@@ -12196,7 +12938,10 @@ class CaptionV2Controller extends ChangeNotifier {
     pinnedPlayer = _resolvePinnedPlayer();
     if (pinnedPlayer != null) {
       selectedPlayers.add(pinnedPlayer!);
-      _syncPrimaryPlayer();
+      selectedPlayer = pinnedPlayer!.player;
+      selectedIsHome = pinnedPlayer!.isHome;
+      // Do not _syncPersonality here — pin-only must leave Personality empty
+      // until [_refreshFrameIptc] loads the embedded tag for this frame.
     }
     // Pinned verb alone waits for a player; a pinned player starts the caption.
     captionSelectionStarted = selectedPlayers.isNotEmpty;
@@ -12891,6 +13636,8 @@ class CaptionV2Controller extends ChangeNotifier {
                 timingHalf: timingHalf,
                 teamPlayersIsHome: clicks.teamPlayersIsHome,
                 teamSubjectKind: clicks.teamSubjectKind,
+                opposingTeamPlayersIsHome: clicks.opposingTeamPlayersIsHome,
+                opposingTeamSubjectKind: clicks.opposingTeamSubjectKind,
                 withTeammatesIsHome: clicks.withTeammatesIsHome,
               );
         _clicksByPath[path] = stored;
@@ -13186,6 +13933,14 @@ class CaptionV2Controller extends ChangeNotifier {
       .where((item) => item.isNotEmpty)
       .toList(growable: false);
 
+  /// Getty Personality: `Name;Name` — no spaces around the semicolon.
+  static String _normalizeGettyPersonality(String value) {
+    final seen = <String>{};
+    return _parseMetadataList(value)
+        .where((item) => seen.add(item.toLowerCase()))
+        .join(';');
+  }
+
   static String _dedupeMetadataList(
     String value, {
     required String separator,
@@ -13236,7 +13991,7 @@ class CaptionV2Controller extends ChangeNotifier {
 
   void _chooseCommandPlayer(RosterHit row, String verb) {
     captionSelectionStarted = true;
-    teamPlayersIsHome = null;
+    _clearTeamPlayersSubject();
     selectedPlayers
       ..clear()
       ..add(row);

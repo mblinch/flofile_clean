@@ -241,32 +241,27 @@ async function fetchEspnNhlTeamDisplayNameByTri(triCode) {
  *   thirdBaseCoach: string|null,
  * }}
  */
+/** Players only — coaches refresh via Cloud Function `weeklyCoachSync`. */
 export async function fetchRoster(sportId, teamId) {
-  const noMlbStaff = {
+  const emptyStaff = {
+    headCoach: null,
     pitchingCoach: null,
     firstBaseCoach: null,
     thirdBaseCoach: null,
   };
   switch (sportId) {
-    case "baseball": {
-      const players = await fetchMlbRoster(teamId);
-      const staff = await fetchMlbCoachingStaff(teamId);
-      return { players, ...staff };
-    }
-    case "hockey": {
-      const players = await fetchNhlRoster(teamId);
-      const headCoach = await fetchEspnNhlHeadCoachByTriCode(teamId);
-      return { players, headCoach, ...noMlbStaff };
-    }
+    case "baseball":
+      return { players: await fetchMlbRoster(teamId), ...emptyStaff };
+    case "hockey":
+      return { players: await fetchNhlRoster(teamId), ...emptyStaff };
     case "basketball": {
       const r = await fetchEspnNbaRoster(teamId);
-      return { players: r.players, headCoach: r.headCoach, ...noMlbStaff };
+      return { players: r.players, ...emptyStaff };
     }
     case "soccer":
       return {
         players: await fetchEspnMlsRoster(teamId),
-        headCoach: null,
-        ...noMlbStaff,
+        ...emptyStaff,
       };
     default:
       throw new Error(`Unknown sportId: ${sportId}`);

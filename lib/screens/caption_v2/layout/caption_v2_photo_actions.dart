@@ -9,12 +9,14 @@ import '../../../caption_style/wire_iptc_specs.dart';
 import '../../../services/iptc_template_import_service.dart';
 import '../../../services/preferences_service.dart';
 import '../../../theme/ff_tokens.dart';
+import '../../../services/share_session_photos.dart';
 import '../../../utils/exiftool_helper.dart';
 import '../../../utils/image_file_operations.dart';
 import '../../../utils/native_file_picker.dart';
 import '../../../widgets/app_styled_dialogs.dart';
 import '../../../widgets/ff_menu.dart';
 import '../../../widgets/oriented_file_preview.dart';
+import '../caption_v2_flag.dart';
 import '../data/caption_transfer_payload.dart';
 import '../data/caption_v2_controller.dart';
 import 'iptc_template_editor.dart';
@@ -33,6 +35,7 @@ enum _PhotoAction {
   clearFtp,
   reveal,
   rename,
+  share,
   copyToFolder,
   moveToFolder,
   delete,
@@ -342,6 +345,14 @@ Future<void> showCaptionV2PhotoMenu({
         'Rename Image',
         PhosphorIconsRegular.pencilSimple,
       ),
+      if (shareSessionPhotosSupported)
+        item(
+          _PhotoAction.share,
+          targets.length > 1
+              ? 'Share ${targets.length} Photos…'
+              : 'Share…',
+          PhosphorIconsRegular.shareNetwork,
+        ),
       item(
         _PhotoAction.copyToFolder,
         targets.length > 1
@@ -466,6 +477,12 @@ Future<void> showCaptionV2PhotoMenu({
     case _PhotoAction.rename:
       await _renameImage(context, controller, imagePath);
       break;
+    case _PhotoAction.share:
+      final ok = await shareSessionPhotos(context, targets);
+      if (context.mounted && !ok) {
+        _message(context, 'Nothing to share');
+      }
+      break;
     case _PhotoAction.copyToFolder:
       await _copyImagesToFolder(context, controller, targets);
       break;
@@ -505,29 +522,64 @@ Future<void> _pasteCaption(
     final text = (await Clipboard.getData('text/plain'))?.text;
     final payload = text == null ? null : CaptionTransferPayload.decode(text);
     if (payload == null || payload.caption.trim().isEmpty) {
-      throw const FormatException();
+      if (context.mounted) {
+        _message(context, 'Clipboard has no FloFile caption');
+      }
+      return;
     }
     var pastedCount = 0;
     final pastedPaths = <String>[];
     String? openCaption;
     final current = controller.currentPath;
     final includesCurrent = current != null && imagePaths.contains(current);
+    final sourcePhotographer = payload.photographerName.trim().isNotEmpty
+        ? payload.photographerName.trim()
+        : (CaptionTransferPayload.photographerFromCaptionCredit(
+                payload.caption) ??
+            '');
+    // Prefer Creator already on this frame — avoid a blocking ExifTool read
+    // before the paste UI updates.
+    if (includesCurrent) {
+      var dest = controller.photographerName.trim();
+      if (dest.isEmpty) {
+        dest = CaptionV2Controller.photographerNameFromMetadata(
+          controller.currentIptcMeta,
+        ).trim();
+      }
+      if (dest.isEmpty && current != null) {
+        dest = (await controller.photographerNameForPath(current)).trim();
+      }
+      if (dest.isNotEmpty) {
+        controller.photographerName = dest;
+      }
+    }
     controller.rememberClicks(imagePaths, payload.clicks);
     final clicksApplied = includesCurrent &&
         payload.clicks != null &&
         controller.applyCaptionClicks(payload.clicks!);
     if (clicksApplied) controller.notifyListeners();
     for (final imagePath in imagePaths) {
-      final destinationPhotographer =
-          await controller.photographerNameForPath(imagePath);
+      var destinationPhotographer = '';
+      if (imagePath == current) {
+        destinationPhotographer = controller.photographerName.trim();
+      }
+      if (destinationPhotographer.isEmpty) {
+        destinationPhotographer =
+            (await controller.photographerNameForPath(imagePath)).trim();
+      }
       final caption = CaptionTransferPayload.captionForDestinationPhotographer(
         caption: payload.caption,
-        sourcePhotographer: payload.photographerName,
+        sourcePhotographer: sourcePhotographer,
         destinationPhotographer: destinationPhotographer,
         removeDiacritics: controller.captionTemplate.removeDiacritics,
       );
       if (imagePath == current) {
-        openCaption = clicksApplied ? controller.displayedCaption : caption;
+        if (destinationPhotographer.isNotEmpty) {
+          controller.photographerName = destinationPhotographer;
+        }
+        // Always write the credit-swapped caption text. Button replay updates
+        // the live strip; disk must keep the destination shooter's byline.
+        openCaption = caption;
       }
       final values = <String, String>{
         'Caption': imagePath == current ? (openCaption ?? caption) : caption,
@@ -560,15 +612,20 @@ Future<void> _pasteCaption(
     }
 
     if (context.mounted) {
-      final message = pastedCount == imagePaths.length
-          ? (pastedCount == 1
-              ? 'Caption pasted'
-              : 'Caption pasted to $pastedCount photos')
-          : 'Caption pasted to $pastedCount of ${imagePaths.length} photos';
-      _message(context, message);
+      if (pastedCount == 0) {
+        _message(context, 'Could not paste caption');
+      } else {
+        final message = pastedCount == imagePaths.length
+            ? (pastedCount == 1
+                ? 'Caption pasted'
+                : 'Caption pasted to $pastedCount photos')
+            : 'Caption pasted to $pastedCount of ${imagePaths.length} photos';
+        _message(context, message);
+      }
     }
-  } catch (_) {
-    if (context.mounted) _message(context, 'Clipboard has no FloFile caption');
+  } catch (e, st) {
+    debugPrint('Paste caption failed: $e\n$st');
+    if (context.mounted) _message(context, 'Could not paste caption');
   }
 }
 
@@ -965,19 +1022,23 @@ class _CaptionV2MetadataEditorState extends State<_CaptionV2MetadataEditor> {
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
+    final phone = useCaptionV2MobileLayout(size.width);
+    final inset = phone ? 8.0 : 16.0;
     final wire = widget.controller.captionTemplate.wireStyle;
     return Dialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      insetPadding: EdgeInsets.symmetric(horizontal: inset, vertical: inset),
       // Edit IPTC.html `.m` panel — `--p: #181D22`
       backgroundColor: FfTokens.nocturneEl,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(FfTokens.radiusWindow),
+        borderRadius: BorderRadius.circular(
+          phone ? 14 : FfTokens.radiusWindow,
+        ),
         side: const BorderSide(color: FfTokens.nocturneLn2),
       ),
       clipBehavior: Clip.antiAlias,
       child: SizedBox(
-        width: (size.width - 32).clamp(0.0, 1240.0),
-        height: size.height - 32,
+        width: (size.width - inset * 2).clamp(0.0, 1240.0),
+        height: size.height - inset * 2,
         child: _loading
             ? const Center(
                 child: SizedBox(
@@ -1015,20 +1076,25 @@ class _CaptionV2MetadataEditorState extends State<_CaptionV2MetadataEditor> {
                 doneLabel: _saving ? 'Saving' : 'Save',
                 showTemplateControls: false,
                 workspacePalette: true,
-                leading: _EditIptcLeadingColumn(
-                  imagePath: widget.imagePath,
-                  imageVersion:
-                      widget.controller.imageContentStamp(widget.imagePath),
-                  width: _photoWidth.clamp(_minPhotoWidth, _maxPhotoWidth),
-                  exif: _exif,
-                  exifLoading: _exifLoading,
-                  onDragWidth: (delta) => setState(() {
-                    _photoWidth = (_photoWidth + delta)
-                        .clamp(_minPhotoWidth, _maxPhotoWidth);
-                  }),
-                  onResetWidth: () =>
-                      setState(() => _photoWidth = _defaultPhotoWidth),
-                ),
+                phoneLayout: phone,
+                // Side photo column is desktop-only; phone keeps fields full-width.
+                leading: phone
+                    ? null
+                    : _EditIptcLeadingColumn(
+                        imagePath: widget.imagePath,
+                        imageVersion: widget.controller
+                            .imageContentStamp(widget.imagePath),
+                        width:
+                            _photoWidth.clamp(_minPhotoWidth, _maxPhotoWidth),
+                        exif: _exif,
+                        exifLoading: _exifLoading,
+                        onDragWidth: (delta) => setState(() {
+                          _photoWidth = (_photoWidth + delta)
+                              .clamp(_minPhotoWidth, _maxPhotoWidth);
+                        }),
+                        onResetWidth: () =>
+                            setState(() => _photoWidth = _defaultPhotoWidth),
+                      ),
               ),
       ),
     );

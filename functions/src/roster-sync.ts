@@ -236,6 +236,31 @@ export interface SyncTotals {
   }>;
 }
 
+export interface CoachSyncTotals {
+  teams: number;
+  teamsChanged: number;
+  tank01Mirrored: number;
+  bySport: Record<string, { teams: number; changed: number; mirrored: number }>;
+  changes: Array<{
+    sportId: string;
+    teamId: string;
+    teamName: string;
+    fields: string[];
+  }>;
+  errors: string[];
+}
+
+const TANK01_ROOT = "sports_tank01";
+
+function normalizeTeamLabel(s: string): string {
+  return s
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 // ── Generic helpers ──────────────────────────────────────────────────────────
 
 function playerDocId(p: Player): string {
@@ -446,6 +471,25 @@ async function fetchEspnMlsRoster(teamId: string): Promise<Player[]> {
   return extractEspnAthletes(data).map(parseEspnAthlete);
 }
 
+/** MLS manager from ESPN team payload (roster often has no coach array). */
+async function fetchEspnMlsHeadCoach(teamId: string): Promise<string | null> {
+  const path = `/apis/site/v2/sports/soccer/usa.1/teams/${teamId}`;
+  const data = await fetchJson<any>(`https://${ESPN}${path}`);
+  const teamData = data?.team;
+  if (!teamData || typeof teamData !== "object") return null;
+  const coach = teamData.coach ?? teamData.headCoach;
+  if (coach && typeof coach === "object") {
+    const full = String((coach as any).fullName ?? "").trim();
+    if (full) return full;
+    const first = String((coach as any).firstName ?? "").trim();
+    const last = String((coach as any).lastName ?? "").trim();
+    const combined = `${first} ${last}`.trim();
+    if (combined) return combined;
+  }
+  if (typeof coach === "string" && coach.trim()) return coach.trim();
+  return parseEspnRosterCoach(teamData.coach);
+}
+
 async function fetchEspnTeamDisplayNameById(
   leaguePath: string,
   teamId: string,
@@ -506,38 +550,73 @@ export async function fetchTeamDisplayName(
   }
 }
 
+const EMPTY_STAFF: TeamStaff = {
+  headCoach: null,
+  pitchingCoach: null,
+  firstBaseCoach: null,
+  thirdBaseCoach: null,
+};
+
+/**
+ * Players only. Coaching staff is refreshed by [fetchTeamStaff] / [syncCoachJobs]
+ * on the weekly schedule so daily syncs avoid ESPN coach calls.
+ */
 export async function fetchRoster(
   sportId: string,
   teamId: string,
 ): Promise<RosterFetchResult> {
-  const noMlbStaff = {
-    pitchingCoach: null,
-    firstBaseCoach: null,
-    thirdBaseCoach: null,
-  };
   switch (sportId) {
-    case "baseball": {
-      const players = await fetchMlbRoster(teamId);
-      const staff = await fetchMlbCoachingStaff(teamId);
-      return { players, ...staff };
-    }
-    case "hockey": {
-      const players = await fetchNhlRoster(teamId);
-      const headCoach = await fetchEspnNhlHeadCoachByTriCode(teamId);
-      return { players, headCoach, ...noMlbStaff };
-    }
+    case "baseball":
+      return { players: await fetchMlbRoster(teamId), ...EMPTY_STAFF };
+    case "hockey":
+      return { players: await fetchNhlRoster(teamId), ...EMPTY_STAFF };
     case "basketball": {
       const r = await fetchEspnNbaRoster(teamId);
-      return { players: r.players, headCoach: r.headCoach, ...noMlbStaff };
+      return { players: r.players, ...EMPTY_STAFF };
     }
     case "wnba": {
       const r = await fetchEspnWnbaRoster(teamId);
-      return { players: r.players, headCoach: r.headCoach, ...noMlbStaff };
+      return { players: r.players, ...EMPTY_STAFF };
     }
     case "soccer":
       return {
         players: await fetchEspnMlsRoster(teamId),
-        headCoach: null,
+        ...EMPTY_STAFF,
+      };
+    default:
+      throw new Error(`Unknown sportId: ${sportId}`);
+  }
+}
+
+/** Coaching staff only (MLB Stats or ESPN). Used by weekly coach sync. */
+export async function fetchTeamStaff(
+  sportId: string,
+  teamId: string,
+): Promise<TeamStaff> {
+  const noMlbStaff = {
+    pitchingCoach: null as string | null,
+    firstBaseCoach: null as string | null,
+    thirdBaseCoach: null as string | null,
+  };
+  switch (sportId) {
+    case "baseball":
+      return fetchMlbCoachingStaff(teamId);
+    case "hockey":
+      return {
+        headCoach: await fetchEspnNhlHeadCoachByTriCode(teamId),
+        ...noMlbStaff,
+      };
+    case "basketball": {
+      const r = await fetchEspnNbaRoster(teamId);
+      return { headCoach: r.headCoach, ...noMlbStaff };
+    }
+    case "wnba": {
+      const r = await fetchEspnWnbaRoster(teamId);
+      return { headCoach: r.headCoach, ...noMlbStaff };
+    }
+    case "soccer":
+      return {
+        headCoach: await fetchEspnMlsHeadCoach(teamId),
         ...noMlbStaff,
       };
     default:
@@ -664,9 +743,11 @@ export async function reconcileTeamMeta(
   sportId: string,
   teamId: string,
   meta: TeamMetaInput,
+  options: { rootCollection?: string } = {},
 ): Promise<TeamMetaResult> {
+  const root = options.rootCollection ?? "sports";
   const teamRef = db
-    .collection("sports")
+    .collection(root)
     .doc(sportId)
     .collection("teams")
     .doc(teamId);
@@ -802,13 +883,7 @@ export async function syncJobs(
     }
     try {
       logger.info(`Sync ${sportId} / ${teamId} (${i + 1}/${items.length})`);
-      const {
-        players,
-        headCoach,
-        pitchingCoach,
-        firstBaseCoach,
-        thirdBaseCoach,
-      } = await fetchRoster(String(sportId), String(teamId));
+      const { players } = await fetchRoster(String(sportId), String(teamId));
       const teamDisplayName = await fetchTeamDisplayName(
         String(sportId),
         String(teamId),
@@ -847,16 +922,14 @@ export async function syncJobs(
         }
         await pruneRosterDays(rosterDays, torontoDateMinusDays(now, ROSTER_HISTORY_DAYS));
       }
+      // Display name only — coaches refresh on weekly syncCoachJobs.
       const metaResult = await reconcileTeamMeta(
         db,
         String(sportId),
         String(teamId),
         {
           teamDisplayName,
-          headCoach,
-          pitchingCoach,
-          firstBaseCoach,
-          thirdBaseCoach,
+          ...EMPTY_STAFF,
         },
       );
 
@@ -933,5 +1006,127 @@ export async function syncJobs(
     }
   }
   logger.info("Totals", totals);
+  return totals;
+}
+
+/**
+ * Weekly coaching-staff sync: league APIs → `sports/...` team docs, then
+ * mirror coach fields onto matching `sports_tank01/...` teams by displayName.
+ */
+export async function syncCoachJobs(
+  db: Firestore,
+  items: SyncJob[],
+  options: { delayBetweenJobsMs?: number } = {},
+): Promise<CoachSyncTotals> {
+  const delayMs = options.delayBetweenJobsMs ?? 0;
+  const totals: CoachSyncTotals = {
+    teams: 0,
+    teamsChanged: 0,
+    tank01Mirrored: 0,
+    bySport: {},
+    changes: [],
+    errors: [],
+  };
+
+  // sportId → normalized displayName → tank01 team doc id
+  const tank01Index = new Map<string, Map<string, string>>();
+  async function tank01IdFor(
+    sportId: string,
+    displayName: string | null,
+  ): Promise<string | null> {
+    const label = (displayName ?? "").trim();
+    if (!label) return null;
+    let index = tank01Index.get(sportId);
+    if (!index) {
+      index = new Map();
+      const snap = await db
+        .collection(TANK01_ROOT)
+        .doc(sportId)
+        .collection("teams")
+        .get();
+      for (const doc of snap.docs) {
+        const name = String(doc.data()?.displayName ?? doc.id).trim();
+        const key = normalizeTeamLabel(name);
+        if (key) index.set(key, doc.id);
+        const idKey = normalizeTeamLabel(doc.id);
+        if (idKey && !index.has(idKey)) index.set(idKey, doc.id);
+      }
+      tank01Index.set(sportId, index);
+    }
+    const exact = index.get(normalizeTeamLabel(label));
+    if (exact) return exact;
+    const q = normalizeTeamLabel(label);
+    for (const [name, id] of index) {
+      if (q.includes(name) || name.includes(q)) return id;
+    }
+    return null;
+  }
+
+  for (let i = 0; i < items.length; i++) {
+    const job = items[i];
+    const sportId = String(job.sportId ?? "").trim();
+    const teamId = String(job.teamId ?? "").trim();
+    if (!sportId || !teamId) {
+      logger.warn("Skip invalid coach job", { job });
+      continue;
+    }
+    const bucket = (totals.bySport[sportId] ??= {
+      teams: 0,
+      changed: 0,
+      mirrored: 0,
+    });
+    try {
+      logger.info(`Coach sync ${sportId} / ${teamId} (${i + 1}/${items.length})`);
+      const staff = await fetchTeamStaff(sportId, teamId);
+      const teamDisplayName = await fetchTeamDisplayName(sportId, teamId);
+      const metaResult = await reconcileTeamMeta(db, sportId, teamId, {
+        teamDisplayName,
+        ...staff,
+      });
+
+      totals.teams += 1;
+      bucket.teams += 1;
+      if (metaResult.coachChanged.length > 0) {
+        totals.teamsChanged += 1;
+        bucket.changed += 1;
+        totals.changes.push({
+          sportId,
+          teamId,
+          teamName: (teamDisplayName ?? teamId).trim(),
+          fields: [...metaResult.coachChanged],
+        });
+        logger.info(`coach update: ${metaResult.coachChanged.join(", ")}`, {
+          sportId,
+          teamId,
+        });
+      }
+
+      const tank01Id = await tank01IdFor(sportId, teamDisplayName);
+      if (tank01Id) {
+        const mirror = await reconcileTeamMeta(
+          db,
+          sportId,
+          tank01Id,
+          {
+            teamDisplayName: null,
+            ...staff,
+          },
+          { rootCollection: TANK01_ROOT },
+        );
+        if (mirror.coachChanged.length > 0) {
+          totals.tank01Mirrored += 1;
+          bucket.mirrored += 1;
+        }
+      }
+    } catch (e: any) {
+      const msg = e?.message ?? String(e);
+      logger.error(`COACH FAILED ${sportId}/${teamId}`, { message: msg });
+      totals.errors.push(`${sportId}/${teamId}: ${msg}`);
+    }
+    if (delayMs > 0 && i < items.length - 1) {
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
+  }
+  logger.info("Coach sync totals", totals);
   return totals;
 }

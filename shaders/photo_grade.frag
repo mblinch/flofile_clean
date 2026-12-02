@@ -300,5 +300,7 @@ void main() {
     srgb += vec3(d);
   }
 
-  fragColor = vec4(clamp(srgb, 0.0, 1.0), src.a);
+  // Force opaque — Impeller JPEG samples can report a=0, which painted the
+  // edit stage as a solid black frame over the black letterbox.
+  fragColor = vec4(clamp(srgb, 0.0, 1.0), 1.0);
 }

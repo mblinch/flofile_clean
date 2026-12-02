@@ -44,6 +44,21 @@ enum _LegendFocus { none, caption, filing }
 /// Opens the IPTC editor with caption or filing missing fields highlighted.
 enum IptcMissingHighlight { caption, filing }
 
+/// Lets the phone New Session footer jump to the first missing IPTC field.
+class IptcPhoneSessionController {
+  void Function(IptcMissingHighlight? highlight)? _jump;
+
+  void _attach(void Function(IptcMissingHighlight? highlight) jump) =>
+      _jump = jump;
+
+  void _detach(void Function(IptcMissingHighlight? highlight) jump) {
+    if (identical(_jump, jump)) _jump = null;
+  }
+
+  void focusFirstMissing([IptcMissingHighlight? highlight]) =>
+      _jump?.call(highlight);
+}
+
 /// Shared tap group: fields + legend buttons. Outside taps dismiss focus mode.
 const Object _legendFocusTapGroup = Object();
 
@@ -102,6 +117,7 @@ class _LegendFocusScope extends InheritedWidget {
     required this.registerTabField,
     required this.unregisterTabField,
     required this.focusNextNeeded,
+    required this.focusFirstMissing,
     required super.child,
   });
 
@@ -113,6 +129,7 @@ class _LegendFocusScope extends InheritedWidget {
   final void Function(FocusNode node) unregisterTabField;
   final bool Function({required FocusNode from, required bool reverse})
       focusNextNeeded;
+  final void Function(IptcMissingHighlight highlight) focusFirstMissing;
 
   static _LegendFocusScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_LegendFocusScope>();
@@ -165,6 +182,17 @@ class _LegendFocusHostState extends State<_LegendFocusHost> {
     final next = _focus == target ? _LegendFocus.none : target;
     setState(() => _focus = next);
     if (next == _LegendFocus.none) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _focus != next) return;
+      _focusFirstNeeded(next);
+    });
+  }
+
+  void _enterMissing(IptcMissingHighlight highlight) {
+    final next = highlight == IptcMissingHighlight.caption
+        ? _LegendFocus.caption
+        : _LegendFocus.filing;
+    setState(() => _focus = next);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _focus != next) return;
       _focusFirstNeeded(next);
@@ -274,6 +302,7 @@ class _LegendFocusHostState extends State<_LegendFocusHost> {
       registerTabField: _registerTabField,
       unregisterTabField: _unregisterTabField,
       focusNextNeeded: _focusNextNeeded,
+      focusFirstMissing: _enterMissing,
       child: widget.child,
     );
   }
@@ -364,6 +393,7 @@ class IptcTemplateEditor extends StatelessWidget {
     this.initialMissingHighlight,
     this.templatePageHeader = false,
     this.templateUpdateKeys = const {},
+    this.phoneSessionController,
   });
 
   final WireStyle wire;
@@ -402,6 +432,9 @@ class IptcTemplateEditor extends StatelessWidget {
   /// Phone / mobile-preview: stack Story→Filing vertically, one field per row,
   /// no Expanded fixed heights (parent scrolls).
   final bool phoneLayout;
+
+  /// Phone New Session: footer can call [IptcPhoneSessionController.focusFirstMissing].
+  final IptcPhoneSessionController? phoneSessionController;
 
   /// Optional left column, used for the photo in Edit IPTC.
   final Widget? leading;
@@ -479,7 +512,17 @@ class IptcTemplateEditor extends StatelessWidget {
           final labelAbove = editIptc || phone;
 
           final Widget fieldsBody;
-          if (editIptc) {
+          // Phone New Session: stacked mini-cells in collapsible cards
+          // (Mobile IPTC.html). Phone Edit IPTC keeps the older stacked rows.
+          if (phone && embedded) {
+            fieldsBody = TapRegion(
+              groupId: _legendFocusTapGroup,
+              onTapOutside: (_) {
+                _LegendFocusScope.maybeOf(context)?.dismissFocus();
+              },
+              child: _buildPhoneSessionFields(specs),
+            );
+          } else if (editIptc && !phone) {
             // Edit IPTC.html — stacked category rows + 6-col-style field grids.
             fieldsBody = TapRegion(
               groupId: _legendFocusTapGroup,
@@ -977,23 +1020,38 @@ class IptcTemplateEditor extends StatelessWidget {
           }
 
           final hasLeading = leading != null;
-          final bodyPadL = embedded
-              ? 6.0
-              : editIptc
-                  ? (hasLeading ? 0.0 : (compact ? 12.0 : 20.0))
-                  : (compact ? 12.0 : 16.0);
-          final bodyPadR = embedded
-              ? 6.0
-              : editIptc
-                  ? (compact ? 16.0 : 24.0)
-                  : (compact ? 12.0 : 16.0);
-          final bodyPadT = embedded
-              ? 2.0
-              : editIptc
-                  ? (compact ? 12.0 : 20.0)
-                  : (compact ? 8.0 : 14.0);
-          final bodyPadB = embedded ? 2.0 : (compact ? 8.0 : 16.0);
-          final body = phone
+          // Phone New Session cards own their own padding; parent ListView is 12.
+          final phoneEmbedded = phone && embedded;
+          final bodyPadL = phoneEmbedded
+              ? 0.0
+              : embedded
+                  ? 6.0
+                  : editIptc
+                      ? (hasLeading ? 0.0 : (compact ? 12.0 : 20.0))
+                      : (compact ? 12.0 : 16.0);
+          final bodyPadR = phoneEmbedded
+              ? 0.0
+              : embedded
+                  ? 6.0
+                  : editIptc
+                      ? (compact ? 16.0 : 24.0)
+                      : (compact ? 12.0 : 16.0);
+          final bodyPadT = phoneEmbedded
+              ? 0.0
+              : embedded
+                  ? 2.0
+                  : editIptc
+                      ? (compact ? 12.0 : 20.0)
+                      : (compact ? 8.0 : 14.0);
+          final bodyPadB = phoneEmbedded
+              ? 0.0
+              : embedded
+                  ? 2.0
+                  : (compact ? 8.0 : 16.0);
+          // Phone + embedded (New Session start screen) lives inside a parent
+          // ListView — never use Expanded or a nested ListView or the IPTC
+          // block collapses to zero height.
+          final body = phoneEmbedded
               ? Padding(
                   padding: EdgeInsets.fromLTRB(
                     bodyPadL,
@@ -1017,48 +1075,68 @@ class IptcTemplateEditor extends StatelessWidget {
                     ],
                   ),
                 )
-              : embedded
-              ? Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    bodyPadL,
-                    bodyPadT,
-                    bodyPadR,
-                    bodyPadB,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (applyMode != null) ...[
-                        _ApplyWhenBar(
-                          mode: applyMode!,
-                          onChanged: onApplyModeChanged,
-                          compact: true,
-                        ),
-                        const SizedBox(height: 4),
-                      ],
-                      Expanded(child: fieldsBody),
-                    ],
-                  ),
-                )
-              : ListView(
-                  padding: EdgeInsets.fromLTRB(
-                    bodyPadL,
-                    bodyPadT,
-                    bodyPadR,
-                    bodyPadB,
-                  ),
-                  children: [
-                    if (applyMode != null) ...[
-                      _ApplyWhenBar(
-                        mode: applyMode!,
-                        onChanged: onApplyModeChanged,
-                        compact: compact,
+              : phone
+                  ? ListView(
+                      padding: EdgeInsets.fromLTRB(
+                        bodyPadL,
+                        bodyPadT,
+                        bodyPadR,
+                        bodyPadB,
                       ),
-                      SizedBox(height: compact ? 6 : 10),
-                    ],
-                    fieldsBody,
-                  ],
-                );
+                      children: [
+                        if (applyMode != null) ...[
+                          _ApplyWhenBar(
+                            mode: applyMode!,
+                            onChanged: onApplyModeChanged,
+                            compact: true,
+                          ),
+                          const SizedBox(height: 4),
+                        ],
+                        fieldsBody,
+                      ],
+                    )
+                  : embedded
+                      ? Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            bodyPadL,
+                            bodyPadT,
+                            bodyPadR,
+                            bodyPadB,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (applyMode != null) ...[
+                                _ApplyWhenBar(
+                                  mode: applyMode!,
+                                  onChanged: onApplyModeChanged,
+                                  compact: true,
+                                ),
+                                const SizedBox(height: 4),
+                              ],
+                              Expanded(child: fieldsBody),
+                            ],
+                          ),
+                        )
+                      : ListView(
+                          padding: EdgeInsets.fromLTRB(
+                            bodyPadL,
+                            bodyPadT,
+                            bodyPadR,
+                            bodyPadB,
+                          ),
+                          children: [
+                            if (applyMode != null) ...[
+                              _ApplyWhenBar(
+                                mode: applyMode!,
+                                onChanged: onApplyModeChanged,
+                                compact: compact,
+                              ),
+                              SizedBox(height: compact ? 6 : 10),
+                            ],
+                            fieldsBody,
+                          ],
+                        );
 
           // New Session inline IPTC: fields only — mode chrome lives above.
           // Keep a slim header when Import is wired (Apply IPTC Template).
@@ -1067,11 +1145,8 @@ class IptcTemplateEditor extends StatelessWidget {
               !templatePageHeader &&
               !(loadEnabled && onLoadTemplate != null);
 
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (!hideEmbeddedHeader)
-                _Header(
+          final header = !hideEmbeddedHeader
+              ? _Header(
                   title: title,
                   subtitle: subtitle,
                   showTemplateControls: showTemplateControls,
@@ -1088,12 +1163,30 @@ class IptcTemplateEditor extends StatelessWidget {
                   loadingTemplate: loadingTemplate,
                   onClose: embedded ? null : onCancel,
                   compact: compact,
+                  phone: phone,
                   captionStyleLabel: captionStyleLabel,
                   wireLabels: wireLabels,
                   // Startup IPTC only — omit on in-session Edit IPTC.
                   showCaptionNote: false,
                   templatePageHeader: templatePageHeader,
-                ),
+                )
+              : null;
+
+          if (phoneEmbedded) {
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (header != null) header,
+                body,
+              ],
+            );
+          }
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (header != null) header,
               Expanded(
                 child: !hasLeading
                     ? body
@@ -1111,6 +1204,7 @@ class IptcTemplateEditor extends StatelessWidget {
                 _Footer(
                   wireLabel: WireIptcSpecs.factoryWireLabel(wire),
                   compact: compact,
+                  phone: phone,
                   doneLabel: doneLabel,
                   onCancel: onCancel,
                   // Edit IPTC: Clear all is under Filing; New Session keeps footer Clear.
@@ -1216,9 +1310,21 @@ class IptcTemplateEditor extends StatelessWidget {
 
   /// Caption needs (red) win over wire filing needs (yellow).
   /// A filled value (including a Fill Partial Gaps template write) clears both.
-  _FieldAlert _alertFor(String label, WireIptcFieldSpec? spec) {
+  _FieldAlert _alertFor(
+    String label,
+    WireIptcFieldSpec? spec, {
+    Map<String, WireIptcFieldSpec>? specs,
+  }) {
     if (!_blank(label, spec)) return _FieldAlert.none;
     if (_captionMissing(label)) return _FieldAlert.caption;
+    // Getty: only one supplemental category is required — don't flag the
+    // other empty slots when at least one is filled.
+    if (_gettyNeedsOneSupp &&
+        _suppLabels.contains(label) &&
+        specs != null &&
+        !_allSuppBlank(specs)) {
+      return _FieldAlert.none;
+    }
     if (_required(spec)) return _FieldAlert.filing;
     return _FieldAlert.none;
   }
@@ -1249,6 +1355,314 @@ class IptcTemplateEditor extends StatelessWidget {
 
   bool _allSuppBlank(Map<String, WireIptcFieldSpec> specs) =>
       _suppLabels.every((label) => _suppBlank(specs, label));
+
+  /// Phone New Session — Mobile IPTC.html stacked mini-cells + collapsible cards.
+  Widget _buildPhoneSessionFields(Map<String, WireIptcFieldSpec> specs) {
+    _FieldAlert alertOf(String label) =>
+        _alertFor(label, specs[label], specs: specs);
+
+    bool need(String label) => alertOf(label) != _FieldAlert.none;
+
+    int missingIn(Iterable<String> labels) {
+      var n = 0;
+      var countedSupp = false;
+      for (final label in labels) {
+        if (label == 'Personality' || label == 'Keywords') continue;
+        if (_gettyNeedsOneSupp && _suppLabels.contains(label)) {
+          if (countedSupp) continue;
+          if (_allSuppBlank(specs)) n++;
+          countedSupp = true;
+          continue;
+        }
+        if (need(label)) n++;
+      }
+      return n;
+    }
+
+    String textOf(String label) {
+      final shown = _display(label, specs[label]).trim();
+      if (shown.isEmpty ||
+          IptcTemplateApplyService.isInAppGeneratedPlaceholder(shown)) {
+        return '';
+      }
+      return shown;
+    }
+
+    String joinSummary(List<String> parts) =>
+        parts.where((p) => p.trim().isNotEmpty).join(' · ');
+
+    Widget cell({
+      required String label,
+      required String display,
+      double flex = 1,
+      String? placeholder,
+      bool mono = false,
+      int? maxLength,
+      bool center = false,
+    }) {
+      final spec = specs[label];
+      final key = spec?.storageKey ?? label;
+      return _PhoneMiniCell(
+        flex: flex,
+        label: display,
+        need: need(label),
+        child: _PhoneMiniTextField(
+          key: ValueKey('phone-$key-$revision'),
+          tabId: label,
+          value: _display(label, spec),
+          enabled: fieldsEnabled,
+          need: need(label),
+          mono: mono,
+          maxLength: maxLength,
+          center: center,
+          placeholder: placeholder,
+          needsCaptionFill: () => _captionMissing(label),
+          needsFilingFill: () {
+            if (_gettyNeedsOneSupp && _suppLabels.contains(label)) {
+              return _allSuppBlank(specs) && _blank(label, spec);
+            }
+            return _inFilingGroup(label, spec) && _blank(label, spec);
+          },
+          normalize: label == 'Keywords'
+              ? (v) => _listText(v, ', ')
+              : label == 'Personality'
+                  ? (v) => _listText(v, ';', commas: false)
+                  : null,
+          onChanged: (v) => onValueChanged(key, v),
+        ),
+      );
+    }
+
+    Widget fromCaption(String display) {
+      return _PhoneMiniCell(
+        label: display,
+        need: false,
+        child: const _PhoneFromCaption(),
+      );
+    }
+
+    Widget urgencyCell() {
+      final spec = specs['Urgency'];
+      final key = spec?.storageKey ?? 'Urgency';
+      final raw = _raw('Urgency', spec).trim();
+      final value = raw.isEmpty
+          ? '5'
+          : IptcTemplateApplyService.normalizeUrgencyValue(raw);
+      return _PhoneMiniCell(
+        flex: 1.1,
+        label: 'Urgency',
+        need: false,
+        child: _PhoneMiniUrgency(
+          value: value,
+          enabled: fieldsEnabled,
+          onChanged: (v) => onValueChanged(key, v),
+        ),
+      );
+    }
+
+    // Getty: only flag the first empty supp slot so the gold count stays “1”.
+    Widget suppCell(String label, String display) {
+      final groupMissing = _gettyNeedsOneSupp && _allSuppBlank(specs);
+      final paintNeed = _gettyNeedsOneSupp
+          ? (groupMissing &&
+              label ==
+                  _suppLabels.firstWhere(
+                    (l) => _blank(l, specs[l]),
+                    orElse: () => label,
+                  ))
+          : need(label);
+      final spec = specs[label];
+      final key = spec?.storageKey ?? label;
+      return _PhoneMiniCell(
+        label: display,
+        need: paintNeed,
+        child: _PhoneMiniTextField(
+          key: ValueKey('phone-$key-$revision'),
+          tabId: label,
+          value: _display(label, spec),
+          enabled: fieldsEnabled,
+          need: paintNeed,
+          mono: true,
+          needsCaptionFill: () => _captionMissing(label),
+          needsFilingFill: () {
+            if (_gettyNeedsOneSupp) {
+              return _allSuppBlank(specs) && _blank(label, spec);
+            }
+            return _inFilingGroup(label, spec) && _blank(label, spec);
+          },
+          onChanged: (v) => onValueChanged(key, v),
+        ),
+      );
+    }
+
+    final storyMissing = missingIn(const [
+      'Headline',
+      'Special Instructions',
+    ]);
+    final creditMissing = missingIn(const [
+      'Creator',
+      'Description Writers',
+      'Job Title',
+      'Credit',
+      'Source',
+      'Copyright',
+    ]);
+    final locationMissing = missingIn(const [
+      'Location',
+      'City',
+      'Province/State',
+      'Country',
+      'Country Code',
+    ]);
+    final filingMissing = missingIn(const [
+      'MEID',
+      'Category',
+      'Urgency',
+      'Object Name',
+      'Supp Cat 1',
+      'Supp Cat 2',
+      'Supp Cat 3',
+    ]);
+
+    final city = textOf('City');
+    final province = textOf('Province/State');
+    final placeTail = [
+      if (city.isNotEmpty) city,
+      if (province.isNotEmpty) province,
+    ].join(', ');
+
+    return _PhoneSessionIptcBody(
+      controller: phoneSessionController,
+      groups: [
+        _PhoneSessionGroupData(
+          id: 'story',
+          icon: PhosphorIconsRegular.article,
+          title: 'Story',
+          summary: textOf('Headline'),
+          missingCount: storyMissing,
+          focusLabels: const ['Headline', 'Special Instructions'],
+          rows: [
+            [cell(label: 'Headline', display: 'Headline')],
+            [fromCaption('Personality'), fromCaption('Keywords')],
+            [
+              cell(
+                label: 'Special Instructions',
+                display: 'Instructions',
+                placeholder: 'Optional',
+              ),
+            ],
+          ],
+        ),
+        _PhoneSessionGroupData(
+          id: 'credit',
+          icon: PhosphorIconsRegular.user,
+          title: 'Credit',
+          summary: joinSummary([textOf('Creator'), textOf('Credit')]),
+          missingCount: creditMissing,
+          focusLabels: const [
+            'Creator',
+            'Description Writers',
+            'Job Title',
+            'Credit',
+            'Source',
+            'Copyright',
+          ],
+          rows: [
+            [
+              cell(label: 'Creator', display: 'Creator', flex: 1.4),
+              cell(label: 'Description Writers', display: 'Writers'),
+            ],
+            [
+              cell(label: 'Job Title', display: 'Job title'),
+              cell(label: 'Credit', display: 'Credit', flex: 1.2),
+            ],
+            [cell(label: 'Source', display: 'Source')],
+            [cell(label: 'Copyright', display: 'Copyright')],
+          ],
+        ),
+        _PhoneSessionGroupData(
+          id: 'loc',
+          icon: PhosphorIconsRegular.mapPin,
+          title: 'Location',
+          summary: joinSummary([textOf('Location'), placeTail]),
+          missingCount: locationMissing,
+          focusLabels: const [
+            'Location',
+            'City',
+            'Province/State',
+            'Country',
+            'Country Code',
+          ],
+          rows: [
+            [cell(label: 'Location', display: 'Venue')],
+            [
+              cell(label: 'City', display: 'City'),
+              cell(label: 'Province/State', display: 'Province'),
+            ],
+            [
+              cell(label: 'Country', display: 'Country', flex: 2),
+              cell(
+                label: 'Country Code',
+                display: 'Code',
+                mono: true,
+                maxLength: 3,
+              ),
+            ],
+          ],
+        ),
+        _PhoneSessionGroupData(
+          id: 'filing',
+          icon: PhosphorIconsRegular.folder,
+          title: 'Filing',
+          summary: joinSummary([
+            textOf('MEID'),
+            textOf('Category'),
+            [
+              textOf('Supp Cat 1'),
+              textOf('Supp Cat 2'),
+              textOf('Supp Cat 3'),
+            ].where((s) => s.isNotEmpty).join(' '),
+          ]),
+          missingCount: filingMissing,
+          focusLabels: const [
+            'MEID',
+            'Category',
+            'Urgency',
+            'Object Name',
+            'Supp Cat 1',
+            'Supp Cat 2',
+            'Supp Cat 3',
+          ],
+          rows: [
+            [
+              cell(label: 'MEID', display: 'MEID', mono: true),
+              cell(
+                label: 'Category',
+                display: 'Category',
+                flex: 0.6,
+                mono: true,
+                maxLength: 3,
+                center: true,
+              ),
+              urgencyCell(),
+            ],
+            [
+              cell(
+                label: 'Object Name',
+                display: 'Object name',
+                mono: true,
+              ),
+            ],
+            [
+              suppCell('Supp Cat 1', 'Supp 1'),
+              suppCell('Supp Cat 2', 'Supp 2'),
+              suppCell('Supp Cat 3', 'Supp 3'),
+            ],
+          ],
+        ),
+      ],
+    );
+  }
 
   Widget _group({
     required IptcEditorColors colors,
@@ -1372,7 +1786,7 @@ class IptcTemplateEditor extends StatelessWidget {
     final spec = specs[label];
     final key = spec?.storageKey ?? label;
     final value = _display(label, spec);
-    final alert = _alertFor(label, spec);
+    final alert = _alertFor(label, spec, specs: specs);
     return _FieldSlot(
       label: display ?? label,
       alert: alert,
@@ -1403,8 +1817,12 @@ class IptcTemplateEditor extends StatelessWidget {
         maxLength: label == 'Category' || label == 'Country Code' ? 3 : null,
         center: label == 'Category',
         needsCaptionFill: () => _captionMissing(label),
-        needsFilingFill: () =>
-            _inFilingGroup(label, spec) && _blank(label, spec),
+        needsFilingFill: () {
+          if (_gettyNeedsOneSupp && _suppLabels.contains(label)) {
+            return _allSuppBlank(specs) && _blank(label, spec);
+          }
+          return _inFilingGroup(label, spec) && _blank(label, spec);
+        },
         normalize: label == 'Keywords'
             ? (v) => _listText(v, ', ')
             : label == 'Personality'
@@ -1424,7 +1842,7 @@ class IptcTemplateEditor extends StatelessWidget {
     const codeBoxW = 52.0;
     final codeSpec = specs['Country Code'];
     final codeKey = codeSpec?.storageKey ?? 'Country Code';
-    final codeAlert = _alertFor('Country Code', codeSpec);
+    final codeAlert = _alertFor('Country Code', codeSpec, specs: specs);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1508,7 +1926,7 @@ class IptcTemplateEditor extends StatelessWidget {
       for (final label in labels)
         _gettyNeedsOneSupp
             ? (groupMissing ? _FieldAlert.filing : _FieldAlert.none)
-            : _alertFor(label, specs[label]),
+            : _alertFor(label, specs[label], specs: specs),
     ];
     final slotAlert = alerts.contains(_FieldAlert.caption)
         ? _FieldAlert.caption
@@ -1528,12 +1946,10 @@ class IptcTemplateEditor extends StatelessWidget {
         labelAbove: labelAbove,
         height: fieldH,
         child: Row(
-          mainAxisSize: MainAxisSize.min,
           children: [
             for (var i = 0; i < 3; i++) ...[
               if (i > 0) const SizedBox(width: gap),
-              SizedBox(
-                width: boxW,
+              Expanded(
                 child: Stack(
                   children: [
                     _TextInput(
@@ -1574,6 +1990,8 @@ class IptcTemplateEditor extends StatelessWidget {
                         child: IgnorePointer(
                           child: Text(
                             shorts[i].toUpperCase(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             textAlign: TextAlign.start,
                             style: TextStyle(
                               fontFamily: FfTokens.fontFamily,
@@ -1702,6 +2120,7 @@ class _Header extends StatelessWidget {
     required this.loadingTemplate,
     required this.onClose,
     required this.compact,
+    this.phone = false,
     this.onDeleteTemplate,
     this.captionStyleLabel,
     this.wireLabels = const {},
@@ -1722,6 +2141,7 @@ class _Header extends StatelessWidget {
   final bool loadingTemplate;
   final VoidCallback? onClose;
   final bool compact;
+  final bool phone;
   final String? captionStyleLabel;
   final Map<WireStyle, String> wireLabels;
   final bool showCaptionNote;
@@ -1736,6 +2156,7 @@ class _Header extends StatelessWidget {
     final colors = IptcEditorPalette.of(context);
     final styleLabel = captionStyleLabel?.trim() ?? '';
     final close = onClose;
+    final narrow = phone || MediaQuery.sizeOf(context).width < 600;
     final captionNote = showCaptionNote
         ? Expanded(
             child: Padding(
@@ -1769,9 +2190,9 @@ class _Header extends StatelessWidget {
     final templateChrome = templatePageHeader && !showTemplateControls;
     return Container(
       padding: EdgeInsets.fromLTRB(
-        compact ? 12 : 20,
+        compact || narrow ? 12 : 20,
         compact ? 6 : 12,
-        compact ? 8 : 12,
+        compact || narrow ? 8 : 12,
         compact ? 6 : 12,
       ),
       decoration: BoxDecoration(
@@ -1844,42 +2265,47 @@ class _Header extends StatelessWidget {
                 onTap: close,
               ),
           ] else ...[
-            Text.rich(
-              TextSpan(
-                children: [
-                  TextSpan(
-                    text: 'Caption Style',
-                    style: TextStyle(
-                      fontFamily: FfTokens.fontFamily,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: colors.t3,
-                    ),
-                  ),
-                  TextSpan(
-                    text: ' — ',
-                    style: TextStyle(
-                      fontFamily: FfTokens.fontFamily,
-                      fontSize: 13,
-                      color: colors.t3,
-                    ),
-                  ),
-                  TextSpan(
-                    text: styleLabel.isEmpty ? title : styleLabel,
-                    style: TextStyle(
-                      fontFamily: FfTokens.fontFamily,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: colors.tx,
-                    ),
-                  ),
-                ],
-              ),
-            ),
             if (captionNote != null)
               captionNote
             else
-              const Spacer(),
+              Expanded(
+                child: Text.rich(
+                  TextSpan(
+                    children: [
+                      if (!narrow)
+                        TextSpan(
+                          text: 'Caption Style',
+                          style: TextStyle(
+                            fontFamily: FfTokens.fontFamily,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: colors.t3,
+                          ),
+                        ),
+                      if (!narrow)
+                        TextSpan(
+                          text: ' — ',
+                          style: TextStyle(
+                            fontFamily: FfTokens.fontFamily,
+                            fontSize: 13,
+                            color: colors.t3,
+                          ),
+                        ),
+                      TextSpan(
+                        text: styleLabel.isEmpty ? title : styleLabel,
+                        style: TextStyle(
+                          fontFamily: FfTokens.fontFamily,
+                          fontSize: narrow ? 13 : 14,
+                          fontWeight: FontWeight.w600,
+                          color: colors.tx,
+                        ),
+                      ),
+                    ],
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             _LinkButton(
               icon: PhosphorIconsRegular.uploadSimple,
               label: loadingTemplate
@@ -1889,22 +2315,25 @@ class _Header extends StatelessWidget {
               onTap: onLoad,
               fontSize: 11,
               iconSize: 14,
+              compact: narrow,
             ),
-            const SizedBox(width: 8),
-            _TemplateDropdown(
-              entries: templates,
-              selectedTemplateId: selectedTemplateId,
-              onSelected: onTemplateSelected,
-              onDelete: onDeleteTemplate,
-              captionStyleLabel: styleLabel,
-              wireLabels: wireLabels,
-            ),
+            if (!narrow) ...[
+              const SizedBox(width: 8),
+              _TemplateDropdown(
+                entries: templates,
+                selectedTemplateId: selectedTemplateId,
+                onSelected: onTemplateSelected,
+                onDelete: onDeleteTemplate,
+                captionStyleLabel: styleLabel,
+                wireLabels: wireLabels,
+              ),
+            ],
             _LinkButton(
               icon: PhosphorIconsRegular.floppyDisk,
               label: 'Save template',
               tooltip: 'Save IPTC template',
               onTap: onSave,
-              compact: compact,
+              compact: true,
             ),
             if (close != null)
               _IconButton(
@@ -2434,12 +2863,9 @@ class _FieldSlot extends StatelessWidget {
         _LegendFocusScope.maybeOf(context)?.focus ?? _LegendFocus.none;
     final dimOthers = (legendFocus == _LegendFocus.caption && !inCaptionGroup) ||
         (legendFocus == _LegendFocus.filing && !inFilingGroup);
-    // In yellow/red focus mode, paint every field in that group — filled too.
-    final paintAlert = legendFocus == _LegendFocus.filing && inFilingGroup
-        ? _FieldAlert.filing
-        : legendFocus == _LegendFocus.caption && inCaptionGroup
-            ? _FieldAlert.caption
-            : alert;
+    // Focus mode dims out-of-group fields; only blank fields keep alert paint
+    // so filled Creator/City/etc. don't look "missing".
+    final paintAlert = alert;
     final alertOn = paintAlert != _FieldAlert.none;
     final floatLabel = narrow || (labelAbove && narrow);
     final stacked = labelAbove && !narrow;
@@ -2747,14 +3173,8 @@ class _TextInputState extends State<_TextInput> {
   }
 
   _FieldAlert _paintAlert(BuildContext context) {
-    final focus =
-        _LegendFocusScope.maybeOf(context)?.focus ?? _LegendFocus.none;
-    if (focus == _LegendFocus.filing && widget.inFilingGroup) {
-      return _FieldAlert.filing;
-    }
-    if (focus == _LegendFocus.caption && widget.inCaptionGroup) {
-      return _FieldAlert.caption;
-    }
+    // Keep real blank alerts only — legend focus dims other groups instead
+    // of painting every in-group field as missing.
     return widget.alert;
   }
 
@@ -2916,10 +3336,12 @@ class _Footer extends StatelessWidget {
     required this.onDone,
     this.onClear,
     this.editIptcLegend = false,
+    this.phone = false,
   });
 
   final String wireLabel;
   final bool compact;
+  final bool phone;
   final String doneLabel;
   final VoidCallback onCancel;
   final VoidCallback? onClear;
@@ -2931,36 +3353,53 @@ class _Footer extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = IptcEditorPalette.of(context);
     final focus = _LegendFocusScope.maybeOf(context);
+    // Prefer the editor's phone flag — MediaQuery width is the outer window
+    // when previewing inside MobilePhoneFrame.
+    final narrow = phone || MediaQuery.sizeOf(context).width < 600;
     final filingName = wireLabel.trim().isEmpty ? 'wire' : wireLabel;
-    final captionLegend = editIptcLegend
-        ? 'Required for captions'
-        : 'Red - Required to build captions';
-    final filingLegend = editIptcLegend
-        ? 'Needed for Getty'
+    final captionLegend =
+        narrow || editIptcLegend ? 'Captions' : 'Red - Required to build captions';
+    final filingLegend = narrow || editIptcLegend
+        ? 'Needed for $filingName'
         : 'Grey - Needed for filing to $filingName';
-    return Container(
-      padding: EdgeInsets.fromLTRB(20, compact ? 8 : 12, 16, compact ? 8 : 12),
-      decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: colors.line)),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: TapRegion(
-              groupId: _legendFocusTapGroup,
-              child: Wrap(
-                spacing: editIptcLegend ? 16 : 10,
-                runSpacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  _LegendButton(
+    final bottomPad = MediaQuery.viewPaddingOf(context).bottom;
+
+    Widget legendButton({
+      required Color color,
+      required String label,
+      required bool selected,
+      required VoidCallback? onTap,
+      required String tooltipOff,
+    }) {
+      return _LegendButton(
+        color: color,
+        label: label,
+        selected: selected,
+        onTap: onTap,
+        tooltipOff: tooltipOff,
+        compact: narrow,
+        expand: narrow,
+      );
+    }
+
+    final legend = TapRegion(
+      groupId: _legendFocusTapGroup,
+      child: narrow
+          ? Row(
+              children: [
+                Expanded(
+                  child: legendButton(
                     color: _captionWarn,
                     label: captionLegend,
                     selected: focus?.focus == _LegendFocus.caption,
                     onTap: focus?.onToggleCaption,
-                    tooltipOff: 'Highlight fields required to build captions',
+                    tooltipOff:
+                        'Highlight fields required to build captions',
                   ),
-                  _LegendButton(
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: legendButton(
                     color: _filingWarn,
                     label: filingLegend,
                     selected: focus?.focus == _LegendFocus.filing,
@@ -2968,59 +3407,109 @@ class _Footer extends StatelessWidget {
                     tooltipOff:
                         'Highlight fields needed for filing to $filingName',
                   ),
-                ],
-              ),
+                ),
+              ],
+            )
+          : Wrap(
+              spacing: editIptcLegend ? 16 : 10,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                legendButton(
+                  color: _captionWarn,
+                  label: captionLegend,
+                  selected: focus?.focus == _LegendFocus.caption,
+                  onTap: focus?.onToggleCaption,
+                  tooltipOff: 'Highlight fields required to build captions',
+                ),
+                legendButton(
+                  color: _filingWarn,
+                  label: filingLegend,
+                  selected: focus?.focus == _LegendFocus.filing,
+                  onTap: focus?.onToggleFiling,
+                  tooltipOff:
+                      'Highlight fields needed for filing to $filingName',
+                ),
+              ],
+            ),
+    );
+
+    final actions = Row(
+      children: [
+        TextButton(
+          onPressed: onCancel,
+          style: TextButton.styleFrom(
+            foregroundColor: colors.t2,
+            minimumSize: const Size(0, 38),
+            padding: EdgeInsets.symmetric(horizontal: narrow ? 8 : 16),
+          ),
+          child: const Text(
+            'Cancel',
+            style: TextStyle(
+              fontFamily: FfTokens.fontFamily,
+              fontWeight: FontWeight.w600,
             ),
           ),
-          const SizedBox(width: 8),
+        ),
+        if (onClear != null)
           TextButton(
-            onPressed: onCancel,
+            onPressed: onClear,
             style: TextButton.styleFrom(
               foregroundColor: colors.t2,
               minimumSize: const Size(0, 38),
-              padding: const EdgeInsets.symmetric(horizontal: 16),
+              padding: EdgeInsets.symmetric(horizontal: narrow ? 8 : 16),
             ),
             child: const Text(
-              'Cancel',
+              'Clear',
               style: TextStyle(
                 fontFamily: FfTokens.fontFamily,
                 fontWeight: FontWeight.w600,
               ),
             ),
           ),
-          if (onClear != null) ...[
-            const SizedBox(width: 4),
-            TextButton(
-              onPressed: onClear,
-              style: TextButton.styleFrom(
-                foregroundColor: colors.t2,
-                minimumSize: const Size(0, 38),
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-              ),
-              child: const Text(
-                'Clear',
-                style: TextStyle(
-                  fontFamily: FfTokens.fontFamily,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
+        const Spacer(),
+        if (colors.workspace)
+          TealActionButton(
+            label: doneLabel,
+            onPressed: onDone,
+            icon: const PhosphorIcon(
+              PhosphorIconsBold.check,
+              size: 14,
+              color: Colors.white,
             ),
-          ],
-          const SizedBox(width: 8),
-          if (colors.workspace)
-            TealActionButton(
-              label: doneLabel,
-              onPressed: onDone,
-              icon: const PhosphorIcon(
-                PhosphorIconsBold.check,
-                size: 14,
-                color: Colors.white,
-              ),
-            )
-          else
-            _DoneButton(label: doneLabel, onPressed: onDone),
-        ],
+          )
+        else
+          _DoneButton(label: doneLabel, onPressed: onDone),
+      ],
+    );
+
+    return Container(
+      padding: EdgeInsets.fromLTRB(
+        narrow ? 12 : 20,
+        narrow ? 10 : (compact ? 8 : 12),
+        narrow ? 12 : 16,
+        (narrow ? 10 : (compact ? 8 : 12)) + (narrow ? bottomPad : 0),
       ),
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: colors.line)),
+      ),
+      child: narrow
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                legend,
+                const SizedBox(height: 10),
+                actions,
+              ],
+            )
+          : Row(
+              children: [
+                Expanded(child: legend),
+                const SizedBox(width: 8),
+                actions,
+              ],
+            ),
     );
   }
 }
@@ -3032,6 +3521,8 @@ class _LegendButton extends StatefulWidget {
     required this.selected,
     required this.onTap,
     required this.tooltipOff,
+    this.compact = false,
+    this.expand = false,
   });
 
   final Color color;
@@ -3039,6 +3530,8 @@ class _LegendButton extends StatefulWidget {
   final bool selected;
   final VoidCallback? onTap;
   final String tooltipOff;
+  final bool compact;
+  final bool expand;
 
   @override
   State<_LegendButton> createState() => _LegendButtonState();
@@ -3077,14 +3570,21 @@ class _LegendButtonState extends State<_LegendButton> {
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 120),
               height: 34,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              width: widget.expand ? double.infinity : null,
+              padding: EdgeInsets.symmetric(
+                horizontal: widget.compact ? 8 : 12,
+              ),
               decoration: BoxDecoration(
                 color: fill,
                 borderRadius: BorderRadius.circular(9),
                 border: Border.all(color: border),
               ),
               child: Row(
-                mainAxisSize: MainAxisSize.min,
+                mainAxisSize:
+                    widget.expand ? MainAxisSize.max : MainAxisSize.min,
+                mainAxisAlignment: widget.expand
+                    ? MainAxisAlignment.center
+                    : MainAxisAlignment.start,
                 children: [
                   Container(
                     width: 8,
@@ -3094,16 +3594,17 @@ class _LegendButtonState extends State<_LegendButton> {
                       shape: BoxShape.circle,
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 320),
+                  SizedBox(width: widget.compact ? 6 : 8),
+                  Flexible(
                     child: Text(
                       widget.label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
+                      textAlign:
+                          widget.expand ? TextAlign.center : TextAlign.start,
                       style: TextStyle(
                         fontFamily: FfTokens.fontFamily,
-                        fontSize: 12,
+                        fontSize: widget.compact ? 11 : 12,
                         fontWeight:
                             selected ? FontWeight.w700 : FontWeight.w600,
                         color: labelColor,
@@ -3175,6 +3676,592 @@ class _DoneButton extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Phone New Session IPTC (Mobile IPTC.html)
+// ---------------------------------------------------------------------------
+
+class _PhoneSessionGroupData {
+  const _PhoneSessionGroupData({
+    required this.id,
+    required this.icon,
+    required this.title,
+    required this.summary,
+    required this.missingCount,
+    required this.focusLabels,
+    required this.rows,
+  });
+
+  final String id;
+  final IconData icon;
+  final String title;
+  final String summary;
+  final int missingCount;
+  final List<String> focusLabels;
+  final List<List<Widget>> rows;
+}
+
+class _PhoneSessionIptcBody extends StatefulWidget {
+  const _PhoneSessionIptcBody({
+    required this.groups,
+    this.controller,
+  });
+
+  final List<_PhoneSessionGroupData> groups;
+  final IptcPhoneSessionController? controller;
+
+  @override
+  State<_PhoneSessionIptcBody> createState() => _PhoneSessionIptcBodyState();
+}
+
+class _PhoneSessionIptcBodyState extends State<_PhoneSessionIptcBody> {
+  late Map<String, bool> _open;
+  final Map<String, GlobalKey> _groupKeys = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _open = {for (final g in widget.groups) g.id: true};
+    for (final g in widget.groups) {
+      _groupKeys[g.id] = GlobalKey(debugLabel: 'iptc-phone-${g.id}');
+    }
+    widget.controller?._attach(_jumpToFirstMissing);
+  }
+
+  @override
+  void didUpdateWidget(covariant _PhoneSessionIptcBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controller, widget.controller)) {
+      oldWidget.controller?._detach(_jumpToFirstMissing);
+      widget.controller?._attach(_jumpToFirstMissing);
+    }
+    for (final g in widget.groups) {
+      _open.putIfAbsent(g.id, () => true);
+      _groupKeys.putIfAbsent(
+        g.id,
+        () => GlobalKey(debugLabel: 'iptc-phone-${g.id}'),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller?._detach(_jumpToFirstMissing);
+    super.dispose();
+  }
+
+  void _jumpToFirstMissing([IptcMissingHighlight? highlight]) {
+    String? targetId;
+    for (final g in widget.groups) {
+      if (g.missingCount > 0) {
+        targetId = g.id;
+        break;
+      }
+    }
+    if (targetId == null) return;
+    setState(() => _open[targetId!] = true);
+
+    final preferred = highlight ?? IptcMissingHighlight.filing;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final ctx = _groupKeys[targetId]?.currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          alignment: 0.08,
+          duration: const Duration(milliseconds: 280),
+          curve: Curves.easeOutCubic,
+        );
+      }
+      _LegendFocusScope.maybeOf(context)?.focusFirstMissing(preferred);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < widget.groups.length; i++) ...[
+          if (i > 0) const SizedBox(height: 8),
+          _PhoneCollapsibleGroup(
+            key: _groupKeys[widget.groups[i].id],
+            data: widget.groups[i],
+            open: _open[widget.groups[i].id] ?? true,
+            onToggle: () {
+              final id = widget.groups[i].id;
+              setState(() => _open[id] = !(_open[id] ?? true));
+            },
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _PhoneCollapsibleGroup extends StatelessWidget {
+  const _PhoneCollapsibleGroup({
+    super.key,
+    required this.data,
+    required this.open,
+    required this.onToggle,
+  });
+
+  final _PhoneSessionGroupData data;
+  final bool open;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final missing = data.missingCount;
+    final complete = missing == 0;
+    return Container(
+      decoration: BoxDecoration(
+        color: FfTokens.sessionPanel,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: onToggle,
+              child: SizedBox(
+                height: 44,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Row(
+                    children: [
+                      PhosphorIcon(
+                        data.icon,
+                        size: 17,
+                        color: FfTokens.sessionT2,
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        data.title,
+                        style: const TextStyle(
+                          fontFamily: FfTokens.fontFamily,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: FfTokens.sessionTx,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: open
+                            ? const SizedBox.shrink()
+                            : Text(
+                                data.summary,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontFamily: FfTokens.fontFamily,
+                                  fontSize: 13,
+                                  color: FfTokens.sessionT3,
+                                ),
+                              ),
+                      ),
+                      if (complete)
+                        const PhosphorIcon(
+                          PhosphorIconsBold.check,
+                          size: 11,
+                          color: FfTokens.sessionOk,
+                        )
+                      else
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const PhosphorIcon(
+                              PhosphorIconsFill.warningCircle,
+                              size: 11,
+                              color: FfTokens.gold,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              '$missing',
+                              style: const TextStyle(
+                                fontFamily: FfTokens.fontFamily,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: FfTokens.gold,
+                                fontFeatures: [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                          ],
+                        ),
+                      const SizedBox(width: 8),
+                      AnimatedRotation(
+                        turns: open ? 0.5 : 0,
+                        duration: const Duration(milliseconds: 200),
+                        child: const PhosphorIcon(
+                          PhosphorIconsRegular.caretDown,
+                          size: 13,
+                          color: FfTokens.sessionT3,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          AnimatedCrossFade(
+            firstChild: const SizedBox(width: double.infinity, height: 0),
+            secondChild: DecoratedBox(
+              decoration: const BoxDecoration(
+                border: Border(
+                  top: BorderSide(color: FfTokens.sessionLn),
+                ),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (var r = 0; r < data.rows.length; r++) ...[
+                    if (r > 0)
+                      const Divider(
+                        height: 1,
+                        thickness: 1,
+                        color: FfTokens.sessionLn,
+                      ),
+                    SizedBox(
+                      height: 46,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (var c = 0; c < data.rows[r].length; c++) ...[
+                            if (c > 0)
+                              const VerticalDivider(
+                                width: 1,
+                                thickness: 1,
+                                color: FfTokens.sessionLn,
+                              ),
+                            data.rows[r][c],
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            crossFadeState:
+                open ? CrossFadeState.showSecond : CrossFadeState.showFirst,
+            duration: const Duration(milliseconds: 200),
+            sizeCurve: Curves.easeOutCubic,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PhoneMiniCell extends StatelessWidget {
+  const _PhoneMiniCell({
+    required this.label,
+    required this.child,
+    required this.need,
+    this.flex = 1,
+  });
+
+  final String label;
+  final Widget child;
+  final bool need;
+  final double flex;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      flex: (flex * 10).round().clamp(1, 100),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(10, 5, 10, 0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 10,
+                fontWeight: FontWeight.w500,
+                height: 13 / 10,
+                color: need ? FfTokens.gold : FfTokens.sessionT3,
+              ),
+            ),
+            Expanded(child: child),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PhoneFromCaption extends StatelessWidget {
+  const _PhoneFromCaption();
+
+  @override
+  Widget build(BuildContext context) {
+    return const SizedBox(
+      height: 26,
+      child: Row(
+        children: [
+          PhosphorIcon(
+            PhosphorIconsRegular.magicWand,
+            size: 14,
+            color: FfTokens.accentHover,
+          ),
+          SizedBox(width: 5),
+          Text(
+            'From caption',
+            style: TextStyle(
+              fontFamily: FfTokens.fontFamily,
+              fontSize: 12,
+              color: FfTokens.sessionT2,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PhoneMiniTextField extends StatefulWidget {
+  const _PhoneMiniTextField({
+    super.key,
+    required this.value,
+    required this.enabled,
+    required this.need,
+    required this.onChanged,
+    this.tabId,
+    this.placeholder,
+    this.mono = false,
+    this.center = false,
+    this.maxLength,
+    this.normalize,
+    this.needsCaptionFill,
+    this.needsFilingFill,
+  });
+
+  final String value;
+  final bool enabled;
+  final bool need;
+  final ValueChanged<String> onChanged;
+  final String? tabId;
+  final String? placeholder;
+  final bool mono;
+  final bool center;
+  final int? maxLength;
+  final String Function(String value)? normalize;
+  final bool Function()? needsCaptionFill;
+  final bool Function()? needsFilingFill;
+
+  @override
+  State<_PhoneMiniTextField> createState() => _PhoneMiniTextFieldState();
+}
+
+class _PhoneMiniTextFieldState extends State<_PhoneMiniTextField> {
+  late final TextEditingController _controller;
+  late final FocusNode _focus;
+  _IptcTabField? _tabField;
+  _LegendFocusScope? _tabScope;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.value);
+    _focus = FocusNode()..addListener(() {
+      if (!_focus.hasFocus) {
+        final normalize = widget.normalize;
+        if (normalize != null) {
+          final next = normalize(_controller.text);
+          if (next != _controller.text) _controller.text = next;
+          if (next != widget.value) widget.onChanged(next);
+        }
+      }
+      setState(() {});
+    });
+  }
+
+  void _syncTabRegistration() {
+    final scope = _LegendFocusScope.maybeOf(context);
+    final id = widget.tabId;
+    if (scope == null || id == null || !widget.enabled) {
+      if (_tabField != null) {
+        _tabScope?.unregisterTabField(_focus);
+        _tabField = null;
+        _tabScope = null;
+      }
+      return;
+    }
+    final field = _tabField;
+    if (field != null && identical(_tabScope, scope)) {
+      field.needsCaptionFill =
+          widget.needsCaptionFill ?? field.needsCaptionFill;
+      field.needsFilingFill =
+          widget.needsFilingFill ?? field.needsFilingFill;
+      return;
+    }
+    _tabScope?.unregisterTabField(_focus);
+    final next = _IptcTabField(
+      id: id,
+      node: _focus,
+      needsCaptionFill: widget.needsCaptionFill ?? () => false,
+      needsFilingFill: widget.needsFilingFill ?? () => false,
+    );
+    scope.registerTabField(next);
+    _tabField = next;
+    _tabScope = scope;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncTabRegistration();
+  }
+
+  @override
+  void didUpdateWidget(covariant _PhoneMiniTextField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncTabRegistration();
+    if (_focus.hasFocus) return;
+    if (_controller.text != widget.value) _controller.text = widget.value;
+  }
+
+  @override
+  void dispose() {
+    _tabScope?.unregisterTabField(_focus);
+    _focus.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final focused = _focus.hasFocus;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 120),
+      height: 26,
+      alignment: Alignment.centerLeft,
+      decoration: BoxDecoration(
+        border: Border(
+          bottom: BorderSide(
+            color: widget.need && !focused
+                ? FfTokens.gold
+                : focused
+                    ? FfTokens.nocturneAc
+                    : Colors.transparent,
+            width: widget.need && !focused ? 1.5 : 1,
+          ),
+        ),
+      ),
+      child: TextField(
+        controller: _controller,
+        focusNode: _focus,
+        enabled: widget.enabled,
+        maxLength: widget.maxLength,
+        maxLines: 1,
+        textAlign: widget.center ? TextAlign.center : TextAlign.start,
+        style: TextStyle(
+          fontFamily: widget.mono ? FfTokens.monoFamily : FfTokens.fontFamily,
+          fontSize: 14,
+          color: FfTokens.sessionTx,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+        cursorColor: FfTokens.nocturneAc,
+        inputFormatters: widget.maxLength == null
+            ? null
+            : [LengthLimitingTextInputFormatter(widget.maxLength)],
+        decoration: InputDecoration(
+          isDense: true,
+          counterText: '',
+          border: InputBorder.none,
+          hintText: widget.placeholder,
+          hintStyle: const TextStyle(
+            fontFamily: FfTokens.fontFamily,
+            fontSize: 14,
+            color: FfTokens.sessionT3,
+          ),
+          contentPadding: EdgeInsets.zero,
+        ),
+        onChanged: widget.onChanged,
+      ),
+    );
+  }
+}
+
+class _PhoneMiniUrgency extends StatelessWidget {
+  const _PhoneMiniUrgency({
+    required this.value,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  final String value;
+  final bool enabled;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final level = IptcTemplateApplyService.urgencyValues.contains(value)
+        ? value
+        : '5';
+    final label =
+        '$level · ${IptcTemplateApplyService.urgencyMenuLabel(level)}';
+    return SizedBox(
+      height: 26,
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          value: level,
+          isExpanded: true,
+          isDense: true,
+          icon: const PhosphorIcon(
+            PhosphorIconsRegular.caretDown,
+            size: 13,
+            color: FfTokens.sessionT3,
+          ),
+          dropdownColor: FfTokens.sessionPanel,
+          style: const TextStyle(
+            fontFamily: FfTokens.fontFamily,
+            fontSize: 14,
+            color: FfTokens.sessionTx,
+            fontFeatures: [FontFeature.tabularFigures()],
+          ),
+          items: [
+            for (final v in IptcTemplateApplyService.urgencyValues)
+              DropdownMenuItem(
+                value: v,
+                child: Text(
+                  '$v · ${IptcTemplateApplyService.urgencyMenuLabel(v)}',
+                ),
+              ),
+          ],
+          onChanged: enabled
+              ? (v) {
+                  if (v != null) onChanged(v);
+                }
+              : null,
+          selectedItemBuilder: (context) => [
+            for (final _ in IptcTemplateApplyService.urgencyValues)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+          ],
         ),
       ),
     );

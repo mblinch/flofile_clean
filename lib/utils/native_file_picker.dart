@@ -10,7 +10,13 @@ class NativeFilePicker {
       MethodChannel('caption_writer/file_picker');
   /// Pick a directory. macOS keeps the AppleScript dialog; other platforms
   /// use [file_picker] so Android/iOS work.
-  static Future<String?> pickDirectory({String? initialDirectory}) async {
+  ///
+  /// On iOS/Android, a connected USB/SD reader appears in the system Files /
+  /// SAF picker — use [dialogTitle] like "Choose USB or SD card".
+  static Future<String?> pickDirectory({
+    String? initialDirectory,
+    String dialogTitle = 'Choose images folder',
+  }) async {
     if (!kIsWeb && Platform.isMacOS) {
       return _pickDirectoryMacOS(initialDirectory: initialDirectory);
     }
@@ -20,7 +26,7 @@ class NativeFilePicker {
         return null;
       }
       final path = await FilePicker.platform.getDirectoryPath(
-        dialogTitle: 'Choose images folder',
+        dialogTitle: dialogTitle,
         initialDirectory: initialDirectory,
       );
       if (path == null || path.isEmpty) return null;

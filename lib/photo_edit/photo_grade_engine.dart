@@ -95,26 +95,49 @@ class PhotoGradeEngine {
   }
 
   /// Decode [bytes] scaled so the long edge is ≤ [longEdge].
+  ///
+  /// Impeller stores JPEG codecs as YUV. Fragment shaders cannot sample those
+  /// textures (they paint solid black). Rasterize to RGBA before returning.
   static Future<ui.Image> decodeScaled(Uint8List bytes, int longEdge) async {
     ui.Codec codec = await ui.instantiateImageCodec(bytes);
+    late ui.Image image;
     try {
       final frame = await codec.getNextFrame();
-      var image = frame.image;
+      image = frame.image;
       final long = math.max(image.width, image.height);
-      if (long <= longEdge) return image;
-      final wide = image.width >= image.height;
-      image.dispose();
-      codec.dispose();
-      codec = await ui.instantiateImageCodec(
-        bytes,
-        targetWidth: wide ? longEdge : null,
-        targetHeight: wide ? null : longEdge,
-      );
-      final scaled = await codec.getNextFrame();
-      return scaled.image;
+      if (long > longEdge) {
+        final wide = image.width >= image.height;
+        image.dispose();
+        codec.dispose();
+        codec = await ui.instantiateImageCodec(
+          bytes,
+          targetWidth: wide ? longEdge : null,
+          targetHeight: wide ? null : longEdge,
+        );
+        image = (await codec.getNextFrame()).image;
+      }
     } finally {
       codec.dispose();
     }
+    return rgbaTexture(image);
+  }
+
+  /// Copy [image] into an RGBA GPU texture fragment shaders can sample.
+  static Future<ui.Image> rgbaTexture(ui.Image image) async {
+    final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+    if (data == null) return image;
+    final w = image.width;
+    final h = image.height;
+    image.dispose();
+    final completer = Completer<ui.Image>();
+    ui.decodeImageFromPixels(
+      data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+      w,
+      h,
+      ui.PixelFormat.rgba8888,
+      completer.complete,
+    );
+    return completer.future;
   }
 
   /// Build the perceptual H/S mask (packed RG ~16-bit) on the GPU.

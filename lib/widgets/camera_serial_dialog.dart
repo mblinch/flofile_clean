@@ -510,37 +510,122 @@ class _CameraSerialDialogState extends State<CameraSerialDialog> {
     );
   }
 
+  Widget _buildAddToolbar(FfTokens t, {required bool phone}) {
+    final fields = [
+      _labeledAddField(
+        t,
+        label: 'Serial',
+        width: phone ? null : 168,
+        controller: _serialController,
+      ),
+      _labeledAddField(
+        t,
+        label: 'Photographer',
+        width: phone ? null : 168,
+        controller: _photographerController,
+        names: widget.cameraService.getUniquePhotographerNames(),
+        onNameSelected: _applyPhotographerInitials,
+      ),
+      _labeledAddField(
+        t,
+        label: 'Initials',
+        width: phone ? null : 88,
+        controller: _initialsController,
+      ),
+    ];
+    if (phone) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final f in fields) ...[
+            f,
+            const SizedBox(height: 8),
+          ],
+          Row(
+            children: [
+              _addButton(t),
+              const Spacer(),
+              _quietAction(
+                t: t,
+                label: 'Import',
+                onPressed: _importFromFile,
+              ),
+              _quietAction(
+                t: t,
+                label: 'Export',
+                onPressed: _exportList,
+              ),
+            ],
+          ),
+        ],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        fields[0],
+        const SizedBox(width: 8),
+        fields[1],
+        const SizedBox(width: 8),
+        fields[2],
+        const SizedBox(width: 8),
+        _addButton(t),
+        const Spacer(),
+        _quietAction(
+          t: t,
+          label: 'Import',
+          onPressed: _importFromFile,
+        ),
+        _quietAction(
+          t: t,
+          label: 'Export list',
+          onPressed: _exportList,
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
+    final size = MediaQuery.sizeOf(context);
+    final phone = size.width < 600;
+    final pad = MediaQuery.paddingOf(context);
 
     return AppDialogFfStyle(
       enabled: true,
       child: Dialog(
         backgroundColor: Colors.transparent,
-        insetPadding: const EdgeInsets.all(24),
+        insetPadding: phone ? EdgeInsets.zero : const EdgeInsets.all(24),
         child: Container(
-          width: 960,
-          height: 560,
+          width: phone ? size.width : 960,
+          height: phone ? size.height : 560,
           decoration: BoxDecoration(
             color: t.surface,
-            borderRadius: BorderRadius.circular(FfTokens.radiusWindow),
-            border: Border.all(color: t.divider),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.35),
-                blurRadius: 24,
-                offset: const Offset(0, 10),
-              ),
-            ],
+            borderRadius: BorderRadius.circular(
+              phone ? 0 : FfTokens.radiusWindow,
+            ),
+            border: phone ? null : Border.all(color: t.divider),
+            boxShadow: phone
+                ? null
+                : [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.35),
+                      blurRadius: 24,
+                      offset: const Offset(0, 10),
+                    ),
+                  ],
           ),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(FfTokens.radiusWindow),
+            borderRadius: BorderRadius.circular(
+              phone ? 0 : FfTokens.radiusWindow,
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (phone) SizedBox(height: pad.top),
                 Container(
-                  padding: const EdgeInsets.fromLTRB(18, 14, 10, 12),
+                  padding: EdgeInsets.fromLTRB(phone ? 12 : 18, 14, 10, 12),
                   decoration: BoxDecoration(
                     color: t.bg,
                     border: Border(
@@ -561,14 +646,16 @@ class _CameraSerialDialogState extends State<CameraSerialDialog> {
                                 letterSpacing: -0.2,
                               ),
                             ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'Photographer bylines from camera serials. Saved with your account.',
-                              style: t.metaStyle.copyWith(
-                                color: t.textSecondary,
-                                fontSize: 12,
+                            if (!phone) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                'Photographer bylines from camera serials. Saved with your account.',
+                                style: t.metaStyle.copyWith(
+                                  color: t.textSecondary,
+                                  fontSize: 12,
+                                ),
                               ),
-                            ),
+                            ],
                           ],
                         ),
                       ),
@@ -586,54 +673,40 @@ class _CameraSerialDialogState extends State<CameraSerialDialog> {
                 ),
                 Expanded(
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+                    padding: EdgeInsets.fromLTRB(
+                      phone ? 12 : 18,
+                      16,
+                      phone ? 12 : 18,
+                      phone ? 8 + pad.bottom : 16,
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            _labeledAddField(
-                              t,
-                              label: 'Serial',
-                              width: 168,
-                              controller: _serialController,
-                            ),
-                            const SizedBox(width: 8),
-                            _labeledAddField(
-                              t,
-                              label: 'Photographer',
-                              width: 168,
-                              controller: _photographerController,
-                              names: widget.cameraService
-                                  .getUniquePhotographerNames(),
-                              onNameSelected: _applyPhotographerInitials,
-                            ),
-                            const SizedBox(width: 8),
-                            _labeledAddField(
-                              t,
-                              label: 'Initials',
-                              width: 88,
-                              controller: _initialsController,
-                            ),
-                            const SizedBox(width: 8),
-                            _addButton(t),
-                            const Spacer(),
-                            _quietAction(
-                              t: t,
-                              label: 'Import',
-                              onPressed: _importFromFile,
-                            ),
-                            _quietAction(
-                              t: t,
-                              label: 'Export list',
-                              onPressed: _exportList,
-                            ),
-                          ],
-                        ),
+                        _buildAddToolbar(t, phone: phone),
                         const SizedBox(height: 12),
-                        _listHeader(t),
-                        Divider(height: 1, color: t.divider),
+                        if (!phone) ...[
+                          _listHeader(t),
+                          Divider(height: 1, color: t.divider),
+                        ] else ...[
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  'Mappings',
+                                  style: t.metaStyle.copyWith(
+                                    fontSize: 11,
+                                    color: t.textTertiary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              _nameSortControl(t),
+                              const SizedBox(width: 8),
+                              Expanded(child: _searchField(t)),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                        ],
                         Expanded(
                           child: _filteredMappings.isEmpty
                               ? Center(
@@ -648,10 +721,12 @@ class _CameraSerialDialogState extends State<CameraSerialDialog> {
                                 )
                               : ListView.separated(
                                   itemCount: _filteredMappings.length,
-                                  separatorBuilder: (_, __) => Divider(
-                                    height: 1,
-                                    color: t.divider,
-                                  ),
+                                  separatorBuilder: (_, __) => phone
+                                      ? const SizedBox(height: 8)
+                                      : Divider(
+                                          height: 1,
+                                          color: t.divider,
+                                        ),
                                   itemBuilder: (context, index) {
                                     final entry = _filteredMappings[index];
                                     final serialNumber = entry.key;
@@ -665,6 +740,7 @@ class _CameraSerialDialogState extends State<CameraSerialDialog> {
                                         serial: serialNumber,
                                         name: photographerName,
                                         initials: initials,
+                                        compact: phone,
                                         onCancel: () => setState(
                                           () => _editingSerial = null,
                                         ),
@@ -680,11 +756,13 @@ class _CameraSerialDialogState extends State<CameraSerialDialog> {
                                     return _SerialMappingRow(
                                       name: _displayName(
                                         photographerName,
-                                        lastFirst: _nameSort == _NameSort.last,
+                                        lastFirst:
+                                            _nameSort == _NameSort.last,
                                       ),
                                       serial: serialNumber,
                                       body: body,
                                       initials: initials,
+                                      compact: phone,
                                       onEdit: () => setState(
                                         () => _editingSerial = serialNumber,
                                       ),
@@ -789,27 +867,26 @@ class _CameraSerialDialogState extends State<CameraSerialDialog> {
   Widget _labeledAddField(
     FfTokens t, {
     required String label,
-    required double width,
+    double? width,
     required TextEditingController controller,
     List<String> names = const [],
     ValueChanged<String>? onNameSelected,
   }) {
-    return SizedBox(
-      width: width,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _columnLabel(t, label),
-          const SizedBox(height: 6),
-          _addInput(
-            t,
-            controller: controller,
-            names: names,
-            onNameSelected: onNameSelected,
-          ),
-        ],
-      ),
+    final field = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _columnLabel(t, label),
+        const SizedBox(height: 6),
+        _addInput(
+          t,
+          controller: controller,
+          names: names,
+          onNameSelected: onNameSelected,
+        ),
+      ],
     );
+    if (width == null) return field;
+    return SizedBox(width: width, child: field);
   }
 
   Widget _addInput(
@@ -888,6 +965,7 @@ class _SerialMappingRow extends StatelessWidget {
     required this.initials,
     required this.onEdit,
     required this.onRemove,
+    this.compact = false,
   });
 
   final String name;
@@ -896,12 +974,72 @@ class _SerialMappingRow extends StatelessWidget {
   final String initials;
   final VoidCallback onEdit;
   final VoidCallback onRemove;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
     final value = t.bodyStyle.copyWith(fontSize: 13, color: t.text);
     final muted = t.metaStyle.copyWith(fontSize: 12, color: t.textSecondary);
+    if (compact) {
+      return Container(
+        padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
+        decoration: BoxDecoration(
+          color: t.sunken,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: t.divider),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    name.isEmpty ? '—' : name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: value,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    [
+                      serial,
+                      if (body.isNotEmpty) body,
+                      if (initials.isNotEmpty) initials,
+                    ].join(' · '),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: muted.copyWith(fontFamily: FfTokens.monoFamily),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              onPressed: onEdit,
+              tooltip: 'Edit',
+              visualDensity: VisualDensity.compact,
+              icon: PhosphorIcon(
+                PhosphorIconsRegular.pencilSimple,
+                size: 14,
+                color: t.textTertiary,
+              ),
+            ),
+            IconButton(
+              onPressed: onRemove,
+              tooltip: 'Remove',
+              visualDensity: VisualDensity.compact,
+              icon: PhosphorIcon(
+                PhosphorIconsRegular.x,
+                size: 14,
+                color: t.textTertiary,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     return SizedBox(
       height: 40,
       child: Row(
@@ -975,6 +1113,7 @@ class _SerialEditRow extends StatefulWidget {
     required this.initials,
     required this.onSave,
     required this.onCancel,
+    this.compact = false,
   });
 
   final String serial;
@@ -982,6 +1121,7 @@ class _SerialEditRow extends StatefulWidget {
   final String initials;
   final void Function(String serial, String name, String initials) onSave;
   final VoidCallback onCancel;
+  final bool compact;
 
   @override
   State<_SerialEditRow> createState() => _SerialEditRowState();
@@ -1030,6 +1170,78 @@ class _SerialEditRowState extends State<_SerialEditRow> {
   Widget build(BuildContext context) {
     final t = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
     final style = t.bodyStyle.copyWith(fontSize: 13, height: 1);
+    final actions = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          onPressed: _save,
+          tooltip: 'Save',
+          visualDensity: VisualDensity.compact,
+          icon: PhosphorIcon(
+            PhosphorIconsRegular.check,
+            size: 14,
+            color: t.accent,
+          ),
+        ),
+        IconButton(
+          onPressed: widget.onCancel,
+          tooltip: 'Cancel',
+          visualDensity: VisualDensity.compact,
+          icon: PhosphorIcon(
+            PhosphorIconsRegular.x,
+            size: 14,
+            color: t.textTertiary,
+          ),
+        ),
+      ],
+    );
+    if (widget.compact) {
+      return Container(
+        padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
+        decoration: BoxDecoration(
+          color: t.sunken,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: t.accent.withValues(alpha: 0.5)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: _name,
+              autofocus: true,
+              style: style,
+              cursorColor: t.accent,
+              decoration: _decoration(t),
+              onSubmitted: (_) => _save(),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _serial,
+              style: style.copyWith(fontFamily: FfTokens.monoFamily),
+              cursorColor: t.accent,
+              decoration: _decoration(t),
+              onSubmitted: (_) => _save(),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _initials,
+                    style: style,
+                    cursorColor: t.accent,
+                    textCapitalization: TextCapitalization.characters,
+                    decoration: _decoration(t),
+                    onSubmitted: (_) => _save(),
+                  ),
+                ),
+                actions,
+              ],
+            ),
+          ],
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
@@ -1071,26 +1283,7 @@ class _SerialEditRowState extends State<_SerialEditRow> {
               onSubmitted: (_) => _save(),
             ),
           ),
-          IconButton(
-            onPressed: _save,
-            tooltip: 'Save',
-            visualDensity: VisualDensity.compact,
-            icon: PhosphorIcon(
-              PhosphorIconsRegular.check,
-              size: 14,
-              color: t.accent,
-            ),
-          ),
-          IconButton(
-            onPressed: widget.onCancel,
-            tooltip: 'Cancel',
-            visualDensity: VisualDensity.compact,
-            icon: PhosphorIcon(
-              PhosphorIconsRegular.x,
-              size: 14,
-              color: t.textTertiary,
-            ),
-          ),
+          actions,
         ],
       ),
     );

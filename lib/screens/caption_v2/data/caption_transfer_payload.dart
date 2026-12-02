@@ -62,6 +62,8 @@ class CaptionClickSnapshot {
     this.timingHalf,
     this.teamPlayersIsHome,
     this.teamSubjectKind,
+    this.opposingTeamPlayersIsHome,
+    this.opposingTeamSubjectKind,
     this.withTeammatesIsHome,
   });
 
@@ -78,6 +80,8 @@ class CaptionClickSnapshot {
   final String? timingHalf;
   final bool? teamPlayersIsHome;
   final String? teamSubjectKind;
+  final bool? opposingTeamPlayersIsHome;
+  final String? opposingTeamSubjectKind;
   final bool? withTeammatesIsHome;
 
   bool get hasButtons =>
@@ -85,6 +89,7 @@ class CaptionClickSnapshot {
       (verb?.trim().isNotEmpty ?? false) ||
       customVerb.trim().isNotEmpty ||
       teamPlayersIsHome != null ||
+      opposingTeamPlayersIsHome != null ||
       withTeammatesIsHome != null;
 
   Map<String, dynamic> toJson() => {
@@ -101,6 +106,10 @@ class CaptionClickSnapshot {
         if (timingHalf != null) 'timingHalf': timingHalf,
         if (teamPlayersIsHome != null) 'teamPlayersIsHome': teamPlayersIsHome,
         if (teamSubjectKind != null) 'teamSubjectKind': teamSubjectKind,
+        if (opposingTeamPlayersIsHome != null)
+          'opposingTeamPlayersIsHome': opposingTeamPlayersIsHome,
+        if (opposingTeamSubjectKind != null)
+          'opposingTeamSubjectKind': opposingTeamSubjectKind,
         if (withTeammatesIsHome != null)
           'withTeammatesIsHome': withTeammatesIsHome,
       };
@@ -127,6 +136,7 @@ class CaptionClickSnapshot {
     final verb = raw['verb']?.toString().trim();
     final custom = (raw['customVerb'] ?? '').toString();
     final teamRaw = raw['teamPlayersIsHome'];
+    final opposingRaw = raw['opposingTeamPlayersIsHome'];
     final teammatesRaw = raw['withTeammatesIsHome'];
     final snapshot = CaptionClickSnapshot(
       players: players,
@@ -144,6 +154,8 @@ class CaptionClickSnapshot {
       timingHalf: raw['timingHalf']?.toString(),
       teamPlayersIsHome: teamRaw is bool ? teamRaw : null,
       teamSubjectKind: raw['teamSubjectKind']?.toString(),
+      opposingTeamPlayersIsHome: opposingRaw is bool ? opposingRaw : null,
+      opposingTeamSubjectKind: raw['opposingTeamSubjectKind']?.toString(),
       withTeammatesIsHome: teammatesRaw is bool ? teammatesRaw : null,
     );
     return snapshot.hasButtons ? snapshot : null;
@@ -188,6 +200,27 @@ class CaptionTransferPayload {
     };
   }
 
+  /// Photographer name embedded in a Getty/AP-style credit, if any.
+  ///
+  /// Used when a clipboard payload omitted [photographerName] but the caption
+  /// text still has `(Photo by Name/…)` or `(Mandatory Credit: Name/…)`.
+  static String? photographerFromCaptionCredit(String caption) {
+    final photoBy = RegExp(
+      r'\(\s*Photo by\s+(.+?)\s*/',
+      caseSensitive: false,
+    ).firstMatch(caption);
+    if (photoBy != null) {
+      final name = photoBy.group(1)?.trim() ?? '';
+      if (name.isNotEmpty) return name;
+    }
+    final mandatory = RegExp(
+      r'\(\s*Mandatory Credit:\s*(.+?)\s*/',
+      caseSensitive: false,
+    ).firstMatch(caption);
+    final name = mandatory?.group(1)?.trim() ?? '';
+    return name.isEmpty ? null : name;
+  }
+
   /// Caption text with [sourcePhotographer] replaced by the destination photo's
   /// IPTC photographer. The rest of the caption, including the agency credit,
   /// stays as copied.
@@ -197,7 +230,10 @@ class CaptionTransferPayload {
     required String destinationPhotographer,
     bool removeDiacritics = false,
   }) {
-    final source = sourcePhotographer.trim();
+    var source = sourcePhotographer.trim();
+    if (source.isEmpty) {
+      source = photographerFromCaptionCredit(caption)?.trim() ?? '';
+    }
     final destination = destinationPhotographer.trim();
     if (caption.isEmpty || source.isEmpty || destination.isEmpty) {
       return caption;
