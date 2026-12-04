@@ -69,6 +69,7 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
   bool _hideFirebar = true;
   bool _crash = true;
   int _lowRes = 3000;
+  int _saveQuality = PreferencesService.saveJpegQualityDefault;
   late final TextEditingController _lowResCtrl;
 
   @override
@@ -98,6 +99,7 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
     final hide = await prefs.getHideFirebar();
     final crash = await prefs.getSendCrashReports();
     final low = await prefs.getResolutionWarningThreshold();
+    final saveQuality = await prefs.getSaveJpegQuality();
     if (!mounted) return;
     setState(() {
       _ftp = ftp;
@@ -109,6 +111,7 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
       _crash = crash;
       _lowRes = low;
       _lowResCtrl.text = '$low';
+      _saveQuality = saveQuality;
     });
   }
 
@@ -384,6 +387,87 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
                       widget.onEditRosters!();
                     }),
                 ]),
+                const SizedBox(height: 18),
+                _section('SAVE', [
+                  PopupMenuButton<int>(
+                    tooltip: 'Save quality',
+                    initialValue:
+                        PreferencesService.nearestSaveJpegQualityPreset(
+                      _saveQuality,
+                    ),
+                    onSelected: (quality) async {
+                      setState(() => _saveQuality = quality);
+                      await _prefs?.saveSaveJpegQuality(quality);
+                    },
+                    itemBuilder: (context) => [
+                      for (final preset
+                          in PreferencesService.saveJpegQualityPresets)
+                        PopupMenuItem<int>(
+                          value: preset.quality,
+                          child: Text(
+                            '${preset.label} (${preset.quality})',
+                            style: const TextStyle(
+                              fontFamily: MobileDesign.font,
+                              fontSize: 14,
+                              color: MobileDesign.text,
+                            ),
+                          ),
+                        ),
+                    ],
+                    color: MobileDesign.surface,
+                    child: SizedBox(
+                      height: 50,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        child: Row(
+                          children: [
+                            const Expanded(
+                              child: Text(
+                                'Save quality',
+                                style: TextStyle(
+                                  fontFamily: MobileDesign.font,
+                                  fontSize: 15,
+                                  color: MobileDesign.text,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              PreferencesService.saveJpegQualityLabel(
+                                PreferencesService
+                                    .nearestSaveJpegQualityPreset(
+                                  _saveQuality,
+                                ),
+                              ),
+                              style: const TextStyle(
+                                fontFamily: MobileDesign.font,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: MobileDesign.textSecondary,
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            const Icon(
+                              PhosphorIconsRegular.caretDown,
+                              size: 14,
+                              color: MobileDesign.textSecondary,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ]),
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(4, 6, 4, 0),
+                  child: Text(
+                    'JPEG quality when saving an edited photo. Caption-only saves keep the original file.',
+                    style: TextStyle(
+                      fontFamily: MobileDesign.font,
+                      fontSize: 12,
+                      color: MobileDesign.textSecondary,
+                    ),
+                  ),
+                ),
                 const SizedBox(height: 18),
                 const Padding(
                   padding: EdgeInsets.only(left: 4, bottom: 6),

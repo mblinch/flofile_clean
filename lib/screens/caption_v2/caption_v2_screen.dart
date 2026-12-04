@@ -353,7 +353,8 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
       } else if (_controller.hasInlineSaveWarning) {
         // Missing photographer: reserved banner only (no Actions swipe).
       } else if (status != null &&
-          (_isErrorStatus(status) || _isFtpStatus(status))) {
+          (_isErrorStatus(status) || _isFtpStatus(status)) &&
+          !(_phoneUi && _isRoutineCaptionToast(status))) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           final messenger = ScaffoldMessenger.maybeOf(context);
@@ -484,6 +485,15 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
     } finally {
       _serialBylinesPromptOpen = false;
     }
+  }
+
+  static bool _isRoutineCaptionToast(String message) {
+    final value = message.toLowerCase().trim();
+    return value == 'saved' ||
+        value.startsWith('saved ') ||
+        value.startsWith('caption saved') ||
+        value.startsWith('caption pasted') ||
+        value.startsWith('caption copied');
   }
 
   static bool _isErrorStatus(String message) {
@@ -1219,6 +1229,19 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
     );
   }
 
+  bool get _phoneUi =>
+      useIsMobile(context) ||
+      captionV2ForceMobilePreview.value ||
+      kCaptionV2MobileDefine;
+
+  /// Phone: no bottom toast for routine caption feedback (saved / pasted / copied).
+  void _toastIfDesktop(String message) {
+    if (!mounted || _phoneUi) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
   Future<void> _copySelection() async {
     final payload = CaptionTransferPayload(
       caption: _controller.displayedCaption,
@@ -1232,9 +1255,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
     );
     await Clipboard.setData(ClipboardData(text: payload.encode()));
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Caption copied')),
-    );
+    _toastIfDesktop('Caption copied');
   }
 
   Future<void> _pasteSelection() async {
@@ -1242,23 +1263,17 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
     final payload = CaptionTransferPayload.decode(data?.text ?? '');
     if (!mounted) return;
     if (payload == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No caption found on clipboard')),
-      );
+      _toastIfDesktop('No caption found on clipboard');
       return;
     }
     await _controller.applyTransferredCaption(payload);
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Caption pasted')),
-    );
+    _toastIfDesktop('Caption pasted');
   }
 
   Future<void> _pastePreviousSelection() async {
     if (!await _controller.applyPreviousCaption()) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No previous caption available')),
-      );
+      _toastIfDesktop('No previous caption available');
     }
   }
 
@@ -2409,7 +2424,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
       onFtp: c.ftpModeEnabled
           ? () => unawaited(_saveAndFtpCurrent())
           : null,
-      ftpLabel: c.ftpButtonLabel,
+      ftpLabel: c.ftpMobileButtonLabel,
       showFtp: c.ftpModeEnabled,
       onEditRosters: _editRosters,
     );
@@ -4354,7 +4369,8 @@ class _DesktopBody extends StatefulWidget {
 }
 
 class _DesktopBodyState extends State<_DesktopBody> {
-  /// Default picker view (scroll list). Null returns to the classic columns.
+  /// Default picker view (scroll list of number tiles). Null returns to the
+  /// classic name columns.
   DrumPickerMode? _drumMode = DrumPickerMode.scroll;
 
   @override

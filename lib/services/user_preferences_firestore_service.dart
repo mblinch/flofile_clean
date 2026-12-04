@@ -7,8 +7,8 @@ import 'package:firebase_core/firebase_core.dart';
 import 'app_defaults_firestore_service.dart';
 import 'preferences_service.dart';
 
-/// Syncs per-user preferences (captions, verbs, FTP, etc.) to Firestore so
-/// settings follow the account across machines.
+/// Syncs per-user preferences (captions, verbs, etc.) to Firestore so settings
+/// follow the account across machines. FTP settings stay on-device only.
 ///
 /// Document: `users/{uid}/preferences/current`
 ///

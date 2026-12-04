@@ -4,6 +4,9 @@ import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
+import '../metadata/jpeg/dart_jpeg_caption_writer.dart';
+import '../metadata/jpeg/dart_jpeg_metadata_reader.dart';
+import '../services/preferences_service.dart';
 import '../utils/exiftool_helper.dart';
 import 'photo_adjust_config.dart';
 import 'photo_adjustments.dart';
@@ -119,7 +122,7 @@ Uint8List bakeGradedJpeg(PhotoGradeBakeRequest request) {
     oriented = img.copyRotate(oriented, angle: turns * 90);
   }
   return Uint8List.fromList(
-    img.encodeJpg(oriented, quality: PhotoAdjustConfig.exportJpegQuality),
+    img.encodeJpg(oriented, quality: request.quality),
   );
 }
 
@@ -160,6 +163,7 @@ class PhotoGradeBakeRequest {
     required this.cropHeight,
     this.quarterTurns = 0,
     this.straightenDegrees = 0,
+    this.quality = PhotoAdjustConfig.exportJpegQuality,
   });
 
   final Uint8List bytes;
@@ -181,6 +185,8 @@ class PhotoGradeBakeRequest {
   final int quarterTurns;
   /// Fine CW straighten before crop (degrees).
   final double straightenDegrees;
+  /// JPEG quality 1–100 for the baked output.
+  final int quality;
 }
 
 /// Writes a graded JPEG over [path], copying ALL metadata back with exiftool.
@@ -196,11 +202,16 @@ Future<void> writeGradedJpeg({
   double cropHeight = 1,
   int quarterTurns = 0,
   double straightenDegrees = 0,
+  int? quality,
 }) async {
   final lower = p.extension(path).toLowerCase();
   if (lower != '.jpg' && lower != '.jpeg') {
     throw StateError('Only JPEG photos can be edited.');
   }
+  final prefs = await PreferencesService.getInstance();
+  final jpegQuality = PreferencesService.clampSaveJpegQuality(
+    quality ?? await prefs.getSaveJpegQuality(),
+  );
   final original = await File(path).readAsBytes();
   final crop = PhotoCrop(
     left: cropLeft,
@@ -218,6 +229,7 @@ Future<void> writeGradedJpeg({
     crop: crop,
     quarterTurns: turns,
     straightenDegrees: straighten,
+    quality: jpegQuality,
   );
   if (gpuBytes != null) {
     graded = gpuBytes;
@@ -242,9 +254,13 @@ Future<void> writeGradedJpeg({
         cropHeight: cropHeight,
         quarterTurns: turns,
         straightenDegrees: straighten,
+        quality: jpegQuality,
       ),
     );
   }
+
+  // Capture caption IPTC/XMP before we replace the file (iOS has no exiftool).
+  final priorMeta = DartJpegMetadataReader.readBytes(original);
 
   final temp = File(
     p.join(
@@ -266,15 +282,34 @@ Future<void> writeGradedJpeg({
       '-unsafe',
       '-Orientation#=1',
       '-ThumbnailImage=',
+      '-PreviewImage=',
       temp.path,
     ]);
-    if (!copied.isSuccess) {
-      throw StateError(
-        'Could not keep the caption metadata on the edited photo.',
+    if (copied.isSuccess) {
+      final withMeta = await temp.readAsBytes();
+      await staged.writeAsBytes(withMeta, flush: true);
+    } else {
+      // Phone / no-exiftool: still commit the cropped/graded pixels so Share
+      // and AirDrop send the edited frame, then re-apply caption tags in Dart.
+      debugPrint(
+        'writeGradedJpeg: exiftool unavailable; writing pixels + dart metadata',
       );
+      var out = graded;
+      final values = _stringMetaMap(priorMeta);
+      if (values.isNotEmpty) {
+        try {
+          out = const DartJpegCaptionWriter().writeToBytes(out, values);
+        } catch (e, st) {
+          debugPrint('writeGradedJpeg: dart metadata restore failed: $e\n$st');
+        }
+      }
+      await staged.writeAsBytes(out, flush: true);
     }
-    final withMeta = await temp.readAsBytes();
-    await staged.writeAsBytes(withMeta, flush: true);
+    // Replace in place. delete+rename avoids platforms that refuse overwrite.
+    final target = File(path);
+    if (await target.exists()) {
+      await target.delete();
+    }
     await staged.rename(path);
   } finally {
     if (await temp.exists()) {
@@ -286,16 +321,68 @@ Future<void> writeGradedJpeg({
   }
 }
 
+/// Flattens [DartJpegMetadataReader] values into ExifTool-style string tags.
+Map<String, String> _stringMetaMap(Map<String, dynamic> raw) {
+  final out = <String, String>{};
+  void put(String key, dynamic value) {
+    if (value == null) return;
+    if (value is List) {
+      final joined = value
+          .map((e) => e.toString().trim())
+          .where((s) => s.isNotEmpty)
+          .join(', ');
+      if (joined.isEmpty) return;
+      out.putIfAbsent(key, () => joined);
+      return;
+    }
+    final t = value.toString().trim();
+    if (t.isEmpty) return;
+    out.putIfAbsent(key, () => t);
+  }
+
+  // Prefer short IPTC keys the dart writer already understands.
+  const keys = <String>[
+    'ObjectName',
+    'Headline',
+    'Caption-Abstract',
+    'Description',
+    'Keywords',
+    'By-line',
+    'By-lineTitle',
+    'Credit',
+    'Source',
+    'CopyrightNotice',
+    'City',
+    'Province-State',
+    'Country-PrimaryLocationName',
+    'Country-PrimaryLocationCode',
+    'Sub-location',
+    'SpecialInstructions',
+    'Writer-Editor',
+    'Category',
+    'SupplementalCategories',
+    'OriginalTransmissionReference',
+    'Urgency',
+    'XMP-getty:Personality',
+    'Personality',
+  ];
+  for (final key in keys) {
+    put(key, raw[key] ?? raw['IPTC:$key']);
+  }
+  return out;
+}
+
 Future<Uint8List?> _bakeOnGpu({
   required Uint8List bytes,
   required PhotoAdjustments adjustments,
   required PhotoCrop crop,
   int quarterTurns = 0,
   double straightenDegrees = 0,
+  int quality = PhotoAdjustConfig.exportJpegQuality,
 }) async {
   try {
     // Bake orientation into pixels first so GPU UVs match upright layout.
-    final oriented = await _orientedJpegBytes(bytes);
+    final oriented = await _orientedJpegBytes(bytes, quality: quality);
     final hasStraighten = straightenDegrees.abs() > 1e-6;
     final engine = PhotoGradeEngine();
     // Straighten needs the full graded frame; crop afterward in CPU space.
@@ -342,7 +429,7 @@ Future<Uint8List?> _bakeOnGpu({
       out = img.copyRotate(out, angle: turns * 90);
     }
     return Uint8List.fromList(
-      img.encodeJpg(out, quality: PhotoAdjustConfig.exportJpegQuality),
+      img.encodeJpg(out, quality: quality),
     );
   } catch (e, st) {
     debugPrint('GPU grade bake failed, falling back to CPU: $e\n$st');
@@ -350,7 +437,10 @@ Future<Uint8List?> _bakeOnGpu({
   }
 }
 
-Future<Uint8List> _orientedJpegBytes(Uint8List bytes) async {
+Future<Uint8List> _orientedJpegBytes(
+  Uint8List bytes, {
+  int quality = PhotoAdjustConfig.exportJpegQuality,
+}) async {
   final decoded = img.decodeImage(bytes);
   if (decoded == null) return bytes;
   final hasExifOrientation = decoded.exif.imageIfd.hasOrientation &&
@@ -359,7 +449,7 @@ Future<Uint8List> _orientedJpegBytes(Uint8List bytes) async {
   if (!hasExifOrientation) return bytes;
   final oriented = img.bakeOrientation(decoded);
   return Uint8List.fromList(
-    img.encodeJpg(oriented, quality: PhotoAdjustConfig.exportJpegQuality),
+    img.encodeJpg(oriented, quality: quality),
   );
 }
 

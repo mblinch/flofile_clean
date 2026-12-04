@@ -19,9 +19,15 @@ abstract final class MobileDesign {
   static const accent = Color(0xFF4A7A96);
   static const accentSoft = Color(0xFF20313C);
   static const accentEdge = Color(0xFF3A6076);
+  static const accentBright = Color(0xFF5A8EAB);
   static const gold = Color(0xFFE8C547);
   static const ok = Color(0xFF7FD6A0);
   static const warm = Color(0xFFE8763A);
+  static const danger = Color(0xFFF07167);
+  static const windowBg = Color(0xFF07090A);
+  static const sentMount = Color(0xFF1B3125);
+  static const captionedWord = Color(0xFF6FA3C2);
+  static const newWord = Color(0xFF8FB8E8);
 
   static const errorBg = Color(0xFF3A1D1F);
   static const errorFg = Color(0xFFF3A49D);
@@ -49,18 +55,21 @@ abstract final class MobileDesign {
   static const successFg = ok;
   static const statusCaptioned = Color(0xFF4CC38A);
   static const statusTodo = Color(0xFFE2B84A);
-  static const statusNew = Color(0xFF8FB6E0);
+  static const statusNew = newWord;
 
-  static const headerH = 30.0;
+  static const headerH = 36.0;
   static const photoH = 196.0;
   static const bannerH = 30.0;
   static const captionBoxH = 72.0;
   static const tabH = 38.0;
   static const playerH = 50.0;
+  /// Max roster tile height when stretching to fill (final mobile captioning).
+  static const playerHMax = 64.0;
   static const otherH = 44.0;
-  static const actionRowH = 44.0;
+  static const actionRowH = 36.0;
   static const searchH = 40.0;
-  static const dockH = 44.0;
+  /// Dock / action-row control height (also used by the top caption header).
+  static const dockH = 36.0;
   static const playerGap = 5.0;
   static const playerRadius = 9.0;
   static const dockRadius = 11.0;
@@ -99,19 +108,36 @@ class MobileSafeHeader extends StatelessWidget {
     super.key,
     required this.child,
     this.height = 30,
+    this.background,
+    this.topInsetSlack = 0,
   });
 
   final Widget child;
   final double height;
 
+  /// When set, paints behind the status bar / island as well as the header row.
+  final Color? background;
+
+  /// Pull the header row closer to the island (subtracted from view padding).
+  final double topInsetSlack;
+
   @override
   Widget build(BuildContext context) {
-    return SafeArea(
-      bottom: false,
-      child: SizedBox(
-        height: height,
-        width: double.infinity,
-        child: child,
+    final rawTop = MediaQuery.viewPaddingOf(context).top;
+    final top = (rawTop - topInsetSlack).clamp(0.0, rawTop);
+    final row = SizedBox(
+      height: height,
+      width: double.infinity,
+      child: child,
+    );
+    if (background == null) {
+      return SafeArea(bottom: false, child: row);
+    }
+    return ColoredBox(
+      color: background!,
+      child: Padding(
+        padding: EdgeInsets.only(top: top),
+        child: row,
       ),
     );
   }

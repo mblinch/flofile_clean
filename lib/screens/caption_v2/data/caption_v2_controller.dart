@@ -844,6 +844,16 @@ class CaptionV2Controller extends ChangeNotifier {
   final Map<String, JpegPickFlags> pickFlagsByPath = {};
   bool cardIngestBusy = false;
   String? cardIngestStatus;
+  /// Live counts while [cardIngestBusy] (copied / matched during scan).
+  int cardIngestScanned = 0;
+  int cardIngestMatched = 0;
+  int cardIngestCopied = 0;
+  /// Locked photos shown on the ingest screen (copying, copied, or skipped).
+  final List<CardIngestItem> cardIngestItems = [];
+  /// New picks from the last card ingest the user hasn't opened yet.
+  int cardIngestUnseen = 0;
+  /// Paths copied by the most recent card ingest (for jumping to first new).
+  List<String> cardIngestLastCopied = [];
   bool burstDetectionEnabled = false;
   bool serialBylinesEnabled = false;
   bool loadingImages = false;
@@ -2245,10 +2255,47 @@ class CaptionV2Controller extends ChangeNotifier {
     if (name == null || name.isEmpty) return 'FTP';
     return 'FTP: $name';
   }
+
+  /// Mobile dock FTP label — never includes the profile name.
+  String get ftpMobileButtonLabel {
+    final selected = orderedSelectedImagePaths.length;
+    if (selected > 1) return 'FTP $selected';
+    return 'FTP';
+  }
   int queuedCount = 0;
   String? lastSentLabel;
   bool transmitting = false;
   final List<FtpHistoryEntry> ftpHistory = [];
+
+  /// Failed paths from the last FTP batch; stays until retry or dismiss.
+  List<String> ftpUnresolvedFailedPaths = [];
+
+  /// Count shown on the "Sent N · just now" pill; cleared after ~5s or new send.
+  int ftpJustSentCount = 0;
+  DateTime? ftpJustSentAt;
+
+  /// User stopped a send — gold pill until opened or another send starts.
+  bool ftpStoppedPending = false;
+  int ftpStoppedSent = 0;
+  int ftpStoppedTotal = 0;
+  List<String> ftpStoppedRemainingPaths = [];
+
+  /// Host / profile for the open (or last) FTP session sheet header.
+  String? ftpSessionHost;
+  String? ftpSessionProfileLabel;
+
+  /// Failures accumulated during the open FTP session (copied into
+  /// [ftpUnresolvedFailedPaths] when the batch finishes).
+  final List<String> _ftpSessionFailedPaths = [];
+
+  /// All paths queued in the current FTP session, in order.
+  final List<String> _ftpSessionBatchPaths = [];
+
+  /// Paths that completed successfully in the current session.
+  final List<String> _ftpSessionSucceededPaths = [];
+
+  /// Last job removed via [removeQueuedFtp] (for Undo snackbar).
+  _FtpSendJob? _ftpLastRemovedJob;
 
   /// Caption session whose uploads the history panel shows. Null on a session
   /// that was already open before sessions were tagged.
@@ -4702,6 +4749,134 @@ class CaptionV2Controller extends ChangeNotifier {
 
   bool isFromCard(String path) => cardIngestedImages.contains(path);
 
+  /// First session index among [cardIngestLastCopied], or null if none remain.
+  int? firstCardIngestNewIndex() {
+    for (final path in cardIngestLastCopied) {
+      final index = imagePaths.indexOf(path);
+      if (index >= 0) return index;
+    }
+    return null;
+  }
+
+  void acknowledgeCardIngestUnseen() {
+    if (cardIngestUnseen == 0) return;
+    cardIngestUnseen = 0;
+    notifyListeners();
+  }
+
+  void dismissFtpFailures() {
+    if (ftpUnresolvedFailedPaths.isEmpty) return;
+    ftpUnresolvedFailedPaths = [];
+    notifyListeners();
+  }
+
+  void clearFtpJustSent() {
+    if (ftpJustSentAt == null && ftpJustSentCount == 0) return;
+    ftpJustSentAt = null;
+    ftpJustSentCount = 0;
+    notifyListeners();
+  }
+
+  /// Clears the gold "Stopped" pill (opening the sheet or starting a new send).
+  void acknowledgeFtpStopped() {
+    if (!ftpStoppedPending) return;
+    ftpStoppedPending = false;
+    notifyListeners();
+  }
+
+  /// Paths in the open FTP batch, ordered sent → sending → waiting.
+  List<String> get ftpSessionBatchPaths =>
+      List<String>.unmodifiable(_ftpSessionBatchPaths);
+
+  List<String> get ftpSessionSucceededPaths =>
+      List<String>.unmodifiable(_ftpSessionSucceededPaths);
+
+  int get ftpSessionDoneCount => _ftpSessionOk;
+
+  int get ftpSessionTotalCount =>
+      transmitting ? _ftpSessionTotal : ftpStoppedTotal;
+
+  /// Remove a waiting job from the queue. Cannot remove the file on the wire.
+  bool removeQueuedFtp(String path) {
+    if (ftpActiveProgress.containsKey(path)) return false;
+    final index = _ftpWait.indexWhere((job) => job.path == path);
+    if (index < 0) return false;
+    _ftpLastRemovedJob = _ftpWait.removeAt(index);
+    _ftpSessionBatchPaths.remove(path);
+    if (_ftpSessionTotal > 0) _ftpSessionTotal--;
+    queuedCount = _ftpWait.length;
+    _publishFtpProgress(force: true);
+    notifyListeners();
+    return true;
+  }
+
+  /// Undo a [removeQueuedFtp] by putting the job back at the end of the queue.
+  bool undoRemoveQueuedFtp() {
+    final job = _ftpLastRemovedJob;
+    if (job == null) return false;
+    if (_ftpWait.any((j) => j.path == job.path) ||
+        ftpActiveProgress.containsKey(job.path)) {
+      _ftpLastRemovedJob = null;
+      return false;
+    }
+    _ftpLastRemovedJob = null;
+    if (!_ftpSessionOpen) {
+      // Session already finished — re-queue through the normal path.
+      unawaited(transmitPaths([job.path]));
+      return true;
+    }
+    _ftpWait.add(job);
+    if (!_ftpSessionBatchPaths.contains(job.path)) {
+      _ftpSessionBatchPaths.add(job.path);
+    }
+    _ftpSessionTotal++;
+    queuedCount = _ftpWait.length;
+    _publishFtpProgress(force: true);
+    unawaited(_ensureFtpDrain());
+    notifyListeners();
+    return true;
+  }
+
+  /// Short user-built caption line for the FTP sheet (players + verb).
+  ({String body, String verb}) ftpCaptionLineFor(String path) {
+    for (final entry in captionHistory) {
+      if (entry.imagePath == path && entry.body.trim().isNotEmpty) {
+        return (body: entry.body.trim(), verb: entry.verbText.trim());
+      }
+    }
+    if (path == currentPath) {
+      final body = buildCaptionBody().trim();
+      if (body.isNotEmpty) {
+        return (body: body, verb: _captionHistoryVerbText().trim());
+      }
+      final manual = manualCaptionOverride?.trim();
+      if (manual != null && manual.isNotEmpty) {
+        return (body: manual, verb: '');
+      }
+    }
+    final clicks = _clicksByPath[path];
+    if (clicks != null && clicks.hasButtons) {
+      final names = [
+        for (final player in clicks.players)
+          [
+            player.fullName,
+            if (player.jerseyNumber != null && player.jerseyNumber!.isNotEmpty)
+              '#${player.jerseyNumber}',
+          ].join(' '),
+      ].where((s) => s.trim().isNotEmpty).join('; ');
+      final verb = (clicks.customVerb.trim().isNotEmpty
+              ? clicks.customVerb.trim()
+              : (clicks.verb?.trim() ?? ''))
+          .trim();
+      final body = [
+        if (names.isNotEmpty) names,
+        if (verb.isNotEmpty) verb,
+      ].join(' ');
+      if (body.isNotEmpty) return (body: body, verb: verb);
+    }
+    return (body: '', verb: '');
+  }
+
   /// Copy externally opened / AirDropped images into the open session folder.
   ///
   /// Unlike [ingestFromCard], every supported image is copied (no pick-flag
@@ -4823,10 +4998,11 @@ class CaptionV2Controller extends ChangeNotifier {
     }
   }
 
-  /// USB/SD card ingest for mobile: system folder picker → copy only
-  /// tagged / locked / rated JPEGs into the open session folder.
+  /// USB/SD card ingest for mobile. On iOS the Files picker must grant the
+  /// card (Locations → card folder → Open). Only locked photos are copied.
   Future<CardIngestResult?> ingestFromCard({
     CardIngestProgress? onProgress,
+    bool forcePicker = false,
   }) async {
     final folder = _openFolderPath;
     if (folder == null || folder.isEmpty) {
@@ -4841,21 +5017,44 @@ class CaptionV2Controller extends ChangeNotifier {
     if (cardIngestBusy) return null;
 
     cardIngestBusy = true;
-    cardIngestStatus = 'Choose USB or SD card…';
+    cardIngestStatus = 'Opening Files…';
+    cardIngestScanned = 0;
+    cardIngestMatched = 0;
+    cardIngestCopied = 0;
+    cardIngestItems.clear();
     notifyListeners();
 
     try {
-      final result = await CardIngestService.ingestFromUsbPicker(
+      final result = await CardIngestService.ingestAttachedCard(
         destFolder: folder,
+        forcePicker: forcePicker,
+        onVolumeReady: () {
+          cardIngestStatus = 'Reading locked photos…';
+          notifyListeners();
+        },
+        onItem: (item) {
+          final index = cardIngestItems.indexWhere(
+            (e) => e.sourcePath == item.sourcePath,
+          );
+          if (index >= 0) {
+            cardIngestItems[index] = item;
+          } else {
+            cardIngestItems.add(item);
+          }
+          notifyListeners();
+        },
         onProgress: ({
           required int scanned,
           required int matched,
           required int copied,
           required String? currentName,
         }) {
+          cardIngestScanned = scanned;
+          cardIngestMatched = matched;
+          cardIngestCopied = copied;
           cardIngestStatus = currentName == null
-              ? 'Scanning card…'
-              : 'Importing picks… $copied copied ($scanned scanned)';
+              ? 'Reading locked photos…'
+              : 'Importing locked photos… $copied copied';
           onProgress?.call(
             scanned: scanned,
             matched: matched,
@@ -4886,19 +5085,24 @@ class CaptionV2Controller extends ChangeNotifier {
 
       // Folder watch / poll will pick up copies; nudge a scan so they appear now.
       if (result.copiedPaths.isNotEmpty) {
+        cardIngestLastCopied = List<String>.from(result.copiedPaths);
+        cardIngestUnseen = result.copied;
         cardIngestStatus =
-            'Imported ${result.copied} of ${result.matched} picks';
+            'Imported ${result.copied} locked photo${result.copied == 1 ? '' : 's'}';
         await refreshOpenFolder();
       } else if (result.matched == 0) {
         cardIngestStatus =
-            'No tagged, locked, or rated photos on this card (${result.scanned} scanned)';
+            'No locked photos on this card (${result.scanned} scanned)';
       } else {
         cardIngestStatus =
-            'Nothing new to import (${result.matched} picks already in session)';
+            'Nothing new to import (${result.matched} locked already in session)';
       }
       return result;
     } finally {
       cardIngestBusy = false;
+      cardIngestScanned = 0;
+      cardIngestMatched = 0;
+      cardIngestCopied = 0;
       notifyListeners();
     }
   }
@@ -4924,6 +5128,8 @@ class CaptionV2Controller extends ChangeNotifier {
     final generation = ++_folderWatchGeneration;
     _previewWarmGeneration++; // cancel neighbor preview warm for prior folder
     _thumbWarmGeneration++; // cancel full-folder thumb warm for prior folder
+    // Prior shoot's JPEG bytes must not sit until LRU fills — phone Jetsam.
+    OrientedImageBytes.clear();
     _stopFolderWatch();
     try {
       await NativeFilePicker.ensureMediaReadPermission();
@@ -4965,6 +5171,11 @@ class CaptionV2Controller extends ChangeNotifier {
       captionedImages.clear();
       sentImages.clear();
       cardIngestedImages.clear();
+      cardIngestLastCopied = [];
+      cardIngestUnseen = 0;
+      cardIngestScanned = 0;
+      cardIngestMatched = 0;
+      cardIngestCopied = 0;
       pickFlagsByPath.clear();
       captureByPath.clear();
       currentIptcMeta = {};
@@ -5086,18 +5297,19 @@ class CaptionV2Controller extends ChangeNotifier {
 
     // Current + neighbors at the layout's preview size (phone band or desktop).
     final warmWidth = previewWarmMaxWidth;
-    for (final i in [index, index + 1, index - 1, index + 2, index + 3]) {
+    final phone = warmWidth == OrientedImageBytes.mobilePreviewMaxWidth;
+    final neighborOffsets =
+        phone ? const [0, 1, -1, 2] : const [0, 1, -1, 2, 3];
+    for (final offset in neighborOffsets) {
+      final i = index + offset;
       if (i < 0 || i >= paths.length) continue;
       addJob(paths[i], warmWidth);
     }
 
-    // Phone: also warm the fullscreen tap size for current ±1 so the first
-    // enlarge isn't a cold full-JPEG decode.
-    if (warmWidth == OrientedImageBytes.mobilePreviewMaxWidth) {
-      for (final i in [index, index + 1, index - 1]) {
-        if (i < 0 || i >= paths.length) continue;
-        addJob(paths[i], OrientedImageBytes.mobileFullscreenMaxWidth);
-      }
+    // Phone: warm fullscreen for the current frame only (neighbors stay at
+    // band size) so we don't double-cache every neighbor at 1080 + 1600.
+    if (phone) {
+      addJob(paths[index], OrientedImageBytes.mobileFullscreenMaxWidth);
     }
 
     await OrientedImageBytes.prefetchAll(
@@ -5110,12 +5322,29 @@ class CaptionV2Controller extends ChangeNotifier {
     final paths = List<String>.from(imagePaths);
     if (paths.isEmpty) return;
     final index = currentIndex.clamp(0, paths.length - 1);
-    // From the current frame forward (what the user scrolls into next), then
-    // wrap so the top of the strip finishes too.
-    final ordered = <String>[
-      ...paths.sublist(index),
-      ...paths.sublist(0, index),
-    ];
+    final phone =
+        previewWarmMaxWidth == OrientedImageBytes.mobilePreviewMaxWidth;
+
+    late final List<String> ordered;
+    if (phone) {
+      // Phone: warm a window around the current frame. Scroll-ahead continues
+      // via [warmThumbnailPaths]; whole-folder warmup blew Jetsam budgets.
+      const radius = 48;
+      final start = (index - radius).clamp(0, paths.length);
+      final end = (index + radius + 1).clamp(0, paths.length);
+      final window = paths.sublist(start, end);
+      final local = (index - start).clamp(0, window.length);
+      ordered = [
+        ...window.sublist(local),
+        ...window.sublist(0, local),
+      ];
+    } else {
+      // Desktop: from the current frame forward, then wrap.
+      ordered = [
+        ...paths.sublist(index),
+        ...paths.sublist(0, index),
+      ];
+    }
     final jobs = <OrientedPrefetchJob>[
       for (final path in ordered)
         OrientedPrefetchJob(
@@ -5131,6 +5360,7 @@ class CaptionV2Controller extends ChangeNotifier {
 
   /// Warm grid thumbs for [paths] (scroll-ahead). Safe to call often.
   void warmThumbnailPaths(Iterable<String> paths) {
+    final gen = _thumbWarmGeneration;
     final jobs = <OrientedPrefetchJob>[
       for (final path in paths)
         if (!OrientedImageBytes.isCached(
@@ -5144,7 +5374,10 @@ class CaptionV2Controller extends ChangeNotifier {
     ];
     if (jobs.isEmpty) return;
     unawaited(
-      OrientedImageBytes.prefetchAll(jobs, isCurrent: () => true),
+      OrientedImageBytes.prefetchAll(
+        jobs,
+        isCurrent: () => gen == _thumbWarmGeneration,
+      ),
     );
   }
 
@@ -12487,14 +12720,20 @@ class CaptionV2Controller extends ChangeNotifier {
     if (selected.length >= 2) {
       setSelectedImagePaths(result.failedPaths);
     }
-    if (result.anySucceeded && advance) {
-      if (selected.length >= 2 && result.succeededPaths.isNotEmpty) {
-        advancePastHandledChain(
-          result.succeededPaths,
-          keepSearchOpen: keepFirebar,
-        );
-      } else if (path != null) {
-        goToFrameAfter(path, keepSearchOpen: keepFirebar);
+    if (result.anySucceeded) {
+      if (cardIngestUnseen > 0) {
+        cardIngestUnseen = 0;
+        notifyListeners();
+      }
+      if (advance) {
+        if (selected.length >= 2 && result.succeededPaths.isNotEmpty) {
+          advancePastHandledChain(
+            result.succeededPaths,
+            keepSearchOpen: keepFirebar,
+          );
+        } else if (path != null) {
+          goToFrameAfter(path, keepSearchOpen: keepFirebar);
+        }
       }
     }
     return result.anySucceeded;
@@ -13160,11 +13399,33 @@ class CaptionV2Controller extends ChangeNotifier {
       _ftpSessionError = null;
       _ftpCopyError = null;
       _ftpSessionDuplicateFolder = duplicateFolder;
+      _ftpSessionFailedPaths.clear();
+      _ftpSessionBatchPaths
+        ..clear()
+        ..addAll(toSend);
+      _ftpSessionSucceededPaths.clear();
+      _ftpLastRemovedJob = null;
+      ftpSessionHost = host;
+      ftpSessionProfileLabel =
+          (profileName ?? ftpProfileName)?.trim().isNotEmpty == true
+              ? (profileName ?? ftpProfileName)!.trim()
+              : 'FTP';
+      ftpJustSentAt = null;
+      ftpJustSentCount = 0;
+      ftpStoppedPending = false;
+      ftpStoppedSent = 0;
+      ftpStoppedTotal = 0;
+      ftpStoppedRemainingPaths = [];
       transmitting = true;
       transmitProgress = 0;
       transmitStatus = jobs.length > 1 ? 'Connecting…' : 'Uploading…';
     } else {
       _ftpSessionTotal += jobs.length;
+      for (final path in toSend) {
+        if (!_ftpSessionBatchPaths.contains(path)) {
+          _ftpSessionBatchPaths.add(path);
+        }
+      }
     }
     _ftpWait.addAll(jobs);
     queuedCount = _ftpWait.length;
@@ -13310,6 +13571,7 @@ class CaptionV2Controller extends ChangeNotifier {
       if (!applied) {
         error = 'IPTC template apply failed before FTP';
         _ftpSessionError = error;
+        _ftpSessionFailedPaths.add(path);
         await _recordFtpHistory(
           FtpHistoryEntry(
             at: DateTime.now(),
@@ -13359,11 +13621,15 @@ class CaptionV2Controller extends ChangeNotifier {
       success = result.success && !cancelled;
       if (success) {
         _ftpSessionOk++;
+        if (!_ftpSessionSucceededPaths.contains(path)) {
+          _ftpSessionSucceededPaths.add(path);
+        }
         sentImages.add(path);
         savedImages.add(path);
       } else if (!cancelled) {
         error = result.details ?? result.error ?? 'Upload failed';
         _ftpSessionError = error;
+        _ftpSessionFailedPaths.add(path);
       } else {
         error = 'Cancelled';
       }
@@ -13389,6 +13655,20 @@ class CaptionV2Controller extends ChangeNotifier {
 
   void cancelFtp() {
     if (!_ftpSessionOpen && !transmitting && _ftpWait.isEmpty) return;
+    // Snapshot remaining before clearing the wait queue so mobile UI can
+    // offer "Send them" immediately (finish still runs after the drain).
+    final remaining = <String>[
+      ...ftpActiveProgress.keys,
+      for (final job in _ftpWait) job.path,
+    ];
+    ftpStoppedRemainingPaths = remaining;
+    ftpStoppedSent = _ftpSessionOk;
+    ftpStoppedTotal = _ftpSessionBatchPaths.isNotEmpty
+        ? _ftpSessionBatchPaths.length
+        : (_ftpSessionOk + remaining.length);
+    ftpStoppedPending = true;
+    ftpJustSentAt = null;
+    ftpJustSentCount = 0;
     _ftpUserCancelled = true;
     _ftpWait.clear();
     _ftpCancelToken?.cancel();
@@ -13403,6 +13683,15 @@ class CaptionV2Controller extends ChangeNotifier {
     final lastError = _ftpSessionError;
     final copyError = _ftpCopyError;
     final duplicateFolder = _ftpSessionDuplicateFolder;
+    final failedPaths = List<String>.from(_ftpSessionFailedPaths);
+    final batchPaths = List<String>.from(_ftpSessionBatchPaths);
+    final succeeded = List<String>.from(_ftpSessionSucceededPaths);
+    // Paths that never made it (waiting + cut mid-upload + prior failures).
+    final remaining = [
+      for (final path in batchPaths)
+        if (!succeeded.contains(path)) path,
+    ];
+    final stoppedTotal = batchPaths.isNotEmpty ? batchPaths.length : total;
     _ftpSessionOpen = false;
     _ftpSessionTotal = 0;
     _ftpSessionDone = 0;
@@ -13410,6 +13699,7 @@ class CaptionV2Controller extends ChangeNotifier {
     _ftpSessionError = null;
     _ftpCopyError = null;
     _ftpSessionDuplicateFolder = '';
+    _ftpSessionFailedPaths.clear();
     _ftpUserCancelled = false;
     _ftpCancelToken = null;
     ftpActiveProgress.clear();
@@ -13420,6 +13710,31 @@ class CaptionV2Controller extends ChangeNotifier {
     transmitStatus = null;
     lastSentLabel = _formatTime(DateTime.now());
     queuedCount = savedNotSentCount;
+    // Keep batch sent/total so the mobile sheet still shows "1 of 1 sent"
+    // after the live session counters are cleared.
+    ftpStoppedSent = ok;
+    ftpStoppedTotal = stoppedTotal;
+    if (cancelled) {
+      ftpStoppedPending = true;
+      ftpStoppedRemainingPaths = remaining;
+      ftpJustSentAt = null;
+      ftpJustSentCount = 0;
+      ftpUnresolvedFailedPaths = [];
+    } else if (failedPaths.isNotEmpty) {
+      ftpUnresolvedFailedPaths = failedPaths;
+      ftpJustSentAt = null;
+      ftpJustSentCount = 0;
+      ftpStoppedPending = false;
+      ftpStoppedRemainingPaths = [];
+    } else if (ok > 0) {
+      ftpJustSentCount = ok;
+      ftpJustSentAt = DateTime.now();
+      ftpStoppedPending = false;
+      ftpStoppedRemainingPaths = [];
+    } else {
+      ftpStoppedPending = false;
+      ftpStoppedRemainingPaths = [];
+    }
     final copyNote = copyError == null
         ? (duplicateFolder.trim().isEmpty ? '' : ' · copy saved')
         : ' · copy failed: $copyError';

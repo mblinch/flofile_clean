@@ -33,6 +33,17 @@ class MobileEditPhoto extends StatelessWidget {
         Future<void> save() async {
           if (path == null) return;
           await session.apply(path);
+          if (session.error != null) {
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(session.error!),
+                  behavior: SnackBarBehavior.floating,
+                ),
+              );
+            }
+            return;
+          }
           if (session.editing) session.toggleEditing();
         }
 
@@ -181,6 +192,32 @@ class MobileEditPhoto extends StatelessWidget {
                           ? null
                           : () =>
                               session.setComparing(!session.comparing),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
+                child: Row(
+                  children: [
+                    _ToolButton(
+                      icon: PhosphorIconsRegular.arrowUUpLeft,
+                      label: 'Undo',
+                      onTap: path != null &&
+                              session.canUndo(path) &&
+                              !session.saving
+                          ? () => session.undo(path)
+                          : null,
+                    ),
+                    const SizedBox(width: 6),
+                    _ToolButton(
+                      icon: PhosphorIconsRegular.arrowUUpRight,
+                      label: 'Redo',
+                      onTap: path != null &&
+                              session.canRedo(path) &&
+                              !session.saving
+                          ? () => session.redo(path)
+                          : null,
                     ),
                   ],
                 ),
@@ -385,6 +422,10 @@ class _ToolButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final enabled = onTap != null;
+    final ink = !enabled
+        ? MobileDesign.textMuted
+        : (selected ? MobileDesign.selectedFg : MobileDesign.text);
     return Expanded(
       child: SizedBox(
         height: 44,
@@ -394,31 +435,26 @@ class _ToolButton extends StatelessWidget {
           child: InkWell(
             onTap: onTap,
             borderRadius: BorderRadius.circular(10),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (icon != null) ...[
-                  Icon(
-                    icon,
-                    size: 16,
-                    color: selected
-                        ? MobileDesign.selectedFg
-                        : MobileDesign.text,
+            child: Opacity(
+              opacity: enabled ? 1 : 0.45,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (icon != null) ...[
+                    Icon(icon, size: 16, color: ink),
+                    const SizedBox(width: 6),
+                  ],
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontFamily: MobileDesign.font,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: ink,
+                    ),
                   ),
-                  const SizedBox(width: 6),
                 ],
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontFamily: MobileDesign.font,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: selected
-                        ? MobileDesign.selectedFg
-                        : MobileDesign.text,
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),

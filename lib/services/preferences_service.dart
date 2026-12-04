@@ -154,6 +154,19 @@ class PreferencesService {
       'apply_player_names_to_keywords';
   static const String _keyResolutionWarningThreshold =
       'resolution_warning_threshold';
+  /// JPEG quality (1–100) used when baking edited photos on save.
+  static const String _keySaveJpegQuality = 'save_jpeg_quality';
+  static const int saveJpegQualityDefault = 92;
+  static const int saveJpegQualityMin = 1;
+  static const int saveJpegQualityMax = 100;
+  /// Preset labels for the Save quality setting (value → label).
+  static const List<({int quality, String label})> saveJpegQualityPresets =
+      <({int quality, String label})>[
+    (quality: 100, label: 'Maximum'),
+    (quality: 92, label: 'High'),
+    (quality: 85, label: 'Medium'),
+    (quality: 70, label: 'Low'),
+  ];
   static const String _keyPhotoshopPath = 'photoshop_path';
   static const String _keyCurrentLayout = 'current_layout';
   /// Caption entry mode: 'keyboard_fire' (default) or 'classic'.
@@ -1345,15 +1358,30 @@ class PreferencesService {
       Map<String, Map<String, dynamic>> profiles) async {
     final prefs = await _getPrefs();
     final store = FtpCredentialStore.instance;
+    // Passwords stay in SharedPreferences until the keychain read-back matches.
+    final storedInKeychain = <String>{};
     for (final entry in profiles.entries) {
       final password = entry.value['password']?.toString();
-      if (password != null) {
+      if (password == null) continue;
+      if (password.isEmpty) {
+        await store.deletePassword(entry.key);
+        storedInKeychain.add(entry.key);
+        continue;
+      }
+      try {
         await store.writePassword(entry.key, password);
+        storedInKeychain.add(entry.key);
+      } catch (e) {
+        debugPrint('[Ftp] kept password in prefs for "${entry.key}": $e');
       }
     }
     await store.retainOnly(profiles.keys);
-    final stripped = FtpCredentialStore.stripPasswords(profiles);
-    await prefs.setString(_keyFtpProfiles, json.encode(stripped));
+    final toStore = profiles.map((name, data) {
+      final copy = Map<String, dynamic>.from(data);
+      if (storedInKeychain.contains(name)) copy.remove('password');
+      return MapEntry(name, copy);
+    });
+    await prefs.setString(_keyFtpProfiles, json.encode(toStore));
     _afterLocalPreferencesChanged();
     ftpProfilesRevision.value++;
   }
@@ -1363,24 +1391,10 @@ class PreferencesService {
     Map<String, Map<String, dynamic>> cloudProfiles,
   ) async {
     final local = await getFtpProfiles();
-    final merged = <String, Map<String, dynamic>>{};
-    for (final entry in cloudProfiles.entries) {
-      final name = entry.key;
-      final data = Map<String, dynamic>.from(entry.value);
-      // Never trust a password from the cloud blob (legacy sync may still have one).
-      data.remove('password');
-      final localPassword = local[name]?['password']?.toString();
-      if (localPassword != null && localPassword.isNotEmpty) {
-        data['password'] = localPassword;
-      }
-      merged[name] = data;
-    }
-    // Keep local-only profiles (not yet on this cloud snapshot).
-    for (final entry in local.entries) {
-      if (!merged.containsKey(entry.key)) {
-        merged[entry.key] = Map<String, dynamic>.from(entry.value);
-      }
-    }
+    final merged = FtpCredentialStore.mergeProfiles(
+      local: local,
+      cloud: cloudProfiles,
+    );
     await saveFtpProfiles(merged);
   }
 
@@ -1391,36 +1405,51 @@ class PreferencesService {
     final store = FtpCredentialStore.instance;
     var migratedPlaintext = false;
     final hydrated = <String, Map<String, dynamic>>{};
+    // Only these profiles are safe to drop from SharedPreferences. A password
+    // that is not yet readable from the login keychain stays in prefs.
+    final confirmedInKeychain = <String>{};
 
     for (final entry in profiles.entries) {
       final name = entry.key;
       final data = Map<String, dynamic>.from(entry.value);
       final plaintext = data['password']?.toString();
-      final secured = await store.readPassword(name);
+      String? secured;
+      try {
+        secured = await store.readPassword(name);
+      } catch (e) {
+        debugPrint('[Ftp] keychain read failed for "$name": $e');
+      }
 
       if (secured != null && secured.isNotEmpty) {
         data['password'] = secured;
+        confirmedInKeychain.add(name);
+        if (plaintext != null) migratedPlaintext = true;
       } else if (plaintext != null && plaintext.isNotEmpty) {
-        await store.writePassword(name, plaintext);
+        // Keep the prefs copy until a later launch can read it back. The
+        // macOS data-protection keychain used by 2.0.67–2.0.69 did not
+        // survive the next update, and stripping on the write launch lost
+        // the only copy.
         data['password'] = plaintext;
-        migratedPlaintext = true;
+        try {
+          await store.writePassword(name, plaintext);
+        } catch (e) {
+          debugPrint('[Ftp] keychain write failed for "$name": $e');
+        }
       } else {
         data.remove('password');
-      }
-
-      if (plaintext != null) {
-        // Ensure SharedPreferences copy never keeps the secret after hydrate.
-        migratedPlaintext = true;
+        if (plaintext != null) migratedPlaintext = true;
       }
       hydrated[name] = data;
     }
 
     if (persistMigration && migratedPlaintext) {
       final prefs = await _getPrefs();
-      await prefs.setString(
-        _keyFtpProfiles,
-        json.encode(FtpCredentialStore.stripPasswords(hydrated)),
-      );
+      final toStore = hydrated.map((name, data) {
+        final copy = Map<String, dynamic>.from(data);
+        if (confirmedInKeychain.contains(name)) copy.remove('password');
+        return MapEntry(name, copy);
+      });
+      await prefs.setString(_keyFtpProfiles, json.encode(toStore));
     }
     return hydrated;
   }
@@ -1646,6 +1675,47 @@ class PreferencesService {
   Future<void> saveResolutionWarningThreshold(int threshold) async {
     final prefs = await _getPrefs();
     await prefs.setInt(_keyResolutionWarningThreshold, threshold);
+    applicationModesRevision.value = applicationModesRevision.value + 1;
+    _afterLocalPreferencesChanged();
+  }
+
+  // Save JPEG Quality Preference (edited-photo bake)
+  static int clampSaveJpegQuality(int quality) =>
+      quality.clamp(saveJpegQualityMin, saveJpegQualityMax);
+
+  static String saveJpegQualityLabel(int quality) {
+    final q = clampSaveJpegQuality(quality);
+    for (final preset in saveJpegQualityPresets) {
+      if (preset.quality == q) return preset.label;
+    }
+    return '$q';
+  }
+
+  /// Nearest preset when [quality] is a custom value (for dropdown selection).
+  static int nearestSaveJpegQualityPreset(int quality) {
+    final q = clampSaveJpegQuality(quality);
+    var best = saveJpegQualityPresets.first.quality;
+    var bestDist = (best - q).abs();
+    for (final preset in saveJpegQualityPresets) {
+      final dist = (preset.quality - q).abs();
+      if (dist < bestDist) {
+        best = preset.quality;
+        bestDist = dist;
+      }
+    }
+    return best;
+  }
+
+  Future<int> getSaveJpegQuality() async {
+    final prefs = await _getPrefs();
+    final raw = prefs.getInt(_keySaveJpegQuality);
+    if (raw == null) return saveJpegQualityDefault;
+    return clampSaveJpegQuality(raw);
+  }
+
+  Future<void> saveSaveJpegQuality(int quality) async {
+    final prefs = await _getPrefs();
+    await prefs.setInt(_keySaveJpegQuality, clampSaveJpegQuality(quality));
     applicationModesRevision.value = applicationModesRevision.value + 1;
     _afterLocalPreferencesChanged();
   }
@@ -2771,7 +2841,9 @@ class PreferencesService {
   ) async {
     _suppressCloudSync = true;
     try {
-      await importPreferences(preferences);
+      final cleaned = Map<String, dynamic>.from(preferences);
+      stripFtpFromCloudBundle(cleaned);
+      await importPreferences(cleaned);
       await markCloudPreferencesSynced(cloudUpdatedAtMs);
     } finally {
       _suppressCloudSync = false;
@@ -2814,11 +2886,29 @@ class PreferencesService {
     return out;
   }
 
-  /// Preferences bundle for cloud sync (excludes device-local account metadata).
+  /// FTP stays on this device only — never written to or restored from cloud.
+  static const List<String> _ftpCloudExcludedKeys = [
+    'ftpProfiles',
+    'currentFtpProfile',
+    'ftpModeEnabled',
+    'ftpCompleteSoundPath',
+    'ftpCompleteSoundEnabled',
+  ];
+
+  /// Drop every FTP field from a preferences bundle (upload or download).
+  static void stripFtpFromCloudBundle(Map<String, dynamic> bundle) {
+    for (final key in _ftpCloudExcludedKeys) {
+      bundle.remove(key);
+    }
+  }
+
+  /// Preferences bundle for cloud sync (excludes device-local account metadata
+  /// and all FTP settings / credentials).
   Future<Map<String, dynamic>> exportSyncablePreferences() async {
     final bundle = await exportAllPreferences();
     bundle.remove('syncAccountId');
     bundle.remove('syncServerUrl');
+    stripFtpFromCloudBundle(bundle);
     return bundle;
   }
 
@@ -2918,6 +3008,7 @@ class PreferencesService {
       'sendCrashReports': await getSendCrashReports(),
       'jerseyOcrEnabled': await getJerseyOcrEnabled(),
       'resolutionWarningThreshold': await getResolutionWarningThreshold(),
+      'saveJpegQuality': await getSaveJpegQuality(),
       'photoshopPath': await getPhotoshopPath(),
       'captionLayoutOrder': await getCaptionLayoutOrder(),
       'captionLayoutFlavor': await getCaptionLayoutFlavor(),
@@ -3220,6 +3311,13 @@ class PreferencesService {
           ? raw
           : int.tryParse(raw?.toString() ?? '') ?? 3000;
       await saveResolutionWarningThreshold(threshold);
+    }
+    if (preferences.containsKey('saveJpegQuality')) {
+      final raw = preferences['saveJpegQuality'];
+      final quality = raw is int
+          ? raw
+          : int.tryParse(raw?.toString() ?? '') ?? saveJpegQualityDefault;
+      await saveSaveJpegQuality(quality);
     }
     if (preferences.containsKey('photoshopPath')) {
       await savePhotoshopPath(preferences['photoshopPath'] as String?);

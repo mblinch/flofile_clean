@@ -26,6 +26,17 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<!-- Uses only standard HTTPS / OS crypto — skip export-compliance questionnaire. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<!-- Lets Flutter advertise the Dart VM service for wireless debug / hot reload. -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Flo File uses the local network so your Mac can debug and hot-reload over Wi‑Fi.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_dartVmService._tcp</string>
+		<string>_dartobservatory._tcp</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -56,6 +67,9 @@
 	<true/>
 	<key>UISupportsDocumentBrowser</key>
 	<true/>
+	<!-- Safety net if any path still requests the Photos library APIs. -->
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Flo File reads photos you choose from Files or a connected USB/SD card so they can be captioned and sent.</string>
 	<!-- AirDrop / Open in Flo File -->
 	<key>CFBundleDocumentTypes</key>
 	<array>
@@ -79,18 +93,16 @@
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>
 	<string>Main</string>
+	<!-- Portrait-only: must opt out of iPad multitasking for App Store validation. -->
+	<key>UIRequiresFullScreen</key>
+	<true/>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
-		<string>UIInterfaceOrientationLandscapeLeft</string>
-		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>UISupportedInterfaceOrientations~ipad</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
-		<string>UIInterfaceOrientationPortraitUpsideDown</string>
-		<string>UIInterfaceOrientationLandscapeLeft</string>
-		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>GIDClientID</key>
 	<string>737938045380-glsi10g9l570m64k8d9nepvekb6fm629.apps.googleusercontent.com</string>

@@ -82,34 +82,37 @@ class MacAuthKeychainPlugin: NSObject, FlutterPlugin {
     let service = stringAttr(item[kSecAttrService as String]).lowercased()
     let account = stringAttr(item[kSecAttrAccount as String]).lowercased()
     let label = stringAttr(item[kSecAttrLabel as String]).lowercased()
-    let accessGroup = stringAttr(item[kSecAttrAccessGroup as String]).lowercased()
-    let haystack = "\(service) \(account) \(label) \(accessGroup)"
 
+    // FTP passwords and other app secrets share this app's keychain access
+    // group. Matching the bundle id or "flofile" deleted them on the sign-in
+    // retry that runs after an update.
+    if account.hasPrefix("ftp_password_") || account == "flofile_device_id" {
+      return false
+    }
+    if service == "flutter_secure_storage_service" {
+      return false
+    }
+
+    let haystack = "\(service) \(account) \(label)"
     let markers = [
       "gtmappauth",
       "gidsignin",
       "google.gidsignin",
       "firebase_auth",
       "firebaseauth",
-      "flofile",
-      "quick_cap",
-      "quickcap",
-      "com.flofilecaptions.app",
     ]
     if markers.contains(where: { haystack.contains($0) }) {
       return true
     }
-    if !bundleId.isEmpty &&
-      (service.contains(bundleId) || accessGroup.contains(bundleId)) {
+    // Stale single-word "auth" items from older Google Sign-In builds.
+    if service == "auth" || account == "auth" {
       return true
     }
-    // Stale single-word "auth" items tied to our access group / label.
-    if (service == "auth" || account == "auth" || label.contains("auth")) &&
-      (accessGroup.contains("flofile") ||
-        label.contains("flofile") ||
-        (!bundleId.isEmpty && accessGroup.contains(bundleId))) {
+    if label.contains("auth") &&
+      (label.contains("google") || label.contains("firebase") || label.contains("gid")) {
       return true
     }
+    _ = bundleId
     return false
   }
 

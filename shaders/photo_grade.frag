@@ -10,74 +10,95 @@
 //   5 Highlights/Shadows (mask)  6 Whites/Blacks
 //   7 Vibrance/Saturation  8 Soft shoulder
 //   9 linear→sRGB  10 ordered dither
+//
+// Impeller/Metal: each `uniform float` is its own buffer binding (max 31).
+// Pack into vec4s so compilation succeeds on iOS. Dart setFloat order matches
+// the macros below (66 values + 2 pad → 17×vec4).
 
-uniform float uDestLeft;
-uniform float uDestTop;
-uniform float uDestWidth;
-uniform float uDestHeight;
-uniform float uTemperature;   // eased −1…1
-uniform float uTint;          // eased −1…1
-uniform float uExposure;      // stops
-uniform float uContrast;      // eased −1…1
-uniform float uHighlights;    // eased −1…1
-uniform float uShadows;       // eased −1…1
-uniform float uWhites;        // eased −1…1
-uniform float uBlacks;        // eased −1…1
-uniform float uVibrance;      // linear −1…1
-uniform float uSaturation;    // linear −1…1
-uniform float uHasMask;       // 1 when local tone mask is bound
-uniform float uDebugMask;     // 1 = show mask instead of graded image
-uniform float uDither;        // 1 = apply ±0.5/255 ordered dither
-uniform float uCropLeft;
-uniform float uCropTop;
-uniform float uCropWidth;
-uniform float uCropHeight;
-// Tunables mirrored from PhotoAdjustConfig (so one place in Dart can push them).
-uniform float uTempStrengthPos;
-uniform float uTempStrengthNeg;
-uniform float uTintStrengthPos;
-uniform float uTintStrengthNeg;
-uniform float uContrastPivot;
-uniform float uContrastStrengthLo;
-uniform float uContrastStrengthHi;
-uniform float uContrastFadeLo;
-uniform float uContrastFadeHi;
-uniform float uHiMaskLo;
-uniform float uHiMaskHi;
-uniform float uHiFadeLo;
-uniform float uHiFadeHi;
-uniform float uHiStrengthNeg;
-uniform float uHiStrengthPos;
-uniform float uShMaskPower;
-uniform float uShFadeLo;
-uniform float uShFadeHi;
-uniform float uShStrengthPos;
-uniform float uShStrengthNeg;
-uniform float uWhitesMaskLo;
-uniform float uWhitesMaskHi;
-uniform float uWhitesFadeLo;
-uniform float uWhitesFadeHi;
-uniform float uWhitesAmount;
-uniform float uBlacksEnd;
-uniform float uBlacksMaskPower;
-uniform float uBlacksAmountPos;
-uniform float uBlacksAmountNeg;
-uniform float uVibranceAmountPos;
-uniform float uVibranceAmountNeg;
-uniform float uVibChromaFadeLo;
-uniform float uVibChromaFadeHi;
-uniform float uVibChromaFloorNeg;
-uniform float uSaturationAmountPos;
-uniform float uSaturationAmountNeg;
-uniform float uSatChromaFadeLo;
-uniform float uSatChromaFadeHi;
-uniform float uSkinHueCenter;
-uniform float uSkinHueWidth;
-uniform float uSkinVibranceScale;
-uniform float uShoulderKnee;
-uniform float uShoulderRoom;
-uniform float uDitherAmp;
-uniform float uMaskBlend;     // 0.8 filtered + 0.2 sharp already baked into mask tex
+uniform vec4 uPack0;  // dest L/T/W/H
+uniform vec4 uPack1;  // temp, tint, exposure, contrast
+uniform vec4 uPack2;  // highlights, shadows, whites, blacks
+uniform vec4 uPack3;  // vibrance, saturation, hasMask, debugMask
+uniform vec4 uPack4;  // dither, crop L/T/W
+uniform vec4 uPack5;  // crop H, temp±, tint+
+uniform vec4 uPack6;  // tint-, contrast pivot/strengthLo/strengthHi
+uniform vec4 uPack7;  // contrast fade Lo/Hi, hi mask Lo/Hi
+uniform vec4 uPack8;  // hi fade Lo/Hi, hi strength Neg/Pos
+uniform vec4 uPack9;  // sh maskPower, fade Lo/Hi, strength Pos
+uniform vec4 uPack10; // sh strength Neg, whites mask Lo/Hi, fade Lo
+uniform vec4 uPack11; // whites fade Hi, amount, blacks end, maskPower
+uniform vec4 uPack12; // blacks amount ±, vibrance amount ±
+uniform vec4 uPack13; // vib chroma fade Lo/Hi, floorNeg, sat amount Pos
+uniform vec4 uPack14; // sat amount Neg, sat chroma fade Lo/Hi, skin hue center
+uniform vec4 uPack15; // skin hue width, skin vib scale, shoulder knee/room
+uniform vec4 uPack16; // ditherAmp, maskBlend, pad, pad
+
+#define uDestLeft           uPack0.x
+#define uDestTop            uPack0.y
+#define uDestWidth          uPack0.z
+#define uDestHeight         uPack0.w
+#define uTemperature        uPack1.x
+#define uTint               uPack1.y
+#define uExposure           uPack1.z
+#define uContrast           uPack1.w
+#define uHighlights         uPack2.x
+#define uShadows            uPack2.y
+#define uWhites             uPack2.z
+#define uBlacks             uPack2.w
+#define uVibrance           uPack3.x
+#define uSaturation         uPack3.y
+#define uHasMask            uPack3.z
+#define uDebugMask          uPack3.w
+#define uDither             uPack4.x
+#define uCropLeft           uPack4.y
+#define uCropTop            uPack4.z
+#define uCropWidth          uPack4.w
+#define uCropHeight         uPack5.x
+#define uTempStrengthPos    uPack5.y
+#define uTempStrengthNeg    uPack5.z
+#define uTintStrengthPos    uPack5.w
+#define uTintStrengthNeg    uPack6.x
+#define uContrastPivot      uPack6.y
+#define uContrastStrengthLo uPack6.z
+#define uContrastStrengthHi uPack6.w
+#define uContrastFadeLo     uPack7.x
+#define uContrastFadeHi     uPack7.y
+#define uHiMaskLo           uPack7.z
+#define uHiMaskHi           uPack7.w
+#define uHiFadeLo           uPack8.x
+#define uHiFadeHi           uPack8.y
+#define uHiStrengthNeg      uPack8.z
+#define uHiStrengthPos      uPack8.w
+#define uShMaskPower        uPack9.x
+#define uShFadeLo           uPack9.y
+#define uShFadeHi           uPack9.z
+#define uShStrengthPos      uPack9.w
+#define uShStrengthNeg      uPack10.x
+#define uWhitesMaskLo       uPack10.y
+#define uWhitesMaskHi       uPack10.z
+#define uWhitesFadeLo       uPack10.w
+#define uWhitesFadeHi       uPack11.x
+#define uWhitesAmount       uPack11.y
+#define uBlacksEnd          uPack11.z
+#define uBlacksMaskPower    uPack11.w
+#define uBlacksAmountPos    uPack12.x
+#define uBlacksAmountNeg    uPack12.y
+#define uVibranceAmountPos  uPack12.z
+#define uVibranceAmountNeg  uPack12.w
+#define uVibChromaFadeLo    uPack13.x
+#define uVibChromaFadeHi    uPack13.y
+#define uVibChromaFloorNeg  uPack13.z
+#define uSaturationAmountPos uPack13.w
+#define uSaturationAmountNeg uPack14.x
+#define uSatChromaFadeLo    uPack14.y
+#define uSatChromaFadeHi    uPack14.z
+#define uSkinHueCenter      uPack14.w
+#define uSkinHueWidth       uPack15.x
+#define uSkinVibranceScale  uPack15.y
+#define uShoulderKnee       uPack15.z
+#define uShoulderRoom       uPack15.w
+#define uDitherAmp          uPack16.x
+#define uMaskBlend          uPack16.y
 
 uniform sampler2D uTex;
 uniform sampler2D uMask;

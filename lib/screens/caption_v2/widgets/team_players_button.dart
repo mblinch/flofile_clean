@@ -14,6 +14,7 @@ class TeamPlayersButton extends StatelessWidget {
     required this.isHome,
     required this.tokens,
     this.compactTop = false,
+    this.embedded = false,
   });
 
   final CaptionV2Controller controller;
@@ -22,6 +23,9 @@ class TeamPlayersButton extends StatelessWidget {
 
   /// Less top pad when stacked under the Coaching strip.
   final bool compactTop;
+
+  /// Skip outer pad/panel so a parent can stack this with Coaching in one block.
+  final bool embedded;
 
   static const _kRowSidePad = 6.0;
   static const _kSepDotSize = 5.0;
@@ -85,6 +89,75 @@ class TeamPlayersButton extends StatelessWidget {
       CaptionV2Controller.verbIndexFontSizeMax,
     );
 
+    final row = Padding(
+      padding: embedded
+          ? const EdgeInsets.fromLTRB(_kRowSidePad, 4, 6, 4)
+          : const EdgeInsets.fromLTRB(_kRowSidePad, 5, 8, 5),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          const Text(
+            'Subjects',
+            style: TextStyle(
+              inherit: false,
+              fontFamily: FfTokens.fontFamily,
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.4,
+              height: 1,
+              color: FfTokens.nocturneT3,
+              decoration: TextDecoration.none,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            // Embedded (mobile one-line): same chip size as Coaching — scroll,
+            // don't scale down. Desktop strip still uses FittedBox to fit.
+            child: embedded
+                ? SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (var i = 0; i < phrases.length; i++) ...[
+                          if (i > 0) const SizedBox(width: _kWrapSpacing),
+                          _QuickPhraseChip(
+                            label: phrases[i].label,
+                            selected: phrases[i].selected,
+                            showSep: i > 0,
+                            fontSize: chipFs,
+                            onTap: phrases[i].onTap,
+                          ),
+                        ],
+                      ],
+                    ),
+                  )
+                : FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (var i = 0; i < phrases.length; i++) ...[
+                          if (i > 0) const SizedBox(width: _kWrapSpacing),
+                          _QuickPhraseChip(
+                            label: phrases[i].label,
+                            selected: phrases[i].selected,
+                            showSep: i > 0,
+                            fontSize: chipFs,
+                            onTap: phrases[i].onTap,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+          ),
+        ],
+      ),
+    );
+
+    if (embedded) return row;
+
     return Padding(
       padding: EdgeInsets.fromLTRB(4, compactTop ? 2 : 8, 4, 8),
       child: DecoratedBox(
@@ -99,49 +172,7 @@ class TeamPlayersButton extends StatelessWidget {
             ),
           ],
         ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(_kRowSidePad, 5, 8, 5),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              const Text(
-                'Subjects',
-                style: TextStyle(
-                  inherit: false,
-                  fontFamily: FfTokens.fontFamily,
-                  fontSize: 10,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0.4,
-                  height: 1,
-                  color: FfTokens.nocturneT3,
-                  decoration: TextDecoration.none,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      for (var i = 0; i < phrases.length; i++) ...[
-                        if (i > 0) const SizedBox(width: _kWrapSpacing),
-                        _QuickPhraseChip(
-                          label: phrases[i].label,
-                          selected: phrases[i].selected,
-                          showSep: i > 0,
-                          fontSize: chipFs,
-                          onTap: phrases[i].onTap,
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
+        child: row,
       ),
     );
   }

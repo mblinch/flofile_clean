@@ -2842,23 +2842,35 @@ class _FtpSendButton extends StatelessWidget {
                 color: FfTokens.nocturneT2,
               ),
               const SizedBox(width: 6),
-              Text(
-                'FTP:',
-                style: _barLabel(
-                  FfTokens.nocturneT2,
-                  weight: FontWeight.w500,
-                  size: 12.5,
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.center,
+                  child: Text.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(
+                          text: 'FTP:',
+                          style: _barLabel(
+                            FfTokens.nocturneT2,
+                            weight: FontWeight.w500,
+                            size: 12.5,
+                          ),
+                        ),
+                        if (status.isNotEmpty) ...[
+                          const TextSpan(text: ' '),
+                          TextSpan(
+                            text: status,
+                            style: _barLabel(FfTokens.nocturneTx, size: 12.5),
+                          ),
+                        ],
+                      ],
+                    ),
+                    maxLines: 1,
+                    softWrap: false,
+                  ),
                 ),
               ),
-              if (status.isNotEmpty) ...[
-                const SizedBox(width: 4),
-                Text(
-                  status,
-                  maxLines: 1,
-                  softWrap: false,
-                  style: _barLabel(FfTokens.nocturneTx, size: 12.5),
-                ),
-              ],
             ],
           ),
         );

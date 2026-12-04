@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../metadata/jpeg/jpeg_pick_flags.dart';
@@ -41,31 +42,384 @@ typedef CardIngestProgress = void Function({
   required String? currentName,
 });
 
-/// Copies tagged / locked / rated JPEGs from a USB/SD volume into [destFolder].
+enum CardIngestItemPhase { copying, copied, skipped, failed }
+
+/// One locked photo the ingest screen is showing.
+class CardIngestItem {
+  const CardIngestItem({
+    required this.sourcePath,
+    required this.name,
+    required this.phase,
+    this.destPath,
+    this.error,
+  });
+
+  final String sourcePath;
+  final String name;
+  final CardIngestItemPhase phase;
+  final String? destPath;
+
+  /// Why a [CardIngestItemPhase.failed] row failed, e.g. `Read: …` / `Write: …`.
+  final String? error;
+
+  CardIngestItem copyWith({
+    CardIngestItemPhase? phase,
+    String? destPath,
+    String? error,
+  }) {
+    return CardIngestItem(
+      sourcePath: sourcePath,
+      name: name,
+      phase: phase ?? this.phase,
+      destPath: destPath ?? this.destPath,
+      error: error ?? this.error,
+    );
+  }
+}
+
+typedef CardIngestItemUpdate = void Function(CardIngestItem item);
+
+/// Copies a batch of card files and reports each one as it finishes.
+typedef CardBatchImport = Future<List<CardCopyOutcome>> Function(
+  List<CardCopyJob> jobs,
+  void Function(CardCopyOutcome outcome) onOutcome,
+);
+
+/// Remembers card photos already copied into a session (`name|size`).
 ///
-/// iOS and Android expose the card through the system folder picker (Files /
-/// SAF) once a USB reader is attached — there is no raw POSIX mount path on iOS.
+/// Survives a rename inside the session, so the same card file is not
+/// imported again.
+class CardIngestLedger {
+  CardIngestLedger._();
+
+  static const fileName = '.flofile_card_ingested';
+
+  static String id(String fileName, int size) => '$fileName|$size';
+
+  static Future<Set<String>> load(String folder) async {
+    final file = File(p.join(folder, fileName));
+    if (!await file.exists()) return <String>{};
+    try {
+      final lines = await file.readAsLines();
+      return {
+        for (final line in lines)
+          if (line.trim().isNotEmpty) line.trim(),
+      };
+    } catch (_) {
+      return <String>{};
+    }
+  }
+
+  static Future<void> save(String folder, Set<String> ids) async {
+    final file = File(p.join(folder, fileName));
+    final sorted = ids.toList()..sort();
+    await file.writeAsString(sorted.isEmpty ? '' : '${sorted.join('\n')}\n');
+  }
+}
+
+/// Copies locked (camera Protect) JPEGs from an attached USB/SD card into
+/// [destFolder].
+///
+/// Prefers auto-discovered removable volumes (Android). On iOS the Files
+/// picker grants the card (Locations → the card folder → Open). Only locked
+/// photos are copied, and a photo already recorded for this session is skipped.
 class CardIngestService {
   CardIngestService._();
 
   static const _jpegExt = {'.jpg', '.jpeg', '.JPG', '.JPEG'};
 
-  /// Opens the platform folder picker so the user can choose the USB/SD volume
-  /// (or its DCIM folder), then copies pick-flagged JPEGs into [destFolder].
+  /// Scan every attached removable card. Opens a picker only when the platform
+  /// cannot list USB/SD volumes (iOS), and then only for the card itself.
+  static Future<CardIngestResult> ingestAttachedCard({
+    required String destFolder,
+    CardIngestProgress? onProgress,
+    CardIngestItemUpdate? onItem,
+    VoidCallback? onVolumeReady,
+    bool forcePicker = false,
+  }) async {
+    await NativeFilePicker.ensureMediaReadPermission();
+
+    if (!forcePicker) {
+      final autoRoots = await discoverRemovableCardRoots();
+      if (autoRoots.isNotEmpty) {
+        onVolumeReady?.call();
+        return ingestFromRoots(
+          sourceRoots: autoRoots,
+          destFolder: destFolder,
+          onProgress: onProgress,
+          onItem: onItem,
+        );
+      }
+    }
+
+    // iOS (and locked-down Android): OS requires an explicit volume grant.
+    // iOS uses a dedicated card-volume channel that remembers the reader and
+    // keeps security-scoped access alive for the scan.
+    if (!kIsWeb && Platform.isIOS) {
+      final picked = await NativeFilePicker.pickCardVolume(
+        forcePicker: forcePicker,
+      );
+      if (picked == null || picked.isEmpty) {
+        return CardIngestResult.cancelledResult;
+      }
+      try {
+        onVolumeReady?.call();
+        // Native walks the granted folder (volume root → DCIM/**/*.JPG).
+        // Dart cannot read those security-scoped paths, so copies stay native.
+        var entries = await NativeFilePicker.listCardJpegEntries();
+        if (entries.isEmpty) {
+          await Future<void>.delayed(const Duration(milliseconds: 400));
+          entries = await NativeFilePicker.listCardJpegEntries();
+        }
+        if (entries.isEmpty) {
+          await NativeFilePicker.clearSavedCardVolume();
+          return const CardIngestResult(
+            scanned: 0,
+            matched: 0,
+            copiedPaths: [],
+            skippedExisting: 0,
+            error:
+                'Could not read photos from this card. In Files, tap Locations, select the card, then tap Open on the card folder.',
+          );
+        }
+        // Must await: the finally below releases the card scope.
+        return await ingestJpegPaths(
+          sourcePaths: [for (final e in entries) e.path],
+          destFolder: destFolder,
+          onProgress: onProgress,
+          onItem: onItem,
+          lockedOnly: true,
+          lockedByPath: {
+            for (final e in entries) e.path: e.locked,
+          },
+          sizeByPath: {
+            for (final e in entries) e.path: e.size,
+          },
+          importFiles: (jobs, onOutcome) => NativeFilePicker.importCardJpegs(
+            destFolder: destFolder,
+            jobs: jobs,
+            onOutcome: onOutcome,
+          ),
+        );
+      } finally {
+        await NativeFilePicker.releaseCardVolumeAccess();
+      }
+    }
+
+    final picked = await NativeFilePicker.pickDirectory(
+      dialogTitle: 'Select the USB or SD card',
+    );
+    if (picked == null || picked.isEmpty) {
+      return CardIngestResult.cancelledResult;
+    }
+
+    onVolumeReady?.call();
+    final cardRoot = await resolveCardRoot(picked);
+    return ingestFromFolder(
+      sourceRoot: cardRoot,
+      destFolder: destFolder,
+      onProgress: onProgress,
+      onItem: onItem,
+    );
+  }
+
+  /// Opens the platform folder picker for the card volume, then scans it.
+  /// Prefer [ingestAttachedCard] so Android can skip the picker.
   static Future<CardIngestResult> ingestFromUsbPicker({
     required String destFolder,
     CardIngestProgress? onProgress,
-  }) async {
-    final root = await NativeFilePicker.pickDirectory(
-      dialogTitle: 'Choose USB or SD card',
-    );
-    if (root == null || root.isEmpty) {
-      return CardIngestResult.cancelledResult;
+  }) =>
+      ingestAttachedCard(destFolder: destFolder, onProgress: onProgress);
+
+  /// Removable USB/SD roots the process can already read (mainly Android).
+  /// Empty on iOS — Apple does not expose OTG mounts as plain paths.
+  static Future<List<String>> discoverRemovableCardRoots() async {
+    if (kIsWeb || Platform.isIOS || Platform.isMacOS) return const [];
+
+    final found = <String>{};
+
+    Future<void> consider(String path) async {
+      final dir = Directory(path);
+      if (!await dir.exists()) return;
+      // Skip phone internal / emulated storage.
+      final lower = path.toLowerCase();
+      if (lower.contains('/emulated') ||
+          lower.endsWith('/self') ||
+          lower.contains('/self/')) {
+        return;
+      }
+      try {
+        // Must be listable to be useful.
+        await dir.list(followLinks: false).first;
+      } catch (_) {
+        // Empty but mounted is still fine.
+      }
+      if (_looksLikeCameraCard(dir) || _looksLikeRemovableMount(path)) {
+        found.add(dir.path);
+      }
     }
-    return ingestFromFolder(
-      sourceRoot: root,
-      destFolder: destFolder,
-      onProgress: onProgress,
+
+    if (Platform.isAndroid) {
+      final storage = Directory('/storage');
+      if (await storage.exists()) {
+        try {
+          await for (final entity in storage.list(followLinks: false)) {
+            if (entity is! Directory) continue;
+            final name = p.basename(entity.path);
+            if (name == 'emulated' || name == 'self') continue;
+            await consider(entity.path);
+          }
+        } catch (_) {}
+      }
+      for (final path in const [
+        '/mnt/media_rw',
+        '/mnt/usb',
+        '/mnt/usbdisk',
+      ]) {
+        final parent = Directory(path);
+        if (!await parent.exists()) continue;
+        try {
+          await for (final entity in parent.list(followLinks: false)) {
+            if (entity is Directory) await consider(entity.path);
+          }
+        } catch (_) {}
+        await consider(path);
+      }
+    }
+
+    return found.toList()..sort();
+  }
+
+  /// Walk up from [picked] to the camera-card root when possible
+  /// (folder that contains `DCIM` / `M4ROOT`, or the volume root).
+  static Future<String> resolveCardRoot(String picked) async {
+    var current = Directory(picked);
+    if (!await current.exists()) return picked;
+
+    // If they picked a file path somehow, start at its parent.
+    final stat = await current.stat();
+    if (stat.type != FileSystemEntityType.directory) {
+      current = current.parent;
+    }
+
+    Directory? best;
+    var dir = current;
+    for (var i = 0; i < 12; i++) {
+      if (_looksLikeCameraCard(dir)) {
+        best = dir;
+      }
+      final parent = dir.parent;
+      if (parent.path == dir.path) break;
+      // Stop when we can no longer list the parent (iOS security scope).
+      try {
+        await parent.list(followLinks: false).isEmpty;
+      } catch (_) {
+        break;
+      }
+      dir = parent;
+    }
+
+    return best?.path ?? current.path;
+  }
+
+  static bool _looksLikeCameraCard(Directory dir) {
+    final dcim = Directory(p.join(dir.path, 'DCIM'));
+    final m4 = Directory(p.join(dir.path, 'M4ROOT'));
+    return dcim.existsSync() || m4.existsSync();
+  }
+
+  static bool _looksLikeRemovableMount(String path) {
+    final name = p.basename(path);
+    // Android USB/SD volumes are often UUID-style: XXXX-XXXX
+    final uuid = RegExp(r'^[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}$');
+    return uuid.hasMatch(name);
+  }
+
+  /// Camera-card junk folders (thumbnails, Sony PRIVATE, trash).
+  ///
+  /// iOS resolves the card under `/private/var/...`. A substring check for
+  /// `/private/` drops every JPEG on that volume.
+  static bool _isCameraJunkPath(String path) {
+    final parts = p.split(path);
+    var start = 0;
+    if (parts.length >= 3 &&
+        parts[1].toLowerCase() == 'private' &&
+        parts[2] == 'var') {
+      start = 3;
+    }
+    for (var i = start; i < parts.length; i++) {
+      final lower = parts[i].toLowerCase();
+      if (lower == '.trash' ||
+          lower == '@eadir' ||
+          lower == 'thmbnl' ||
+          lower == 'private' ||
+          lower.startsWith('.spotlight')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static Future<CardIngestResult> ingestFromRoots({
+    required List<String> sourceRoots,
+    required String destFolder,
+    CardIngestProgress? onProgress,
+    CardIngestItemUpdate? onItem,
+  }) async {
+    if (sourceRoots.isEmpty) {
+      return const CardIngestResult(
+        scanned: 0,
+        matched: 0,
+        copiedPaths: [],
+        skippedExisting: 0,
+        error: 'No USB or SD card found',
+      );
+    }
+
+    var scanned = 0;
+    var matched = 0;
+    var skippedExisting = 0;
+    final copied = <String>[];
+
+    for (final root in sourceRoots) {
+      final baseScanned = scanned;
+      final baseMatched = matched;
+      final baseCopied = copied.length;
+      final part = await ingestFromFolder(
+        sourceRoot: root,
+        destFolder: destFolder,
+        onItem: onItem,
+        onProgress: ({
+          required int scanned,
+          required int matched,
+          required int copied,
+          required String? currentName,
+        }) {
+          onProgress?.call(
+            scanned: baseScanned + scanned,
+            matched: baseMatched + matched,
+            copied: baseCopied + copied,
+            currentName: currentName,
+          );
+        },
+      );
+      if (part.error != null &&
+          sourceRoots.length == 1 &&
+          copied.isEmpty &&
+          scanned == 0) {
+        return part;
+      }
+      scanned += part.scanned;
+      matched += part.matched;
+      skippedExisting += part.skippedExisting;
+      copied.addAll(part.copiedPaths);
+    }
+
+    return CardIngestResult(
+      scanned: scanned,
+      matched: matched,
+      copiedPaths: copied,
+      skippedExisting: skippedExisting,
     );
   }
 
@@ -73,6 +427,7 @@ class CardIngestService {
     required String sourceRoot,
     required String destFolder,
     CardIngestProgress? onProgress,
+    CardIngestItemUpdate? onItem,
   }) async {
     try {
       await NativeFilePicker.ensureMediaReadPermission();
@@ -83,24 +438,63 @@ class CardIngestService {
           matched: 0,
           copiedPaths: [],
           skippedExisting: 0,
-          error: 'Card folder not found',
+          error: 'Card not found',
         );
       }
 
+      final candidates = await _listJpegsRecursive(source);
+      return await ingestJpegPaths(
+        sourcePaths: candidates,
+        destFolder: destFolder,
+        onProgress: onProgress,
+        onItem: onItem,
+        lockedOnly: true,
+      );
+    } catch (e) {
+      return CardIngestResult(
+        scanned: 0,
+        matched: 0,
+        copiedPaths: const [],
+        skippedExisting: 0,
+        error: e.toString(),
+      );
+    }
+  }
+
+  /// Copy locked JPEGs from [sourcePaths] into [destFolder].
+  ///
+  /// When [lockedOnly] is set, tagged or rated files are left on the card.
+  /// [lockedByPath] is the iOS card enumerator (camera Protect). iOS copies
+  /// go through [importFiles] as one batch because Dart cannot read the
+  /// security-scoped card. A file already in the session, or recorded in
+  /// [CardIngestLedger], is skipped. A failed row carries the native error.
+  static Future<CardIngestResult> ingestJpegPaths({
+    required List<String> sourcePaths,
+    required String destFolder,
+    CardIngestProgress? onProgress,
+    CardIngestItemUpdate? onItem,
+    Map<String, bool>? lockedByPath,
+    Map<String, int>? sizeByPath,
+    bool lockedOnly = false,
+    CardBatchImport? importFiles,
+  }) async {
+    try {
       final dest = Directory(destFolder);
       if (!await dest.exists()) {
         await dest.create(recursive: true);
       }
-
-      final scanRoot = await _preferDcim(source);
-      final candidates = await _listJpegsRecursive(scanRoot);
+      final ledger = await CardIngestLedger.load(destFolder);
+      var ledgerDirty = false;
 
       var scanned = 0;
       var matched = 0;
       var skippedExisting = 0;
       final copied = <String>[];
+      final jobs = <CardCopyJob>[];
+      final plannedDests = <String>{};
+      final identityBySource = <String, String>{};
 
-      for (final srcPath in candidates) {
+      for (final srcPath in sourcePaths) {
         scanned++;
         final name = p.basename(srcPath);
         onProgress?.call(
@@ -110,33 +504,127 @@ class CardIngestService {
           currentName: name,
         );
 
-        JpegPickFlags flags;
-        try {
-          flags = await JpegPickFlagsReader.readFile(srcPath);
-        } catch (_) {
+        if (lockedOnly &&
+            lockedByPath != null &&
+            lockedByPath[srcPath] != true) {
           continue;
         }
-        if (!flags.isPick) continue;
+
+        if (!lockedOnly || lockedByPath?[srcPath] != true) {
+          JpegPickFlags flags;
+          try {
+            final hint = lockedByPath?[srcPath];
+            flags = await JpegPickFlagsReader.readFile(
+              srcPath,
+              lockedHint: hint == true ? true : null,
+            );
+          } catch (_) {
+            continue;
+          }
+          final take = lockedOnly ? flags.locked : flags.isPick;
+          if (!take) continue;
+        }
         matched++;
 
-        final destPath = await _uniqueDestPath(destFolder, name);
-        if (destPath == null) {
+        var size = sizeByPath?[srcPath] ?? 0;
+        if (size <= 0 &&
+            (lockedByPath?[srcPath] != true || importFiles == null)) {
+          try {
+            size = await File(srcPath).length();
+          } catch (_) {}
+        }
+        final identity = CardIngestLedger.id(name, size);
+        final destPath = p.join(destFolder, name);
+        final already = ledger.contains(identity) ||
+            plannedDests.contains(destPath) ||
+            await File(destPath).exists();
+        if (already) {
           skippedExisting++;
+          if (ledger.add(identity)) ledgerDirty = true;
+          onItem?.call(
+            CardIngestItem(
+              sourcePath: srcPath,
+              name: name,
+              phase: CardIngestItemPhase.skipped,
+            ),
+          );
           continue;
         }
 
-        try {
-          await File(srcPath).copy(destPath);
-          copied.add(destPath);
-          onProgress?.call(
-            scanned: scanned,
-            matched: matched,
-            copied: copied.length,
-            currentName: name,
-          );
-        } catch (_) {
-          // Skip unreadable / busy files on flaky USB mounts.
+        plannedDests.add(destPath);
+        jobs.add(CardCopyJob(source: srcPath, dest: destPath));
+        identityBySource[srcPath] = identity;
+        onItem?.call(
+          CardIngestItem(
+            sourcePath: srcPath,
+            name: name,
+            phase: CardIngestItemPhase.copying,
+          ),
+        );
+      }
+
+      final handled = <String>{};
+      Future<void> finish(CardCopyOutcome outcome) async {
+        if (!handled.add(outcome.source)) return;
+        final job = jobs.firstWhere((j) => j.source == outcome.source);
+        final name = p.basename(job.source);
+        String? error = outcome.ok ? null : (outcome.error ?? 'Copy failed');
+        if (error == null && !await File(job.dest).exists()) {
+          error = 'Write: file missing in session folder after import';
         }
+        if (error != null) {
+          onItem?.call(
+            CardIngestItem(
+              sourcePath: job.source,
+              name: name,
+              phase: CardIngestItemPhase.failed,
+              error: error,
+            ),
+          );
+          return;
+        }
+        copied.add(job.dest);
+        if (ledger.add(identityBySource[job.source]!)) ledgerDirty = true;
+        onItem?.call(
+          CardIngestItem(
+            sourcePath: job.source,
+            name: name,
+            phase: CardIngestItemPhase.copied,
+            destPath: job.dest,
+          ),
+        );
+        onProgress?.call(
+          scanned: scanned,
+          matched: matched,
+          copied: copied.length,
+          currentName: name,
+        );
+      }
+
+      if (jobs.isNotEmpty) {
+        final pending = <Future<void>>[];
+        final batch = importFiles ??
+            (jobs, onOutcome) => NativeFilePicker.importCardJpegs(
+                  destFolder: destFolder,
+                  jobs: jobs,
+                  onOutcome: onOutcome,
+                );
+        final outcomes = await batch(jobs, (o) => pending.add(finish(o)));
+        await Future.wait(pending);
+        for (final outcome in outcomes) {
+          await finish(outcome);
+        }
+        for (final job in jobs) {
+          await finish(CardCopyOutcome(
+            source: job.source,
+            ok: false,
+            error: 'Copy: no result for this file',
+          ));
+        }
+      }
+
+      if (ledgerDirty) {
+        await CardIngestLedger.save(destFolder, ledger);
       }
 
       return CardIngestResult(
@@ -156,49 +644,20 @@ class CardIngestService {
     }
   }
 
-  /// Prefer `DCIM` (or nested `DCIM`) when the user picked the volume root.
-  static Future<Directory> _preferDcim(Directory root) async {
-    final direct = Directory(p.join(root.path, 'DCIM'));
-    if (await direct.exists()) return direct;
-
-    try {
-      await for (final entity in root.list(followLinks: false)) {
-        if (entity is! Directory) continue;
-        if (p.basename(entity.path).toUpperCase() != 'DCIM') continue;
-        return entity;
-      }
-    } catch (_) {}
-    return root;
-  }
-
   static Future<List<String>> _listJpegsRecursive(Directory root) async {
     final out = <String>[];
     try {
-      await for (final entity in root.list(recursive: true, followLinks: false)) {
+      await for (final entity
+          in root.list(recursive: true, followLinks: false)) {
         if (entity is! File) continue;
         final ext = p.extension(entity.path);
         if (!_jpegExt.contains(ext)) continue;
-        // Skip sidecar / trash style folders common on cards.
-        final lower = entity.path.toLowerCase();
-        if (lower.contains('${p.separator}.trash') ||
-            lower.contains('${p.separator}@eadir${p.separator}') ||
-            lower.contains('${p.separator}.spotlight-')) {
-          continue;
-        }
+        // Skip sidecar / trash / video-thumb folders common on cards.
+        if (_isCameraJunkPath(entity.path)) continue;
         out.add(entity.path);
       }
     } catch (_) {}
     out.sort();
     return out;
-  }
-
-  /// Returns a destination path, or null when an identical name already exists
-  /// and we should treat it as already ingested (same basename).
-  static Future<String?> _uniqueDestPath(String destFolder, String fileName) async {
-    final primary = p.join(destFolder, fileName);
-    if (!await File(primary).exists()) return primary;
-
-    // Same name already in session — skip (folder watch already has it).
-    return null;
   }
 }

@@ -3870,15 +3870,11 @@ class _PolishGridTileState extends State<_PolishGridTile> {
                             fontFeatures: const [
                               FontFeature.tabularFigures(),
                             ],
-                            shadows: [
-                              Shadow(
-                                color: favGlow
-                                    ? const Color(0x8CE8C547)
-                                    : numberColor.withValues(alpha: 0.35),
-                                blurRadius:
-                                    favGlow ? 8 : (selected ? 10 : 6),
-                              ),
-                            ],
+                            shadows: FfTokens.jerseyGlow(
+                              color: numberColor,
+                              selected: selected,
+                              favourite: favGlow,
+                            ),
                           ),
                         ),
                       ),
@@ -4228,17 +4224,11 @@ class _PolishListRowState extends State<_PolishListRow> {
                           fontFeatures: const [
                             FontFeature.tabularFigures(),
                           ],
-                          shadows: [
-                            Shadow(
-                              color: favGlow
-                                  ? const Color(0x8CE8C547)
-                                  : Colors.white.withValues(
-                                      alpha: selected ? 0.55 : 0.35,
-                                    ),
-                              blurRadius:
-                                  favGlow ? 8 : (selected ? 10 : 6),
-                            ),
-                          ],
+                          shadows: FfTokens.jerseyGlow(
+                            color: jerseyColor,
+                            selected: selected,
+                            favourite: favGlow,
+                          ),
                         ),
                       ),
                     ),

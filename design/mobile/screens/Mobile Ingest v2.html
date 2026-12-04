@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mobile Ingest v2</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+<style>
+:root{--bg:#101315;--p:#181D22;--c:#1E242A;--hv:#2A3035;--in:#262D35;--tx:#E8EEF4;--t2:#959AA0;--t3:#6A6E73;--ln:rgba(232,238,244,.12);--ln2:rgba(232,238,244,.18);--ac:#4A7A96;--acb:#5A8EAB;--acs:#20313C;--ace:#3A6076;--gold:#E8C547;--ok:#7FD6A0;--warm:#E8763A;--new:#8FB8E8}
+*{box-sizing:border-box;margin:0}
+body{background:#07090A;font-family:Inter,system-ui,sans-serif;color:var(--tx);min-height:100vh;padding:40px 24px 60px;-webkit-font-smoothing:antialiased;font-feature-settings:"tnum"}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.lbl{font-size:10px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--t3)}
+.row{display:flex;gap:40px;align-items:flex-start;justify-content:center;flex-wrap:wrap}
+.col{display:flex;flex-direction:column;gap:12px}
+.cap{display:flex;flex-direction:column;gap:3px;padding:0 4px;width:390px;min-height:92px}
+.cap b{font-size:15px;font-weight:600}.cap span{font-size:12px;line-height:17px;color:var(--t2)}
+.cap .k{font-size:10px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--warm)}
+.cap .k.alt{color:var(--t3)}
+.notes{width:310px;display:flex;flex-direction:column;gap:9px;font-size:12px;line-height:17px;color:var(--t2);padding-top:34px}.notes b{color:var(--tx);font-weight:600}
+.phone{width:390px;height:844px;border-radius:52px;background:#000;box-shadow:0 0 0 10px #000,0 0 0 12px #23292F,0 40px 80px rgba(0,0,0,.6);flex:none;overflow:hidden}
+.scr{width:100%;height:100%;background:var(--bg);display:flex;flex-direction:column;position:relative}
+.sb{height:50px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:8px 30px 0 40px;font-size:16px;font-weight:600;position:relative}
+.sb .isl{width:122px;height:36px;border-radius:20px;background:#000;position:absolute;left:50%;top:11px;transform:translateX(-50%)}
+.sb .r{display:flex;gap:6px;align-items:center}
+.home{height:28px;flex:none;display:grid;place-items:center}.home i{width:134px;height:5px;border-radius:3px;background:var(--tx);opacity:.85}
+
+/* header */
+.hdr{height:36px;display:flex;align-items:center;gap:2px;padding:0 6px 0 14px;flex:none;position:relative}
+.hdr .m{flex:1;min-width:0;font-size:12px;font-weight:500;color:var(--t2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.hdr .m b{color:var(--tx);font-weight:600}
+.ib{width:36px;height:36px;border-radius:8px;display:grid;place-items:center;color:var(--tx);font-size:22px;flex:none}
+.ib.dim{color:var(--t2);font-size:20px}
+
+/* Option A: header ingest pill */
+.ing{height:28px;padding:0 10px 0 8px;margin-right:4px;border-radius:8px;background:var(--acs);box-shadow:inset 0 0 0 1px var(--ace);display:flex;align-items:center;gap:5px;font-size:12px;font-weight:600;color:var(--tx);flex:none}
+.ing i{font-size:15px;color:var(--acb)}
+
+/* photo */
+.win{position:relative;width:390px;height:203px;background:#0B0E10;display:flex;justify-content:center;flex:none;overflow:hidden}
+.photo{height:203px;width:308px;background:url("../photos/ingest-photo.jpg") center/cover no-repeat}
+.tt{position:absolute;left:46px;bottom:6px;height:18px;padding:0 6px;border-radius:5px;background:rgba(16,20,24,.82);font-size:10px;font-weight:600;color:var(--t2);display:flex;align-items:center;gap:4px}
+.tt i{font-size:11px}
+
+/* meta row */
+.mr{display:flex;align-items:center;gap:6px;padding:6px 12px 0;flex:none}
+.cnt{white-space:nowrap;flex:none;height:26px;padding:0 7px;border-radius:7px;background:var(--c);box-shadow:inset 0 0 0 1px var(--ln);font-size:11px;font-weight:600;color:var(--t2);display:flex;align-items:center;gap:3px}.cnt b{color:var(--tx);font-weight:600}
+.fn{font-size:10.5px;font-weight:500;color:var(--t3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;letter-spacing:.02em}
+.mb{height:26px;padding:0 8px;border-radius:7px;background:var(--c);box-shadow:inset 0 0 0 1px var(--ln2);font-size:11px;font-weight:600;display:flex;align-items:center;gap:4px;flex:none}.mb i{font-size:13px;color:var(--t2)}
+.sp{flex:1}
+
+/* personality + caption */
+.pr{display:flex;gap:8px;align-items:baseline;padding:9px 12px 0;flex:none;font-size:11.5px;font-weight:500;color:var(--t2)}.pr .lbl{font-size:9.5px}
+.capt{padding:6px 12px 0;font-size:12px;line-height:15px;color:var(--tx);flex:none}
+
+/* period + tabs */
+.per{display:flex;align-items:center;gap:2px;padding:10px 12px 5px;flex:none}
+.per .lbl{margin:0 6px 0 2px}
+.per button{flex:1;height:28px;border-radius:7px;font-size:12.5px;font-weight:500;color:var(--t2)}
+.per button.on{background:var(--hv);color:var(--tx);font-weight:600;box-shadow:inset 0 0 0 1px var(--ln2)}
+.tabs{display:flex;gap:6px;padding:0 12px;flex:none}
+.seg{flex:1;display:flex;padding:2px;border-radius:9px;background:var(--p)}
+.seg button{flex:1;height:28px;border-radius:7px;font-size:12.5px;font-weight:500;color:var(--t2)}
+.seg button.on{background:var(--c);color:var(--tx);font-weight:600;box-shadow:inset 0 0 0 1px var(--ln2)}
+.sq{width:32px;height:32px;border-radius:9px;background:var(--p);display:grid;place-items:center;color:var(--t2);font-size:15px;flex:none}
+
+/* roster */
+.body{flex:1;min-height:0;overflow:hidden;padding:8px 12px 6px;display:flex;flex-direction:column;gap:8px}
+.grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}
+.pl{height:43px;border-radius:8px;background:var(--c);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;min-width:0;padding:0 2px}
+.pl span{font-size:8px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--t2);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pl b{font-size:16px;font-weight:700;line-height:18px}
+.ex{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-top:auto}
+.ex .lbl{margin:0 4px 0 2px}
+.ch{height:27px;padding:0 9px;border-radius:7px;background:var(--p);box-shadow:inset 0 0 0 1px var(--ln2);font-size:11.5px;font-weight:500;display:flex;align-items:center;gap:4px;white-space:nowrap}
+.ch s{text-decoration:none;font-size:11px;color:var(--t3)}
+
+/* action bar */
+.ab{display:flex;gap:6px;padding:7px 12px 0;border-top:1px solid var(--ln);flex:none}
+.ab>button,.tg{height:40px;border-radius:10px;background:var(--c)}
+.sv{width:56px;display:flex;align-items:center;justify-content:center;gap:3px;font-size:13px;font-weight:600}.sv i{font-size:12px;color:var(--t2)}
+.tg{display:flex;align-items:center;padding:0 2px;flex:none}
+.tg button{width:30px;height:40px;display:grid;place-items:center;font-size:16px;color:var(--tx)}
+.tg button.off{color:var(--t3)}
+.tg i.d{width:1px;height:18px;background:var(--ln2);margin:0 1px}
+.prim{background:linear-gradient(180deg,#243848,#15242E 60%,#0E181F)!important;box-shadow:inset 0 0 0 1px rgba(74,122,150,.95),0 0 18px rgba(74,122,150,.25);color:#fff}
+.ftpw{flex:1;font-size:14px;font-weight:700;letter-spacing:.02em}
+
+/* Option B: Ingest beside FTP, icon over label */
+.st{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;font-size:10px;font-weight:700;letter-spacing:.03em;position:relative;overflow:hidden}
+.st i{font-size:16px}
+.st.in{background:var(--acs)!important;box-shadow:inset 0 0 0 1px var(--ace)}
+.st.in i{color:var(--acb)}
+.st.in .pg{position:absolute;left:0;top:0;bottom:0;background:rgba(74,122,150,.30)}
+.st.in .ln{position:absolute;left:0;bottom:0;height:2px;background:var(--acb)}
+.st.in span{position:relative}.st.in i{position:relative}
+.st.nw{background:rgba(143,184,232,.12)!important;box-shadow:inset 0 0 0 1px rgba(143,184,232,.55);color:var(--new)}
+.st.nw i{color:var(--new)}
+.spin{animation:sp 1.1s linear infinite}@keyframes sp{to{transform:rotate(360deg)}}
+.nb{position:absolute;top:-1px;right:-1px;width:8px;height:8px;border-radius:50%;background:var(--new);box-shadow:0 0 0 2px var(--bg)}
+.toast{position:absolute;left:12px;right:12px;bottom:84px;height:40px;border-radius:11px;background:var(--c);box-shadow:inset 0 0 0 1px var(--ln2),0 10px 30px rgba(0,0,0,.5);display:flex;align-items:center;gap:8px;padding:0 6px 0 12px;font-size:12px;font-weight:500;color:var(--t2);z-index:3}
+.toast b{color:var(--tx);font-weight:600}.toast i{color:var(--new);font-size:15px}
+.toast button{margin-left:auto;height:28px;padding:0 10px;border-radius:7px;font-size:12px;font-weight:600;color:var(--acb)}
+.cnt.hot{box-shadow:inset 0 0 0 1px rgba(143,184,232,.55)}.cnt.hot b{color:var(--tx)}
+
+/* v2: frame counter overlaid on the photo, anchored to the photo's own bottom-left corner */
+.photo{position:relative}
+.fc{position:absolute;left:6px;bottom:6px;height:22px;padding:0 7px 0 6px;border-radius:6px;background:rgba(16,20,24,.82);box-shadow:inset 0 0 0 1px rgba(232,238,244,.14);font-size:11px;font-weight:600;color:var(--t2);display:flex;align-items:center;gap:4px;white-space:nowrap;backdrop-filter:blur(6px)}
+.fc b{color:var(--tx);font-weight:700}.fc i{font-size:12px;color:var(--t2)}
+.fc.hot{box-shadow:inset 0 0 0 1px rgba(143,184,232,.7)}.fc.hot i{color:var(--new)}
+.photo.v{width:175px;background-image:url("../photos/ingest-photo-vertical.jpg")}
+.mt{font-size:10.5px;font-weight:500;color:var(--t3);white-space:nowrap;flex:none;display:flex;align-items:center;gap:3px}.mt i{font-size:11px}
+/* header pill states */
+.ing{position:relative;overflow:hidden}
+.ing .pg{position:absolute;left:0;top:0;bottom:0;background:rgba(74,122,150,.32)}
+.ing .ln{position:absolute;left:0;bottom:0;height:2px;background:var(--acb)}
+.ing i,.ing span{position:relative}
+.ing.nw{background:rgba(143,184,232,.12);box-shadow:inset 0 0 0 1px rgba(143,184,232,.55);color:var(--new)}.ing.nw i{color:var(--new)}
+.cap{min-height:92px}
+</style></head><body>
+
+<div class="row">
+ <div class="col"><div class="cap"><span class="k">Idle</span><b>Ingest in the header, counter on the photo</b><span>The counter sits on the photo's bottom-left corner. Tap it to open the grid; it replaces the Thumbs button.</span></div><div class="phone"><div class="scr" data-v="idle"></div></div></div>
+ <div class="col"><div class="cap"><span class="k">Importing</span><b>Pill fills with progress</b><span>Reads “4 / 12” (copied / matched picks), “Scan…” before matching. You can keep captioning while it copies.</span></div><div class="phone"><div class="scr" data-v="busy"></div></div></div>
+ <div class="col"><div class="cap"><span class="k">Done</span><b>“6 new”, counter updates</b><span>Pill and counter go NEW-blue, total jumps to 15. The toast and the pill both open the grid on the new photos.</span></div><div class="phone"><div class="scr" data-v="done"></div></div></div>
+ <div class="col"><div class="cap"><span class="k alt">Vertical frame</span><b>Counter follows the photo edge</b><span>Anchored to the picture, not the window, so it never floats in the letterbox.</span></div><div class="phone"><div class="scr" data-v="vert"></div></div></div>
+ <div class="notes">
+  <span class="lbl">Changes from the current build</span>
+  <span><b>Ingest is a labelled pill</b> in the header (soft teal fill, teal edge, tray-arrow-down icon + “Ingest”). It replaces the unlabelled hard-drive icon, in the same spot left of Share.</span>
+  <span><b>Header text is matchup + date only</b> (“CHA @ TOR · Nov 30”). Without the shot time there's room for the pill, and nothing gets cut off.</span>
+  <span><b>Frame counter moves onto the photo</b>, bottom-left: dark glass tag (rgba(16,20,24,.82), 1px light ring, radius 6, 22px tall) with a squares-four icon and “1 / 9”. It's anchored to the <b>photo's</b> corner, inset 6px, so on a vertical frame it sits on the picture, not in the black bars. Tapping it opens the photo grid.</span>
+  <span><b>Meta row:</b> filename, then shot time (clock icon), then IPTC · Edit on the right. <b>Thumbs is gone</b>: the counter on the photo opens the grid, and the full filename now fits.</span>
+  <span><b>Importing:</b> the pill can't be tapped and shows a progress fill + 2px line; label “Scan…”, then “4 / 12”.</span>
+  <span><b>Done:</b> the pill reads “6 new” in NEW-blue (the grid's NEW colour). The counter gets a blue ring and the new total. Toast: “Imported 6 picks · 3 already in session” with <b>View</b>. The pill goes back to Ingest after you view them or after the next save. If nothing is new: toast “No new picks on card”, pill unchanged.</span>
+  <span style="color:var(--t3)">The bottom bar stays as it is in the build: ‹ Save · tools · Save › · FTP.</span>
+ </div>
+</div>
+
+<script>
+const R=[['Shead',1],['Leonard',2],['Barnes',4],['Quickley',5],['Bradley',8],['Barrett',9],['McCullar',11],['Bittle',12],['Anderson',13],['Walter',14],['Smith',18],['Poeltl',19],['Graves',22],['Murray-Boyles',30],['Jackson-Davis',32],['Martin',55],['Battle',77]];
+const CAP=`TORONTO, ONTARIO – NOVEMBER 27: Day'Ron Sharpe #20 of the Brooklyn Nets goes to the basket against Nate Bittle #12 of the Toronto Raptors during the first half at Scotiabank Arena on November 27, 2026 in Toronto, Ontario. NOTE TO USER: User expressly acknowledges and agrees that, by downloading and or using this photograph, User is consenting to the terms and conditions of the Getty Images License Agreement. (Photo by Mark Blinch/Getty Images)`;
+function screen(v){
+ const busy=v==='busy',done=v==='done',vert=v==='vert';
+ const total=done?15:9;
+ const pill=busy?`<button class="ing"><span class="pg" style="width:33%"></span><span class="ln" style="width:33%"></span><i class="ph-bold ph-arrow-down"></i><span>4 / 12</span></button>`
+  :done?`<button class="ing nw"><i class="ph-bold ph-sparkle"></i><span>6 new</span></button>`
+  :`<button class="ing"><i class="ph ph-tray-arrow-down"></i><span>Ingest</span></button>`;
+ return `
+ <div class="sb"><span>10:17</span><div class="isl"></div><div class="r"><i class="ph-fill ph-cell-signal-full"></i><span style="font-size:14px">5G+</span><i class="ph-fill ph-battery-full" style="color:var(--ok);font-size:22px"></i></div></div>
+ <div class="hdr"><div class="m"><b>CHA @ TOR</b> · Nov 30</div>${pill}<button class="ib"><i class="ph ph-export"></i></button><button class="ib"><i class="ph ph-gear-six"></i></button></div>
+ <div class="win"><div class="photo${vert?' v':''}"><span class="fc${done?' hot':''}"><i class="ph ph-squares-four"></i><b>${vert?4:1}</b>&nbsp;/ ${total}</span></div></div>
+ <div class="mr"><span class="fn">MDB-261127-263342</span><span class="mt"><i class="ph ph-clock"></i>${vert?'12:21:06 PM':'12:08:43 PM'}</span><span class="sp"></span><button class="mb"><i class="ph ph-tag"></i>IPTC</button><button class="mb"><i class="ph ph-crop"></i>Edit</button></div>
+ <div class="pr"><span class="lbl">Personality</span><span style="color:var(--tx)">Day'Ron Sharpe;Nate Bittle</span></div>
+ <p class="capt">${CAP}</p>
+ <div class="per"><span class="lbl">Period</span>${['Pre','1','2','3','4','OT','Post'].map(p=>`<button${p==='1'?' class="on"':''}>${p}</button>`).join('')}</div>
+ <div class="tabs"><div class="seg"><button class="on">TOR</button><button>Actions</button><button>CHA</button></div><button class="sq"><i class="ph ph-sliders-horizontal"></i></button></div>
+ <div class="body"><div class="grid">${R.map(([n,j])=>`<button class="pl"><span>${n}</span><b>${j}</b></button>`).join('')}</div>
+ <div class="ex"><span class="lbl">Also</span><button class="ch"><s>HC</s>Rajakovic</button><button class="ch">Players</button><button class="ch">Team</button><button class="ch">Teams</button></div></div>
+ ${done?`<div class="toast"><i class="ph-bold ph-tray-arrow-down"></i><span><b>Imported 6 picks</b> · 3 already in session</span><button>View</button></div>`:''}
+ <div class="ab"><button class="sv"><i class="ph ph-caret-left"></i>Save</button><div class="tg"><button><i class="ph ph-copy"></i></button><button><i class="ph ph-clipboard-text"></i></button><button><i class="ph ph-arrow-u-down-left"></i></button><i class="d"></i><button class="off"><i class="ph ph-clock-counter-clockwise"></i></button></div><button class="sv">Save<i class="ph ph-caret-right"></i></button><button class="prim ftpw">FTP</button></div>
+ <div class="home"><i></i></div>`;
+}
+document.querySelectorAll('.scr').forEach(s=>s.innerHTML=screen(s.dataset.v));
+</script>
+</body></html>

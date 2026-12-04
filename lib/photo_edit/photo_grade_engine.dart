@@ -474,6 +474,9 @@ class PhotoGradeEngine {
     shader.setFloat(i++, PhotoAdjustConfig.shoulderRoom);
     shader.setFloat(i++, PhotoAdjustConfig.ditherAmplitude);
     shader.setFloat(i++, PhotoAdjustConfig.maskFilterBlend);
+    // Pad to fill uPack16 (vec4) — Impeller/Metal needs packed uniforms.
+    shader.setFloat(i++, 0);
+    shader.setFloat(i++, 0);
     shader.setImageSampler(0, image);
     shader.setImageSampler(
       1,

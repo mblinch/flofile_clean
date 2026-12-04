@@ -1,0 +1,44 @@
+---
+description: Where key folders live in FloFile / caption_writer_flutter
+alwaysApply: true
+---
+
+# Project folder map
+
+Root: `caption_writer_flutter` (Flutter app package `quick_cap` / FloFile).
+
+## App code (`lib/`)
+
+- `lib/main.dart` — app entry
+- `lib/screens/caption_v2/` — main captioning product
+  - `data/` — controller, caption domain, FTP history, staff/roster models
+  - `layout/` — desktop layout (photo column, startup, IPTC editor, frame review)
+  - `mobile/` — phone UI (`mobile_photos.dart`, `mobile_caption_workspace.dart`, `mobile_design.dart`, settings/edit/template)
+  - `widgets/` — shared caption widgets (transmit dock, coach footer, subjects)
+  - `gallery/` — gallery helpers
+- `lib/services/` — prefs, FTP, IPTC apply/import, card ingest, share, Firebase helpers
+- `lib/photo_edit/` — crop/grade/bake session
+- `lib/metadata/` — JPEG/XMP readers
+- `lib/widgets/`, `lib/theme/`, `lib/utils/`, `lib/config/`, `lib/caption_style/`
+
+## Design mocks (`design/`)
+
+- `design/mobile/screens/` — HTML phone mocks to match when rebuilding mobile UI
+  - e.g. `Mobile Photo Grid.html`, `Mobile Caption Viewer.html`, `EditPhoto.dc.html`
+- Prefer these over inventing new mobile chrome.
+
+## Backend / other
+
+- `functions/` — Firebase Cloud Functions (`functions/src/`)
+- `website/` — marketing/admin/updates site
+- `test/` — Dart tests
+- `docs/` — setup/release notes
+- `assets/`, `fonts/`, `shaders/` — bundled resources
+- Platform runners: `ios/`, `macos/`, `android/`, `windows/`, `linux/`, `web/`
+
+## Agent conventions
+
+- Mobile (width under 600) → `lib/screens/caption_v2/mobile/` + Nocturne tokens in `mobile_design.dart`
+- Desktop caption chrome → `layout/` + `widgets/`
+- Controller / session state → `data/caption_v2_controller.dart`
+- HTML design source of truth for phone screens → `design/mobile/screens/`

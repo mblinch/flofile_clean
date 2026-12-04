@@ -36,6 +36,9 @@ class IptcIim {
   static const int dsCaption = 120;
   static const int dsWriterEditor = 122;
 
+  /// Photo Mechanic Prefs (`Tagged:ColorClass:Rating:FrameNum`), IPTC 2:221.
+  static const int dsPrefs = 221;
+
   /// UTF-8 designation: ESC % G
   static final Uint8List utf8CodedCharacterSet =
       Uint8List.fromList(const [0x1B, 0x25, 0x47]);

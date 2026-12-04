@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:image/image.dart' as img;
 
 import '../services/color_managed_preview_channel.dart';
@@ -84,12 +85,24 @@ class OrientedImageBytes {
   static int _previewCacheBytes = 0;
 
   static const _cacheVersion = 'macos-ci-srgb-v2';
-  /// Grid thumbs — sized for a full shoot (~2–4k frames at ~80KB each).
-  static const _maxThumbCacheBytes = 384 * 1024 * 1024;
+
+  /// Phone Jetsam budgets (~3GB process limit). Desktop keeps the large
+  /// shoot-sized caches.
+  static bool get _isMobilePlatform =>
+      !kIsWeb && (Platform.isIOS || Platform.isAndroid);
+
+  /// Grid thumbs — desktop sized for a full shoot; phone stays Jetsam-safe.
+  static int get _maxThumbCacheBytes =>
+      _isMobilePlatform ? 96 * 1024 * 1024 : 384 * 1024 * 1024;
+
   /// Main preview / loupe — independent of the thumb budget.
-  static const _maxPreviewCacheBytes = 256 * 1024 * 1024;
-  /// Parallel native/JPEG decodes. Higher fills the thumb strip faster.
-  static const _maxDecodes = 8;
+  static int get _maxPreviewCacheBytes =>
+      _isMobilePlatform ? 64 * 1024 * 1024 : 256 * 1024 * 1024;
+
+  /// Parallel JPEG isolates. Phone must stay low — each full-frame decode
+  /// can allocate ~100MB RGBA before downscale.
+  static int get _maxDecodes => _isMobilePlatform ? 2 : 8;
+
   static int _decodesInFlight = 0;
   static final List<Completer<void>> _decodeWaiters = [];
 
@@ -227,6 +240,15 @@ class OrientedImageBytes {
     }
   }
 
+  /// Drop every cached thumb/preview. Call when switching folders so the prior
+  /// shoot cannot keep hundreds of MB until LRU pressure.
+  static void clear() {
+    _thumbCache.clear();
+    _previewCache.clear();
+    _thumbCacheBytes = 0;
+    _previewCacheBytes = 0;
+  }
+
   /// Decode [jobs] into the cache without returning bytes.
   ///
   /// Stops early when [isCurrent] returns false (folder/index generation).
@@ -237,7 +259,9 @@ class OrientedImageBytes {
   }) async {
     if (jobs.isEmpty) return;
     // Kick off in waves so we don't create thousands of waiters at once.
-    const wave = 24;
+    // Phone: keep the wave near [_maxDecodes] so we don't queue huge isolate
+    // spikes while the LRU is still filling.
+    final wave = _isMobilePlatform ? 4 : 24;
     for (var i = 0; i < jobs.length; i += wave) {
       if (!isCurrent()) return;
       final end = (i + wave).clamp(0, jobs.length);

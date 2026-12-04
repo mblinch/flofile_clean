@@ -7,6 +7,7 @@ import '../services/ftp_rename_template.dart';
 import '../services/preferences_service.dart';
 import '../theme/ff_tokens.dart';
 import 'app_styled_dialogs.dart';
+import 'flo_boot_splash.dart';
 
 /// Blocking Name + Initials setup used on first launch / missing profile.
 class PhotographerProfileDialog extends StatefulWidget {
@@ -361,22 +362,6 @@ class _PhotographerProfileGateState extends State<PhotographerProfileGate> {
   @override
   Widget build(BuildContext context) {
     if (_ready) return widget.child;
-    final t = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
-    return Scaffold(
-      backgroundColor: t.bg,
-      body: DecoratedBox(
-        decoration: BoxDecoration(gradient: t.groundWash),
-        child: Center(
-          child: SizedBox(
-            width: 22,
-            height: 22,
-            child: CircularProgressIndicator(
-              strokeWidth: 2,
-              color: t.accent,
-            ),
-          ),
-        ),
-      ),
-    );
+    return const FloBootSplash();
   }
 }

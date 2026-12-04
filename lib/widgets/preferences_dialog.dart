@@ -1078,6 +1078,85 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
           padding: const EdgeInsets.symmetric(vertical: 6),
           child: Divider(height: 1, thickness: 1, color: _t.divider),
         ),
+        _buildInlineRow(
+          'Save quality',
+          child: Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: _isPhone ? double.infinity : 220,
+                  ),
+                  child: DropdownFlutter<String>(
+                    key: ValueKey<int>(
+                      PreferencesService.nearestSaveJpegQualityPreset(
+                        _currentPreferences?['saveJpegQuality'] as int? ??
+                            PreferencesService.saveJpegQualityDefault,
+                      ),
+                    ),
+                    items: [
+                      for (final preset
+                          in PreferencesService.saveJpegQualityPresets)
+                        preset.label,
+                    ],
+                    initialItem: PreferencesService.saveJpegQualityLabel(
+                      PreferencesService.nearestSaveJpegQualityPreset(
+                        _currentPreferences?['saveJpegQuality'] as int? ??
+                            PreferencesService.saveJpegQualityDefault,
+                      ),
+                    ),
+                    closedHeaderPadding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    expandedHeaderPadding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    listItemPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: CustomDropdownDecoration(
+                      closedFillColor: _t.sunken,
+                      expandedFillColor: _t.surface,
+                      closedBorder: Border.all(color: Colors.transparent),
+                      expandedBorder: Border.all(color: _t.accent),
+                      closedBorderRadius: BorderRadius.circular(8),
+                      expandedBorderRadius: BorderRadius.circular(8),
+                      headerStyle: TextStyle(fontSize: 13, color: _t.text),
+                      listItemStyle: TextStyle(fontSize: 13, color: _t.text),
+                      listItemDecoration: ListItemDecoration(
+                        selectedColor: _t.hover,
+                      ),
+                    ),
+                    onChanged: (label) async {
+                      if (label == null) return;
+                      final match =
+                          PreferencesService.saveJpegQualityPresets.where(
+                        (p) => p.label == label,
+                      );
+                      if (match.isEmpty) return;
+                      await _preferencesService
+                          .saveSaveJpegQuality(match.first.quality);
+                      await _loadCurrentPreferences();
+                    },
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'JPEG quality when saving an edited photo (crop, straighten, or grade). Caption-only saves keep the original file.',
+                  style: TextStyle(fontSize: 11, color: _t.textSecondary),
+                ),
+              ],
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Divider(height: 1, thickness: 1, color: _t.divider),
+        ),
         _buildInlineRow('Photoshop Path',
             child: Expanded(
               child: Column(

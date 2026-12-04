@@ -4,6 +4,49 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+/// One dated game folder under `FloFile/games/`.
+class FloFileGameFolder {
+  const FloFileGameFolder({
+    required this.path,
+    required this.name,
+    required this.modified,
+    this.photoCount = 0,
+  });
+
+  /// Absolute path to the folder.
+  final String path;
+
+  /// Folder basename, e.g. `2026-11-30 Toronto Raptors vs Boston Celtics`.
+  final String name;
+
+  /// Last modified time from the filesystem.
+  final DateTime modified;
+
+  /// Image files directly in this folder (jpg/jpeg/tif/tiff/png).
+  final int photoCount;
+}
+
+/// Parsed `YYYY-MM-DD Home vs Away` folder basename.
+class FloFileGameMatchup {
+  const FloFileGameMatchup({
+    required this.rawName,
+    this.dateStamp,
+    this.homeTeam,
+    this.awayTeam,
+  });
+
+  final String rawName;
+
+  /// `YYYY-MM-DD` when the name starts with a date.
+  final String? dateStamp;
+
+  /// Full home team name from the folder (before `vs`).
+  final String? homeTeam;
+
+  /// Full away team name from the folder (after `vs`).
+  final String? awayTeam;
+}
+
 /// App-owned Flo File working folder for mobile (not the system Photos library).
 ///
 /// Does **not** appear in the Apple/Google Photos apps — only in Files / a
@@ -26,6 +69,14 @@ class FloFileStorage {
 
   /// Dated game folders live under `FloFile/games/`.
   static const gamesFolderName = 'games';
+
+  static const _imageExtensions = {
+    '.jpg',
+    '.jpeg',
+    '.tif',
+    '.tiff',
+    '.png',
+  };
 
   static bool get isMobilePlatform =>
       !kIsWeb && (Platform.isIOS || Platform.isAndroid);
@@ -81,6 +132,42 @@ class FloFileStorage {
     return s;
   }
 
+  /// Parse `YYYY-MM-DD Home vs Away` (or date-only / single team).
+  ///
+  /// Folder storage keeps **home before away**; UI listings flip that for
+  /// display (away @ home).
+  static FloFileGameMatchup parseGameFolderName(String rawName) {
+    final name = rawName.trim();
+    if (name.isEmpty) return FloFileGameMatchup(rawName: rawName);
+
+    final dateMatch = RegExp(r'^(\d{4}-\d{2}-\d{2})(?:\s+(.*))?$').firstMatch(name);
+    if (dateMatch == null) {
+      return FloFileGameMatchup(rawName: rawName);
+    }
+    final stamp = dateMatch.group(1);
+    final rest = (dateMatch.group(2) ?? '').trim();
+    if (rest.isEmpty) {
+      return FloFileGameMatchup(rawName: rawName, dateStamp: stamp);
+    }
+
+    final vs = RegExp(r'\s+vs\s+', caseSensitive: false).firstMatch(rest);
+    if (vs == null) {
+      return FloFileGameMatchup(
+        rawName: rawName,
+        dateStamp: stamp,
+        homeTeam: rest,
+      );
+    }
+    final home = rest.substring(0, vs.start).trim();
+    final away = rest.substring(vs.end).trim();
+    return FloFileGameMatchup(
+      rawName: rawName,
+      dateStamp: stamp,
+      homeTeam: home.isEmpty ? null : home,
+      awayTeam: away.isEmpty ? null : away,
+    );
+  }
+
   /// Creates `FloFile/games/<date> <matchup>/` if needed and returns its path.
   static Future<String> ensureGameFolder({
     required DateTime date,
@@ -121,11 +208,113 @@ class FloFileStorage {
     return normalized.startsWith(prefix);
   }
 
+  /// True when [path] is a direct child of `FloFile/games/` (a dated session).
+  static Future<bool> isGameFolder(String path) async {
+    final normalized = _normalize(path);
+    if (normalized.isEmpty) return false;
+    final games = _normalize(await ensureGamesRoot());
+    if (normalized == games) return false;
+    return _normalize(p.dirname(normalized)) == games;
+  }
+
+  /// Lists dated game folders under `FloFile/games/`, newest name first.
+  static Future<List<FloFileGameFolder>> listGameFolders() async {
+    final gamesPath = await ensureGamesRoot();
+    final games = Directory(gamesPath);
+    if (!await games.exists()) return const [];
+
+    final out = <FloFileGameFolder>[];
+    await for (final entity in games.list(followLinks: false)) {
+      if (entity is! Directory) continue;
+      final name = p.basename(entity.path);
+      if (name.isEmpty || name.startsWith('.')) continue;
+      DateTime modified;
+      try {
+        modified = (await entity.stat()).modified.toLocal();
+      } catch (_) {
+        modified = DateTime.fromMillisecondsSinceEpoch(0);
+      }
+      final photoCount = await countImagesInFolder(entity.path);
+      out.add(
+        FloFileGameFolder(
+          path: entity.path,
+          name: name,
+          modified: modified,
+          photoCount: photoCount,
+        ),
+      );
+    }
+    // Date-first names → lexicographic desc puts newest shoots first.
+    out.sort((a, b) {
+      final byName = b.name.compareTo(a.name);
+      if (byName != 0) return byName;
+      return b.modified.compareTo(a.modified);
+    });
+    return out;
+  }
+
+  /// Count image files directly inside [path] (non-recursive).
+  static Future<int> countImagesInFolder(String path) async {
+    try {
+      final dir = Directory(path);
+      if (!await dir.exists()) return 0;
+      var count = 0;
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is! File) continue;
+        final name = p.basename(entity.path);
+        if (name.startsWith('.') || name.startsWith('._')) continue;
+        final lower = name.toLowerCase();
+        if (lower.startsWith('tmp.') || lower.endsWith('.tmp')) continue;
+        if (_imageExtensions.contains(p.extension(lower))) count++;
+      }
+      return count;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// Deletes a direct child of `FloFile/games/`. Refuses the games root and
+  /// anything outside that tree.
+  static Future<void> deleteGameFolder(String path) async {
+    final target = await _resolvedDirectory(path);
+    final normalized = _normalize(target.path);
+    if (normalized.isEmpty) {
+      throw ArgumentError('Folder path is empty');
+    }
+    final gamesDir = await _resolvedDirectory(await ensureGamesRoot());
+    final games = _normalize(gamesDir.path);
+    if (normalized == games) {
+      throw StateError('Cannot delete the FloFile games root');
+    }
+    if (_normalize(p.dirname(normalized)) != games) {
+      throw StateError('Only top-level FloFile game folders can be deleted');
+    }
+    if (await target.exists()) {
+      await target.delete(recursive: true);
+    }
+  }
+
+  /// Resolve symlinks / `/private` so iOS `/var` and `/private/var` match.
+  static Future<Directory> _resolvedDirectory(String path) async {
+    final dir = Directory(path);
+    try {
+      final resolved = await dir.resolveSymbolicLinks();
+      return Directory(resolved);
+    } catch (_) {
+      return Directory(_normalize(path));
+    }
+  }
+
   static String _normalize(String path) {
     var normalized = p.normalize(path.trim());
     if (normalized.length > 1 &&
         (normalized.endsWith('/') || normalized.endsWith('\\'))) {
       normalized = normalized.substring(0, normalized.length - 1);
+    }
+    // iOS often surfaces Documents as /var/... while resolveSymbolicLinks
+    // returns /private/var/... — treat them as the same.
+    if (normalized.startsWith('/private/var/')) {
+      normalized = normalized.substring('/private'.length);
     }
     return normalized;
   }

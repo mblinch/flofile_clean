@@ -30,6 +30,10 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     self.flutterViewController = flutterViewController
+    // Match Nocturne so the window is dark until the FloFile splash paints.
+    let boot = NSColor(srgbRed: 16.0 / 255.0, green: 19.0 / 255.0, blue: 21.0 / 255.0, alpha: 1)
+    self.backgroundColor = boot
+    flutterViewController.backgroundColor = boot
     self.contentViewController = flutterViewController
     self.delegate = self
     

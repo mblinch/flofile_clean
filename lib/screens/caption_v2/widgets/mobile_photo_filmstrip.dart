@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../../photo_edit/photo_edit_session.dart';
 import '../../../theme/ff_tokens.dart';
 import '../../../widgets/oriented_file_preview.dart';
 import '../data/caption_v2_controller.dart';
+import '../mobile/mobile_design.dart';
+import 'frame_status_dot.dart';
 
 /// Horizontal frame strip under the mobile photo. Edit mode covers this.
 class MobilePhotoFilmstrip extends StatefulWidget {
@@ -12,6 +15,8 @@ class MobilePhotoFilmstrip extends StatefulWidget {
     required this.controller,
     this.editSession,
     this.editStyle = false,
+    this.compact = false,
+    this.onViewAll,
   });
 
   final CaptionV2Controller controller;
@@ -20,9 +25,18 @@ class MobilePhotoFilmstrip extends StatefulWidget {
   /// Edit Photo chrome: slide-mount thumbs + gold dirty dots.
   final bool editStyle;
 
+  /// Caption workspace filmstrip: 42×42 thumbs + status dots + All button.
+  final bool compact;
+
+  /// Opens the full photo grid (compact mode only).
+  final VoidCallback? onViewAll;
+
   static const double height = 76;
   static const double itemExtent = 72;
   static const double editMount = 76;
+  static const double compactThumb = 42;
+  static const double compactGap = 5;
+  static const double compactHeight = 42;
 
   @override
   State<MobilePhotoFilmstrip> createState() => _MobilePhotoFilmstripState();
@@ -73,6 +87,9 @@ class _MobilePhotoFilmstripState extends State<MobilePhotoFilmstrip> {
   }
 
   double get _stride {
+    if (widget.compact) {
+      return MobilePhotoFilmstrip.compactThumb + MobilePhotoFilmstrip.compactGap;
+    }
     return widget.editStyle
         ? MobilePhotoFilmstrip.editMount + 6
         : MobilePhotoFilmstrip.itemExtent + 6;
@@ -93,6 +110,14 @@ class _MobilePhotoFilmstripState extends State<MobilePhotoFilmstrip> {
     }
   }
 
+  Color? _compactDotColor(String path) {
+    final state = widget.controller.frameStateFor(path);
+    if (state == FrameState.sent) return MobileDesign.ok;
+    if (state == FrameState.saved) return MobileDesign.captionedWord;
+    if (widget.controller.isFromCard(path)) return MobileDesign.newWord;
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
@@ -106,6 +131,142 @@ class _MobilePhotoFilmstripState extends State<MobilePhotoFilmstrip> {
         if (paths.isEmpty) return const SizedBox.shrink();
         final current = widget.controller.currentIndex;
         final editStyle = widget.editStyle;
+        final compact = widget.compact && !editStyle;
+
+        if (compact) {
+          return SizedBox(
+            height: MobilePhotoFilmstrip.compactHeight,
+            child: Row(
+              children: [
+                Expanded(
+                  child: ScrollConfiguration(
+                    behavior: ScrollConfiguration.of(context).copyWith(
+                      scrollbars: false,
+                    ),
+                    child: ListView.builder(
+                      controller: _scroll,
+                      scrollDirection: Axis.horizontal,
+                      itemExtent: MobilePhotoFilmstrip.compactThumb +
+                          MobilePhotoFilmstrip.compactGap,
+                      itemCount: paths.length,
+                      itemBuilder: (context, index) {
+                        final path = paths[index];
+                        final selected = index == current;
+                        final dot = _compactDotColor(path);
+                        return Padding(
+                          padding: const EdgeInsets.only(
+                            right: MobilePhotoFilmstrip.compactGap,
+                          ),
+                          child: GestureDetector(
+                            onTap: () =>
+                                widget.controller.goToIndex(index),
+                            child: Opacity(
+                              opacity: selected ? 1 : 0.72,
+                              child: SizedBox(
+                                width: MobilePhotoFilmstrip.compactThumb,
+                                height: MobilePhotoFilmstrip.compactThumb,
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(6),
+                                      child: OrientedFilePreview(
+                                        path: path,
+                                        version: widget.controller
+                                            .imageContentStamp(path),
+                                        fit: BoxFit.cover,
+                                        cacheWidth: 126,
+                                      ),
+                                    ),
+                                    if (selected)
+                                      const IgnorePointer(
+                                        child: DecoratedBox(
+                                          decoration: BoxDecoration(
+                                            borderRadius: BorderRadius.all(
+                                              Radius.circular(6),
+                                            ),
+                                            border: Border.fromBorderSide(
+                                              BorderSide(
+                                                color: MobileDesign.text,
+                                                width: 2,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    if (dot != null)
+                                      Positioned(
+                                        right: 3,
+                                        bottom: 3,
+                                        child: DecoratedBox(
+                                          decoration: BoxDecoration(
+                                            color: dot,
+                                            shape: BoxShape.circle,
+                                            border: Border.all(
+                                              color: const Color(0xD90B0E10),
+                                              width: 1.5,
+                                            ),
+                                          ),
+                                          child: const SizedBox(
+                                            width: 7,
+                                            height: 7,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Material(
+                  color: MobileDesign.accentSoft,
+                  borderRadius: BorderRadius.circular(9),
+                  child: InkWell(
+                    onTap: widget.onViewAll,
+                    borderRadius: BorderRadius.circular(9),
+                    child: Ink(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(9),
+                        border: Border.all(color: MobileDesign.accentEdge),
+                      ),
+                      child: SizedBox(
+                        height: MobilePhotoFilmstrip.compactHeight,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const Icon(
+                                PhosphorIconsRegular.squaresFour,
+                                size: 16,
+                                color: MobileDesign.accentBright,
+                              ),
+                              Text(
+                                'All ${paths.length}',
+                                style: MobileDesign.textStyle(
+                                  size: 10,
+                                  weight: FontWeight.w700,
+                                  letterSpacing: 0.02,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+
         return LayoutBuilder(
           builder: (context, constraints) {
             final h = constraints.maxHeight.isFinite

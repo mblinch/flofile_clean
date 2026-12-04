@@ -1396,14 +1396,15 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
                 if (labelVal != null) {
                   labels[sourceFile] = labelVal.toString();
                 }
-                // Check for tagged/keep flags
-                final isTagged = taggedVal == true ||
-                    taggedVal == 'true' ||
-                    taggedVal == '1' ||
-                    keepVal == true ||
-                    keepVal == 'true' ||
-                    keepVal == '1';
-                tagged[sourceFile] = isTagged;
+                // ExifTool JSON may return bool true or strings True/Yes/1.
+                bool flagOn(dynamic v) {
+                  if (v == true) return true;
+                  if (v == null) return false;
+                  final s = v.toString().trim().toLowerCase();
+                  return s == 'true' || s == 'yes' || s == '1';
+                }
+
+                tagged[sourceFile] = flagOn(taggedVal) || flagOn(keepVal);
               }
             }
           }

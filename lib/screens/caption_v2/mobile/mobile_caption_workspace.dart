@@ -5,20 +5,27 @@ import 'package:flutter/material.dart';
 import 'package:image/image.dart' as img;
 import 'package:phosphor_icons/phosphor_icons.dart';
 
+import '../../../caption_style/caption_formula_renderer.dart';
+import '../../../caption_style/caption_template.dart';
+import '../../../caption_style/getty_note_variant.dart';
 import '../../../photo_edit/photo_edit_session.dart';
 import '../../../services/admin_service.dart';
 import '../../../services/mlb_api_service.dart';
 import '../../../services/share_session_photos.dart';
+import '../../../theme/ff_tokens.dart';
 import '../../../utils/oriented_image_bytes.dart';
 import '../../../widgets/app_styled_dialogs.dart';
 import '../../../widgets/oriented_file_preview.dart';
 import '../data/caption_history.dart';
 import '../data/caption_v2_controller.dart';
 import '../data/effective_verb_catalog.dart';
+import '../data/staff_line.dart';
 import '../widgets/frame_status_dot.dart';
-import '../widgets/roster_coach_footer.dart';
-import '../../../theme/ff_tokens.dart';
+import '../widgets/ftp_history_dialog.dart';
+import '../widgets/mobile_photo_filmstrip.dart';
+import 'mobile_card_ingest_page.dart';
 import 'mobile_design.dart';
+import 'mobile_ftp_sheet.dart';
 import 'mobile_phone_frame.dart';
 import 'mobile_photos.dart';
 
@@ -80,51 +87,204 @@ class MobileCaptionWorkspace extends StatelessWidget {
       builder: (context, _) {
         return ColoredBox(
           color: MobileDesign.bg,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              MobileCaptionHeader(
-                controller: controller,
-                onSettings: onSettings,
-                onOpenPhotos: onOpenPhotos,
-                onNewSession: onNewSession,
-                onGameInfo: onGameInfo,
-              ),
-              MobilePhotoCaptionSection(
-                controller: controller,
-                editSession: editSession,
-                onOpen: () => _MobileFullscreenViewer.open(
-                  context,
-                  controller: controller,
-                  editSession: editSession,
-                ),
-                onEdit: onEditPhoto,
-                onViewIptc: onViewIptc,
-              ),
-              MobilePeriodRow(controller: controller),
-              Expanded(
-                child: MobileSwipeBody(
-                  controller: controller,
-                  pageController: pageController,
-                  onPageChanged: onPageChanged,
-                  onEditRosters: onEditRosters,
-                ),
-              ),
-              MobileDockBar(
-                onSavePrevious: onSavePrevious,
-                onCopy: onCopy,
-                onPaste: onPaste,
-                onPasteLast: onPasteLast,
-                captionHistory: captionHistory,
-                onCaptionHistorySelect: onCaptionHistorySelect,
-                onSaveNext: onSaveNext,
-                onFtp: showFtp ? onFtp : null,
-                ftpLabel: ftpLabel,
-              ),
-            ],
+          child: _MobileLayoutBody(
+            controller: controller,
+            editSession: editSession,
+            pageController: pageController,
+            onPageChanged: onPageChanged,
+            onSettings: onSettings,
+            onEditPhoto: onEditPhoto,
+            onViewIptc: onViewIptc,
+            onOpenPhoto: onOpenPhoto,
+            onSavePrevious: onSavePrevious,
+            onCopy: onCopy,
+            onPaste: onPaste,
+            onPasteLast: onPasteLast,
+            onSaveNext: onSaveNext,
+            onFtp: showFtp ? onFtp : null,
+            captionHistory: captionHistory,
+            onCaptionHistorySelect: onCaptionHistorySelect,
+            onEditRosters: onEditRosters,
+            onOpenPhotos: onOpenPhotos,
+            onNewSession: onNewSession,
+            onGameInfo: onGameInfo,
+            ftpLabel: ftpLabel,
           ),
         );
       },
+    );
+  }
+}
+
+enum _FootballUnit { off, def, st }
+
+/// Session memory for football unit rail (home / away separately).
+final Map<String, _FootballUnit> _footballUnitByTeamKey =
+    <String, _FootballUnit>{};
+
+/// Owns caption fold / personality compression so the roster can always fit.
+class _MobileLayoutBody extends StatefulWidget {
+  const _MobileLayoutBody({
+    required this.controller,
+    required this.editSession,
+    required this.pageController,
+    required this.onPageChanged,
+    required this.onSettings,
+    required this.onEditPhoto,
+    required this.onViewIptc,
+    required this.onOpenPhoto,
+    required this.onSavePrevious,
+    required this.onCopy,
+    required this.onPaste,
+    required this.onPasteLast,
+    required this.onSaveNext,
+    required this.onFtp,
+    required this.captionHistory,
+    required this.onCaptionHistorySelect,
+    required this.onEditRosters,
+    required this.onOpenPhotos,
+    required this.onNewSession,
+    required this.onGameInfo,
+    required this.ftpLabel,
+  });
+
+  final CaptionV2Controller controller;
+  final PhotoEditSession editSession;
+  final PageController pageController;
+  final ValueChanged<int> onPageChanged;
+  final VoidCallback onSettings;
+  final VoidCallback onEditPhoto;
+  final VoidCallback onViewIptc;
+  final VoidCallback onOpenPhoto;
+  final VoidCallback onSavePrevious;
+  final VoidCallback onCopy;
+  final VoidCallback onPaste;
+  final VoidCallback onPasteLast;
+  final VoidCallback onSaveNext;
+  final VoidCallback? onFtp;
+  final List<CaptionHistoryEntry> captionHistory;
+  final ValueChanged<CaptionHistoryEntry>? onCaptionHistorySelect;
+  final VoidCallback? onEditRosters;
+  final VoidCallback? onOpenPhotos;
+  final VoidCallback? onNewSession;
+  final VoidCallback? onGameInfo;
+  final String ftpLabel;
+
+  @override
+  State<_MobileLayoutBody> createState() => _MobileLayoutBodyState();
+}
+
+class _MobileLayoutBodyState extends State<_MobileLayoutBody> {
+  /// Max lines for folded caption (4 → 3 when roster needs room).
+  int _captionMaxLines = 4;
+  bool _hidePersonality = false;
+  bool _captionExpanded = false;
+
+  VoidCallback get _viewThumbs => () => _openPhotoGrid(
+        context,
+        controller: widget.controller,
+        onEdit: widget.onEditPhoto,
+        onOpenPhotos: widget.onOpenPhotos,
+      );
+
+  void _requestMoreRoom() {
+    // Make room only when tiles would go under 36, in order:
+    // (a) fold to 4 lines with “… more”  (b) fold to 3  (c) hide personality.
+    if (_captionExpanded) {
+      setState(() => _captionExpanded = false);
+      return;
+    }
+    if (_captionMaxLines > 4) {
+      setState(() => _captionMaxLines = 4);
+      return;
+    }
+    if (_captionMaxLines > 3) {
+      setState(() => _captionMaxLines = 3);
+      return;
+    }
+    if (!_hidePersonality) {
+      setState(() => _hidePersonality = true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.controller;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        MobileCaptionHeader(
+          controller: c,
+          editSession: widget.editSession,
+          onSettings: widget.onSettings,
+          onNewSession: widget.onNewSession,
+          onGameInfo: widget.onGameInfo,
+          onViewThumbs: (scrollToPath) => _openPhotoGrid(
+            context,
+            controller: c,
+            onEdit: widget.onEditPhoto,
+            onOpenPhotos: widget.onOpenPhotos,
+            scrollToPath: scrollToPath,
+          ),
+        ),
+        MobilePhotoCaptionSection(
+          controller: c,
+          editSession: widget.editSession,
+          onOpen: () => _MobileFullscreenViewer.open(
+            context,
+            controller: c,
+            editSession: widget.editSession,
+          ),
+          onEdit: widget.onEditPhoto,
+          onViewIptc: widget.onViewIptc,
+          onViewThumbs: _viewThumbs,
+          captionMaxLines: _captionMaxLines,
+          hidePersonality: _hidePersonality,
+          captionExpanded: _captionExpanded,
+          onToggleCaptionExpand: () {
+            setState(() => _captionExpanded = !_captionExpanded);
+          },
+        ),
+        MobilePeriodRow(controller: c),
+        Expanded(
+          child: MobileSwipeBody(
+            controller: c,
+            pageController: widget.pageController,
+            onPageChanged: widget.onPageChanged,
+            onEditRosters: widget.onEditRosters,
+            onNeedsMoreRoom: _requestMoreRoom,
+          ),
+        ),
+        if (c.imagePaths.isNotEmpty)
+          DecoratedBox(
+            decoration: const BoxDecoration(
+              color: MobileDesign.bg,
+              border: Border(top: BorderSide(color: MobileDesign.line)),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: MobilePhotoFilmstrip(
+                controller: c,
+                compact: true,
+                onViewAll: _viewThumbs,
+              ),
+            ),
+          ),
+        SafeArea(
+          top: false,
+          child: MobileDockBar(
+            onSavePrevious: widget.onSavePrevious,
+            onCopy: widget.onCopy,
+            onPaste: widget.onPaste,
+            onPasteLast: widget.onPasteLast,
+            captionHistory: widget.captionHistory,
+            onCaptionHistorySelect: widget.onCaptionHistorySelect,
+            onSaveNext: widget.onSaveNext,
+            onFtp: widget.onFtp,
+            ftpLabel: widget.ftpLabel,
+          ),
+        ),
+      ],
     );
   }
 }
@@ -133,156 +293,617 @@ class MobileCaptionHeader extends StatelessWidget {
   const MobileCaptionHeader({
     super.key,
     required this.controller,
+    required this.editSession,
     required this.onSettings,
-    this.onOpenPhotos,
+    required this.onViewThumbs,
     this.onNewSession,
     this.onGameInfo,
   });
 
   final CaptionV2Controller controller;
+  final PhotoEditSession editSession;
   final VoidCallback onSettings;
-  final VoidCallback? onOpenPhotos;
+  final ValueChanged<String?> onViewThumbs;
   final VoidCallback? onNewSession;
   final VoidCallback? onGameInfo;
 
   @override
   Widget build(BuildContext context) {
-    final date = controller.currentGameInfoForCaption().gameDate;
-    final wire = _wireLabel(controller);
-    final away = controller.awayAbbr.trim().toUpperCase();
-    final home = controller.homeAbbr.trim().toUpperCase();
-    final matchup = (away.isNotEmpty && home.isNotEmpty)
-        ? '$away @ $home'
-        : (home.isNotEmpty
-            ? home
-            : (away.isNotEmpty ? away : 'Caption'));
-    final meta = [
-      if (date != null) _shortDate(date),
-      if (wire.isNotEmpty) wire,
-    ].join(' · ');
-    final total = controller.imagePaths.length;
-    final current = total == 0 ? 0 : controller.currentIndex + 1;
-
+    // Header sits on bg so the FTP idle pill (panel fill) reads as a real chip.
     return MobileSafeHeader(
-      height: MobileDesign.headerH,
+      height: MobileDesign.dockH,
+      background: MobileDesign.bg,
+      topInsetSlack: 4,
       child: Padding(
-        padding: const EdgeInsets.only(left: 16, right: 8),
+        padding: const EdgeInsets.fromLTRB(12, 0, 6, 0),
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Expanded(
-              child: Text.rich(
-                TextSpan(
-                  children: [
-                    TextSpan(
-                      text: matchup,
-                      style: MobileDesign.textStyle(
-                        size: 12,
-                        weight: FontWeight.w600,
-                        color: MobileDesign.text,
-                      ),
-                    ),
-                    if (meta.isNotEmpty)
-                      TextSpan(
-                        text: ' · $meta',
-                        style: MobileDesign.textStyle(
-                          size: 12,
-                          weight: FontWeight.w500,
-                          color: MobileDesign.textSecondary,
-                        ),
-                      ),
-                  ],
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+            _IngestPill(
+              controller: controller,
+              onViewNew: () => _openCardIngestNew(
+                context,
+                controller: controller,
+                onViewThumbs: onViewThumbs,
+              ),
+              onIngest: () => unawaited(
+                _ingestFromCard(context, controller),
               ),
             ),
-            const SizedBox(width: 4),
-            Material(
-              color: MobileDesign.chip,
-              borderRadius: BorderRadius.circular(6),
-              child: InkWell(
-                onTap: onOpenPhotos ??
-                    () => MobilePhotosPage.open(
-                          context,
-                          controller: controller,
-                        ),
-                borderRadius: BorderRadius.circular(6),
-                child: SizedBox(
-                  height: 22,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 7),
-                    child: Center(
-                      child: Text.rich(
-                        TextSpan(
-                          children: [
-                            TextSpan(
-                              text: '$current',
-                              style: MobileDesign.textStyle(
-                                size: 11,
-                                weight: FontWeight.w600,
-                                color: MobileDesign.text,
-                              ),
-                            ),
-                            TextSpan(
-                              text: ' / $total',
-                              style: MobileDesign.textStyle(
-                                size: 11,
-                                weight: FontWeight.w600,
-                                color: MobileDesign.textSecondary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: _FtpStatusPill(controller: controller),
             ),
             if (shareSessionPhotosSupported) ...[
-              const SizedBox(width: 2),
+              const SizedBox(width: 6),
               Builder(
                 builder: (buttonContext) {
-                  return IconButton(
-                    tooltip: 'Share',
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(
-                      width: 30,
-                      height: 30,
-                    ),
-                    onPressed: () async {
-                      final paths = controller.orderedSelectedImagePaths.isNotEmpty
-                          ? controller.orderedSelectedImagePaths
-                          : [
-                              if (controller.currentPath != null)
-                                controller.currentPath!,
-                            ];
-                      final ok =
-                          await shareSessionPhotos(buttonContext, paths);
-                      if (!ok && context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Nothing to share'),
-                            behavior: SnackBarBehavior.floating,
+                  return Tooltip(
+                    message: 'Share',
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        onTap: () async {
+                          final paths = controller
+                                  .orderedSelectedImagePaths.isNotEmpty
+                              ? controller.orderedSelectedImagePaths
+                              : [
+                                  if (controller.currentPath != null)
+                                    controller.currentPath!,
+                                ];
+                          final ok = await shareSessionPhotos(
+                            buttonContext,
+                            paths,
+                            editSession: editSession,
+                          );
+                          if (!ok && context.mounted) {
+                            final err = editSession.error;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  err == null || err.isEmpty
+                                      ? 'Nothing to share'
+                                      : err,
+                                ),
+                                behavior: SnackBarBehavior.floating,
+                              ),
+                            );
+                          }
+                        },
+                        borderRadius: BorderRadius.circular(8),
+                        child: SizedBox(
+                          width: MobileDesign.dockH,
+                          height: MobileDesign.dockH,
+                          child: const Center(
+                            child: Icon(
+                              PhosphorIconsRegular.export,
+                              size: 22,
+                              color: MobileDesign.text,
+                            ),
                           ),
-                        );
-                      }
-                    },
-                    icon: const Icon(
-                      PhosphorIconsRegular.export,
-                      size: 16,
-                      color: MobileDesign.link,
+                        ),
+                      ),
                     ),
                   );
                 },
               ),
             ],
+            const SizedBox(width: 6),
             _GearMenu(
               onSettings: onSettings,
               onNewSession: onNewSession,
               onGameInfo: onGameInfo,
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _IngestPill extends StatelessWidget {
+  const _IngestPill({
+    required this.controller,
+    required this.onIngest,
+    required this.onViewNew,
+  });
+
+  final CaptionV2Controller controller;
+  final VoidCallback onIngest;
+  final VoidCallback onViewNew;
+
+  @override
+  Widget build(BuildContext context) {
+    final busy = controller.cardIngestBusy;
+    final unseen = controller.cardIngestUnseen;
+    final matched = controller.cardIngestMatched;
+    final copied = controller.cardIngestCopied;
+    final isNew = !busy && unseen > 0;
+
+    final double progress;
+    if (busy && matched > 0) {
+      progress = (copied / matched).clamp(0.0, 1.0);
+    } else if (busy) {
+      progress = 0.0;
+    } else {
+      progress = 0.0;
+    }
+
+    final Color fill;
+    final Color? border;
+    final Color iconColor;
+    final Color labelColor;
+    final IconData icon;
+    final String label;
+    final VoidCallback? onTap;
+
+    if (busy) {
+      fill = MobileDesign.accentSoft;
+      border = MobileDesign.accentEdge;
+      iconColor = MobileDesign.accentBright;
+      labelColor = MobileDesign.text;
+      icon = PhosphorIconsBold.arrowDown;
+      label = matched > 0 ? '$copied / $matched' : 'Scan…';
+      onTap = null;
+    } else if (isNew) {
+      fill = MobileDesign.newWord.withValues(alpha: 0.12);
+      border = MobileDesign.newWord.withValues(alpha: 0.55);
+      iconColor = MobileDesign.newWord;
+      labelColor = MobileDesign.newWord;
+      icon = PhosphorIconsBold.sparkle;
+      label = '$unseen new';
+      onTap = onViewNew;
+    } else {
+      // Idle: same quiet panel fill as the FTP pill — no border / accentSoft.
+      fill = MobileDesign.panel;
+      border = null;
+      iconColor = MobileDesign.accentBright;
+      labelColor = MobileDesign.text;
+      icon = PhosphorIconsRegular.trayArrowDown;
+      label = 'Ingest';
+      onTap = onIngest;
+    }
+
+    const radius = 8.0;
+    return Tooltip(
+      message: 'Import locked photos from a USB / SD card',
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(radius),
+          child: Ink(
+            height: 28,
+            decoration: BoxDecoration(
+              color: fill,
+              borderRadius: BorderRadius.circular(radius),
+              border: border == null ? null : Border.all(color: border),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(radius),
+              child: Stack(
+                alignment: Alignment.centerLeft,
+                children: [
+                  if (busy && progress > 0)
+                    Positioned.fill(
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final w = constraints.maxWidth * progress;
+                          return Stack(
+                            children: [
+                              Positioned(
+                                left: 0,
+                                top: 0,
+                                bottom: 0,
+                                width: w,
+                                child: const ColoredBox(
+                                  color: Color(0x4D4A7A96), // accent ~30%
+                                ),
+                              ),
+                              Positioned(
+                                left: 0,
+                                bottom: 0,
+                                width: w,
+                                height: 2,
+                                child: const ColoredBox(
+                                  color: MobileDesign.accentBright,
+                                ),
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+                    ),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 8, right: 10),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(icon, size: 15, color: iconColor),
+                        const SizedBox(width: 5),
+                        Text(
+                          label,
+                          style: MobileDesign.textStyle(
+                            size: 12,
+                            weight: FontWeight.w600,
+                            color: labelColor,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+enum _FtpPillKind { idle, sending, justSent, failed, stopped }
+
+class _FtpStatusPill extends StatefulWidget {
+  const _FtpStatusPill({required this.controller});
+
+  final CaptionV2Controller controller;
+
+  @override
+  State<_FtpStatusPill> createState() => _FtpStatusPillState();
+}
+
+class _FtpStatusPillState extends State<_FtpStatusPill>
+    with SingleTickerProviderStateMixin {
+  Timer? _justSentTimer;
+  late final AnimationController _bob;
+
+  CaptionV2Controller get controller => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _bob = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 1),
+    );
+    controller.addListener(_onController);
+    _syncJustSentTimer();
+    _syncBob();
+  }
+
+  @override
+  void didUpdateWidget(covariant _FtpStatusPill oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onController);
+      widget.controller.addListener(_onController);
+      _syncJustSentTimer();
+      _syncBob();
+    }
+  }
+
+  @override
+  void dispose() {
+    controller.removeListener(_onController);
+    _justSentTimer?.cancel();
+    _bob.dispose();
+    super.dispose();
+  }
+
+  void _onController() {
+    if (!mounted) return;
+    _syncJustSentTimer();
+    _syncBob();
+    setState(() {});
+  }
+
+  void _syncBob() {
+    if (controller.transmitting) {
+      if (!_bob.isAnimating) _bob.repeat(reverse: true);
+    } else if (_bob.isAnimating) {
+      _bob.stop();
+      _bob.value = 0;
+    }
+  }
+
+  void _syncJustSentTimer() {
+    final at = controller.ftpJustSentAt;
+    if (at == null) {
+      _justSentTimer?.cancel();
+      _justSentTimer = null;
+      return;
+    }
+    final remaining = const Duration(seconds: 5) - DateTime.now().difference(at);
+    if (remaining <= Duration.zero) {
+      controller.clearFtpJustSent();
+      return;
+    }
+    _justSentTimer?.cancel();
+    _justSentTimer = Timer(remaining, () {
+      if (mounted) controller.clearFtpJustSent();
+    });
+  }
+
+  _FtpPillKind get _kind {
+    // Sending > Failed > Stopped > Just sent > Idle
+    if (controller.transmitting) return _FtpPillKind.sending;
+    if (controller.ftpUnresolvedFailedPaths.isNotEmpty) {
+      return _FtpPillKind.failed;
+    }
+    if (controller.ftpStoppedPending) return _FtpPillKind.stopped;
+    if (controller.ftpJustSentAt != null && controller.ftpJustSentCount > 0) {
+      return _FtpPillKind.justSent;
+    }
+    return _FtpPillKind.idle;
+  }
+
+  Future<void> _onTap(BuildContext context) async {
+    switch (_kind) {
+      case _FtpPillKind.sending:
+      case _FtpPillKind.stopped:
+        await showMobileFtpSheet(context, controller);
+      case _FtpPillKind.failed:
+        await _showFtpFailedSheet(context, controller);
+      case _FtpPillKind.justSent:
+      case _FtpPillKind.idle:
+        await showFtpHistoryDialog(context, controller);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final kind = _kind;
+    final profile = (controller.ftpProfileName ?? '').trim();
+    final profileLabel = profile.isEmpty ? 'FTP' : profile;
+    final sent = controller.sentCount;
+    final batchIndex = controller.ftpBatchIndex;
+    final batchTotal = controller.ftpBatchTotal;
+    final queuedBehind = controller.ftpQueuedPaths.length;
+    final progress = controller.transmitProgress.clamp(0.0, 1.0);
+    final failedN = controller.ftpUnresolvedFailedPaths.length;
+    final justN = controller.ftpJustSentCount;
+    final stoppedSent = controller.ftpStoppedSent;
+    final stoppedTotal = controller.ftpStoppedTotal;
+
+    Color fill;
+    Color? border;
+    Color contentColor;
+    Widget leading;
+    Widget label;
+
+    switch (kind) {
+      case _FtpPillKind.sending:
+        fill = MobileDesign.panel;
+        border = MobileDesign.accentEdge;
+        contentColor = MobileDesign.text;
+        leading = AnimatedBuilder(
+          animation: _bob,
+          builder: (context, child) {
+            return Transform.translate(
+              offset: Offset(0, -2 * _bob.value),
+              child: child,
+            );
+          },
+          child: const Icon(
+            PhosphorIconsBold.arrowUp,
+            size: 14,
+            color: MobileDesign.accentBright,
+          ),
+        );
+        label = Text.rich(
+          TextSpan(
+            children: [
+              const TextSpan(text: 'Sending '),
+              TextSpan(
+                text: '$batchIndex',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              TextSpan(text: ' of $batchTotal'),
+              if (queuedBehind > 0)
+                TextSpan(
+                  text: ' · +$queuedBehind',
+                  style: MobileDesign.textStyle(
+                    size: 12,
+                    weight: FontWeight.w500,
+                    color: MobileDesign.textMuted,
+                  ),
+                ),
+            ],
+          ),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: MobileDesign.textStyle(
+            size: 12,
+            weight: FontWeight.w600,
+            color: contentColor,
+          ),
+        );
+      case _FtpPillKind.justSent:
+        fill = MobileDesign.ok.withValues(alpha: 0.10);
+        border = MobileDesign.ok.withValues(alpha: 0.45);
+        contentColor = MobileDesign.ok;
+        leading = Icon(
+          PhosphorIconsBold.check,
+          size: 14,
+          color: contentColor,
+        );
+        label = Text.rich(
+          TextSpan(
+            children: [
+              TextSpan(
+                text: 'Sent $justN',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              const TextSpan(text: ' · just now'),
+            ],
+          ),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: MobileDesign.textStyle(
+            size: 12,
+            weight: FontWeight.w600,
+            color: contentColor,
+          ),
+        );
+      case _FtpPillKind.failed:
+        fill = MobileDesign.danger.withValues(alpha: 0.10);
+        border = MobileDesign.danger.withValues(alpha: 0.45);
+        contentColor = MobileDesign.danger;
+        leading = Icon(
+          PhosphorIconsFill.warning,
+          size: 14,
+          color: contentColor,
+        );
+        label = Text.rich(
+          TextSpan(
+            children: [
+              TextSpan(
+                text: '$failedN failed',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              const TextSpan(text: ' · Retry'),
+            ],
+          ),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: MobileDesign.textStyle(
+            size: 12,
+            weight: FontWeight.w600,
+            color: contentColor,
+          ),
+        );
+      case _FtpPillKind.stopped:
+        fill = MobileDesign.gold.withValues(alpha: 0.10);
+        border = MobileDesign.gold.withValues(alpha: 0.40);
+        contentColor = MobileDesign.gold;
+        leading = Icon(
+          PhosphorIconsFill.pauseCircle,
+          size: 14,
+          color: contentColor,
+        );
+        label = Text.rich(
+          TextSpan(
+            children: [
+              const TextSpan(
+                text: 'Stopped',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              TextSpan(text: ' · $stoppedSent of $stoppedTotal sent'),
+            ],
+          ),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: MobileDesign.textStyle(
+            size: 12,
+            weight: FontWeight.w600,
+            color: contentColor,
+          ),
+        );
+      case _FtpPillKind.idle:
+        fill = MobileDesign.panel;
+        border = null;
+        contentColor = MobileDesign.textMuted;
+        leading = const Icon(
+          PhosphorIconsRegular.uploadSimple,
+          size: 14,
+          color: MobileDesign.textMuted,
+        );
+        label = Text.rich(
+          TextSpan(
+            children: [
+              TextSpan(
+                text: profileLabel,
+                style: MobileDesign.textStyle(
+                  size: 12,
+                  weight: FontWeight.w600,
+                  color: MobileDesign.text,
+                ),
+              ),
+              TextSpan(
+                text: ' · $sent sent',
+                style: MobileDesign.textStyle(
+                  size: 12,
+                  weight: FontWeight.w500,
+                  color: MobileDesign.textMuted,
+                ),
+              ),
+            ],
+          ),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        );
+    }
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: () => unawaited(_onTap(context)),
+        borderRadius: BorderRadius.circular(MobileDesign.dockRadius),
+        child: Ink(
+          height: MobileDesign.dockH,
+          decoration: BoxDecoration(
+            color: fill,
+            borderRadius: BorderRadius.circular(MobileDesign.dockRadius),
+            border: border == null ? null : Border.all(color: border),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(MobileDesign.dockRadius),
+            child: Stack(
+              alignment: Alignment.centerLeft,
+              children: [
+                if (kind == _FtpPillKind.sending)
+                  Positioned.fill(
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final w = constraints.maxWidth * progress;
+                        return Stack(
+                          children: [
+                            Positioned(
+                              left: 0,
+                              top: 0,
+                              bottom: 0,
+                              width: w,
+                              child: const ColoredBox(
+                                color: Color(0x2E4A7A96), // accent ~18%
+                              ),
+                            ),
+                            Positioned(
+                              left: 0,
+                              bottom: 0,
+                              width: w,
+                              height: 2,
+                              child: const ColoredBox(
+                                color: MobileDesign.accentBright,
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.only(left: 8, right: 10),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      leading,
+                      const SizedBox(width: 6),
+                      Expanded(child: label),
+                      if (kind == _FtpPillKind.idle) ...[
+                        const SizedBox(width: 4),
+                        const Icon(
+                          PhosphorIconsRegular.caretDown,
+                          size: 11,
+                          color: MobileDesign.textMuted,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -367,13 +988,13 @@ class _GearMenu extends StatelessWidget {
         ),
       ],
       child: const SizedBox(
-        width: 30,
-        height: 30,
+        width: MobileDesign.dockH,
+        height: MobileDesign.dockH,
         child: Center(
           child: Icon(
             PhosphorIconsRegular.gearSix,
-            size: 16,
-            color: MobileDesign.textSecondary,
+            size: 22,
+            color: MobileDesign.text,
           ),
         ),
       ),
@@ -381,7 +1002,7 @@ class _GearMenu extends StatelessWidget {
   }
 }
 
-/// Photo on top (full frame, no crop) + meta + caption underneath.
+/// Photo + info bar + personality/caption. Filmstrip lives above the dock.
 class MobilePhotoCaptionSection extends StatefulWidget {
   const MobilePhotoCaptionSection({
     super.key,
@@ -390,6 +1011,11 @@ class MobilePhotoCaptionSection extends StatefulWidget {
     required this.onOpen,
     required this.onEdit,
     required this.onViewIptc,
+    required this.onViewThumbs,
+    this.captionMaxLines = 4,
+    this.hidePersonality = false,
+    this.captionExpanded = false,
+    this.onToggleCaptionExpand,
   });
 
   final CaptionV2Controller controller;
@@ -397,6 +1023,11 @@ class MobilePhotoCaptionSection extends StatefulWidget {
   final VoidCallback onOpen;
   final VoidCallback onEdit;
   final VoidCallback onViewIptc;
+  final VoidCallback onViewThumbs;
+  final int captionMaxLines;
+  final bool hidePersonality;
+  final bool captionExpanded;
+  final VoidCallback? onToggleCaptionExpand;
 
   @override
   State<MobilePhotoCaptionSection> createState() =>
@@ -469,17 +1100,14 @@ class _MobilePhotoCaptionSectionState extends State<MobilePhotoCaptionSection> {
     return _twelveHourTime(value);
   }
 
-  bool get _isSaved {
-    final state = c.currentFrameState;
-    return state == FrameState.saved || state == FrameState.sent;
-  }
-
   @override
   Widget build(BuildContext context) {
     final aspect = (_aspect ?? 1.5).clamp(0.35, 3.0);
     final fileName = c.currentFileName;
+    final total = c.imagePaths.length;
+    final current = total == 0 ? 0 : c.currentIndex + 1;
     final timeLabel = _captureTimeLabel();
-    final saved = _isSaved;
+    final hasUnseen = c.cardIngestUnseen > 0;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -498,54 +1126,29 @@ class _MobilePhotoCaptionSectionState extends State<MobilePhotoCaptionSection> {
               editSession: widget.editSession,
               width: w,
               height: h,
+              imageAspect: aspect,
               radius: 0,
-              saved: saved,
+              current: current,
+              total: total,
+              highlightNew: hasUnseen,
               onOpen: widget.onOpen,
+              onViewThumbs: widget.onViewThumbs,
+            ),
+            _PhotoInfoBar(
+              fileName: fileName,
+              timeLabel: timeLabel,
+              onViewIptc: widget.onViewIptc,
+              onEdit: widget.onEdit,
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
-              child: Row(
-                children: [
-                  Flexible(
-                    child: Text(
-                      fileName,
-                      overflow: TextOverflow.ellipsis,
-                      style: MobileDesign.textStyle(
-                        size: 11,
-                        weight: FontWeight.w500,
-                        color: MobileDesign.textMuted,
-                      ),
-                    ),
-                  ),
-                  if (timeLabel.isNotEmpty) ...[
-                    const SizedBox(width: 10),
-                    const Icon(
-                      PhosphorIconsRegular.clock,
-                      size: 11,
-                      color: MobileDesign.textMuted,
-                    ),
-                    const SizedBox(width: 3),
-                    Text(
-                      timeLabel,
-                      style: MobileDesign.textStyle(
-                        size: 11,
-                        weight: FontWeight.w500,
-                        color: MobileDesign.textMuted,
-                      ),
-                    ),
-                  ],
-                  const Spacer(),
-                  _IptcEditRow(
-                    onViewIptc: widget.onViewIptc,
-                    onEdit: widget.onEdit,
-                    equalWidth: false,
-                  ),
-                ],
+              padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+              child: MobileCaptionContent(
+                controller: c,
+                maxLines: widget.captionMaxLines,
+                hidePersonality: widget.hidePersonality,
+                expanded: widget.captionExpanded,
+                onToggleExpand: widget.onToggleCaptionExpand,
               ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-              child: MobileCaptionContent(controller: c),
             ),
           ],
         );
@@ -554,76 +1157,322 @@ class _MobilePhotoCaptionSectionState extends State<MobilePhotoCaptionSection> {
   }
 }
 
-class _PhotoFrame extends StatelessWidget {
+/// Thin strip under the photo window — filename · time · IPTC | Edit.
+class _PhotoInfoBar extends StatelessWidget {
+  const _PhotoInfoBar({
+    required this.fileName,
+    required this.timeLabel,
+    required this.onViewIptc,
+    required this.onEdit,
+  });
+
+  final String fileName;
+  final String timeLabel;
+  final VoidCallback onViewIptc;
+  final VoidCallback onEdit;
+
+  Widget _capsuleHalf({
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: MobileDesign.panel,
+      child: InkWell(
+        onTap: onTap,
+        hoverColor: MobileDesign.hover,
+        splashColor: MobileDesign.hover,
+        highlightColor: MobileDesign.hover,
+        child: SizedBox(
+          height: 28,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 11),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 14, color: MobileDesign.accentBright),
+                const SizedBox(width: 5),
+                Text(
+                  label,
+                  style: MobileDesign.textStyle(
+                    size: 12,
+                    weight: FontWeight.w600,
+                    color: MobileDesign.text,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        color: Color(0xFF0B0E10),
+        border: Border(
+          top: BorderSide(color: Color(0x0FE8EEF4)), // .06
+        ),
+      ),
+      child: SizedBox(
+        height: 36,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 6, 0),
+          child: Row(
+            children: [
+              Flexible(
+                fit: FlexFit.loose,
+                child: Text(
+                  fileName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: MobileDesign.textStyle(
+                    size: 11,
+                    weight: FontWeight.w500,
+                    color: MobileDesign.textMuted,
+                    letterSpacing: 0.22,
+                  ),
+                ),
+              ),
+              if (timeLabel.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                const DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: MobileDesign.textMuted,
+                    borderRadius: BorderRadius.all(Radius.circular(1)),
+                  ),
+                  child: SizedBox(width: 2, height: 2),
+                ),
+                const SizedBox(width: 8),
+                const Icon(
+                  PhosphorIconsRegular.clock,
+                  size: 11,
+                  color: MobileDesign.textMuted,
+                ),
+                const SizedBox(width: 3),
+                Text(
+                  timeLabel,
+                  style: MobileDesign.textStyle(
+                    size: 11,
+                    weight: FontWeight.w500,
+                    color: MobileDesign.textSecondary,
+                  ),
+                ),
+              ],
+              const Spacer(),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _capsuleHalf(
+                      icon: PhosphorIconsRegular.tag,
+                      label: 'IPTC',
+                      onTap: onViewIptc,
+                    ),
+                    const ColoredBox(
+                      color: MobileDesign.line2,
+                      child: SizedBox(width: 1, height: 28),
+                    ),
+                    _capsuleHalf(
+                      icon: PhosphorIconsRegular.crop,
+                      label: 'Edit',
+                      onTap: onEdit,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PhotoFrame extends StatefulWidget {
   const _PhotoFrame({
     required this.controller,
     required this.editSession,
     required this.width,
     required this.height,
+    required this.imageAspect,
     required this.radius,
-    required this.saved,
+    required this.current,
+    required this.total,
+    required this.highlightNew,
     required this.onOpen,
+    required this.onViewThumbs,
   });
 
   final CaptionV2Controller controller;
   final PhotoEditSession editSession;
   final double width;
   final double height;
+  final double imageAspect;
   final double radius;
-  final bool saved;
+  final int current;
+  final int total;
+  final bool highlightNew;
   final VoidCallback onOpen;
+  final VoidCallback onViewThumbs;
+
+  @override
+  State<_PhotoFrame> createState() => _PhotoFrameState();
+}
+
+class _PhotoFrameState extends State<_PhotoFrame> {
+  late PageController _pages;
+  int _pageIndex = 0;
+  bool _ignorePageCallback = false;
+  int _pathsEpoch = 0;
+
+  CaptionV2Controller get controller => widget.controller;
+  PhotoEditSession get editSession => widget.editSession;
+
+  @override
+  void initState() {
+    super.initState();
+    _pageIndex = controller.currentIndex.clamp(0, _maxIndex);
+    _pages = PageController(initialPage: _pageIndex);
+  }
+
+  int get _maxIndex {
+    final n = controller.imagePaths.length;
+    return n <= 0 ? 0 : n - 1;
+  }
+
+  @override
+  void didUpdateWidget(covariant _PhotoFrame oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final paths = controller.imagePaths;
+    final oldPaths = oldWidget.controller.imagePaths;
+    final folderChanged = paths.length != oldPaths.length ||
+        (paths.isNotEmpty &&
+            oldPaths.isNotEmpty &&
+            (paths.first != oldPaths.first || paths.last != oldPaths.last));
+    if (folderChanged) {
+      _pathsEpoch++;
+      _pageIndex = controller.currentIndex.clamp(0, _maxIndex);
+      final old = _pages;
+      _pages = PageController(initialPage: _pageIndex);
+      // Dispose after this frame so the outgoing PageView can detach first.
+      WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+      return;
+    }
+
+    final target = controller.currentIndex.clamp(0, _maxIndex);
+    if (target != _pageIndex && _pages.hasClients) {
+      _pageIndex = target;
+      _ignorePageCallback = true;
+      _pages.jumpToPage(target);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _ignorePageCallback = false;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    super.dispose();
+  }
+
+  void _onPageChanged(int index) {
+    if (_ignorePageCallback) return;
+    _pageIndex = index;
+    if (index != controller.currentIndex) {
+      // Browse only — PageView owns the animation; never saves.
+      controller.goToIndex(index);
+    }
+  }
+
+  Widget _pageFor(String path) {
+    final grade = editSession.adjustmentsFor(path);
+    final cropping = editSession.cropping;
+    final viewCrop = cropping ? null : editSession.cropFor(path);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: cropping ? null : widget.onOpen,
+      child: OrientedFilePreview(
+        key: ValueKey(
+          'mobile-band-$path-${controller.imageContentStamp(path)}',
+        ),
+        path: path,
+        version: controller.imageContentStamp(path),
+        fit: BoxFit.contain,
+        cacheWidth: OrientedImageBytes.mobilePreviewMaxWidth,
+        adjustments: grade.isNeutral ? null : grade,
+        viewCrop: viewCrop != null && !viewCrop.isFull ? viewCrop : null,
+        quarterTurns: editSession.rotationFor(path),
+      ),
+    );
+  }
+
+  Rect _containedImageRect() {
+    final window = Size(widget.width, widget.height);
+    final aspect = widget.imageAspect <= 0 ? 1.5 : widget.imageAspect;
+    final windowAspect = window.width / window.height;
+    if (windowAspect > aspect) {
+      final h = window.height;
+      final w = h * aspect;
+      final left = (window.width - w) / 2;
+      return Rect.fromLTWH(left, 0, w, h);
+    }
+    final w = window.width;
+    final h = w / aspect;
+    final top = (window.height - h) / 2;
+    return Rect.fromLTWH(0, top, w, h);
+  }
 
   @override
   Widget build(BuildContext context) {
     final paths = controller.imagePaths;
-    final path = paths.isEmpty
-        ? null
-        : paths[controller.currentIndex.clamp(0, paths.length - 1)];
-    final grade = editSession.adjustmentsFor(path);
     final cropping = editSession.cropping;
-    final viewCrop =
-        path == null || cropping ? null : editSession.cropFor(path);
+    final imageRect = _containedImageRect();
 
     return SizedBox(
-      width: width,
-      height: height,
+      width: widget.width,
+      height: widget.height,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(radius),
+        borderRadius: BorderRadius.circular(widget.radius),
         child: ColoredBox(
           color: MobileDesign.photoChrome,
           child: Stack(
             fit: StackFit.expand,
             children: [
-              GestureDetector(
-                onTap: cropping ? null : onOpen,
-                child: path == null
-                    ? const Center(
-                        child: Icon(
-                          PhosphorIconsRegular.image,
-                          size: 36,
-                          color: MobileDesign.textMuted,
-                        ),
-                      )
-                    : OrientedFilePreview(
-                        key: ValueKey(
-                          'mobile-band-$path-${controller.imageContentStamp(path)}',
-                        ),
-                        path: path,
-                        version: controller.imageContentStamp(path),
-                        fit: BoxFit.contain,
-                        cacheWidth: OrientedImageBytes.mobilePreviewMaxWidth,
-                        adjustments: grade.isNeutral ? null : grade,
-                        viewCrop: viewCrop != null && !viewCrop.isFull
-                            ? viewCrop
-                            : null,
-                        quarterTurns: editSession.rotationFor(path),
-                      ),
-              ),
-              if (saved)
-                const Positioned(
-                  left: 6,
-                  top: 6,
-                  child: _SavedBadge(),
+              if (paths.isEmpty)
+                const Center(
+                  child: Icon(
+                    PhosphorIconsRegular.image,
+                    size: 36,
+                    color: MobileDesign.textMuted,
+                  ),
+                )
+              else
+                PageView.builder(
+                  key: ValueKey('band-pager-$_pathsEpoch'),
+                  controller: _pages,
+                  itemCount: paths.length,
+                  physics: cropping
+                      ? const NeverScrollableScrollPhysics()
+                      : const PageScrollPhysics(),
+                  onPageChanged: _onPageChanged,
+                  itemBuilder: (context, index) => _pageFor(paths[index]),
+                ),
+              if (widget.total > 0)
+                Positioned(
+                  left: imageRect.left + 6,
+                  bottom: widget.height - imageRect.bottom + 6,
+                  child: _FrameCounterTag(
+                    current: widget.current,
+                    total: widget.total,
+                    highlightNew: widget.highlightNew,
+                    onTap: widget.onViewThumbs,
+                  ),
                 ),
             ],
           ),
@@ -633,122 +1482,68 @@ class _PhotoFrame extends StatelessWidget {
   }
 }
 
-class _SavedBadge extends StatelessWidget {
-  const _SavedBadge();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 24,
-      padding: const EdgeInsets.symmetric(horizontal: 7),
-      decoration: BoxDecoration(
-        color: const Color(0xD1101418),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(
-            PhosphorIconsBold.check,
-            size: 12,
-            color: MobileDesign.ok,
-          ),
-          const SizedBox(width: 4),
-          Text(
-            'Saved',
-            style: MobileDesign.textStyle(
-              size: 11,
-              weight: FontWeight.w600,
-              color: MobileDesign.ok,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _IptcEditRow extends StatelessWidget {
-  const _IptcEditRow({
-    required this.onViewIptc,
-    required this.onEdit,
-    required this.equalWidth,
-  });
-
-  final VoidCallback onViewIptc;
-  final VoidCallback onEdit;
-  final bool equalWidth;
-
-  @override
-  Widget build(BuildContext context) {
-    final iptc = _ChromeButton(
-      icon: PhosphorIconsRegular.tag,
-      label: 'IPTC',
-      onTap: onViewIptc,
-    );
-    final edit = _ChromeButton(
-      icon: PhosphorIconsRegular.crop,
-      label: 'Edit',
-      onTap: onEdit,
-    );
-    if (equalWidth) {
-      return Row(
-        children: [
-          Expanded(child: iptc),
-          const SizedBox(width: 4),
-          Expanded(child: edit),
-        ],
-      );
-    }
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        iptc,
-        const SizedBox(width: 4),
-        edit,
-      ],
-    );
-  }
-}
-
-class _ChromeButton extends StatelessWidget {
-  const _ChromeButton({
-    required this.icon,
-    required this.label,
+class _FrameCounterTag extends StatelessWidget {
+  const _FrameCounterTag({
+    required this.current,
+    required this.total,
+    required this.highlightNew,
     required this.onTap,
   });
 
-  final IconData icon;
-  final String label;
+  final int current;
+  final int total;
+  final bool highlightNew;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final border = highlightNew
+        ? MobileDesign.newWord.withValues(alpha: 0.70)
+        : const Color(0x24E8EEF4); // rgba(232,238,244,.14)
+    final iconColor =
+        highlightNew ? MobileDesign.newWord : MobileDesign.textSecondary;
     return Material(
-      color: MobileDesign.chip,
-      borderRadius: BorderRadius.circular(7),
+      color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(7),
-        child: Container(
-          height: 28,
-          padding: const EdgeInsets.symmetric(horizontal: 9),
+        borderRadius: BorderRadius.circular(6),
+        child: Ink(
+          height: 22,
+          padding: const EdgeInsets.only(left: 6, right: 7),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(7),
-            border: Border.all(color: MobileDesign.line),
+            color: const Color(0xD1101418),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: border),
           ),
           child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 13, color: MobileDesign.textSecondary),
+              Icon(
+                PhosphorIconsRegular.squaresFour,
+                size: 12,
+                color: iconColor,
+              ),
               const SizedBox(width: 4),
-              Text(
-                label,
-                style: MobileDesign.textStyle(
-                  size: 11,
-                  weight: FontWeight.w600,
-                  color: MobileDesign.text,
+              Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(
+                      text: '$current',
+                      style: MobileDesign.textStyle(
+                        size: 11,
+                        weight: FontWeight.w700,
+                        color: MobileDesign.text,
+                      ),
+                    ),
+                    TextSpan(
+                      text: ' / $total',
+                      style: MobileDesign.textStyle(
+                        size: 11,
+                        weight: FontWeight.w600,
+                        color: MobileDesign.textSecondary,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -760,65 +1555,283 @@ class _ChromeButton extends StatelessWidget {
 }
 
 class MobileCaptionContent extends StatelessWidget {
-  const MobileCaptionContent({super.key, required this.controller});
+  const MobileCaptionContent({
+    super.key,
+    required this.controller,
+    this.maxLines = 4,
+    this.hidePersonality = false,
+    this.expanded = false,
+    this.onToggleExpand,
+  });
 
   final CaptionV2Controller controller;
+  final int maxLines;
+  final bool hidePersonality;
+  final bool expanded;
+  final VoidCallback? onToggleExpand;
 
   @override
   Widget build(BuildContext context) {
+    final showPersonality =
+        controller.showPersonalityField && !hidePersonality;
     final personality = _personalityLabel(controller);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SizedBox(
-          height: 26,
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: Text(
-              personality.isEmpty ? '—' : personality,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: MobileDesign.textStyle(
-                size: 12,
-                weight: FontWeight.w600,
-                color: MobileDesign.textSecondary,
-              ),
+        if (showPersonality) ...[
+          SizedBox(
+            height: 26,
+            child: Row(
+              children: [
+                Text(
+                  'PERSONALITY',
+                  style: MobileDesign.textStyle(
+                    size: 10,
+                    weight: FontWeight.w600,
+                    color: MobileDesign.textMuted,
+                  ).copyWith(letterSpacing: 0.6),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    personality.isEmpty ? '—' : personality,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: MobileDesign.textStyle(
+                      size: 12,
+                      weight: FontWeight.w600,
+                      color: MobileDesign.text,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
+          const SizedBox(height: 4),
+        ],
+        _MobileCaptionText(
+          controller: controller,
+          maxLines: maxLines,
+          expanded: expanded,
+          onToggleExpand: onToggleExpand,
         ),
-        const SizedBox(height: 4),
-        _MobileCaptionText(controller: controller),
       ],
     );
   }
 }
 
 class _MobileCaptionText extends StatelessWidget {
-  const _MobileCaptionText({required this.controller});
+  const _MobileCaptionText({
+    required this.controller,
+    required this.maxLines,
+    required this.expanded,
+    this.onToggleExpand,
+  });
 
   final CaptionV2Controller controller;
+  final int maxLines;
+  final bool expanded;
+  final VoidCallback? onToggleExpand;
+
+  static const _styleSize = 12.0;
+  static const _styleHeight = 15 / 12;
+  static const _playerSlot = '\uFFF0';
+
+  /// Greyed caption template with a "Player" chip where the user part goes.
+  Widget? _emptyTemplatePreview() {
+    final c = controller;
+    final team = c.homeTeam.trim();
+    final opp = c.awayTeam.trim();
+    if (team.isEmpty && opp.isEmpty) return null;
+
+    final teamLabel = team.isEmpty ? 'the home team' : team;
+    final oppLabel = opp.isEmpty ? 'the visiting team' : opp;
+    final timing = c.timingCaptionClause.trim();
+    final body =
+        '$_playerSlot of the $teamLabel … against the $oppLabel'
+        '${timing.isEmpty ? '' : ' $timing'}';
+
+    try {
+      final game = c.currentGameInfoForCaption();
+      final template = c.captionTemplateForGame(game);
+      final agency = switch (template.wireStyle) {
+        WireStyle.imagn => CreditSampleAgency.imagn,
+        WireStyle.ap || WireStyle.cp => CreditSampleAgency.ap,
+        WireStyle.getty ||
+        WireStyle.gettyInternational ||
+        WireStyle.custom =>
+          CreditSampleAgency.gettyImages,
+      };
+      final rendered = CaptionFormulaRenderer.render(
+        template: template,
+        game: game,
+        sampleAgency: agency,
+        captionOverride: body,
+        sport: c.sport,
+        applyGettyNoteVariant: true,
+        gettyNbaeNote: GettyNoteVariant.applies(
+          enabled: c.gettyNoteIsNbae,
+          wire: template.wireStyle,
+          sport: c.sport,
+        ),
+      ).trim();
+      if (rendered.isEmpty || !rendered.contains(_playerSlot)) return null;
+
+      final muted = MobileDesign.textStyle(
+        size: _styleSize,
+        height: _styleHeight,
+        color: MobileDesign.textMuted,
+      );
+      final parts = rendered.split(_playerSlot);
+      return Text.rich(
+        TextSpan(
+          style: muted,
+          children: [
+            if (parts.isNotEmpty) TextSpan(text: parts.first),
+            const WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: _PlayerPlaceholderChip(),
+            ),
+            if (parts.length > 1) TextSpan(text: parts.sublist(1).join()),
+          ],
+        ),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final caption = controller.displayedCaption.trim();
-    final idle = caption.isEmpty;
-    if (idle) {
-      return Text(
-        'Tap a player to start the caption.',
-        style: MobileDesign.textStyle(
-          size: 12,
-          height: 16 / 12,
-          color: MobileDesign.textMuted,
+    // Fresh photo / no subject yet — greyed template with Player chip.
+    if (!controller.hasCaptionSubject) {
+      return _emptyTemplatePreview() ??
+          Text(
+            'Tap a player to start the caption.',
+            style: MobileDesign.textStyle(
+              size: _styleSize,
+              height: _styleHeight,
+              color: MobileDesign.textMuted,
+            ),
+          );
+    }
+
+    final body = controller.buildCaptionBody().trim();
+    final span = _buildCaptionSpan(controller, caption);
+    final baseStyle = MobileDesign.textStyle(
+      size: _styleSize,
+      height: _styleHeight,
+      color: MobileDesign.text,
+    );
+
+    Widget moreButton(String label) {
+      if (onToggleExpand == null) return const SizedBox.shrink();
+      return GestureDetector(
+        onTap: onToggleExpand,
+        behavior: HitTestBehavior.opaque,
+        child: Padding(
+          padding: const EdgeInsets.only(top: 2),
+          child: Text(
+            label,
+            style: MobileDesign.textStyle(
+              size: 11,
+              weight: FontWeight.w600,
+              color: MobileDesign.accentBright,
+            ),
+          ),
         ),
       );
     }
-    return Text.rich(
-      _buildCaptionSpan(controller, caption),
-      style: MobileDesign.textStyle(
-        size: 12,
-        height: 16 / 12,
-        color: MobileDesign.text,
+
+    if (expanded) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text.rich(span, style: baseStyle),
+          moreButton('… less'),
+        ],
+      );
+    }
+
+    if (onToggleExpand == null) {
+      return Text.rich(span, style: baseStyle);
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final fullPainter = TextPainter(
+          text: TextSpan(text: caption, style: baseStyle),
+          textDirection: TextDirection.ltr,
+          maxLines: null,
+        )..layout(maxWidth: width);
+        final fullLines = fullPainter.computeLineMetrics().length;
+
+        // Never cut the user part (body). If body alone exceeds maxLines,
+        // show all of it and only fold template text after.
+        var effectiveMax = maxLines;
+        if (body.isNotEmpty) {
+          final bodyPainter = TextPainter(
+            text: TextSpan(text: body, style: baseStyle),
+            textDirection: TextDirection.ltr,
+          )..layout(maxWidth: width);
+          final bodyLines = bodyPainter.computeLineMetrics().length;
+          if (bodyLines > effectiveMax) {
+            final idx = caption.indexOf(body);
+            final after = idx >= 0 ? caption.substring(idx + body.length) : '';
+            if (after.trim().isEmpty) {
+              return Text.rich(span, style: baseStyle);
+            }
+            effectiveMax = bodyLines;
+          }
+        }
+
+        final needsFold = fullLines > effectiveMax;
+        if (!needsFold) {
+          return Text.rich(span, style: baseStyle);
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text.rich(
+              span,
+              style: baseStyle,
+              maxLines: effectiveMax,
+              overflow: TextOverflow.ellipsis,
+            ),
+            moreButton('… more'),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _PlayerPlaceholderChip extends StatelessWidget {
+  const _PlayerPlaceholderChip();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 16,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: MobileDesign.accentSoft,
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: MobileDesign.accentEdge),
+      ),
+      child: Text(
+        'Player',
+        style: MobileDesign.textStyle(
+          size: 11,
+          weight: FontWeight.w600,
+          color: const Color(0xFF9FC3D8),
+          height: 1,
+        ),
       ),
     );
   }
@@ -827,13 +1840,13 @@ class _MobileCaptionText extends StatelessWidget {
 TextSpan _buildCaptionSpan(CaptionV2Controller c, String full) {
   final templateStyle = MobileDesign.textStyle(
     size: 12,
-    height: 16 / 12,
+    height: 15 / 12,
     weight: FontWeight.w500,
     color: MobileDesign.textSecondary,
   );
   final bodyStyle = MobileDesign.textStyle(
     size: 12,
-    height: 16 / 12,
+    height: 15 / 12,
     weight: FontWeight.w500,
     color: MobileDesign.text,
   );
@@ -1065,12 +2078,14 @@ class MobileSwipeBody extends StatefulWidget {
     required this.pageController,
     required this.onPageChanged,
     this.onEditRosters,
+    this.onNeedsMoreRoom,
   });
 
   final CaptionV2Controller controller;
   final PageController pageController;
   final ValueChanged<int> onPageChanged;
   final VoidCallback? onEditRosters;
+  final VoidCallback? onNeedsMoreRoom;
 
   @override
   State<MobileSwipeBody> createState() => _MobileSwipeBodyState();
@@ -1189,12 +2204,17 @@ class _MobileSwipeBodyState extends State<MobileSwipeBody> {
                   MobilePlayerPane(
                     controller: c,
                     isHome: true,
+                    onNeedsMoreRoom: widget.onNeedsMoreRoom,
                   ),
-                  MobileActionsPane(controller: c),
+                  MobileActionsPane(
+                    controller: c,
+                    onNeedsMoreRoom: widget.onNeedsMoreRoom,
+                  ),
                   if (!single)
                     MobilePlayerPane(
                       controller: c,
                       isHome: false,
+                      onNeedsMoreRoom: widget.onNeedsMoreRoom,
                     ),
                 ],
               ),
@@ -1344,15 +2364,46 @@ class _TabSettingsButton extends StatelessWidget {
   }
 }
 
-class MobilePlayerPane extends StatelessWidget {
+class MobilePlayerPane extends StatefulWidget {
   const MobilePlayerPane({
     super.key,
     required this.controller,
     required this.isHome,
+    this.onNeedsMoreRoom,
   });
 
   final CaptionV2Controller controller;
   final bool isHome;
+  final VoidCallback? onNeedsMoreRoom;
+
+  @override
+  State<MobilePlayerPane> createState() => _MobilePlayerPaneState();
+}
+
+class _MobilePlayerPaneState extends State<MobilePlayerPane> {
+  static const _minTile = 36.0;
+  static const _offPos = {
+    'QB', 'RB', 'FB', 'HB', 'WR', 'TE', 'OT', 'OG', 'OL', 'T', 'G', 'C',
+  };
+  static const _defPos = {
+    'DE', 'DT', 'NT', 'DL', 'EDGE', 'LB', 'ILB', 'OLB', 'MLB',
+    'CB', 'S', 'SS', 'FS', 'DB',
+  };
+  static const _stPos = {'K', 'P', 'LS', 'KR', 'PR'};
+
+  CaptionV2Controller get controller => widget.controller;
+  bool get isHome => widget.isHome;
+
+  bool get _isFootball {
+    final s = controller.sport.trim().toLowerCase();
+    return s == 'football' || s == 'nfl' || s == 'ncaafb' || s == 'ncaaf';
+  }
+
+  String get _teamKey {
+    final abbr = (isHome ? controller.homeAbbr : controller.awayAbbr).trim();
+    final side = isHome ? 'H' : 'A';
+    return '$side:${abbr.isEmpty ? side : abbr}';
+  }
 
   static String? _jersey(Player player) {
     var raw = player.jerseyNumber?.trim() ?? '';
@@ -1362,12 +2413,75 @@ class MobilePlayerPane extends StatelessWidget {
     return raw.isEmpty ? null : raw;
   }
 
+  static _FootballUnit _unitFor(Player player) {
+    final raw = (player.position ?? '').trim().toUpperCase();
+    if (raw.isEmpty) return _FootballUnit.off;
+    // Take primary token when dual-listed ("WR/RB", "LB-S").
+    final token = raw
+        .split(RegExp(r'[/,\-|]'))
+        .map((e) => e.trim())
+        .firstWhere((e) => e.isNotEmpty, orElse: () => raw);
+    if (_stPos.contains(token)) return _FootballUnit.st;
+    if (_defPos.contains(token)) return _FootballUnit.def;
+    if (_offPos.contains(token)) return _FootballUnit.off;
+    return _FootballUnit.off;
+  }
+
+  /// True when enough players have position data to justify OFF/DEF/ST split.
+  bool _shouldSplitUnits(List<Player> players) {
+    if (!_isFootball || players.isEmpty) return false;
+    var withPos = 0;
+    for (final p in players) {
+      final pos = p.position?.trim() ?? '';
+      if (pos.isNotEmpty) withPos++;
+    }
+    return withPos * 2 >= players.length; // most have position data
+  }
+
+  _FootballUnit get _selectedUnit =>
+      _footballUnitByTeamKey[_teamKey] ?? _FootballUnit.off;
+
+  void _setUnit(_FootballUnit unit) {
+    if (_selectedUnit == unit) return;
+    setState(() => _footballUnitByTeamKey[_teamKey] = unit);
+  }
+
+  ({int cols, double tileH}) _fitGrid({
+    required int count,
+    required double height,
+    required int maxCols,
+  }) {
+    var cols = 5;
+    double tileH = _minTile;
+    while (true) {
+      final rows = (count / cols).ceil().clamp(1, 999);
+      final gaps = MobileDesign.playerGap * (rows - 1);
+      tileH = rows <= 0 ? height : (height - gaps) / rows;
+      if (tileH >= _minTile || cols >= maxCols) {
+        // Do not force height up to 36 when space is short — that overflows.
+        // Parent make-room steps raise available height until tiles hit 36.
+        return (
+          cols: cols,
+          tileH: tileH.clamp(1.0, MobileDesign.playerHMax),
+        );
+      }
+      cols++;
+    }
+  }
+
   Widget _chipButton({
     required String top,
     required String bottom,
     required bool selected,
+    required bool favourite,
     required VoidCallback onTap,
+    required double tileH,
   }) {
+    final numberSize = tileH >= 56 ? 20.0 : (tileH >= 44 ? 17.0 : 15.0);
+    final nameSize = tileH >= 56 ? 9.0 : (tileH >= 44 ? 8.5 : 8.0);
+    final numberColor = favourite ? MobileDesign.gold : MobileDesign.text;
+    final nameColor =
+        selected ? const Color(0xFF9FC3D8) : MobileDesign.textSecondary;
     return _MobileQuickTap(
       onTap: onTap,
       color: selected ? MobileDesign.accentSoft : MobileDesign.chip,
@@ -1376,7 +2490,7 @@ class MobilePlayerPane extends StatelessWidget {
       borderRadius: BorderRadius.circular(MobileDesign.playerRadius),
       border: selected ? Border.all(color: MobileDesign.accent) : null,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
@@ -1386,25 +2500,259 @@ class MobilePlayerPane extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,
               style: MobileDesign.textStyle(
-                size: 8.5,
+                size: nameSize,
                 weight: FontWeight.w600,
-                letterSpacing: 0.04 * 8.5,
-                color: MobileDesign.textSecondary,
+                letterSpacing: 0.04 * nameSize,
+                height: 1,
+                color: nameColor,
               ),
             ),
+            const SizedBox(height: 1),
             Text(
               bottom,
               maxLines: 1,
               style: MobileDesign.textStyle(
-                size: bottom.length > 2 ? 15 : 18,
+                size: numberSize,
                 weight: FontWeight.w700,
-                height: 20 / 18,
-                color: MobileDesign.text,
+                height: 1,
+                color: numberColor,
+              ).copyWith(
+                shadows: FfTokens.jerseyGlow(
+                  color: numberColor,
+                  selected: selected,
+                  favourite: favourite,
+                ),
               ),
             ),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _unitRail({
+    required Map<_FootballUnit, int> counts,
+    required _FootballUnit selected,
+  }) {
+    Widget button(_FootballUnit unit, String label) {
+      final on = selected == unit;
+      return Expanded(
+        child: Material(
+          color: on ? MobileDesign.accentSoft : MobileDesign.panel,
+          borderRadius: BorderRadius.circular(8),
+          child: InkWell(
+            onTap: () => _setUnit(unit),
+            borderRadius: BorderRadius.circular(8),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: on ? MobileDesign.accent : MobileDesign.line,
+                ),
+              ),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    label,
+                    style: MobileDesign.textStyle(
+                      size: 10,
+                      weight: FontWeight.w700,
+                      letterSpacing: 0.6, // .06em
+                      color: on
+                          ? MobileDesign.text
+                          : MobileDesign.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    '${counts[unit] ?? 0}',
+                    style: MobileDesign.textStyle(
+                      size: 9,
+                      weight: FontWeight.w600,
+                      color: on
+                          ? const Color(0xFF9FC3D8)
+                          : MobileDesign.textMuted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return SizedBox(
+      width: 38,
+      child: Column(
+        children: [
+          button(_FootballUnit.off, 'OFF'),
+          const SizedBox(height: 5),
+          button(_FootballUnit.def, 'DEF'),
+          const SizedBox(height: 5),
+          button(_FootballUnit.st, 'ST'),
+        ],
+      ),
+    );
+  }
+
+  /// Exact pixel height of a fitted grid (rows × tileH + gaps).
+  double _gridHeight({
+    required int count,
+    required double tileH,
+    required int cols,
+  }) {
+    final rows = (count / cols).ceil().clamp(1, 999);
+    return rows * tileH + MobileDesign.playerGap * (rows - 1);
+  }
+
+  Widget _playerGrid({
+    required List<Player> players,
+    required double tileH,
+    required int cols,
+  }) {
+    if (players.isEmpty) {
+      return Center(
+        child: Text(
+          'No players',
+          style: MobileDesign.textStyle(
+            size: 13,
+            color: MobileDesign.textMuted,
+          ),
+        ),
+      );
+    }
+
+    return GridView.builder(
+      padding: EdgeInsets.zero,
+      physics: const NeverScrollableScrollPhysics(),
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: cols,
+        mainAxisSpacing: MobileDesign.playerGap,
+        crossAxisSpacing: MobileDesign.playerGap,
+        mainAxisExtent: tileH,
+      ),
+      itemCount: players.length,
+      itemBuilder: (context, index) {
+        final player = players[index];
+        final selected = controller.isPlayerSelected(
+          player,
+          isHome: isHome,
+        );
+        final favourite =
+            controller.isPlayerFavorite(player, isHome: isHome);
+        final jersey = _jersey(player) ?? '—';
+        final last = CaptionV2Controller.playerLastName(player).trim();
+        final short = last.isEmpty
+            ? player.fullName.trim()
+            : last.split(RegExp(r'\s+')).first;
+        return _chipButton(
+          top: short,
+          bottom: jersey,
+          selected: selected,
+          favourite: favourite,
+          tileH: tileH,
+          onTap: () {
+            controller.selectPlayer(
+              player,
+              isHome: isHome,
+              advanceTab: false,
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _alsoRow({
+    required List<StaffLine> staff,
+    required bool playersOn,
+    required bool teamOn,
+    required bool teamsOn,
+  }) {
+    return Row(
+      children: [
+        Text(
+          'ALSO',
+          style: MobileDesign.textStyle(
+            size: 10,
+            weight: FontWeight.w700,
+            color: MobileDesign.textMuted,
+            letterSpacing: 0.08 * 10,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final line in staff) ...[
+                  _AlsoPill(
+                    selected: controller.isStaffSelected(
+                      line,
+                      isHome: isHome,
+                    ),
+                    onTap: () => controller.toggleStaffLine(
+                      line,
+                      isHome: isHome,
+                    ),
+                    child: Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(
+                            text: line.roleAbbrev,
+                            style: MobileDesign.textStyle(
+                              size: 11,
+                              weight: FontWeight.w600,
+                              color: MobileDesign.textMuted,
+                            ),
+                          ),
+                          TextSpan(
+                            text: ' ${line.shortLastName}',
+                            style: MobileDesign.textStyle(
+                              size: 12,
+                              weight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                _AlsoPill(
+                  label: 'Players',
+                  selected: playersOn,
+                  onTap: () => controller.toggleTeamSubject(
+                    isHome: isHome,
+                    kind: TeamSubjectKind.players,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                _AlsoPill(
+                  label: 'Team',
+                  selected: teamOn,
+                  onTap: () => controller.toggleTeamSubject(
+                    isHome: isHome,
+                    kind: TeamSubjectKind.name,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                _AlsoPill(
+                  label: 'Teams',
+                  selected: teamsOn,
+                  onTap: () => controller.toggleTeamSubject(
+                    isHome: isHome,
+                    kind: TeamSubjectKind.teammates,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -1416,9 +2764,9 @@ class MobilePlayerPane extends StatelessWidget {
         ((isHome ? controller.homeStaff : controller.awayStaff).isEmpty)) {
       unawaited(controller.ensureStaffLoaded());
     }
-    final players = isHome ? controller.homeRoster : controller.awayRoster;
+    final allPlayers = isHome ? controller.homeRoster : controller.awayRoster;
     final staff = isHome ? controller.homeStaff : controller.awayStaff;
-    if (players.isEmpty && staff.isEmpty) {
+    if (allPlayers.isEmpty && staff.isEmpty) {
       return Center(
         child: Text(
           'No roster',
@@ -1429,67 +2777,176 @@ class MobilePlayerPane extends StatelessWidget {
         ),
       );
     }
+    final playersOn = controller.isTeamSubjectSelected(
+      isHome: isHome,
+      kind: TeamSubjectKind.players,
+    );
+    final teamOn = controller.isTeamSubjectSelected(
+      isHome: isHome,
+      kind: TeamSubjectKind.name,
+    );
+    final teamsOn = controller.withTeammatesIsHome == isHome ||
+        controller.isTeamSubjectSelected(
+          isHome: isHome,
+          kind: TeamSubjectKind.teammates,
+        );
+
+    final split = _shouldSplitUnits(allPlayers);
+    final counts = <_FootballUnit, int>{
+      _FootballUnit.off: 0,
+      _FootballUnit.def: 0,
+      _FootballUnit.st: 0,
+    };
+    if (split) {
+      for (final p in allPlayers) {
+        final u = _unitFor(p);
+        counts[u] = (counts[u] ?? 0) + 1;
+      }
+    }
+    final unit = _selectedUnit;
+    final visible = !split
+        ? allPlayers
+        : allPlayers.where((p) => _unitFor(p) == unit).toList(growable: false);
+    final maxCols = split ? 6 : (_isFootball ? 7 : 6);
+
+    // Also-row estimate so leftover space falls below it, not between grid & chips.
+    const alsoGap = 6.0;
+    const alsoRowH = 41.0;
+
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-      child: Column(
-        children: [
-          Expanded(
-            child: players.isEmpty
-                ? const SizedBox.shrink()
-                : GridView.builder(
-                    padding: EdgeInsets.zero,
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 5,
-                      mainAxisSpacing: MobileDesign.playerGap,
-                      crossAxisSpacing: MobileDesign.playerGap,
-                      mainAxisExtent: MobileDesign.playerH,
-                    ),
-                    itemCount: players.length,
-                    itemBuilder: (context, index) {
-                      final player = players[index];
-                      final selected = controller.isPlayerSelected(
-                        player,
-                        isHome: isHome,
-                      );
-                      final jersey = _jersey(player) ?? '—';
-                      final last =
-                          CaptionV2Controller.playerLastName(player).trim();
-                      final short = last.isEmpty
-                          ? player.fullName.trim()
-                          : last.split(RegExp(r'\s+')).first;
-                      return _chipButton(
-                        top: short,
-                        bottom: jersey,
-                        selected: selected,
-                        onTap: () {
-                          controller.selectPlayer(
-                            player,
-                            isHome: isHome,
-                            advanceTab: false,
-                          );
-                        },
-                      );
-                    },
-                  ),
-          ),
-          if (staff.isNotEmpty)
-            RosterCoachFooter(
-              controller: controller,
-              isHome: isHome,
-              tokens: Theme.of(context).extension<FfTokens>() ?? FfTokens.dark,
-              compactPadding: true,
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final availForGrid =
+              (constraints.maxHeight - alsoGap - alsoRowH).clamp(0.0, double.infinity);
+          if (allPlayers.isEmpty) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _alsoRow(
+                  staff: staff,
+                  playersOn: playersOn,
+                  teamOn: teamOn,
+                  teamsOn: teamsOn,
+                ),
+                const Spacer(),
+              ],
+            );
+          }
+
+          final fit = _fitGrid(
+            count: visible.length,
+            height: availForGrid,
+            maxCols: maxCols,
+          );
+          final rows = (visible.length / fit.cols).ceil().clamp(1, 999);
+          final gaps = MobileDesign.playerGap * (rows - 1);
+          final rawH = rows <= 0 ? availForGrid : (availForGrid - gaps) / rows;
+          if (rawH < _minTile - 0.5 && widget.onNeedsMoreRoom != null) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) widget.onNeedsMoreRoom!();
+            });
+          }
+
+          final gridH = _gridHeight(
+            count: visible.length,
+            tileH: fit.tileH,
+            cols: fit.cols,
+          );
+          final grid = _playerGrid(
+            players: visible,
+            tileH: fit.tileH,
+            cols: fit.cols,
+          );
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                height: gridH,
+                child: !split
+                    ? grid
+                    : Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _unitRail(counts: counts, selected: unit),
+                          const SizedBox(width: 6),
+                          Expanded(child: grid),
+                        ],
+                      ),
+              ),
+              const SizedBox(height: alsoGap),
+              _alsoRow(
+                staff: staff,
+                playersOn: playersOn,
+                teamOn: teamOn,
+                teamsOn: teamsOn,
+              ),
+              const Spacer(),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _AlsoPill extends StatelessWidget {
+  const _AlsoPill({
+    required this.selected,
+    required this.onTap,
+    this.label,
+    this.child,
+  }) : assert(label != null || child != null);
+
+  final bool selected;
+  final VoidCallback onTap;
+  final String? label;
+  final Widget? child;
+
+  @override
+  Widget build(BuildContext context) {
+    return _MobileQuickTap(
+      onTap: onTap,
+      color: selected ? MobileDesign.accentSoft : MobileDesign.chip,
+      pressedColor: selected ? MobileDesign.accentSoft : MobileDesign.hover,
+      borderRadius: BorderRadius.circular(9),
+      border: Border.all(
+        color: selected ? MobileDesign.accent : MobileDesign.line2,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        child: child ??
+            Text(
+              label!,
+              style: MobileDesign.textStyle(
+                size: 12,
+                weight: FontWeight.w600,
+              ),
             ),
-        ],
       ),
     );
   }
 }
 
 class MobileActionsPane extends StatelessWidget {
-  const MobileActionsPane({super.key, required this.controller});
+  const MobileActionsPane({
+    super.key,
+    required this.controller,
+    this.onNeedsMoreRoom,
+    this.columns = 5,
+    this.scrollWhenTight = false,
+  });
 
   final CaptionV2Controller controller;
+  final VoidCallback? onNeedsMoreRoom;
+
+  /// Verb columns. Phone stays at 5; desktop may use more so the grid fits.
+  final int columns;
+
+  /// When the grid cannot hold every verb at a readable height, scroll
+  /// instead of shrinking tiles. Phone leaves this off and asks for room.
+  final bool scrollWhenTight;
 
   List<EffectiveVerb> _allVerbs() {
     final out = <EffectiveVerb>[];
@@ -1535,6 +2992,9 @@ class MobileActionsPane extends StatelessWidget {
       verbs: verbs,
       selectedKey: selected,
       onSelect: _toggleVerb,
+      onNeedsMoreRoom: onNeedsMoreRoom,
+      columns: columns,
+      scrollWhenTight: scrollWhenTight,
     );
   }
 }
@@ -1545,11 +3005,17 @@ class _MobileFiveColVerbsPanel extends StatelessWidget {
     required this.verbs,
     required this.selectedKey,
     required this.onSelect,
+    this.onNeedsMoreRoom,
+    this.columns = 5,
+    this.scrollWhenTight = false,
   });
 
   final List<EffectiveVerb> verbs;
   final String? selectedKey;
   final ValueChanged<EffectiveVerb> onSelect;
+  final VoidCallback? onNeedsMoreRoom;
+  final int columns;
+  final bool scrollWhenTight;
 
   Widget _tile(EffectiveVerb verb, double height) {
     final on = selectedKey == verb.key;
@@ -1588,22 +3054,33 @@ class _MobileFiveColVerbsPanel extends StatelessWidget {
       builder: (context, constraints) {
         const pad = 12.0;
         const gap = 6.0;
-        const cols = 5;
+        final cols = columns.clamp(1, 12);
         final rows = (verbs.length / cols).ceil().clamp(1, 99);
         final availableH = constraints.maxHeight - pad * 2;
         const idealH = 38.0;
-        final fitH = rows <= 1
+        const minH = 28.0;
+        final rawH = rows <= 1
             ? idealH
-            : ((availableH - gap * (rows - 1)) / rows).clamp(28.0, idealH);
+            : (availableH - gap * (rows - 1)) / rows;
+        // Fit rule only when it would overflow — shrink tiles, never scroll.
+        final wouldOverflow = rawH < minH - 0.5;
+        if (wouldOverflow && !scrollWhenTight && onNeedsMoreRoom != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            onNeedsMoreRoom!();
+          });
+        }
+        final fitH = scrollWhenTight && wouldOverflow
+            ? idealH
+            : rawH.clamp(wouldOverflow ? 1.0 : minH, idealH);
 
-        final columns = List.generate(cols, (col) {
+        final bands = List.generate(cols, (col) {
           final start = col * rows;
           if (start >= verbs.length) return const <EffectiveVerb>[];
           final end = (start + rows).clamp(0, verbs.length);
           return verbs.sublist(start, end);
         });
 
-        return SingleChildScrollView(
+        final grid = Padding(
           padding: const EdgeInsets.fromLTRB(pad, 4, pad, pad),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1613,9 +3090,9 @@ class _MobileFiveColVerbsPanel extends StatelessWidget {
                 Expanded(
                   child: Column(
                     children: [
-                      for (var r = 0; r < columns[c].length; r++) ...[
+                      for (var r = 0; r < bands[c].length; r++) ...[
                         if (r > 0) SizedBox(height: gap),
-                        _tile(columns[c][r], fitH),
+                        _tile(bands[c][r], fitH),
                       ],
                     ],
                   ),
@@ -1624,6 +3101,10 @@ class _MobileFiveColVerbsPanel extends StatelessWidget {
             ],
           ),
         );
+        if (scrollWhenTight && wouldOverflow) {
+          return SingleChildScrollView(child: grid);
+        }
+        return grid;
       },
     );
   }
@@ -1719,6 +3200,206 @@ class _MobileQuickTapState extends State<_MobileQuickTap> {
   }
 }
 
+Future<void> _openPhotoGrid(
+  BuildContext context, {
+  required CaptionV2Controller controller,
+  required VoidCallback onEdit,
+  VoidCallback? onOpenPhotos,
+  String? scrollToPath,
+}) async {
+  if (onOpenPhotos != null && scrollToPath == null) {
+    onOpenPhotos();
+    return;
+  }
+  await MobilePhotosPage.open(
+    context,
+    controller: controller,
+    onEdit: onEdit,
+    scrollToPath: scrollToPath,
+  );
+}
+
+void _openCardIngestNew(
+  BuildContext context, {
+  required CaptionV2Controller controller,
+  required ValueChanged<String?> onViewThumbs,
+}) {
+  final index = controller.firstCardIngestNewIndex();
+  String? scrollTo;
+  if (index != null) {
+    controller.goToIndex(index);
+    scrollTo = controller.imagePaths[index];
+  }
+  controller.acknowledgeCardIngestUnseen();
+  onViewThumbs(scrollTo);
+}
+
+Future<void> _ingestFromCard(
+  BuildContext context,
+  CaptionV2Controller controller,
+) async {
+  await Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => MobileCardIngestPage(controller: controller),
+    ),
+  );
+}
+
+Future<void> _showFtpFailedSheet(
+  BuildContext context,
+  CaptionV2Controller controller,
+) async {
+  final failed = List<String>.from(controller.ftpUnresolvedFailedPaths);
+  if (failed.isEmpty) return;
+  final names = [
+    for (final path in failed)
+      path.split(RegExp(r'[/\\]')).last,
+  ];
+  final n = failed.length;
+  final action = await showModalBottomSheet<String>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    builder: (sheetContext) {
+      return SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 0, 10, 40),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: MobileDesign.chip,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: MobileDesign.line2),
+                ),
+                child: Column(
+                  children: [
+                    Text(
+                      '$n failed',
+                      textAlign: TextAlign.center,
+                      style: MobileDesign.textStyle(
+                        size: 16,
+                        weight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    ...names.take(8).map(
+                      (name) => Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          name,
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: MobileDesign.textStyle(
+                            size: 13,
+                            height: 18 / 13,
+                            color: MobileDesign.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (names.length > 8)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(
+                          '+${names.length - 8} more',
+                          style: MobileDesign.textStyle(
+                            size: 12,
+                            color: MobileDesign.textMuted,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: Material(
+                  color: Colors.transparent,
+                  borderRadius: BorderRadius.circular(14),
+                  child: InkWell(
+                    onTap: () => Navigator.of(sheetContext).pop('retry'),
+                    borderRadius: BorderRadius.circular(14),
+                    child: Ink(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(14),
+                        gradient: const LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Color(0xFF243848),
+                            Color(0xFF15242E),
+                            Color(0xFF0E181F),
+                          ],
+                          stops: [0, 0.6, 1],
+                        ),
+                        border: Border.all(color: const Color(0xF24A7A96)),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color(0x404A7A96),
+                            blurRadius: 18,
+                          ),
+                        ],
+                      ),
+                      child: Center(
+                        child: Text(
+                          'Retry $n',
+                          style: MobileDesign.textStyle(
+                            size: 16,
+                            weight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: Material(
+                  color: MobileDesign.chip,
+                  borderRadius: BorderRadius.circular(14),
+                  child: InkWell(
+                    onTap: () => Navigator.of(sheetContext).pop('dismiss'),
+                    borderRadius: BorderRadius.circular(14),
+                    child: Center(
+                      child: Text(
+                        'Dismiss',
+                        style: MobileDesign.textStyle(
+                          size: 16,
+                          weight: FontWeight.w600,
+                          color: MobileDesign.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+  if (!context.mounted || action == null) return;
+  if (action == 'dismiss') {
+    controller.dismissFtpFailures();
+    return;
+  }
+  if (action == 'retry') {
+    controller.dismissFtpFailures();
+    await controller.transmitPaths(failed);
+  }
+}
+
 class MobileDockBar extends StatelessWidget {
   const MobileDockBar({
     super.key,
@@ -1749,12 +3430,16 @@ class MobileDockBar extends StatelessWidget {
       decoration: const BoxDecoration(
         border: Border(top: BorderSide(color: MobileDesign.line)),
       ),
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
-          child: Row(
-            children: [
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+        child: Row(
+          children: [
+            _DockSaveNav(
+              tooltip: 'Save and previous photo',
+              onTap: onSavePrevious,
+              leading: true,
+            ),
+              const SizedBox(width: 6),
               DecoratedBox(
                 decoration: BoxDecoration(
                   color: MobileDesign.chip,
@@ -1799,12 +3484,6 @@ class MobileDockBar extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 6),
-              _DockSaveNav(
-                tooltip: 'Save and previous photo',
-                onTap: onSavePrevious,
-                leading: true,
-              ),
-              const SizedBox(width: 6),
               _DockPrimary(
                 label: 'Save',
                 onTap: onSaveNext,
@@ -1822,7 +3501,6 @@ class MobileDockBar extends StatelessWidget {
             ],
           ),
         ),
-      ),
     );
   }
 }
@@ -2027,44 +3705,7 @@ class _DockFtp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: MobileDesign.chip,
-      borderRadius: BorderRadius.circular(MobileDesign.dockRadius),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(MobileDesign.dockRadius),
-        child: SizedBox(
-          height: MobileDesign.dockH,
-          child: Center(
-            child: Text(
-              label,
-              style: MobileDesign.textStyle(
-                size: 15,
-                weight: FontWeight.w800,
-                color: MobileDesign.text,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _DockPrimary extends StatelessWidget {
-  const _DockPrimary({
-    required this.label,
-    required this.onTap,
-    this.expand = true,
-  });
-
-  final String label;
-  final VoidCallback onTap;
-  final bool expand;
-
-  @override
-  Widget build(BuildContext context) {
-    final body = DecoratedBox(
+    return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(MobileDesign.dockRadius),
         gradient: const LinearGradient(
@@ -2093,27 +3734,74 @@ class _DockPrimary extends StatelessWidget {
           child: SizedBox(
             height: MobileDesign.dockH,
             child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: expand ? 0 : 12),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
-                children: [
-                  Text(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: Center(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
                     label,
+                    maxLines: 1,
+                    softWrap: false,
+                    textAlign: TextAlign.center,
                     style: MobileDesign.textStyle(
-                      size: 14,
-                      weight: FontWeight.w600,
+                      size: 15,
+                      weight: FontWeight.w800,
+                      height: 1,
                       color: Colors.white,
                     ),
                   ),
-                  const SizedBox(width: 2),
-                  const Icon(
-                    PhosphorIconsRegular.caretRight,
-                    size: 14,
-                    color: Colors.white,
-                  ),
-                ],
+                ),
               ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DockPrimary extends StatelessWidget {
+  const _DockPrimary({
+    required this.label,
+    required this.onTap,
+    this.expand = true,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+  final bool expand;
+
+  @override
+  Widget build(BuildContext context) {
+    final body = Material(
+      color: MobileDesign.chip,
+      borderRadius: BorderRadius.circular(MobileDesign.dockRadius),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(MobileDesign.dockRadius),
+        child: SizedBox(
+          height: MobileDesign.dockH,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: expand ? 0 : 12),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  style: MobileDesign.textStyle(
+                    size: 14,
+                    weight: FontWeight.w600,
+                    color: MobileDesign.text,
+                  ),
+                ),
+                const SizedBox(width: 2),
+                const Icon(
+                  PhosphorIconsRegular.caretRight,
+                  size: 14,
+                  color: MobileDesign.text,
+                ),
+              ],
             ),
           ),
         ),
@@ -2290,35 +3978,6 @@ class _MobileFullscreenViewerState extends State<_MobileFullscreenViewer> {
       },
     );
   }
-}
-
-String _wireLabel(CaptionV2Controller c) {
-  final token = c.activeCaptionStyleToken.toLowerCase();
-  if (token.contains('getty')) return 'Getty';
-  if (token.contains('imagn')) return 'Imagn';
-  if (token.contains('ap')) return 'AP';
-  if (token.contains('cp') || token.contains('canadian')) return 'CP';
-  final raw = c.activeCaptionStyleToken.trim();
-  if (raw.isEmpty) return '';
-  return raw[0].toUpperCase() + raw.substring(1);
-}
-
-String _shortDate(DateTime date) {
-  const months = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ];
-  return '${months[date.month - 1]} ${date.day}';
 }
 
 String _twelveHourTime(DateTime value) {

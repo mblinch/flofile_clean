@@ -25,6 +25,7 @@ import 'services/incoming_files_service.dart';
 import 'services/mac_menu_bridge.dart';
 import 'widgets/app_auth_shell.dart';
 import 'widgets/click_hand_cursor.dart';
+import 'widgets/flo_boot_splash.dart';
 import 'widgets/preferences_dialog.dart';
 import 'widgets/update_available_dialog.dart';
 import 'gestures/mac_control_click.dart';
@@ -46,8 +47,20 @@ Future<void> main() async {
   assert(_keptSemanticsHandle != null);
   tz_data.initializeTimeZones();
 
+  // Phone / tablet: stay in portrait — mobile caption UI is vertical-only.
+  if (!kIsWeb && (Platform.isIOS || Platform.isAndroid)) {
+    await SystemChrome.setPreferredOrientations(const [
+      DeviceOrientation.portraitUp,
+    ]);
+  }
+
+  // Paint the branded splash before Firebase, auth, and crash reporting.
+  // Those awaits used to leave the native window on its white launch frame.
+  runApp(const FloBootSplashApp());
+
   await _initFirebaseIfConfigured();
   await AuthService.instance.initialize();
+  _tuneMobileImageCache();
   // Sentry covers macOS + Windows (Crashlytics does not support Flutter Windows).
   await CrashReportingService.init();
 
@@ -116,6 +129,16 @@ Future<void> main() async {
   }
 
   runApp(const MyApp());
+}
+
+/// Cap Flutter's decoded [ImageCache] on phones so UI bitmaps don't stack on
+/// top of [OrientedImageBytes] JPEG caches until Jetsam kills the process.
+void _tuneMobileImageCache() {
+  if (kIsWeb) return;
+  if (!(Platform.isIOS || Platform.isAndroid)) return;
+  final cache = PaintingBinding.instance.imageCache;
+  cache.maximumSize = 80;
+  cache.maximumSizeBytes = 96 * 1024 * 1024;
 }
 
 /// Initializes Firebase when [DefaultFirebaseOptions] is populated by FlutterFire.

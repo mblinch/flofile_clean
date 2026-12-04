@@ -2525,8 +2525,11 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
     // Store current metadata before disposing
     _storeCurrentMetadata();
 
-    // Save preferences before disposing
-    _savePreferences();
+    // Save preferences before disposing. Skip until the first load finishes —
+    // _ftpProfiles starts empty, and writing that wiped a user's FTP profiles.
+    if (_preferencesLoaded) {
+      _savePreferences();
+    }
 
     _homeSearchController.dispose();
     _awaySearchController.dispose();

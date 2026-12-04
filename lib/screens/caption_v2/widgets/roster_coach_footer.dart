@@ -12,6 +12,7 @@ class RosterCoachFooter extends StatelessWidget {
     required this.isHome,
     required this.tokens,
     this.compactPadding = false,
+    this.embedded = false,
   });
 
   final CaptionV2Controller controller;
@@ -20,6 +21,9 @@ class RosterCoachFooter extends StatelessWidget {
 
   /// Tighter outer pad when stacked above Subjects in the drum footer.
   final bool compactPadding;
+
+  /// Skip outer pad/panel so a parent can stack this with Subjects in one block.
+  final bool embedded;
 
   static const _kRowSidePad = 6.0;
   static const _kSepDotSize = 5.0;
@@ -44,9 +48,67 @@ class RosterCoachFooter extends StatelessWidget {
       CaptionV2Controller.verbIndexFontSizeMax,
     );
 
+    final row = Padding(
+      padding: embedded
+          ? const EdgeInsets.fromLTRB(_kRowSidePad, 4, 6, 4)
+          : const EdgeInsets.fromLTRB(_kRowSidePad, 5, 8, 5),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          const Text(
+            'Coaching',
+            style: TextStyle(
+              inherit: false,
+              fontFamily: FfTokens.fontFamily,
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.4,
+              height: 1,
+              color: FfTokens.nocturneT3,
+              decoration: TextDecoration.none,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (var i = 0; i < staff.length; i++) ...[
+                    if (i > 0) const SizedBox(width: _kWrapSpacing),
+                    _CoachPhraseChip(
+                      line: staff[i],
+                      selected: controller.isStaffSelected(
+                        staff[i],
+                        isHome: isHome,
+                      ),
+                      showSep: i > 0,
+                      fontSize: chipFs,
+                      onTap: () => controller.toggleStaffLine(
+                        staff[i],
+                        isHome: isHome,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (embedded) return row;
+
     return Padding(
       // Keep space above the player grid; sit tight against Subjects below.
-      padding: EdgeInsets.fromLTRB(4, compactPadding ? 8 : 10, 4, compactPadding ? 2 : 8),
+      padding: EdgeInsets.fromLTRB(
+        4,
+        compactPadding ? 8 : 10,
+        4,
+        compactPadding ? 2 : 8,
+      ),
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: const Color(0x144A7A96),
@@ -59,54 +121,7 @@ class RosterCoachFooter extends StatelessWidget {
             ),
           ],
         ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(_kRowSidePad, 5, 8, 5),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              const Text(
-                'Coaching',
-                style: TextStyle(
-                  inherit: false,
-                  fontFamily: FfTokens.fontFamily,
-                  fontSize: 10,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0.4,
-                  height: 1,
-                  color: FfTokens.nocturneT3,
-                  decoration: TextDecoration.none,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      for (var i = 0; i < staff.length; i++) ...[
-                        if (i > 0) const SizedBox(width: _kWrapSpacing),
-                        _CoachPhraseChip(
-                          line: staff[i],
-                          selected: controller.isStaffSelected(
-                            staff[i],
-                            isHome: isHome,
-                          ),
-                          showSep: i > 0,
-                          fontSize: chipFs,
-                          onTap: () => controller.toggleStaffLine(
-                            staff[i],
-                            isHome: isHome,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
+        child: row,
       ),
     );
   }

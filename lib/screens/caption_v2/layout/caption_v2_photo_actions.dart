@@ -1541,6 +1541,21 @@ Future<bool> _showConfirmDialog(
 }
 
 void _message(BuildContext context, String text) {
+  // Phone caption dock already shows saved state — skip bottom toasts.
+  final phone = useIsMobile(context) ||
+      captionV2ForceMobilePreview.value ||
+      kCaptionV2MobileDefine;
+  if (phone) {
+    final lower = text.toLowerCase();
+    if (lower.startsWith('caption copied') ||
+        lower.startsWith('caption pasted') ||
+        lower.startsWith('caption saved') ||
+        lower == 'saved' ||
+        lower.startsWith('saved ') ||
+        lower.startsWith('iptc saved')) {
+      return;
+    }
+  }
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(content: Text(text), duration: const Duration(seconds: 2)),
   );

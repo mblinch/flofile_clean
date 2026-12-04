@@ -16,7 +16,7 @@ class PreferencesSyncService {
     final accountId = await prefs.getSyncAccountId();
     if (accountId.isEmpty) throw Exception('Sync account ID is not set');
 
-    final body = await prefs.exportAllPreferences();
+    final body = await prefs.exportSyncablePreferences();
     final base = url.endsWith('/') ? url.substring(0, url.length - 1) : url;
     final uri = Uri.parse('$base/upload');
     final response = await http
@@ -47,7 +47,10 @@ class PreferencesSyncService {
       throw Exception('Download failed: ${response.statusCode} ${response.body}');
     }
 
-    final data = json.decode(response.body) as Map<String, dynamic>;
+    final data = Map<String, dynamic>.from(
+      json.decode(response.body) as Map<String, dynamic>,
+    );
+    PreferencesService.stripFtpFromCloudBundle(data);
     await prefs.importPreferences(data);
   }
 }

@@ -10,6 +10,7 @@ import '../services/number_sequence_service.dart';
 import '../services/preferences_service.dart';
 import '../theme/ff_tokens.dart';
 import '../utils/native_file_picker.dart';
+import 'app_compact_checkbox.dart';
 import 'app_styled_dialogs.dart';
 import 'camera_serial_dialog.dart';
 import 'number_sequence_dialog.dart';
@@ -237,7 +238,10 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                   ),
                   const SizedBox(height: 8),
                   const Text(
-                    'This profile has changes that aren’t saved yet.',
+                    'This profile has changes that aren’t saved yet. '
+                    'FTP profiles are saved locally on this device. Host, '
+                    'username, password, and paths are never synced to your '
+                    'FloFile account.',
                     style: TextStyle(
                       fontFamily: FfTokens.fontFamily,
                       fontSize: 13,
@@ -442,7 +446,8 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
       _testing = false;
       _statusNeutral = false;
       _statusError = !result.success;
-      _statusMessage = result.success ? 'Connected' : 'Didn’t connect';
+      _statusMessage =
+          result.success ? 'Connected' : _ftpFailureText(result);
       if (name != null && _profiles.containsKey(name)) {
         _profiles = {
           ..._profiles,
@@ -454,6 +459,17 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
       }
     });
     if (name != null) await _persist();
+  }
+
+  String _ftpFailureText(FtpUploadResult result) {
+    var text = (result.details ?? result.error ?? '').trim();
+    const exceptionPrefix = 'Exception: ';
+    if (text.startsWith(exceptionPrefix)) {
+      text = text.substring(exceptionPrefix.length).trim();
+    }
+    text = text.replaceAll(RegExp(r'\s+'), ' ');
+    if (text.isEmpty) return 'Didn\u2019t connect';
+    return text;
   }
 
   bool get _renameHasSequence =>
@@ -667,6 +683,22 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final phone = constraints.maxWidth < 420;
+        final labeledName = constraints.maxWidth < 640;
+        final profileActions = !_creatingNew && _currentProfile != null
+            ? [
+                _IconTextBtn(
+                  icon: PhosphorIconsRegular.copy,
+                  label: 'Duplicate',
+                  onTap: _duplicateProfile,
+                ),
+                _IconTextBtn(
+                  icon: PhosphorIconsRegular.trash,
+                  label: 'Delete',
+                  danger: true,
+                  onTap: _testing ? null : _delete,
+                ),
+              ]
+            : const <Widget>[];
         return SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(
             phone ? 12 : 20,
@@ -677,42 +709,52 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _nameController,
-                      autofocus: _creatingNew,
-                      style: const TextStyle(
-                        fontFamily: FfTokens.fontFamily,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        color: FfTokens.sessionTx,
+              if (labeledName)
+                AppDialogFfStyle(
+                  enabled: true,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      AppDialogLabeledTextField(
+                        label: 'Profile name',
+                        controller: _nameController,
+                        required: true,
+                        autofocus: _creatingNew,
+                        bottomGap: 0,
+                        onChanged: (_) => setState(() {}),
                       ),
-                      decoration: const InputDecoration(
-                        isDense: true,
-                        border: InputBorder.none,
-                        contentPadding:
-                            EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                      ),
-                      onChanged: (_) => setState(() {}),
-                    ),
+                      if (profileActions.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Row(children: profileActions),
+                      ],
+                    ],
                   ),
-                  if (!_creatingNew && _currentProfile != null) ...[
-                    _IconTextBtn(
-                      icon: PhosphorIconsRegular.copy,
-                      label: 'Duplicate',
-                      onTap: _duplicateProfile,
+                )
+              else
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _nameController,
+                        autofocus: _creatingNew,
+                        style: const TextStyle(
+                          fontFamily: FfTokens.fontFamily,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                          color: FfTokens.sessionTx,
+                        ),
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          border: InputBorder.none,
+                          contentPadding:
+                              EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                        ),
+                        onChanged: (_) => setState(() {}),
+                      ),
                     ),
-                    _IconTextBtn(
-                      icon: PhosphorIconsRegular.trash,
-                      label: 'Delete',
-                      danger: true,
-                      onTap: _testing ? null : _delete,
-                    ),
+                    ...profileActions,
                   ],
-                ],
-              ),
+                ),
               const SizedBox(height: 16),
               AppDialogFfStyle(
                 enabled: true,
@@ -748,7 +790,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                         bottomGap: gap,
                       ),
                     ),
-                    if (phone)
+                    if (labeledName)
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -757,13 +799,10 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                             controller: _remotePathController,
                             bottomGap: gap,
                           ),
-                          SizedBox(
-                            height: kAppDialogControlHeight,
-                            child: _PassiveToggle(
-                              value: _passiveMode,
-                              onChanged: (v) =>
-                                  setState(() => _passiveMode = v),
-                            ),
+                          _PassiveCheckbox(
+                            value: _passiveMode,
+                            onChanged: (v) =>
+                                setState(() => _passiveMode = v),
                           ),
                         ],
                       )
@@ -985,21 +1024,30 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final stack = constraints.maxWidth < 420;
+          final stack = constraints.maxWidth < 640;
           final status = statusText.isEmpty
               ? const SizedBox.shrink()
               : Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    PhosphorIcon(statusIcon, size: 15, color: statusColor),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 1),
+                      child: PhosphorIcon(
+                        statusIcon,
+                        size: 15,
+                        color: statusColor,
+                      ),
+                    ),
                     const SizedBox(width: 8),
                     Flexible(
                       child: Text(
                         statusText,
-                        maxLines: 1,
+                        maxLines: _statusError ? 4 : 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontFamily: FfTokens.fontFamily,
                           fontSize: 12,
+                          height: 1.3,
                           color: statusColor,
                         ),
                       ),
@@ -1107,6 +1155,16 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
               ),
             ),
             const Divider(height: 1, color: FfTokens.sessionLn),
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                phone ? 12 : 18,
+                10,
+                phone ? 12 : 18,
+                10,
+              ),
+              child: const _FtpDeviceOnlyNotice(),
+            ),
+            const Divider(height: 1, color: FfTokens.sessionLn),
             if (phone) ...[
               _buildMobileProfilePicker(),
               const Divider(height: 1, color: FfTokens.sessionLn),
@@ -1126,6 +1184,48 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
           ],
         );
       },
+    );
+  }
+}
+
+class _FtpDeviceOnlyNotice extends StatelessWidget {
+  const _FtpDeviceOnlyNotice();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: FfTokens.sessionBg,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: FfTokens.sessionLn),
+      ),
+      child: const Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: EdgeInsets.only(top: 1),
+            child: PhosphorIcon(
+              PhosphorIconsRegular.lock,
+              size: 15,
+              color: FfTokens.sessionT2,
+            ),
+          ),
+          SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'FTP profiles are saved locally on this device. Host, username, '
+              'password, and paths are never synced to your FloFile account.',
+              style: TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 12,
+                height: 1.4,
+                color: FfTokens.sessionT2,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1613,6 +1713,49 @@ class _TokenChipState extends State<_TokenChip> {
               color: _hover ? FfTokens.sessionTx : FfTokens.sessionT2,
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PassiveCheckbox extends StatelessWidget {
+  const _PassiveCheckbox({required this.value, required this.onChanged});
+
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = appDialogTokens(context) ?? FfTokens.dark;
+    return InkWell(
+      onTap: () => onChanged(!value),
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          children: [
+            AppCompactCheckbox(
+              value: value,
+              onChanged: onChanged,
+              size: 16,
+              iconSize: 11,
+              minTapTargetSize: 28,
+              accentColor: t.accent,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Passive mode',
+                style: TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: t.text,
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

@@ -42,6 +42,7 @@ import '../../../widgets/preferences_dialog.dart';
 import '../caption_v2_flag.dart';
 import '../data/team_abbrev.dart';
 import '../mobile/mobile_design.dart';
+import '../mobile/mobile_past_folders_sheet.dart';
 import '../mobile/mobile_phone_frame.dart';
 import 'caption_v2_iptc_dialog.dart';
 import 'iptc_template_editor.dart';
@@ -155,6 +156,8 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
   bool _loadingTeams = false;
   bool _offline = false;
   bool _pickingFolder = false;
+  /// Mobile: user picked Browse / a past FloFile folder — don't auto-rewrite.
+  bool _mobileFolderPinned = false;
   bool _folderDragOver = false;
   bool _going = false;
   bool _usingCustomRosters = false;
@@ -982,7 +985,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     }
   }
 
-  Future<void> _pickFolder() async {
+  Future<void> _pickFolder({bool pinMobile = false}) async {
     setState(() => _pickingFolder = true);
     try {
       String? last;
@@ -1006,6 +1009,9 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
         if (mounted) setState(() => _pickingFolder = false);
         return;
       }
+      if (FloFileStorage.isMobilePlatform && pinMobile) {
+        _mobileFolderPinned = true;
+      }
       await _setFolder(result);
     } catch (e) {
       if (!mounted) return;
@@ -1016,12 +1022,110 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     }
   }
 
+  /// Mobile: open previous FloFile game folders (available from New Session start).
+  Future<void> _openMobilePreviousGames() async {
+    if (_pickingFolder) return;
+    final result = await showMobilePastFoldersSheet(
+      context: context,
+      selectedPath: _folderPath,
+    );
+    if (!mounted || result == null) return;
+
+    switch (result.action) {
+      case MobilePastFoldersAction.browse:
+        await _pickFolder(pinMobile: true);
+        return;
+      case MobilePastFoldersAction.open:
+        final path = result.folderPath?.trim() ?? '';
+        if (path.isEmpty) return;
+        await _applyPreviousGameFolder(path);
+        return;
+      case MobilePastFoldersAction.deleted:
+        final current = _folderPath;
+        if (current != null && result.deletedPaths.contains(current)) {
+          setState(() {
+            _folderPath = null;
+            _imageCount = 0;
+            _mobileFolderPinned = false;
+            _previewPhotoDate = DateTime.now();
+            _previewDateFromFolder = false;
+          });
+        }
+        return;
+    }
+  }
+
+  /// Open a past FloFile game folder and fill league / away / home from its name.
+  Future<void> _applyPreviousGameFolder(String path) async {
+    setState(() {
+      _mobileFolderPinned = true;
+      _pickingFolder = true;
+    });
+    await _setFolder(path);
+    if (!mounted) return;
+
+    final parsed = FloFileStorage.parseGameFolderName(p.basename(path));
+    final homeRaw = parsed.homeTeam?.trim();
+    final awayRaw = parsed.awayTeam?.trim();
+    if ((homeRaw == null || homeRaw.isEmpty) &&
+        (awayRaw == null || awayRaw.isEmpty)) {
+      return;
+    }
+
+    final sport = _inferSportForMatchup(home: homeRaw, away: awayRaw);
+    if (sport != null) {
+      if (_sport != sport) {
+        await _selectSport(sport, persist: true, restoreTeams: false);
+      } else if (_teams.isEmpty && !_loadingTeams) {
+        await _loadTeams(restoreLastTeams: false);
+      }
+    } else if (_sportChosen && _teams.isEmpty && !_loadingTeams) {
+      await _loadTeams(restoreLastTeams: false);
+    }
+    if (!mounted) return;
+    if (_teams.isEmpty) return;
+
+    final home = homeRaw == null || homeRaw.isEmpty
+        ? null
+        : _resolveFavoriteToTeam(homeRaw, _teams);
+    final away = awayRaw == null || awayRaw.isEmpty
+        ? null
+        : _resolveFavoriteToTeam(awayRaw, _teams);
+
+    // Set away then home so both sides land without clearing each other.
+    if (away != null) _setAwayTeam(away);
+    if (home != null && home != away) _setHomeTeam(home);
+  }
+
+  /// Prefer a sport where both folder team names resolve; keep current if it fits.
+  String? _inferSportForMatchup({String? home, String? away}) {
+    bool matches(String sport) {
+      final teams = _fallbackTeams(sport);
+      final homeOk = home == null ||
+          home.isEmpty ||
+          _resolveFavoriteToTeam(home, teams) != null;
+      final awayOk = away == null ||
+          away.isEmpty ||
+          _resolveFavoriteToTeam(away, teams) != null;
+      final anyTeam = (home != null && home.isNotEmpty) ||
+          (away != null && away.isNotEmpty);
+      return anyTeam && homeOk && awayOk;
+    }
+
+    if (_sportChosen && matches(_sport!)) return _sport;
+    for (final sport in _sports) {
+      if (matches(sport)) return sport;
+    }
+    return _sport;
+  }
+
   /// Mobile New Session: put photos in `FloFile/games/YYYY-MM-DD Home vs Away`
   /// once both teams are chosen. Reuses the folder if it already exists.
   /// Change folder still opens the picker for a custom path.
   Future<void> _ensureMobileGameFolder() async {
     if (!FloFileStorage.isMobilePlatform) return;
     if (_pickingFolder) return;
+    if (_mobileFolderPinned) return;
     if (!_bothTeamsChosen) return;
     try {
       if (_folderChosen) {
@@ -2117,6 +2221,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       _folderPath = null;
       _imageCount = 0;
       _pickingFolder = false;
+      _mobileFolderPinned = false;
       _folderDragOver = false;
       _previewPhotoDate = DateTime.now();
       _previewDateFromFolder = false;
@@ -2216,7 +2321,8 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
 
     // Mobile: land the session in FloFile/games/<date> <matchup>/ when the
     // current path is still the FloFile root or an older auto game folder.
-    if (FloFileStorage.isMobilePlatform) {
+    // Skip when the user pinned a past / browsed folder.
+    if (FloFileStorage.isMobilePlatform && !_mobileFolderPinned) {
       try {
         final current = _folderPath?.trim() ?? '';
         final managed = current.isEmpty ||
@@ -2458,8 +2564,10 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     final width = MediaQuery.sizeOf(context).width;
     final narrow = width <= 620;
     final phone = useCaptionV2MobileLayout(width);
-    final forcePreview =
-        captionV2ForceMobilePreview.value || kCaptionV2MobileDefine;
+    // Desktop-only chrome: never inset a real phone-sized screen.
+    final desktopPhoneFrame =
+        (captionV2ForceMobilePreview.value || kCaptionV2MobileDefine) &&
+            width >= kCaptionV2MobileBreakpoint;
 
     Widget setupBody({required bool phoneLayout}) {
       return _setupStep == 1
@@ -2478,16 +2586,14 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
           children: [
             Expanded(
               child: Padding(
-                padding: phone && !forcePreview
+                padding: phone
                     ? EdgeInsets.zero
-                    : phone
-                        ? EdgeInsets.zero
-                        : const EdgeInsets.fromLTRB(24, 20, 24, 12),
+                    : const EdgeInsets.fromLTRB(24, 20, 24, 12),
                 child: LayoutBuilder(
                   builder: (context, constraints) {
                     if (phone) {
                       final content = setupBody(phoneLayout: true);
-                      if (forcePreview) {
+                      if (desktopPhoneFrame) {
                         return MobilePhoneFrame(child: content);
                       }
                       return content;
@@ -2507,7 +2613,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                 ),
               ),
             ),
-            if (_error != null && !forcePreview)
+            if (_error != null && !desktopPhoneFrame)
               Padding(
                 padding: EdgeInsets.fromLTRB(phone ? 14 : 24, 0, phone ? 14 : 24, 10),
                 child: Text(
@@ -2616,8 +2722,8 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                   padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
                   children: [
                     _buildPhoneGameRow(),
-                    const SizedBox(height: 22),
-                    _buildPhonePhotosSection(),
+                    const SizedBox(height: 10),
+                    _buildPhonePreviousGamesRow(),
                     const SizedBox(height: 22),
                     _buildPhoneWireSection(),
                     const SizedBox(height: 22),
@@ -2742,9 +2848,9 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     if (!_folderChosen) return 'Choose photos';
     final path = _folderPath!;
     var base = p.basename(path);
-    // Dated game folders already read as "2026-11-30 Home vs Away".
+    // Dated game folders → short away @ home (home last).
     final isDatedGame = RegExp(r'^\d{4}-\d{2}-\d{2}\b').hasMatch(base);
-    if (isDatedGame) return base;
+    if (isDatedGame) return formatPreviousGameLabel(base);
 
     final looksSandbox = path.contains('/var/mobile/') ||
         path.contains('/Containers/') ||
@@ -2802,28 +2908,32 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
   }
 
   Widget _buildPhoneNewSessionHeader() {
-    final topInset = MediaQuery.viewPaddingOf(context).top;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(16, topInset + 4, 12, 10),
-      child: Row(
-        children: [
-          const Expanded(
-            child: Text(
-              'New session',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontFamily: FfTokens.fontFamily,
-                fontSize: 22,
-                fontWeight: FontWeight.w700,
-                height: 1.1,
-                color: FfTokens.sessionTx,
-                fontFeatures: [FontFeature.tabularFigures()],
+    // Same top chrome pattern as Settings / caption workspace: flush under
+    // the Dynamic Island via SafeArea, no extra top gap.
+    return MobileSafeHeader(
+      height: 36,
+      child: Padding(
+        padding: const EdgeInsets.only(left: 16, right: 8),
+        child: Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'New session',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  height: 1.1,
+                  color: FfTokens.sessionTx,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
               ),
             ),
-          ),
-          _buildPhoneAvatarPill(),
-        ],
+            _buildPhoneAvatarPill(),
+          ],
+        ),
       ),
     );
   }
@@ -3087,7 +3197,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
           focusNode: _awayFocus,
           hideLabel: true,
           abbrOnly: true,
-          fieldHeight: 52,
+          fieldHeight: 40,
           hintText: _sportChosen ? '—' : '—',
           onChanged: _setAwayTeam,
           onToggleFavorite: (team) =>
@@ -3116,7 +3226,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
           focusNode: _homeFocus,
           hideLabel: true,
           abbrOnly: true,
-          fieldHeight: 52,
+          fieldHeight: 40,
           hintText: _sportChosen ? '—' : '—',
           onChanged: _setHomeTeam,
           onToggleFavorite: (team) =>
@@ -3129,7 +3239,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     );
 
     final swap = Padding(
-      padding: const EdgeInsets.only(bottom: 11),
+      padding: const EdgeInsets.only(bottom: 5),
       child: _Pressable(
         height: 30,
         width: 30,
@@ -3171,8 +3281,8 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
         return Builder(
           builder: (fieldContext) {
             return _Pressable(
-              height: 52,
-              radius: 12,
+              height: 40,
+              radius: 10,
               padding: const EdgeInsets.symmetric(horizontal: 10),
               color: FfTokens.sessionEl,
               hoverColor: FfTokens.sessionHv,
@@ -3213,7 +3323,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                 children: [
                   PhosphorIcon(
                     _sportIcon(_sport),
-                    size: 17,
+                    size: 15,
                     color: FfTokens.sessionT2,
                   ),
                   const SizedBox(width: 6),
@@ -3221,17 +3331,17 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                     label,
                     style: TextStyle(
                       fontFamily: FfTokens.fontFamily,
-                      fontSize: 15,
+                      fontSize: 13,
                       fontWeight: FontWeight.w600,
                       color: _sportChosen
                           ? FfTokens.sessionTx
                           : FfTokens.sessionT3,
                     ),
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 4),
                   const PhosphorIcon(
                     PhosphorIconsRegular.caretDown,
-                    size: 12,
+                    size: 11,
                     color: FfTokens.sessionT3,
                   ),
                 ],
@@ -3256,17 +3366,18 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     String? trailing,
     required IconData caret,
     required VoidCallback? onPressed,
+    double height = 44,
   }) {
     return _Pressable(
-      height: 50,
-      radius: 12,
+      height: height,
+      radius: 10,
       padding: const EdgeInsets.symmetric(horizontal: 12),
       color: FfTokens.sessionEl,
       hoverColor: FfTokens.sessionHv,
       onPressed: onPressed,
       child: Row(
         children: [
-          PhosphorIcon(icon, size: 18, color: FfTokens.sessionT2),
+          PhosphorIcon(icon, size: 16, color: FfTokens.sessionT2),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
@@ -3275,7 +3386,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 fontFamily: FfTokens.fontFamily,
-                fontSize: 15,
+                fontSize: 14,
                 fontWeight: FontWeight.w500,
                 color: FfTokens.sessionTx,
               ),
@@ -3287,7 +3398,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
               trailing,
               style: const TextStyle(
                 fontFamily: FfTokens.fontFamily,
-                fontSize: 13,
+                fontSize: 12,
                 fontWeight: FontWeight.w500,
                 color: FfTokens.sessionT2,
                 fontFeatures: [FontFeature.tabularFigures()],
@@ -3295,32 +3406,30 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
             ),
           ],
           const SizedBox(width: 6),
-          PhosphorIcon(caret, size: 14, color: FfTokens.sessionT3),
+          PhosphorIcon(caret, size: 13, color: FfTokens.sessionT3),
         ],
       ),
     );
   }
 
-  Widget _buildPhonePhotosSection() {
-    final chosen = _folderChosen;
+  /// Always available under Game — reopen / delete dated FloFile folders.
+  Widget _buildPhonePreviousGamesRow() {
+    final chosen = _folderChosen && _mobileFolderPinned;
+    final title = _pickingFolder
+        ? 'Opening…'
+        : (chosen ? _phonePhotosTitle() : 'Previous games');
     final photoLabel = !chosen
         ? null
         : (_imageCount == 1 ? '1 photo' : '$_imageCount photos');
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _buildPhoneSectionLabel('Photos'),
-        _setupGate(
-          unlocked: _imagesUnlocked,
-          child: _buildPhoneField(
-            icon: PhosphorIconsRegular.images,
-            title: _pickingFolder ? 'Opening…' : _phonePhotosTitle(),
-            trailing: photoLabel,
-            caret: PhosphorIconsRegular.caretRight,
-            onPressed: _pickingFolder ? null : _pickFolder,
-          ),
-        ),
-      ],
+    return _buildPhoneField(
+      icon: PhosphorIconsRegular.clockCounterClockwise,
+      title: title,
+      trailing: photoLabel,
+      caret: PhosphorIconsRegular.caretRight,
+      height: 40,
+      onPressed: _pickingFolder
+          ? null
+          : () => unawaited(_openMobilePreviousGames()),
     );
   }
 

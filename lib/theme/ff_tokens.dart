@@ -127,6 +127,21 @@ class FfTokens extends ThemeExtension<FfTokens> {
         ),
       ];
 
+  /// Soft glow behind a jersey number (mobile tiles + desktop roster polish).
+  static List<Shadow> jerseyGlow({
+    required Color color,
+    bool selected = false,
+    bool favourite = false,
+  }) =>
+      [
+        Shadow(
+          color: favourite
+              ? const Color(0x8CE8C547)
+              : color.withValues(alpha: 0.35),
+          blurRadius: favourite ? 8 : (selected ? 10 : 6),
+        ),
+      ];
+
   @Deprecated('Use panelGlow')
   static List<BoxShadow> accentPanelGlow([Color color = panelOutline]) =>
       panelGlow(color);

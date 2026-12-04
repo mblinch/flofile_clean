@@ -4,14 +4,21 @@ import 'dart:typed_data';
 
 import 'package:xml/xml.dart';
 
+import 'iptc_iim.dart';
 import 'jpeg_segments.dart';
+import 'photoshop_irb.dart';
 
 /// Camera / Photo Mechanic pick signals used for card ingest filtering.
 ///
 /// A file is a pick when [isPick] is true:
 /// - rated: XMP/EXIF star rating > 0
-/// - tagged: Photo Mechanic Tagged / PMKeep
-/// - locked: FAT/camera protect (owner write bit cleared) or XMP Protect
+/// - tagged: Photo Mechanic `Tagged` / `PMKeep` / `Prefs` (XMP or IPTC 2:221)
+/// - locked: camera Protect / DCF FAT read-only (immutable or owner-write
+///   cleared), or XMP Protect
+///
+/// Limitation: Protect is a filesystem attribute (DCF), not MakerNotes. When
+/// the mount (e.g. some iOS LIFS grants) does not expose immutable / no-write,
+/// locked stays false and only PM Tagged / rating still select picks.
 class JpegPickFlags {
   const JpegPickFlags({
     this.rating = 0,
@@ -52,13 +59,27 @@ class JpegPickFlagsReader {
   /// How many leading bytes to load when scanning a card (APP* + SOS).
   static const int headerReadBytes = 512 * 1024;
 
-  static Future<JpegPickFlags> readFile(String path) async {
+  /// Reads pick flags from [path].
+  ///
+  /// [lockedHint] comes from the iOS card enumerator (immutable / FAT RO /
+  /// lstat flags — same Protect signals Mac card runner sees). When set, it is
+  /// OR'd with POSIX owner-write, Darwin `uchg`, and XMP Protect — never
+  /// replaces PM Tagged / rating detection.
+  static Future<JpegPickFlags> readFile(
+    String path, {
+    bool? lockedHint,
+  }) async {
     final file = File(path);
-    var locked = false;
+    var locked = lockedHint == true;
     try {
       final stat = await file.stat();
-      locked = _ownerWriteCleared(stat);
+      locked = locked || _ownerWriteCleared(stat);
     } catch (_) {}
+    // Mac volume mounts often keep FAT Protect as UF_IMMUTABLE while mode
+    // still shows owner-write — match card runner / `ls -lO` uchg.
+    if (!locked) {
+      locked = await _darwinImmutable(path);
+    }
 
     Uint8List bytes;
     try {
@@ -91,6 +112,11 @@ class JpegPickFlagsReader {
       label ??= xmp.label;
     }
 
+    // Classic CaptionBuilder / PM also stores Tagged in IPTC Prefs (2:221).
+    if (!tagged && _readIptcPrefsTagged(bytes)) {
+      tagged = true;
+    }
+
     final exifRating = _readExifRating(bytes);
     if (exifRating != null && exifRating > rating) {
       rating = exifRating;
@@ -115,11 +141,30 @@ class JpegPickFlagsReader {
     }
   }
 
-  /// FAT / camera protect clears the owner-write bit (classic CaptionBuilder).
+  /// Classic CaptionBuilder / Mac card runner: FAT Protect clears owner-write.
+  /// On modern Darwin exFAT mounts Protect is frequently UF_IMMUTABLE instead
+  /// (mode still shows `w`) — see [_darwinImmutable] / iOS [lockedHint].
   static bool _ownerWriteCleared(FileStat stat) {
     final modeStr = stat.modeString(); // e.g. rw-r--r-- or r--r--r--
-    if (modeStr.length < 2) return false;
-    return modeStr[1] != 'w';
+    if (modeStr.length >= 2) {
+      return modeStr[1] != 'w';
+    }
+    // Numeric fallback when modeString is unavailable (S_IWUSR = 0x80).
+    return (stat.mode & 0x80) == 0;
+  }
+
+  /// Darwin `UF_IMMUTABLE` (`uchg`) — how macOS surfaces camera Protect on
+  /// many exFAT cards. iOS uses the native card enumerator instead.
+  static Future<bool> _darwinImmutable(String path) async {
+    if (!Platform.isMacOS) return false;
+    try {
+      final result = await Process.run('stat', ['-f', '%Sf', path]);
+      if (result.exitCode != 0) return false;
+      final flags = (result.stdout as String).toLowerCase();
+      return flags.contains('uchg') || flags.contains('schg');
+    } catch (_) {
+      return false;
+    }
   }
 
   static Uint8List? _extractXmpXml(Uint8List bytes) {
@@ -210,6 +255,10 @@ class JpegPickFlagsReader {
         case 'Keep':
           if (asBool(value)) tagged = true;
           break;
+        case 'Prefs':
+          // Camera Bits compact: "1:0:0:009435" or verbose "Tagged:1, ..."
+          if (_prefsIndicatesTagged(value)) tagged = true;
+          break;
         case 'Label':
           if (value != null && value.trim().isNotEmpty) {
             label ??= value.trim();
@@ -249,6 +298,86 @@ class JpegPickFlagsReader {
       locked: locked,
       label: label,
     );
+  }
+
+  /// Photo Mechanic Prefs: compact `1:0:0:009435` or verbose `Tagged:1, ...`.
+  static bool _prefsIndicatesTagged(String? raw) {
+    if (raw == null) return false;
+    final v = raw.trim();
+    if (v.isEmpty) return false;
+
+    final compact = RegExp(r'^(\d+)\s*:').firstMatch(v);
+    if (compact != null) {
+      return compact.group(1) != '0';
+    }
+
+    final tagged = RegExp(
+      r'tagged\s*:\s*([01]|true|false|yes|no)',
+      caseSensitive: false,
+    ).firstMatch(v);
+    if (tagged != null) {
+      final t = tagged.group(1)!.toLowerCase();
+      return t == '1' || t == 'true' || t == 'yes';
+    }
+    return false;
+  }
+
+  /// IPTC 2:221 Prefs via Photoshop APP13 (classic CaptionBuilder card path).
+  static bool _readIptcPrefsTagged(Uint8List bytes) {
+    try {
+      Uint8List? app13Payload;
+      try {
+        final jpeg = JpegSegments.parse(bytes);
+        app13Payload = jpeg.readPhotoshopApp13Payload();
+      } catch (_) {
+        app13Payload = _scanApp13Photoshop(bytes);
+      }
+      if (app13Payload == null) return false;
+      final irb = PhotoshopIrb.parseApp13Payload(app13Payload);
+      final iptcBytes = irb.iptcBytes();
+      if (iptcBytes == null) return false;
+      final prefs = IptcIim.parse(iptcBytes).firstValue(IptcIim.dsPrefs);
+      return _prefsIndicatesTagged(prefs);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Uint8List? _scanApp13Photoshop(Uint8List bytes) {
+    final sig = utf8.encode(JpegSegments.photoshopSig);
+    var i = 2;
+    while (i + 4 < bytes.length) {
+      if (bytes[i] != 0xFF) break;
+      while (i < bytes.length && bytes[i] == 0xFF) {
+        i++;
+      }
+      if (i >= bytes.length) break;
+      final marker = bytes[i];
+      i++;
+      if (marker == JpegSegments.sos || marker == JpegSegments.eoi) break;
+      if (i + 1 >= bytes.length) break;
+      final len = (bytes[i] << 8) | bytes[i + 1];
+      if (len < 2 || i + len > bytes.length) break;
+      final payloadStart = i + 2;
+      final payloadEnd = i + len;
+      if (marker == JpegSegments.app13) {
+        final payloadLen = payloadEnd - payloadStart;
+        if (payloadLen >= sig.length) {
+          var match = true;
+          for (var s = 0; s < sig.length; s++) {
+            if (bytes[payloadStart + s] != sig[s]) {
+              match = false;
+              break;
+            }
+          }
+          if (match) {
+            return Uint8List.sublistView(bytes, payloadStart, payloadEnd);
+          }
+        }
+      }
+      i = payloadEnd;
+    }
+    return null;
   }
 
   /// EXIF IFD0 Rating (0x4746) when present in APP1 Exif.

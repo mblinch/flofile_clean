@@ -3,7 +3,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 
 import '../services/auth_service.dart';
-import '../theme/ff_tokens.dart';
+import 'flo_boot_splash.dart';
 import 'photographer_profile_dialog.dart';
 import 'sign_in_screen.dart';
 
@@ -28,7 +28,6 @@ class _AppAuthShellState extends State<AppAuthShell> {
     }
 
     final skipped = AuthService.instance.signInSkipped;
-    final t = FfTokens.dark;
 
     return StreamBuilder<User?>(
       stream: FirebaseAuth.instance.authStateChanges(),
@@ -36,22 +35,7 @@ class _AppAuthShellState extends State<AppAuthShell> {
         if (snapshot.connectionState == ConnectionState.waiting &&
             snapshot.data == null &&
             !skipped) {
-          return Scaffold(
-            backgroundColor: t.bg,
-            body: DecoratedBox(
-              decoration: BoxDecoration(gradient: t.groundWash),
-              child: Center(
-                child: SizedBox(
-                  width: 22,
-                  height: 22,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: t.accent,
-                  ),
-                ),
-              ),
-            ),
-          );
+          return const FloBootSplash();
         }
 
         if (snapshot.data == null && !skipped) {

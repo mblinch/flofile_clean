@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mobile Photo Grid</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+<style>
+:root{--bg:#101315;--p:#181D22;--c:#1E242A;--hv:#2A3035;--in:#262D35;--tx:#E8EEF4;--t2:#959AA0;--t3:#6A6E73;--ln:rgba(232,238,244,.12);--ln2:rgba(232,238,244,.18);--ac:#4A7A96;--acs:#20313C;--ace:#3A6076;--gold:#E8C547;--ok:#7FD6A0;--new:#8FB8E8}
+*{box-sizing:border-box;margin:0}
+body{background:#07090A;font-family:Inter,system-ui,sans-serif;color:var(--tx);min-height:100vh;display:flex;justify-content:center;align-items:flex-start;gap:48px;padding:40px 16px;flex-wrap:wrap;-webkit-font-smoothing:antialiased;font-feature-settings:"tnum"}
+a{color:#5A8EAB}a:hover{color:var(--tx)}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.lbl{font-size:11px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--t3)}
+.notes{width:300px;display:flex;flex-direction:column;gap:8px;font-size:12px;line-height:17px;color:var(--t2);padding-top:20px}.notes b{color:var(--tx);font-weight:600}
+.phone{width:390px;height:844px;border-radius:52px;background:#000;box-shadow:0 0 0 10px #000,0 0 0 12px #23292F,0 40px 80px rgba(0,0,0,.6);flex:none;overflow:hidden}
+.scr{width:100%;height:100%;background:var(--bg);display:flex;flex-direction:column;position:relative}
+.sb{height:50px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:8px 30px 0 40px;font-size:16px;font-weight:600;position:relative}
+.sb .isl{width:122px;height:36px;border-radius:20px;background:#000;position:absolute;left:50%;top:11px;transform:translateX(-50%)}
+.sb .r{display:flex;gap:6px;align-items:center}
+.home{height:34px;flex:none;display:grid;place-items:center}.home i{width:134px;height:5px;border-radius:3px;background:var(--tx);opacity:.85}
+.ib{width:32px;height:32px;border-radius:8px;display:grid;place-items:center;color:var(--t2);font-size:18px;flex:none}
+.hdr{height:40px;display:flex;align-items:center;gap:4px;padding:0 10px 0 4px;flex:none}
+.hdr .m{flex:1;min-width:0;display:flex;align-items:baseline;gap:7px;white-space:nowrap;overflow:hidden}
+.hdr .m b{font-size:15px;font-weight:700}.hdr .m span{font-size:12px;color:var(--t2)}
+.ftpst{height:24px;padding:0 8px;border-radius:12px;background:var(--p);font-size:11px;font-weight:600;color:var(--t2);display:flex;align-items:center;gap:5px;white-space:nowrap}.ftpst i{font-size:7px;color:var(--ok)}.ftpst.busy{color:var(--tx);box-shadow:inset 0 0 0 1px var(--ace)}.ftpst.busy i{font-size:11px;color:#5A8EAB;animation:bob 1s ease-in-out infinite}@keyframes bob{50%{transform:translateY(-2px)}}
+.txb{height:30px;padding:0 10px;border-radius:8px;font-size:13px;font-weight:600;color:#5A8EAB}
+.txb.on{background:var(--acs);color:var(--tx)}
+.tb{display:flex;align-items:center;gap:6px;padding:2px 12px 8px;flex:none}
+.seg{flex:1;display:flex;gap:6px}.seg button{height:34px!important;border-radius:9px!important;background:var(--p)}.seg button.on{background:var(--acs)!important;box-shadow:inset 0 0 0 1px var(--ac)!important}.sh{grid-column:1/-1;display:flex;align-items:center;gap:6px;height:32px;padding:6px 2px 0;font-size:11px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--t2)}.sh s{text-decoration:none;color:var(--t3)}.sendall{margin-left:auto;height:26px;padding:0 10px;border-radius:7px;background:var(--acs);box-shadow:inset 0 0 0 1px var(--ace);font-size:11px;font-weight:600;letter-spacing:0;text-transform:none;color:var(--tx);display:flex;align-items:center;gap:5px}.sendall i{color:#5A8EAB;font-size:13px}.sh+.t,.sh~.sh{}.grid .sh:not(:first-child){margin-top:8px}.empty{grid-column:1/-1;padding:48px 0;text-align:center;font-size:13px;color:var(--t3);display:flex;flex-direction:column;align-items:center;gap:8px}.empty i{font-size:24px;color:var(--ok)}
+.seg button{flex:1;height:30px;border-radius:7px;font-size:12px;font-weight:600;color:var(--t2);display:flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap}
+.seg button s{text-decoration:none;font-size:11px;color:var(--t3);font-weight:600}
+.seg button.on{background:var(--c);color:var(--tx);box-shadow:inset 0 0 0 1px var(--ln2)}.seg button.on s{color:var(--t2)}
+.sq{width:34px;height:34px;border-radius:9px;background:var(--p);display:grid;place-items:center;color:var(--t2);font-size:16px;flex:none;position:relative}
+.sq small{position:absolute;right:3px;bottom:2px;font-size:8px;font-weight:700;color:var(--t3)}
+.srt{display:flex;height:34px;border-radius:9px;background:var(--p);flex:none}.srt button{display:flex;align-items:center;gap:4px;padding:0 8px 0 10px;font-size:12px;font-weight:600;color:var(--tx)}.srt button i{font-size:11px;color:var(--t3)}.srt #dirB{width:30px;padding:0;justify-content:center;border-left:1px solid var(--ln)}.srt #dirB i{font-size:13px;color:#5A8EAB}
+.cf{position:absolute;inset:0;z-index:20;background:rgba(5,7,8,.6);display:none;flex-direction:column;justify-content:flex-end;padding:0 10px 40px}.cf.on{display:flex}
+.sheet{display:flex;flex-direction:column;gap:8px}.ctx{border-radius:14px;background:var(--c);box-shadow:inset 0 0 0 1px var(--ln2);padding:16px;display:flex;flex-direction:column;gap:6px;text-align:center}.ctx b{font-size:16px;font-weight:700}.ctx span{font-size:13px;line-height:18px;color:var(--t2)}
+.cw{display:flex;gap:6px;text-align:left;margin-top:6px;padding:8px 10px;border-radius:9px;background:rgba(232,197,71,.08);box-shadow:inset 0 0 0 1px rgba(232,197,71,.28);color:var(--tx)!important}.cw i{color:var(--gold);font-size:14px;flex:none;margin-top:2px}
+.go{height:52px;border-radius:14px;background:linear-gradient(180deg,#243848,#15242E 60%,#0E181F);box-shadow:inset 0 0 0 1px rgba(74,122,150,.95),0 0 18px rgba(74,122,150,.25);color:#fff;font-size:16px;font-weight:600}
+.go.danger{background:rgba(240,113,103,.12);box-shadow:inset 0 0 0 1px rgba(240,113,103,.45);color:#F07167}
+.cn{height:52px;border-radius:14px;background:var(--c);font-size:16px;font-weight:600;color:var(--t2)}
+.act.dl:not([data-off]) i{color:#F07167}
+.menu{position:absolute;left:12px;top:126px;z-index:5;width:180px;border-radius:12px;background:var(--c);box-shadow:0 0 0 1px var(--ln2),0 16px 40px rgba(0,0,0,.5);padding:4px;display:none;flex-direction:column}
+.menu.on{display:flex}
+.menu button{height:38px;padding:0 10px;border-radius:8px;font-size:13px;font-weight:500;display:flex;align-items:center;gap:8px;text-align:left}
+.menu button i{width:14px;color:#5A8EAB;font-size:13px}
+.sz{display:flex;align-items:center;gap:10px;padding:0 14px 8px;flex:none;color:var(--t3);font-size:15px}.sz input{flex:1;-webkit-appearance:none;appearance:none;height:4px;border-radius:2px;background:linear-gradient(90deg,var(--ac) var(--v,33%),var(--in) var(--v,33%));outline:none}.sz input::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;border-radius:50%;background:var(--tx);box-shadow:0 1px 4px rgba(0,0,0,.5);cursor:pointer}.sz input::-moz-range-thumb{width:20px;height:20px;border:0;border-radius:50%;background:var(--tx);cursor:pointer}
+.grid{flex:1;min-height:0;overflow-y:auto;padding:0 12px 12px;display:grid;gap:4px;align-content:start;scrollbar-width:none}
+.t{position:relative;border-radius:6px;background:#262D35;box-shadow:inset 0 0 0 1px rgba(232,238,244,.10),0 1px 2px rgba(0,0,0,.4);padding:0 5px;display:flex;flex-direction:column}.win{aspect-ratio:1;border-radius:2px;background:#07090A;display:flex;align-items:center;justify-content:center;overflow:hidden;box-shadow:inset 0 0 0 1px rgba(0,0,0,.6)}.lab.top,.lab.bot{min-width:0}.lab.bot{justify-content:center}.lab.bot .mt{overflow:hidden;text-overflow:ellipsis}.lab{height:17px;display:flex;align-items:center;justify-content:space-between;gap:4px;padding:0 1px;font-size:9px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap;overflow:hidden}.lab .mt{color:var(--t3);font-weight:600;letter-spacing:.02em}.win{position:relative}.fb{position:relative;height:13px;padding:0 4px;border-radius:3px;flex:none;display:flex;align-items:center;gap:3px;font-size:9px;font-weight:700;letter-spacing:.04em;overflow:hidden;z-index:1}.fb i{font-size:9px}.fb.ok{background:var(--ok);color:#0E1A12}.fb.up{background:rgba(16,20,24,.88);color:var(--tx);box-shadow:inset 0 0 0 1px var(--ace)}.fb.up i{color:#5A8EAB}.fb.up b{position:absolute;left:0;bottom:0;height:2px;background:#5A8EAB;transition:width .2s}
+.sw.ok{color:#6FA3C2}.sw.sent{color:var(--ok)}.sw.sent{color:#5A8EAB}.sw.new{color:var(--new)}.t:has(.sw.ok){background:#20313C;box-shadow:inset 0 0 0 1.5px #4A7A96,0 1px 2px rgba(0,0,0,.4)}.t:has(.sw.sent){background:#1B3125;box-shadow:inset 0 0 0 1.5px rgba(127,214,160,.75),0 1px 2px rgba(0,0,0,.4)}
+.t .im{background:url("assets/grid-src.png") no-repeat;flex:none}
+.t.cur{outline:2px solid #E8EEF4;outline-offset:2px}.grid{gap:6px!important}
+.bd{position:absolute;top:5px;right:5px;width:18px;height:18px;border-radius:50%;display:grid;place-items:center;font-size:10px}
+.bd.ok{background:var(--ok);color:#0E1A12}.bd.fp{background:#5A8EAB;color:#fff}
+.bd.new{width:9px;height:9px;top:7px;right:7px;background:var(--new);box-shadow:0 0 0 2px rgba(11,14,16,.7)}
+.fl{position:absolute;top:5px;left:5px;width:18px;height:18px;border-radius:5px;background:rgba(16,20,24,.8);color:var(--gold);display:grid;place-items:center;font-size:10px}
+.tm{position:absolute;left:6px;bottom:5px;font-size:10px;font-weight:600;padding:2px 5px;border-radius:5px;background:rgba(16,20,24,.8);color:var(--t2)}
+.ck{position:absolute;inset:0;display:none}
+.sel .ck{display:block}
+.ck i{position:absolute;top:5px;left:5px;width:20px;height:20px;border-radius:50%;box-shadow:inset 0 0 0 1.5px rgba(232,238,244,.85);background:rgba(16,20,24,.35)}
+.t.pk .ck{box-shadow:inset 0 0 0 2px var(--ac);border-radius:8px;background:rgba(74,122,150,.18)}
+.t.pk .ck i{background:var(--ac);box-shadow:none;display:grid;place-items:center}
+.t.pk .ck i::after{content:"";width:8px;height:4px;border:2px solid #fff;border-top:0;border-right:0;transform:translateY(-1px) rotate(-45deg)}
+.ft{border-top:1px solid var(--ln);padding:8px 12px 0;display:flex;align-items:center;gap:10px;flex:none}
+.pr{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
+.pr span{font-size:12px;font-weight:500;color:var(--t2)}.pr span b{color:var(--tx);font-weight:600}
+.bar{height:4px;border-radius:2px;background:var(--in);overflow:hidden}.bar i{display:block;height:100%;background:var(--ok);border-radius:2px}
+.prim{height:44px;padding:0 16px;border-radius:11px;background:linear-gradient(180deg,#243848,#15242E 60%,#0E181F);box-shadow:inset 0 0 0 1px rgba(74,122,150,.95),0 0 18px rgba(74,122,150,.25);color:#fff;font-size:14px;font-weight:600;display:flex;align-items:center;gap:6px;white-space:nowrap}
+.ft{justify-content:space-between;gap:6px}.act{flex:1;height:48px;min-width:0;padding:0 4px;white-space:nowrap;border-radius:11px;background:var(--c);font-size:11px;font-weight:600;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--tx)}
+.act i{font-size:17px;color:var(--t2)}.act[data-off]{color:var(--t3)}.act[data-off] i{color:var(--t3)}.act.ftp{background:var(--acs);box-shadow:inset 0 0 0 1px var(--ace)}.act.ftp i{color:#5A8EAB}.act.ftp[data-off]{background:var(--c);box-shadow:none}.act.ftp[data-off] i{color:var(--t3)}
+</style></head><body>
+<div class="phone" data-screen-label="Photo grid"><div class="scr">
+<div class="sb"><span>5:49</span><div class="isl"></div><div class="r"><i class="ph-fill ph-cell-signal-full"></i><i class="ph ph-wifi-high"></i><i class="ph-fill ph-battery-full" style="color:var(--ok);font-size:22px"></i></div></div>
+<div class="hdr">
+<button class="ib"><i class="ph ph-caret-left"></i></button>
+<div class="m"><b>BKN @ TOR</b></div><span class="ftpst" id="ftpst"></span>
+<button class="txb" id="allB" style="display:none">All</button><button class="txb" id="selB">Select</button>
+</div>
+<div class="tb">
+<div class="srt"><button id="sortB">Time<i class="ph ph-caret-down"></i></button><button id="dirB" title="Reverse"><i class="ph-bold ph-arrow-up"></i></button></div>
+<div class="seg" id="seg"></div>
+</div>
+<div class="sz"><i class="ph ph-dots-nine"></i><input type="range" id="szR" min="2" max="5" step="1" value="3"><i class="ph ph-square" style="font-size:15px"></i></div>
+<div class="menu" id="menu"><span class="lbl" style="padding:8px 10px 4px">Sort by</span></div>
+<div class="grid" id="grid"></div>
+<div class="ft" id="ft"></div>
+<div class="home"><i></i></div>
+<div class="cf" id="cf"></div>
+</div></div>
+<div class="notes">
+<span class="lbl">Changes</span>
+<span><b>Three buttons: Not sent · Sent · All.</b> Opens on All in this preview so every state is visible; in the app it should open on Not sent, so the grid is everything still to work on.</span>
+<span><b>Slide-mount tiles:</b> whole photo letterboxed in a square window on a mat. Top strip: <b>Captioned</b> (teal) or <b>New</b> (blue) on the left, FTP tag on the right. Bottom strip: filename (last 6 digits; full name at 2 columns). Captioned mounts are tinted teal, FTP’d mounts green.</span><span><b>FTP tag</b>: sent photos read <b>SENT</b> in a green box; while sending, dark tag with % and a progress line. Header pill shows FTP connected (green dot) or "↑ Sending N". Select photos → FTP to watch it.</span>
+<span><b>Sort, filter and size on one row.</b> Sort = field (Time / Filename) + ↑↓ arrow to flip. Size slider below: 5 → 2 columns, snaps per step (pinch also works).</span>
+<span><b>Select</b> → tap photos (All / None in header). Share · Delete · FTP act on the selection and show the count.</span>
+<span><b>Not selecting:</b> the button reads <b>FTP all N</b> (everything not yet sent).</span>
+<span><b>Every action asks first</b> in a bottom sheet: FTP names the destination and warns if any photo has no caption; Delete is red and says originals stay in Camera Roll.</span>
+<span style="color:var(--t3)">Two photos are marked "new from card" only to show that state.</span>
+</div>
+<script>
+const W=1486;
+const P=[
+{r:[235,609,511,789],t:'7:12:04',f:'MDB-261127-263298',st:''},
+{r:[574,605,809,837],t:'7:14:51',f:'MDB-261127-263301',st:''},
+{r:[896,605,1123,837],t:'7:18:30',f:'MDB-261127-263187',st:''},
+{r:[235,923,511,1111],t:'7:21:07',f:'MDB-261127-263412',st:''},
+{r:[572,925,810,1155],t:'7:24:42',f:'MDB-261127-263455',st:''},
+{r:[893,925,1125,1155],t:'7:24:43',f:'MDB-261127-263456',st:'ok'},
+{r:[257,1245,490,1473],t:'7:31:19',f:'MDB-261127-263390',st:'new'},
+{r:[574,1245,809,1473],t:'7:31:20',f:'MDB-261127-263391',st:'new'},
+{r:[897,1245,1123,1473],t:'7:42:18',f:'MDB-261127-263822',st:'ok',ftp:1}];
+let view='all',cols=3,sel=false,picked=new Set(),flag=new Set(),sortAsc=true,sortKey='time',cur=0;
+const grid=document.getElementById('grid'),seg=document.getElementById('seg'),ft=document.getElementById('ft'),menu=document.getElementById('menu');
+const done=()=>P.filter(p=>p.st==='ok').length;
+function render(){
+ const n=P.length,c=done(),todo=n-c;
+ const ups=P.filter(p=>p.up!=null).length;document.getElementById('ftpst').innerHTML=ups?`<i class="ph-bold ph-arrow-up"></i>Sending ${ups}`:`<i class="ph-fill ph-circle"></i>FTP`;document.getElementById('ftpst').className='ftpst'+(ups?' busy':'');
+ const nF=P.filter(p=>p.ftp).length,nT=n-nF;
+ seg.innerHTML=[['todo','Not sent',nT],['sent','Sent',nF],['all','All',n]].map(([k,l,v])=>`<button data-f="${k}" class="${view===k?'on':''}">${l}<s>${v}</s></button>`).join('');
+ grid.style.gridTemplateColumns=`repeat(${cols},minmax(0,1fr))`;
+ const cell=(366-6*(cols-1))/cols;
+ let idx=P.map((p,i)=>i);if(sortKey==='name')idx.sort((a,b)=>P[a].f.localeCompare(P[b].f));if(!sortAsc)idx.reverse();
+ const tile=i=>{const p=P[i],[x0,y0,x1,y1]=p.r,w=x1-x0,h=y1-y0,win=cell-10,s=Math.min(win/w,win/h);
+  const st=p.ftp?['sent','Sent']:p.st==='ok'?['ok','Captioned']:p.st==='new'?['new','New']:['',''];const fb=p.up!=null?`<span class="fb up"><i class="ph-bold ph-arrow-up"></i>${cols<=3?p.up+'%':''}<b style="width:${p.up}%"></b></span>`:p.ftp?`<i class="ph-bold ph-check" style="color:var(--ok);font-size:11px"></i>`:''; const meta=cols<=3?`<span class="mt">${sortKey==='name'?p.f.slice(-6):p.t.replace(/:\d\d$/,'')}</span>`:'';
+  const fn=cols<=2?p.f:p.f.slice(-6);
+  return `<div class="t${i===cur&&!sel?' cur':''}${picked.has(i)?' pk':''}" data-i="${i}"><div class="lab top">${st[0]?`<span class="sw ${st[0]}">${st[1]}</span>`:'<span></span>'}${fb}</div><div class="win"><div class="im" style="width:${w*s}px;height:${h*s}px;background-size:${W*s}px auto;background-position:${-x0*s}px ${-y0*s}px"></div></div><div class="lab bot"><span class="mt">${fn}</span></div><span class="ck"><i></i></span></div>`};
+ const ready=idx.filter(i=>P[i].st==='ok'&&!P[i].ftp),need=idx.filter(i=>P[i].st!=='ok'&&!P[i].ftp),sent=idx.filter(i=>P[i].ftp);
+ const sh=(t,k,btn)=>`<div class="sh"><span>${t}</span><s>${k}</s>${btn||''}</div>`;
+ let out='';
+ if(view==='todo'){const td=idx.filter(i=>!P[i].ftp);out=td.length?td.map(tile).join(''):'<div class="empty"><i class="ph-bold ph-check-circle"></i>Everything is sent</div>'}else if(view==='sent'){out=sent.length?sent.map(tile).join(''):'<div class="empty">Nothing sent yet</div>'}
+ else out=idx.map(tile).join('');
+ grid.className='grid'+(sel?' sel':'');
+ grid.innerHTML=out;
+ document.getElementById('selB').textContent=sel?'Done':'Select';document.getElementById('selB').classList.toggle('on',sel);
+ const k=picked.size,d=k?'':' data-off';
+ const unsent=P.map((p,i)=>i).filter(i=>!P[i].ftp&&P[i].up==null);
+ ft.innerHTML=sel?`<button class="act" data-a="share"${d}><i class="ph ph-export"></i>Share</button><button class="act dl" data-a="rm"${d}><i class="ph ph-trash"></i>Delete</button><button class="act ftp" data-a="ftp"${d}><i class="ph ph-upload-simple"></i>FTP${k?' '+k:''}</button>`
+  :`<button class="act" data-a="share" data-off><i class="ph ph-export"></i>Share</button><button class="act" data-a="rm" data-off><i class="ph ph-trash"></i>Delete</button><button class="act ftp" data-a="ftpall"${unsent.length?'':' data-off'}><i class="ph ph-upload-simple"></i>FTP all${unsent.length?' '+unsent.length:''}</button>`;
+ document.getElementById('allB').style.display=sel?'':'none';document.getElementById('allB').textContent=k&&k===P.length?'None':'All';
+}
+seg.onclick=e=>{const b=e.target.closest('button');if(b){view=b.dataset.f;render()}};
+const szR=document.getElementById('szR');szR.value=7-cols;szR.oninput=()=>{cols=7-szR.value;szR.style.setProperty('--v',(szR.value-2)/3*100+'%');render()};szR.style.setProperty('--v',(szR.value-2)/3*100+'%');
+document.getElementById('selB').onclick=()=>{sel=!sel;picked.clear();render()};
+grid.onclick=e=>{if(e.target.closest('[data-send]')){P.forEach(p=>{if(p.st==='ok')p.ftp=1});render();return}const t=e.target.closest('.t');if(!t)return;const i=+t.dataset.i;if(sel){picked.has(i)?picked.delete(i):picked.add(i)}else cur=i;render()};
+ft.onclick=e=>{const b=e.target.closest('button');if(!b)return;const a=b.dataset.a;
+ if(a==='ftpall'){const ids=P.map((p,i)=>i).filter(i=>!P[i].ftp&&P[i].up==null);if(ids.length)ask('ftp',ids);return}
+ if(!picked.size){sel=true;render();return}
+ ask(a,[...picked])};
+document.getElementById('allB').onclick=()=>{if(picked.size===P.length)picked.clear();else P.forEach((p,i)=>picked.add(i));render()};
+const cf=document.getElementById('cf');
+function ask(a,ids){const n=ids.length,pl=n===1?'photo':'photos',noCap=ids.filter(i=>P[i].st!=='ok').length;
+ let t,m,btn,cls='';
+ if(a==='ftp'){t=`FTP ${n} ${pl}?`;m=`Sends to Getty · ftp.gettyimages.com`+(noCap?`<span class="cw"><i class="ph-fill ph-warning"></i>${noCap} ${noCap===1?'has':'have'} no caption yet and will go out with the template only.</span>`:'');btn=`Send ${n}`;}
+ else if(a==='rm'){t=`Delete ${n} ${pl}?`;m='Removes them from this session. Originals stay in your Camera Roll.';btn='Delete';cls=' danger';}
+ else{t=`Share ${n} ${pl}?`;m='Opens the iOS share sheet with captions embedded.';btn='Share';}
+ cf.innerHTML=`<div class="sheet"><div class="ctx"><b>${t}</b><span>${m}</span></div><button class="go${cls}" data-ok>${btn}</button><button class="cn" data-cn>Cancel</button></div>`;
+ cf.classList.add('on');
+ cf.onclick=e=>{if(e.target.closest('[data-ok]')){if(a==='ftp')upload(ids);if(a==='rm'){ids.sort((x,y)=>y-x).forEach(i=>{P.splice(i,1);if(cur>=i&&cur>0)cur--})}sel=false;picked.clear();cf.classList.remove('on');render()}else if(e.target.closest('[data-cn]')||e.target===cf)cf.classList.remove('on')}}
+menu.innerHTML+=`<button data-s="time"><i class="ph ph-check"></i>Time</button><button data-s="name"><i></i>Filename</button>`;
+document.getElementById('sortB').onclick=e=>{e.stopPropagation();menu.classList.toggle('on')};
+menu.onclick=e=>{const b=e.target.closest('button');if(!b)return;sortKey=b.dataset.s;menu.querySelectorAll('button').forEach(x=>x.querySelector('i').className=x===b?'ph ph-check':'');document.getElementById('sortB').innerHTML=(sortKey==='time'?'Time':'Filename')+'<i class="ph ph-caret-down"></i>';menu.classList.remove('on');render()};
+document.getElementById('dirB').onclick=()=>{sortAsc=!sortAsc;document.getElementById('dirB').innerHTML=`<i class="ph-bold ph-arrow-${sortAsc?'up':'down'}"></i>`;render()};
+document.addEventListener('click',e=>{if(!e.target.closest('#menu'))menu.classList.remove('on')});
+function upload(ids){ids.forEach(i=>P[i].up=0);const t=setInterval(()=>{let busy=false;ids.forEach(i=>{if(P[i].up==null)return;P[i].up=Math.min(100,P[i].up+8+Math.round(Math.random()*10));if(P[i].up>=100){delete P[i].up;P[i].ftp=1}else busy=true});render();if(!busy)clearInterval(t)},250)}
+P[5].ftp=1;P[2].st='ok';P[2].up=62;
+render();
+</script>
+</body></html>
