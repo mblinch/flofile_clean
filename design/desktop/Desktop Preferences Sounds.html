@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Desktop Preferences – Sounds</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+<style>
+:root{--bg:#101315;--p:#181D22;--c:#1E242A;--hv:#2A3035;--in:#262D35;--tx:#E8EEF4;--t2:#959AA0;--t3:#6A6E73;--ln:rgba(232,238,244,.12);--ln2:rgba(232,238,244,.18);--ac:#4A7A96;--acb:#5A8EAB;--acs:#20313C;--ace:#3A6076;--gold:#E8C547;--ok:#7FD6A0;--danger:#F07167}
+*{box-sizing:border-box;margin:0}
+body{background:#07090A;font-family:Inter,system-ui,sans-serif;color:var(--tx);padding:40px;-webkit-font-smoothing:antialiased;font-feature-settings:"tnum"}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+.wrap{display:flex;gap:40px;align-items:flex-start;justify-content:center}
+.win{width:1100px;border-radius:14px;background:var(--bg);box-shadow:0 0 0 1px var(--ln),0 40px 80px rgba(0,0,0,.6);overflow:hidden}
+.wt{height:52px;display:flex;align-items:center;justify-content:space-between;padding:0 18px 0 22px;border-bottom:1px solid var(--ln)}
+.wt span{font-size:11px;font-weight:600;letter-spacing:.14em;color:var(--t3)}
+.wt button{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:var(--t2);font-size:16px}
+.body{display:flex}
+.side{width:210px;flex:none;background:var(--bg);padding:14px 10px;display:flex;flex-direction:column;gap:2px;border-right:1px solid var(--ln)}
+.side button{height:36px;border-radius:8px;display:flex;align-items:center;gap:10px;padding:0 12px;font-size:13.5px;font-weight:500;color:var(--t2);text-align:left}
+.side button i{font-size:17px}
+.side button.on{background:var(--c);color:var(--tx);box-shadow:inset 2px 0 0 var(--ac)}
+.side button.on i{color:var(--acb)}
+.main{flex:1;background:var(--p);padding:26px 32px 32px;display:flex;flex-direction:column;gap:26px}
+.pghd b{font-size:20px;font-weight:700;letter-spacing:-.01em;display:block}
+.pghd span{font-size:12.5px;color:var(--t2)}
+.sec{display:flex;flex-direction:column;gap:8px}
+.lbl{font-size:10.5px;font-weight:600;letter-spacing:.13em;text-transform:uppercase;color:var(--t3);padding-left:2px;display:flex;align-items:center;gap:8px}
+.card{border-radius:12px;background:var(--c);box-shadow:inset 0 0 0 1px rgba(232,238,244,.06)}
+.row{display:flex;align-items:center;gap:14px;padding:12px 16px;min-height:60px;border-top:1px solid rgba(232,238,244,.07)}
+.row:first-child{border-top:0}
+.ic{width:32px;height:32px;border-radius:8px;background:var(--p);display:grid;place-items:center;font-size:16px;color:var(--t2);flex:none}
+.row.on .ic{color:var(--acb)}
+.tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.tx b{font-size:13.5px;font-weight:600}
+.tx span{font-size:12px;color:var(--t2);line-height:16px}
+.ctl{display:flex;align-items:center;gap:10px;flex:none}
+.tg{width:38px;height:22px;border-radius:11px;background:var(--hv);position:relative;flex:none;box-shadow:inset 0 0 0 1px rgba(232,238,244,.08)}
+.tg::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:8px;background:#B9C0C6;transition:.15s}
+.tg.on{background:var(--ac);box-shadow:none}.tg.on::after{left:19px;background:#fff}
+.btn{height:30px;padding:0 12px;border-radius:8px;background:var(--hv);font-size:12.5px;font-weight:600;display:flex;align-items:center;gap:6px}
+.btn i{font-size:14px;color:var(--t2)}
+.btn.dim{opacity:.45}
+.sel{height:32px;min-width:170px;padding:0 10px 0 12px;border-radius:8px;background:var(--in);display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:13px;font-weight:500}
+.sel i{font-size:12px;color:var(--t2)}
+.fld{height:32px;padding:0 12px;border-radius:8px;background:var(--in);display:flex;align-items:center;font-size:13px;font-weight:500;gap:6px}
+.fld s{text-decoration:none;color:var(--t3);font-size:12px}
+.fld.empty{color:var(--t3);width:280px}
+.badge{height:18px;padding:0 7px;border-radius:9px;background:rgba(232,197,71,.14);color:var(--gold);font-size:10px;font-weight:700;letter-spacing:.04em;display:inline-flex;align-items:center;text-transform:none}
+/* bluetooth */
+.bt{padding:16px;display:flex;flex-direction:column;gap:14px}
+.bth{display:flex;align-items:center;gap:14px}
+.pin{display:flex;gap:6px;margin-left:auto}
+.pin span{width:38px;height:46px;border-radius:9px;background:var(--p);box-shadow:inset 0 0 0 1px var(--ln2);display:grid;place-items:center;font-size:22px;font-weight:700;letter-spacing:.02em}
+.btf{display:flex;align-items:center;gap:10px;padding-top:12px;border-top:1px solid rgba(232,238,244,.07)}
+.status{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--t2);flex:1}
+.status i.d{width:8px;height:8px;border-radius:4px;background:var(--gold);box-shadow:0 0 0 3px rgba(232,197,71,.15)}
+.status b{color:var(--tx);font-weight:600}
+.status a{color:var(--acb);font-weight:600;text-decoration:none;margin-left:4px}
+.btn.pri{background:linear-gradient(180deg,#243848,#15242E 60%,#0E181F);box-shadow:inset 0 0 0 1px rgba(74,122,150,.95);color:#fff}
+.btn.pri i{color:#9FC3D8}
+.notes{width:330px;padding-top:6px;display:flex;flex-direction:column;gap:9px;font-size:12px;line-height:17px;color:var(--t2)}
+.notes b{color:var(--tx);font-weight:600}
+.notes .l{font-size:10px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--t3);margin-top:6px}
+
+.side button.on2{background:var(--c);color:var(--tx);box-shadow:inset 2px 0 0 var(--ac)}.side button.on2 i{color:var(--acb)}
+.av{width:44px;height:44px;border-radius:22px;background:var(--acs);box-shadow:inset 0 0 0 1px var(--ac);display:grid;place-items:center;font-size:15px;font-weight:700;flex:none}
+.who{display:flex;align-items:center;gap:14px;padding:16px}
+.who .tx b{font-size:15px}
+.badge.ok{background:rgba(127,214,160,.13);color:var(--ok)}
+.badge.ac{background:var(--acs);color:#9FC3D8}
+.plans{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:0 16px 16px}
+.plan{border-radius:10px;background:var(--p);box-shadow:inset 0 0 0 1px rgba(232,238,244,.08);padding:14px;display:flex;flex-direction:column;gap:10px}
+.plan.best{box-shadow:inset 0 0 0 1px rgba(74,122,150,.7)}
+.plan .ph1{display:flex;align-items:center;gap:8px}
+.plan .ph1 b{font-size:14px;font-weight:700}
+.plan .pr{font-size:12px;color:var(--t2);line-height:16px}
+.plan .btn{justify-content:center;height:34px}
+.subst{display:flex;align-items:center;gap:14px;padding:16px}
+.note{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--t2);padding:11px 16px;border-top:1px solid rgba(232,238,244,.07)}
+.note i.d{width:8px;height:8px;border-radius:4px;background:var(--gold);box-shadow:0 0 0 3px rgba(232,197,71,.15);flex:none}
+.note b{color:var(--tx);font-weight:600}
+.lk{color:var(--acb);font-weight:600;font-size:12.5px;display:flex;align-items:center;gap:5px}
+.lk.dim{color:var(--t3)}
+.seats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding:16px}
+.seat{border-radius:10px;background:var(--p);padding:11px 12px;display:flex;flex-direction:column;gap:8px}
+.seat .sh{display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:600}
+.seat .sh i{font-size:15px;color:var(--t2)}
+.seat .sh em{margin-left:auto;font-style:normal;font-size:12.5px;color:var(--t2);font-weight:600}
+.seat .sh em b{color:var(--tx)}
+.bar{display:flex;gap:4px}.bar i{flex:1;height:5px;border-radius:3px;background:var(--hv)}.bar i.f{background:var(--ac)}
+.row.sm{min-height:56px}
+.tag{font-size:10.5px;font-weight:700;color:#9FC3D8;background:var(--acs);border-radius:5px;padding:2px 6px;margin-left:6px;vertical-align:1px}
+.tx b .tag{font-weight:700}
+.btn.dg{background:rgba(240,113,103,.1);color:var(--danger);box-shadow:inset 0 0 0 1px rgba(240,113,103,.35)}
+.btn.dg i{color:var(--danger)}
+.ic.dg{background:rgba(240,113,103,.1);color:var(--danger)}
+.card.dgc{box-shadow:inset 0 0 0 1px rgba(240,113,103,.18)}
+.btn.gh{background:transparent;box-shadow:inset 0 0 0 1px var(--ln2)}
+
+.pb{width:30px;height:30px;border-radius:15px;background:var(--hv);display:grid;place-items:center;font-size:13px;color:var(--tx)}
+.pb.on{background:var(--acs);box-shadow:inset 0 0 0 1px var(--ac);color:#9FC3D8}
+.snd{height:30px;min-width:200px;padding:0 8px 0 10px;border-radius:8px;background:var(--in);display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:500}
+.snd i.w{font-size:14px;color:var(--t2)}
+.snd span{flex:1}
+.snd s{text-decoration:none;color:var(--t3);font-size:11.5px}
+.snd i.cv{font-size:11px;color:var(--t2)}
+.snd.fixed{background:transparent;box-shadow:inset 0 0 0 1px rgba(232,238,244,.08);color:var(--t2)}
+.menu{position:absolute;right:58px;top:52px;width:220px;border-radius:10px;background:#20262C;box-shadow:0 0 0 1px rgba(232,238,244,.1),0 16px 40px rgba(0,0,0,.55);padding:5px;z-index:3}
+.menu div{height:32px;border-radius:7px;display:flex;align-items:center;gap:9px;padding:0 10px;font-size:12.5px;font-weight:500;color:var(--tx)}
+.menu div i{font-size:14px;color:var(--t2);width:14px}
+.menu div.hi{background:var(--acs)}
+.menu hr{border:0;height:1px;background:rgba(232,238,244,.08);margin:4px 2px}
+.menu .ck{margin-left:auto;color:var(--acb)}
+.row.rel{position:relative}
+.vol{display:flex;align-items:center;gap:10px;width:200px}
+.vol i{font-size:14px;color:var(--t2)}
+.track{flex:1;height:4px;border-radius:2px;background:var(--hv);position:relative}
+.track b{position:absolute;left:0;top:0;bottom:0;width:70%;border-radius:2px;background:var(--ac)}
+.track u{position:absolute;left:70%;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:7px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.5)}
+.win.off .chimes{opacity:.45}
+
+.stack{display:flex;flex-direction:column;gap:28px}.cap2{font-size:11px;font-weight:700;letter-spacing:.14em;color:var(--t3);text-transform:uppercase;margin-bottom:-16px}
+</style></head><body>
+<div class="wrap"><div class="stack">
+<span class="cap2">Sound picker open</span>
+<div class="win">
+ <div class="wt"><span>PREFERENCES</span><button><i class="ph ph-x"></i></button></div>
+ <div class="body">
+  <div class="side">
+   <button><i class="ph ph-user-circle"></i>Account</button>
+   <button><i class="ph ph-sliders-horizontal"></i>Application</button>
+   <button class="on"><i class="ph ph-speaker-high"></i>Sounds</button>
+   <button><i class="ph ph-cloud-arrow-up"></i>FTP</button>
+   <button><i class="ph ph-list-bullets"></i>Verbs</button>
+   <button><i class="ph ph-text-aa"></i>Caption</button>
+  </div>
+  <div class="main" style="min-height:560px">
+   <div class="pghd"><b>Sounds</b><span>Chimes for things that happen while you're looking at the photo.</span></div>
+   <div class="sec"><span class="lbl">All sounds</span><div class="card">
+    <div class="row on"><span class="ic"><i class="ph ph-speaker-high"></i></span><span class="tx"><b>Play sounds</b><span>Turn off to mute every chime below.</span></span><span class="ctl"><span class="tg on"></span></span></div>
+   </div></div>
+   <div class="sec chimes"><span class="lbl">Chimes</span><div class="card">
+    <div class="row on rel"><span class="ic"><i class="ph ph-cloud-check"></i></span><span class="tx"><b>FTP complete</b><span>When a batch finishes sending.</span></span><span class="ctl"><button class="pb on"><i class="ph-fill ph-play"></i></button><span class="snd"><i class="ph ph-file-audio w"></i><span>goal-horn.m4a</span><s>Custom</s><i class="ph-bold ph-caret-down cv"></i></span><span class="tg on"></span></span><div class="menu"><div><i class="ph ph-bell-simple"></i>Built-in chime</div><div class="hi"><i class="ph ph-file-audio"></i>goal-horn.m4a<i class="ph-bold ph-check ck"></i></div><hr><div><i class="ph ph-folder-open"></i>Choose file…</div></div></div>
+    <div class="row on"><span class="ic"><i class="ph ph-stack"></i></span><span class="tx"><b>Burst detection</b><span>When you land on a multi-frame burst.</span></span><span class="ctl"><button class="pb"><i class="ph-fill ph-play"></i></button><span class="snd fixed"><i class="ph ph-bell-simple w"></i><span>Built-in beep</span></span><span class="tg on"></span></span></div>
+   </div></div>
+  </div>
+ </div>
+</div>
+<span class="cap2">All sounds off</span>
+<div class="win off">
+ <div class="wt"><span>PREFERENCES</span><button><i class="ph ph-x"></i></button></div>
+ <div class="body">
+  <div class="side">
+   <button><i class="ph ph-user-circle"></i>Account</button>
+   <button><i class="ph ph-sliders-horizontal"></i>Application</button>
+   <button class="on"><i class="ph ph-speaker-high"></i>Sounds</button>
+   <button><i class="ph ph-cloud-arrow-up"></i>FTP</button>
+   <button><i class="ph ph-list-bullets"></i>Verbs</button>
+   <button><i class="ph ph-text-aa"></i>Caption</button>
+  </div>
+  <div class="main" style="min-height:560px">
+   <div class="pghd"><b>Sounds</b><span>Chimes for things that happen while you're looking at the photo.</span></div>
+   <div class="sec"><span class="lbl">All sounds</span><div class="card">
+    <div class="row"><span class="ic"><i class="ph ph-speaker-slash"></i></span><span class="tx"><b>Play sounds</b><span>All chimes are muted. Your choices below are kept.</span></span><span class="ctl"><span class="tg"></span></span></div>
+   </div></div>
+   <div class="sec chimes"><span class="lbl">Chimes</span><div class="card">
+    <div class="row on rel"><span class="ic"><i class="ph ph-cloud-check"></i></span><span class="tx"><b>FTP complete</b><span>When a batch finishes sending.</span></span><span class="ctl"><button class="pb"><i class="ph-fill ph-play"></i></button><span class="snd"><i class="ph ph-file-audio w"></i><span>goal-horn.m4a</span><s>Custom</s><i class="ph-bold ph-caret-down cv"></i></span><span class="tg on"></span></span></div>
+    <div class="row on"><span class="ic"><i class="ph ph-stack"></i></span><span class="tx"><b>Burst detection</b><span>When you land on a multi-frame burst.</span></span><span class="ctl"><button class="pb"><i class="ph-fill ph-play"></i></button><span class="snd fixed"><i class="ph ph-bell-simple w"></i><span>Built-in beep</span></span><span class="tg on"></span></span></div>
+   </div></div>
+  </div>
+ </div>
+</div>
+</div>
+<div class="notes">
+ <span class="l">Matches Application &amp; Account</span>
+ <span><b>Same page header, section labels, cards, rows and toggle.</b> Each chime is now one 60px row instead of a row plus a second line of buttons.</span>
+ <span class="l">What changed</span>
+ <span><b>All sounds</b> becomes "Play sounds" with a line saying what it does. When it's off, the chimes dim and the line says they're muted, but your picks are kept.</span>
+ <span><b>Each chime row:</b> a round ▶ preview button, the sound it uses, then the toggle. You can see which sound is set without opening anything.</span>
+ <span><b>Play / Choose / Built-in</b> become one sound picker. Click it for a menu: Built-in chime, your custom file (ticked when in use), and "Choose file…". Picking a sound plays it once. The long file path that showed under the buttons goes away; hover the picker for the full path.</span>
+ <span><b>Burst detection</b> only has the built-in beep today, so it shows "Built-in beep" as a plain label, not a picker.</span>
+ <span><b>Descriptions</b> come from the tooltips the app already has.</span>
+</div>
+</div>
+</body></html>

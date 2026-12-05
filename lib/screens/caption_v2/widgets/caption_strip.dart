@@ -9,6 +9,7 @@ import '../../../widgets/ff_menu.dart';
 import '../data/caption_v2_controller.dart' show CaptionProvenanceSpan;
 import '../layout/caption_v2_search.dart' show kFirebarTapGroup;
 import 'aa_text_size_control.dart';
+import 'freeform_pill.dart';
 
 /// One editable value chip inside [CaptionStrip].
 class CaptionChipData {
@@ -91,12 +92,19 @@ class CaptionStrip extends StatelessWidget {
     this.firebarActive = false,
     this.firebarShellKey,
     this.fillHeight = false,
+    this.resizeGrip,
     this.multiWriteCount = 0,
     this.compact = false,
     this.collapsedLines = 3,
     this.captionExpanded = false,
     this.onCaptionExpandedChanged,
     this.onClear,
+    this.onFreeformToggle,
+    this.freeformOn = false,
+    this.fileCaptionLabel,
+    this.onRevertFileCaption,
+    this.subjectName = '',
+    this.captionFocusRequest = 0,
   });
 
   /// Static text before the first chip (e.g. "Toronto Blue Jays ").
@@ -211,6 +219,9 @@ class CaptionStrip extends StatelessWidget {
   /// it is taller than the box.
   final bool fillHeight;
 
+  /// Optional resize grip drawn inside the caption box (bottom centre).
+  final Widget? resizeGrip;
+
   /// When ≥ 2, the caption panel alerts that Save writes to this many photos.
   final int multiWriteCount;
 
@@ -221,6 +232,15 @@ class CaptionStrip extends StatelessWidget {
   final bool captionExpanded;
   final ValueChanged<bool>? onCaptionExpandedChanged;
   final VoidCallback? onClear;
+
+  /// Freeform pill toggle (right of the subject name).
+  final VoidCallback? onFreeformToggle;
+  final bool freeformOn;
+  final String? fileCaptionLabel;
+  final VoidCallback? onRevertFileCaption;
+  final String subjectName;
+
+  final int captionFocusRequest;
 
   @override
   Widget build(BuildContext context) {
@@ -241,6 +261,7 @@ class CaptionStrip extends StatelessWidget {
                 onTap: onEditTap,
                 fillHeight: true,
                 multiWriteCount: multiWriteCount,
+                resizeGrip: resizeGrip,
                 headerTrailing: onPersonalityChanged == null
                     ? null
                     : _PersonalityBar(
@@ -261,6 +282,7 @@ class CaptionStrip extends StatelessWidget {
               tokens: t,
               onTap: onEditTap,
               multiWriteCount: multiWriteCount,
+              resizeGrip: resizeGrip,
               headerTrailing: onPersonalityChanged == null
                   ? null
                   : _PersonalityBar(
@@ -301,7 +323,7 @@ class CaptionStrip extends StatelessWidget {
 
   /// Lines reserved for the live caption so wrapping never shoves Save /
   /// roster / verb UI under the cursor. Longer text scrolls inside.
-  static const int fixedCaptionLines = 3;
+  static const int fixedCaptionLines = 5;
 
   Widget _captionBody(
     FfTokens t,
@@ -310,15 +332,18 @@ class CaptionStrip extends StatelessWidget {
   }) {
     final captionStyle = t.captionStyle.copyWith(
       fontSize: captionSize,
-      height: 1.32,
+      fontWeight: FontWeight.w400,
+      color: const Color(0xFFE2E7EC),
+      height: 1.42,
     );
-    final lineHeight = captionSize * 1.32;
+    final lineHeight = captionSize * 1.42;
     final textChild = onCaptionChanged != null
         ? _CaptionEditor(
             value: fullCaption ?? '',
             hintText: captionHint,
             tokens: t,
             fontSize: captionSize,
+            freeform: freeformOn,
             highlightPhrases: highlightPhrases,
             verbHighlightPhrases: verbHighlightPhrases,
             pinnedVerbPhrase: pinnedVerbPhrase,
@@ -326,6 +351,7 @@ class CaptionStrip extends StatelessWidget {
             unmatchedTip: unmatchedTip,
             onChanged: onCaptionChanged!,
             onEditingComplete: onCaptionEditingComplete,
+            captionFocusRequest: captionFocusRequest,
           )
         : fullCaption != null && fullCaption!.trim().isNotEmpty
             ? Text.rich(
@@ -529,25 +555,33 @@ class _CompactCaptionStrip extends StatelessWidget {
       children: [
         Row(
           children: [
-            Text(
-              'PERSONALITY',
-              style: FfTokens.panelLabel(color: tokens.textTertiary),
-            ),
-            const SizedBox(width: 8),
             Expanded(
               child: Text(
-                pers.isEmpty ? '—' : pers,
+                strip.freeformOn
+                    ? 'Freeform'
+                    : (strip.subjectName.trim().isNotEmpty
+                        ? strip.subjectName
+                        : (pers.isEmpty ? '—' : pers)),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontFamily: FfTokens.fontFamily,
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
-                  color: tokens.text,
+                  color: strip.freeformOn
+                      ? tokens.textSecondary
+                      : tokens.text,
                   height: 1,
                 ),
               ),
             ),
+            if (strip.onFreeformToggle != null) ...[
+              const SizedBox(width: 6),
+              FreeformPill(
+                on: strip.freeformOn,
+                onTap: strip.onFreeformToggle!,
+              ),
+            ],
             if (strip.onClear != null)
               TextButton(
                 onPressed: strip.onClear,
@@ -610,6 +644,7 @@ class _CompactCaptionStrip extends StatelessWidget {
                             hintText: strip.captionHint,
                             tokens: tokens,
                             fontSize: 13,
+                            freeform: strip.freeformOn,
                             highlightPhrases: strip.highlightPhrases,
                             verbHighlightPhrases: strip.verbHighlightPhrases,
                             pinnedVerbPhrase: strip.pinnedVerbPhrase,
@@ -617,6 +652,7 @@ class _CompactCaptionStrip extends StatelessWidget {
                             unmatchedTip: strip.unmatchedTip,
                             onChanged: strip.onCaptionChanged!,
                             onEditingComplete: strip.onCaptionEditingComplete,
+                            captionFocusRequest: strip.captionFocusRequest,
                           )
                         : Text(
                             text.isEmpty ? strip.captionHint : text,
@@ -696,17 +732,20 @@ class _CaptionEditor extends StatefulWidget {
     required this.onChanged,
     this.onEditingComplete,
     this.fontSize = 17,
+    this.freeform = false,
     this.highlightPhrases = const [],
     this.verbHighlightPhrases = const [],
     this.pinnedVerbPhrase,
     this.provenanceSpans = const [],
     this.unmatchedTip,
+    this.captionFocusRequest = 0,
   });
 
   final String value;
   final String hintText;
   final FfTokens tokens;
   final double fontSize;
+  final bool freeform;
   final ValueChanged<String> onChanged;
   final VoidCallback? onEditingComplete;
   final List<String> highlightPhrases;
@@ -714,6 +753,7 @@ class _CaptionEditor extends StatefulWidget {
   final String? pinnedVerbPhrase;
   final List<CaptionProvenanceSpan> provenanceSpans;
   final String? unmatchedTip;
+  final int captionFocusRequest;
 
   @override
   State<_CaptionEditor> createState() => _CaptionEditorState();
@@ -746,6 +786,13 @@ class _CaptionEditorState extends State<_CaptionEditor> {
         selection: TextSelection.collapsed(offset: widget.value.length),
       );
     }
+    if (oldWidget.captionFocusRequest != widget.captionFocusRequest &&
+        !_focusNode.hasFocus) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _focusNode.requestFocus();
+      });
+    }
   }
 
   @override
@@ -766,7 +813,9 @@ class _CaptionEditorState extends State<_CaptionEditor> {
     final t = widget.tokens;
     final baseStyle = t.captionStyle.copyWith(
       fontSize: widget.fontSize,
-      height: 1.32,
+      fontWeight: FontWeight.w400,
+      color: const Color(0xFFE2E7EC),
+      height: 1.42,
     );
     final text = _controller.text;
 
@@ -815,6 +864,9 @@ class _CaptionEditorState extends State<_CaptionEditor> {
       maxLines: null,
       minLines: CaptionStrip.fixedCaptionLines,
       keyboardType: TextInputType.multiline,
+      textCapitalization: widget.freeform
+          ? TextCapitalization.none
+          : TextCapitalization.sentences,
       textAlignVertical: TextAlignVertical.top,
       style: baseStyle,
       cursorColor: widget.highlightPhrases.isNotEmpty ||
@@ -1266,6 +1318,7 @@ class _CaptionPanel extends StatefulWidget {
     this.onTap,
     this.fillHeight = false,
     this.multiWriteCount = 0,
+    this.resizeGrip,
   });
 
   final FfTokens tokens;
@@ -1275,15 +1328,21 @@ class _CaptionPanel extends StatefulWidget {
   final VoidCallback? onTap;
   final bool fillHeight;
   final int multiWriteCount;
+  final Widget? resizeGrip;
 
   @override
   State<_CaptionPanel> createState() => _CaptionPanelState();
 }
 
 class _CaptionPanelState extends State<_CaptionPanel> {
-  bool _hovered = false;
+  bool _styleHovered = false;
   double _captionSize = PreferencesService.captionTextSizeDefault;
   PreferencesService? _prefs;
+
+  static const _chip = Color(0xFF1E242A);
+  static const _hairline = Color(0x12FFFFFF); // rgba(255,255,255,.07)
+  static const _captionLabel = Color(0xFF959AA0);
+  static const _multiAlert = Color(0xFFF5D000);
 
   @override
   void initState() {
@@ -1318,101 +1377,186 @@ class _CaptionPanelState extends State<_CaptionPanel> {
     final t = widget.tokens;
     // Multi-select (after Apply to these photos) → yellow alert.
     final multi = widget.multiWriteCount >= 2;
-    const multiAlert = Color(0xFFF5D000);
-    final Color? alert = multi ? multiAlert : null;
+    final n = widget.multiWriteCount;
+    final multiLabel = (n == 1
+            ? 'Applying to this photo'
+            : 'Applying to these $n photos')
+        .toUpperCase();
+    // Always paint a 1.5px border so multi alerts don't grow the caption
+    // card and shove Save / grids down when navigating frames.
     final sizeStepper = AaTextSizeControl(
-      height: 24,
+      height: 28,
+      segmentWidth: 30,
+      radius: 7,
+      fillColor: _chip,
       canSmaller: _captionSize > PreferencesService.captionTextSizeMin,
       canLarger: _captionSize < PreferencesService.captionTextSizeMax,
       onSmaller: () => _stepCaptionSize(-1),
       onLarger: () => _stepCaptionSize(1),
     );
-    final n = widget.multiWriteCount;
-    final multiLabel = n == 1
-        ? 'Applying to this photo'
-        : 'Applying to these $n photos';
-    // Always paint a 1.5px border so multi alerts don't grow the caption
-    // card and shove Save / grids down when navigating frames.
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 2, 12, 8),
+
+    final headerLabel = Text(
+      multi ? multiLabel : 'CAPTION',
+      maxLines: 1,
+      softWrap: false,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontFamily: FfTokens.fontFamily,
+        fontSize: 11,
+        fontWeight: FontWeight.w700,
+        letterSpacing: multi ? 0.88 : 1.54, // .08em / .14em at 11px
+        height: 1,
+        color: multi ? _multiAlert : _captionLabel,
+      ),
+    );
+
+    final styleButton = widget.onTap == null
+        ? null
+        : MouseRegion(
+            onEnter: (_) => setState(() => _styleHovered = true),
+            onExit: (_) => setState(() => _styleHovered = false),
+            child: Tooltip(
+              message: 'Edit caption structure',
+              waitDuration: const Duration(milliseconds: 280),
+              child: Material(
+                color: _chip,
+                borderRadius: BorderRadius.circular(7),
+                child: InkWell(
+                  onTap: widget.onTap,
+                  borderRadius: BorderRadius.circular(7),
+                  child: SizedBox(
+                    height: 28,
+                    width: 28,
+                    child: Icon(
+                      PhosphorIconsRegular.paintBrush,
+                      size: 14,
+                      color: _styleHovered
+                          ? const Color(0xFFE8EEF4)
+                          : _captionLabel,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+
+    final body = Padding(
+      padding: const EdgeInsets.fromLTRB(14, 6, 14, 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (widget.headerTrailing != null) ...[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                const Text(
+                  'PERSONALITY',
+                  softWrap: false,
+                  style: TextStyle(
+                    fontFamily: FfTokens.fontFamily,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.2,
+                    height: 1,
+                    color: Color(0xFF6A6E73),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Flexible(child: widget.headerTrailing!),
+              ],
+            ),
+            const SizedBox(height: 6),
+          ],
+          if (widget.fillHeight)
+            Expanded(child: widget.childBuilder(_captionSize))
+          else
+            widget.childBuilder(_captionSize),
+        ],
+      ),
+    );
+
+    final headerBar = Container(
+      height: 34,
+      padding: const EdgeInsets.fromLTRB(14, 0, 8, 0),
       decoration: BoxDecoration(
-        color: alert != null ? alert.withValues(alpha: 0.10) : t.surface,
+        color: multi
+            ? _multiAlert.withValues(alpha: 0.07)
+            : Colors.white.withValues(alpha: 0.025),
+        border: Border(
+          bottom: BorderSide(
+            color: multi
+                ? _multiAlert.withValues(alpha: 0.25)
+                : _hairline,
+          ),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Flexible(
+            child: Row(
+              children: [
+                Flexible(child: headerLabel),
+                const SizedBox(width: 8),
+                sizeStepper,
+                if (styleButton != null) ...[
+                  const SizedBox(width: 6),
+                  styleButton,
+                ],
+              ],
+            ),
+          ),
+          if (widget.headerActions != null) widget.headerActions!,
+        ],
+      ),
+    );
+
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: multi ? _multiAlert.withValues(alpha: 0.10) : t.surface,
         borderRadius: BorderRadius.circular(FfTokens.radiusCard),
         border: Border.all(
-          color: alert != null
-              ? alert.withValues(alpha: 0.85)
-              : Colors.transparent,
+          color: multi
+              ? _multiAlert.withValues(alpha: 0.85)
+              : _hairline,
           width: 1.5,
         ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SizedBox(
-            height: 28,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Text(
-                  multi ? multiLabel : 'CAPTION',
-                  maxLines: 1,
-                  softWrap: false,
-                  overflow: TextOverflow.ellipsis,
-                  style: FfTokens.panelLabel(
-                    color: alert ?? t.text,
-                  ).copyWith(fontSize: 15, letterSpacing: 1.2, height: 1),
-                ),
-                const SizedBox(width: 4),
-                MouseRegion(
-                  onEnter: (_) => setState(() => _hovered = true),
-                  onExit: (_) => setState(() => _hovered = false),
-                  child: Tooltip(
-                    message: 'Edit caption style',
-                    child: InkWell(
-                      onTap: widget.onTap,
-                      borderRadius: BorderRadius.circular(6),
-                      child: Padding(
-                        padding: const EdgeInsets.all(4),
-                        child: PhosphorIcon(
-                          PhosphorIconsRegular.pencilSimple,
-                          size: 14,
-                          color: t.text.withValues(alpha: _hovered ? 1 : 0.55),
-                        ),
-                      ),
+          headerBar,
+          if (widget.fillHeight)
+            Expanded(
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Positioned.fill(child: body),
+                  if (widget.resizeGrip != null)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 6,
+                      child: Center(child: widget.resizeGrip!),
                     ),
+                ],
+              ),
+            )
+          else
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                body,
+                if (widget.resizeGrip != null)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 6,
+                    child: Center(child: widget.resizeGrip!),
                   ),
-                ),
-                const SizedBox(width: 2),
-                sizeStepper,
-                // Personality fills the middle; account / settings stay right.
-                Expanded(
-                  child: widget.headerTrailing == null
-                      ? const SizedBox.shrink()
-                      : Padding(
-                          padding: const EdgeInsets.only(left: 10, right: 8),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              Container(
-                                width: 1,
-                                height: 14,
-                                color: t.divider,
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(child: widget.headerTrailing!),
-                            ],
-                          ),
-                        ),
-                ),
-                if (widget.headerActions != null) widget.headerActions!,
               ],
             ),
-          ),
-          const SizedBox(height: 6),
-          if (widget.fillHeight)
-            Expanded(child: widget.childBuilder(_captionSize))
-          else
-            widget.childBuilder(_captionSize),
         ],
       ),
     );
@@ -1846,71 +1990,59 @@ class _PersonalityBarState extends State<_PersonalityBar> {
   @override
   Widget build(BuildContext context) {
     final t = widget.tokens;
+    final editing = _focusNode.hasFocus;
     final nameStyle = TextStyle(
       fontFamily: FfTokens.fontFamily,
-      fontSize: 13,
+      fontSize: 13.5,
       fontWeight: FontWeight.w600,
-      color: t.text,
+      color: const Color(0xFFE8EEF4),
       height: 1,
     );
-    final labelStyle = FfTokens.panelLabel(color: t.textTertiary).copyWith(
-      letterSpacing: 0.6,
-      height: 1,
-    );
-    // EditableText, not TextField. The field decoration was placing the names
-    // below the label even when the row was centered.
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final showLabel = constraints.maxWidth >= 160;
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
+    // EditableText, not TextField — plain name at rest; chip field while editing.
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _focusNode.requestFocus(),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 80),
+        height: editing ? 24 : 20,
+        padding: EdgeInsets.symmetric(horizontal: editing ? 6 : 0),
+        alignment: Alignment.centerLeft,
+        decoration: BoxDecoration(
+          color: editing ? const Color(0xFF262D35) : Colors.transparent,
+          borderRadius: BorderRadius.circular(6),
+          border: editing
+              ? Border.all(color: FfTokens.nocturneAccentEdge)
+              : null,
+        ),
+        child: Stack(
+          alignment: Alignment.centerLeft,
+          clipBehavior: Clip.hardEdge,
           children: [
-            if (showLabel) ...[
-              Text('PERSONALITY', softWrap: false, style: labelStyle),
-              const SizedBox(width: 8),
-            ],
-            Expanded(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => _focusNode.requestFocus(),
-                child: SizedBox(
-                  height: 18,
-                  child: Stack(
-                    alignment: Alignment.centerLeft,
-                    clipBehavior: Clip.none,
-                    children: [
-                      if (_controller.text.isEmpty)
-                        IgnorePointer(
-                          child: Text(
-                            '—',
-                            style: nameStyle.copyWith(color: t.textTertiary),
-                          ),
-                        ),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: EditableText(
-                          controller: _controller,
-                          focusNode: _focusNode,
-                          style: nameStyle,
-                          cursorColor: t.accent,
-                          backgroundCursorColor: t.surface,
-                          cursorWidth: 1.2,
-                          maxLines: 1,
-                          selectionColor: t.accent.withValues(alpha: 0.35),
-                          spellCheckConfiguration:
-                              floSpellCheckConfiguration(),
-                          contextMenuBuilder: floSpellCheckContextMenuBuilder,
-                          onChanged: widget.onChanged,
-                        ),
-                      ),
-                    ],
-                  ),
+            if (_controller.text.isEmpty)
+              IgnorePointer(
+                child: Text(
+                  '—',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: nameStyle.copyWith(color: t.textTertiary),
                 ),
               ),
+            EditableText(
+              controller: _controller,
+              focusNode: _focusNode,
+              style: nameStyle,
+              cursorColor: FfTokens.accentHover,
+              backgroundCursorColor: t.surface,
+              cursorWidth: 1.2,
+              maxLines: 1,
+              selectionColor: FfTokens.accentHover.withValues(alpha: 0.35),
+              spellCheckConfiguration: floSpellCheckConfiguration(),
+              contextMenuBuilder: floSpellCheckContextMenuBuilder,
+              onChanged: widget.onChanged,
             ),
           ],
-        );
-      },
+        ),
+      ),
     );
   }
 }

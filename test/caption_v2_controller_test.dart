@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quick_cap/caption_style/caption_template.dart';
 import 'package:quick_cap/screens/caption_v2/data/caption_transfer_payload.dart';
+import 'package:quick_cap/screens/caption_v2/data/caption_file_class.dart';
+import 'package:quick_cap/screens/caption_v2/data/caption_v2_caption_domain.dart';
 import 'package:quick_cap/screens/caption_v2/data/caption_v2_controller.dart';
 import 'package:quick_cap/screens/caption_v2/data/team_abbrev.dart';
 import 'package:quick_cap/screens/caption_v2/data/effective_verb_catalog.dart';
@@ -387,6 +389,282 @@ void main() {
       controller.buildCaptionBody(),
       contains('poses with the trophy against the New York Yankees'),
     );
+  });
+
+  test('freeform caption follows time of game after pill tap', () {
+    final controller = CaptionV2Controller()
+      ..sport = 'hockey'
+      ..homeTeam = 'Toronto Maple Leafs'
+      ..awayTeam = 'Florida Panthers';
+
+    controller.setPre(true);
+    // Blank frames stay in player-template empty state — not Freeform.
+    expect(controller.freeformMode, isFalse);
+    expect(controller.showsPlayerTemplateEmpty, isTrue);
+    expect(controller.displayedCaption, isEmpty);
+
+    controller.turnFreeformOn();
+    expect(controller.freeformMode, isTrue);
+    expect(
+      controller.buildCaptionBody(),
+      'Before the game between the Florida Panthers and the Toronto Maple Leafs',
+    );
+
+    final baseline = controller.displayedCaption;
+    controller.setManualCaption(
+      baseline.replaceFirst(
+        'Before the game between',
+        'Alan Doyle sings the national anthem before the game between',
+      ),
+    );
+
+    expect(controller.hasFreeformLead, isTrue);
+    expect(
+      controller.freeformLead,
+      'Alan Doyle sings the national anthem',
+    );
+    expect(controller.manualCaptionOverride, isNull);
+    expect(controller.hasCompleteCaption, isTrue);
+    expect(
+      controller.buildCaptionBody(),
+      'Alan Doyle sings the national anthem before the game between the '
+      'Florida Panthers and the Toronto Maple Leafs',
+    );
+
+    controller.setPre(false);
+    controller.setInning(1);
+    expect(
+      controller.buildCaptionBody(),
+      'Alan Doyle sings the national anthem during the first period of the '
+      'game between the Florida Panthers and the Toronto Maple Leafs',
+    );
+
+    controller.setPost(true);
+    expect(
+      controller.buildCaptionBody(),
+      'Alan Doyle sings the national anthem after the game between the '
+      'Florida Panthers and the Toronto Maple Leafs',
+    );
+  });
+
+  test('freeform yields to player caption and can undo', () {
+    final controller = CaptionV2Controller()
+      ..sport = 'hockey'
+      ..homeTeam = 'Toronto Maple Leafs'
+      ..awayTeam = 'Florida Panthers';
+
+    controller.setPre(true);
+    controller.turnFreeformOn();
+    final baseline = controller.displayedCaption;
+    controller.setManualCaption(
+      baseline.replaceFirst(
+        'Before the game between',
+        'Waves to the crowd before the game between',
+      ),
+    );
+    expect(controller.freeformLead, 'Waves to the crowd');
+
+    final off = controller.turnFreeformOff();
+    controller.selectPlayer(player('Auston Matthews', '34'), isHome: true);
+    expect(controller.freeformMode, isFalse);
+    expect(controller.buildCaptionBody(), contains('Matthews'));
+    expect(controller.buildCaptionBody(), isNot(contains('between the')));
+
+    controller.restoreCaptionUndoSnapshot(off.undo);
+    expect(controller.freeformMode, isTrue);
+    expect(controller.freeformLead, 'Waves to the crowd');
+  });
+
+  test('rewriting freeform matchup freezes the caption', () {
+    final controller = CaptionV2Controller()
+      ..sport = 'hockey'
+      ..homeTeam = 'Toronto Maple Leafs'
+      ..awayTeam = 'Florida Panthers';
+
+    controller.setPre(true);
+    controller.turnFreeformOn();
+    controller.setManualCaption(
+      'Something completely different with no matchup clause',
+    );
+    expect(controller.freeformFrozen, isTrue);
+    expect(controller.manualCaptionOverride, isNotNull);
+    final frozen = controller.displayedCaption;
+    controller.setInning(2);
+    expect(controller.displayedCaption, frozen);
+  });
+
+  test('external captions show From file, not Freeform', () {
+    final controller = CaptionV2Controller()
+      ..sport = 'hockey'
+      ..homeTeam = 'Toronto Maple Leafs'
+      ..awayTeam = 'Florida Panthers'
+      ..imagePaths = ['/game/one.jpg']
+      ..currentIndex = 0;
+    controller.captionClassByPath['/game/one.jpg'] = CaptionFileClass.external;
+    controller.fileCaptionByPath['/game/one.jpg'] =
+        'Auston Matthews #34 shoots against the Florida Panthers '
+        'during the first period at Scotiabank Arena.';
+    controller.currentIptcMeta = {
+      'IPTC:Description': controller.fileCaptionByPath['/game/one.jpg']!,
+    };
+
+    expect(controller.freeformMode, isFalse);
+    expect(controller.showsFileCaption, isTrue);
+    expect(controller.fileCaptionLabel, 'From file');
+    expect(controller.displayedCaption, contains('Auston Matthews'));
+    expect(controller.showsPlayerTemplateEmpty, isFalse);
+  });
+
+  test('blank and boilerplate stay on the Player-chip empty state', () {
+    final controller = CaptionV2Controller()
+      ..sport = 'hockey'
+      ..homeTeam = 'Toronto Maple Leafs'
+      ..awayTeam = 'Florida Panthers'
+      ..imagePaths = ['/game/a.jpg', '/game/b.jpg']
+      ..currentIndex = 0;
+    controller.captionClassByPath['/game/a.jpg'] = CaptionFileClass.blank;
+    controller.captionClassByPath['/game/b.jpg'] =
+        CaptionFileClass.boilerplate;
+
+    expect(controller.showsPlayerTemplateEmpty, isTrue);
+    expect(controller.displayedCaption, isEmpty);
+    expect(controller.freeformMode, isFalse);
+
+    controller.currentIndex = 1;
+    expect(controller.showsPlayerTemplateEmpty, isTrue);
+  });
+
+  test('classifyCaptionFiles marks shared non-burst text as boilerplate', () {
+    final t0 = DateTime(2026, 1, 1, 12, 0, 0);
+    final probes = [
+      for (var i = 0; i < 4; i++)
+        CaptionFileProbe(
+          path: '/g/$i.jpg',
+          caption: 'Same template on every file',
+          captureTime: t0.add(Duration(minutes: i * 10)),
+        ),
+    ];
+    final map = classifyCaptionFiles(probes: probes);
+    expect(map.values.every((c) => c == CaptionFileClass.boilerplate), isTrue);
+  });
+
+  test('classifyCaptionFiles keeps contiguous burst captions as external', () {
+    final t0 = DateTime(2026, 1, 1, 12, 0, 0);
+    final probes = [
+      for (var i = 0; i < 8; i++)
+        CaptionFileProbe(
+          path: '/burst/$i.jpg',
+          caption: 'PM caption shared in a burst',
+          captureTime: t0.add(Duration(milliseconds: i * 200)),
+        ),
+      for (var i = 0; i < 20; i++)
+        CaptionFileProbe(
+          path: '/other/$i.jpg',
+          caption: 'Unique caption $i',
+          captureTime: t0.add(Duration(minutes: 5 + i)),
+        ),
+    ];
+    final map = classifyCaptionFiles(probes: probes);
+    for (var i = 0; i < 8; i++) {
+      expect(map['/burst/$i.jpg'], CaptionFileClass.external);
+    }
+  });
+
+  test('flo-saved hash match wins over template-looking text', () {
+    const caption = 'Toronto Maple Leafs hockey. Mandatory Credit: Photographer';
+    final hash = CaptionFileClassifiers.sha1Exact(caption);
+    final map = classifyCaptionFiles(
+      probes: [
+        CaptionFileProbe(
+          path: '/g/1.jpg',
+          caption: caption,
+          captionSaved: true,
+          captionHash: hash,
+        ),
+      ],
+      sessionTemplateCaption: caption,
+    );
+    expect(map['/g/1.jpg'], CaptionFileClass.floSaved);
+  });
+
+  test('flo-saved select-all paste demotes to external when not a burst', () {
+    const caption =
+        'TORONTO, CANADA - DECEMBER 3: Teddy Blueger goes to the net.';
+    final hash = CaptionFileClassifiers.sha1Exact(caption);
+    final t0 = DateTime(2026, 12, 3, 19, 0, 0);
+    final probes = [
+      for (var i = 0; i < 10; i++)
+        CaptionFileProbe(
+          path: '/g/$i.jpg',
+          caption: caption,
+          captionSaved: true,
+          captionHash: hash,
+          // Minutes apart — whole-game paste, not a burst.
+          captureTime: t0.add(Duration(minutes: i * 3)),
+        ),
+    ];
+    final map = classifyCaptionFiles(probes: probes);
+    expect(
+      map.values.every((c) => c == CaptionFileClass.external),
+      isTrue,
+    );
+  });
+
+  test('flo-saved identical burst captions stay flo-saved', () {
+    const caption = 'Burst celebration caption';
+    final hash = CaptionFileClassifiers.sha1Exact(caption);
+    final t0 = DateTime(2026, 12, 3, 19, 0, 0);
+    final probes = [
+      for (var i = 0; i < 6; i++)
+        CaptionFileProbe(
+          path: '/burst/$i.jpg',
+          caption: caption,
+          captionSaved: true,
+          captionHash: hash,
+          captureTime: t0.add(Duration(milliseconds: i * 250)),
+        ),
+    ];
+    final map = classifyCaptionFiles(probes: probes);
+    expect(
+      map.values.every((c) => c == CaptionFileClass.floSaved),
+      isTrue,
+    );
+  });
+
+  test('freeform empty lead blocks save', () {
+    final controller = CaptionV2Controller()
+      ..sport = 'hockey'
+      ..homeTeam = 'Toronto Maple Leafs'
+      ..awayTeam = 'Florida Panthers'
+      ..imagePaths = ['/game/one.jpg']
+      ..currentIndex = 0;
+    controller.turnFreeformOn();
+    expect(controller.hasFreeformUserContent, isFalse);
+  });
+
+  test('freeform does not carry onto the next blank frame', () {
+    final controller = CaptionV2Controller()
+      ..sport = 'hockey'
+      ..homeTeam = 'Toronto Maple Leafs'
+      ..awayTeam = 'Florida Panthers'
+      ..imagePaths = ['/game/a.jpg', '/game/b.jpg']
+      ..currentIndex = 0;
+    controller.captionClassByPath['/game/a.jpg'] = CaptionFileClass.blank;
+    controller.captionClassByPath['/game/b.jpg'] = CaptionFileClass.blank;
+
+    controller.setPre(true);
+    controller.turnFreeformOn();
+    controller.freeformLead = 'Alan Doyle sings the national anthem';
+    controller.captionSelectionStarted = true;
+    expect(controller.freeformMode, isTrue);
+    expect(controller.hasFreeformUserContent, isTrue);
+
+    // Same path as Save & Next: clear board, open next blank frame.
+    controller.goToIndex(1);
+    expect(controller.freeformMode, isFalse);
+    expect(controller.freeformLead, isEmpty);
+    expect(controller.showsPlayerTemplateEmpty, isTrue);
+    expect(controller.displayedCaption, isEmpty);
   });
 
   test('their team in a verb phrase names the other team', () {
@@ -2147,25 +2425,59 @@ void main() {
 
   test('pinned verb waits for a player before writing caption', () {
     final bo = player('Bo Bichette', '11');
+    const embedded = 'Embedded caption';
     final controller = CaptionV2Controller()
       ..imagePaths = ['/one.jpg', '/two.jpg']
       ..homeRoster = [bo]
-      ..currentIptcMeta = {'IPTC:Description': 'Embedded caption'};
+      ..currentIptcMeta = {'IPTC:Description': embedded};
+    controller.captionClassByPath['/one.jpg'] = CaptionFileClass.external;
+    controller.captionClassByPath['/two.jpg'] = CaptionFileClass.external;
+    controller.fileCaptionByPath['/one.jpg'] = embedded;
+    controller.fileCaptionByPath['/two.jpg'] = embedded;
 
     controller.toggleVerbPin('Single');
     expect(controller.pinDefersCaptionUntilPlayer, isTrue);
-    expect(controller.displayedCaption, 'Embedded caption');
+    expect(controller.displayedCaption, embedded);
     expect(controller.captionSelectionStarted, isFalse);
 
     controller.goToIndex(1);
     expect(controller.selectedVerb, 'Single');
     expect(controller.pinDefersCaptionUntilPlayer, isTrue);
-    expect(controller.displayedCaption, 'Embedded caption');
+    // Frame IPTC is cleared on navigate; file-caption cache still shows it.
+    expect(controller.displayedCaption, embedded);
 
     controller.selectPlayer(bo, isHome: true);
     expect(controller.pinDefersCaptionUntilPlayer, isFalse);
     expect(controller.displayedCaption.toLowerCase(), contains('bichette'));
     expect(controller.displayedCaption.toLowerCase(), contains('single'));
+  });
+
+  test('pin-only pair still shows original IPTC caption', () {
+    final bo = player('Bo Bichette', '11');
+    const original =
+        'Auston Matthews #34 of the Toronto Maple Leafs skates '
+        'during the first period at Scotiabank Arena.';
+    final controller = CaptionV2Controller()
+      ..imagePaths = ['/game/one.jpg', '/game/two.jpg']
+      ..homeRoster = [bo]
+      ..currentIndex = 0;
+    controller.captionClassByPath['/game/one.jpg'] = CaptionFileClass.external;
+    controller.fileCaptionByPath['/game/one.jpg'] = original;
+    controller.currentIptcMeta = {'IPTC:Caption-Abstract': original};
+
+    controller.toggleVerbPin('Skates');
+    controller.togglePlayerPin(bo, isHome: true);
+
+    expect(controller.pinnedVerb, 'Skates');
+    expect(controller.pinnedPlayer?.player.fullName, 'Bo Bichette');
+    expect(controller.showsFileCaption, isTrue);
+    expect(controller.displayedCaption, original);
+
+    // A real pick beyond the pins composes over the file caption.
+    controller.selectVerb('Scores');
+    expect(controller.showsFileCaption, isFalse);
+    expect(controller.displayedCaption.toLowerCase(), contains('bichette'));
+    expect(controller.displayedCaption.toLowerCase(), contains('score'));
   });
 
   test('Firebar verb override keeps catalog pin for the next frame', () {

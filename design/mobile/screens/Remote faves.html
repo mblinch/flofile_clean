@@ -1,0 +1,53 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Remote – faves</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+<style>
+:root{--p:#181D22;--chip:#242B32;--tx:#E8EEF4;--t2:#959AA0;--t3:#6A6E73;--acb:#5A8EAB;--acs:#20313C;--ace:#3A6076;--hair:rgba(255,255,255,.07)}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0A0C0E;color:var(--tx);font-family:Inter,system-ui,sans-serif;padding:32px}
+h1{font-size:13px;letter-spacing:.14em;color:var(--t3);margin-bottom:6px}
+p.s{color:var(--t2);font-size:14.5px;margin-bottom:22px;line-height:21px;max-width:1000px}
+.row{display:flex;gap:36px;align-items:flex-start}
+.k{font-size:11px;font-weight:700;letter-spacing:.14em;color:var(--acb);margin-bottom:10px}
+.card{width:312px;background:var(--p);border:1px solid var(--hair);border-radius:14px;overflow:hidden}
+.tabs{display:flex;align-items:center;gap:2px;height:34px;padding:0 6px;border-bottom:1px solid var(--hair);background:rgba(255,255,255,.03)}
+.tab{flex:1;height:24px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:700;letter-spacing:.08em;color:var(--t2)}
+.tab.on{background:var(--acs);box-shadow:inset 0 0 0 1px var(--ace);color:#CFE7F3;font-size:14px}
+.fv{padding:7px 7px 8px;border-bottom:1px solid var(--hair);background:rgba(90,142,171,.04)}
+.fh{display:flex;align-items:center;gap:5px;font-size:9.5px;font-weight:700;letter-spacing:.14em;color:var(--t3);margin:0 2px 7px}
+.fh i{color:#7FB4CF;font-size:11px}
+.fh .ed{margin-left:auto;font-size:10px;letter-spacing:.04em;color:var(--acb);font-weight:600}
+.wrap{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.st{width:16px;display:grid;place-items:center;color:#7FB4CF;font-size:12px;margin-right:1px}
+.pl{height:24px;padding:0 8px;border-radius:12px;background:var(--chip);display:flex;align-items:center;font-size:12px;font-weight:600;color:#DDE3E8;white-space:nowrap;position:relative}
+.pl.sel{background:var(--acs);box-shadow:inset 0 0 0 1px var(--acb);color:#CFE7F3}
+.pl.pin{box-shadow:inset 0 0 0 1px var(--ace)}
+.pn{position:absolute;top:-5px;right:-4px;width:14px;height:14px;border-radius:50%;background:#5A8EAB;color:#0C1A22;font-size:8.5px;display:grid;place-items:center;box-shadow:0 0 0 2px var(--p)}
+.grid2{display:grid;grid-template-columns:repeat(2,1fr);gap:5px}
+.grid2 .pl{justify-content:center;border-radius:9px}
+.scroll{display:flex;gap:4px;align-items:center;overflow:hidden;position:relative}
+.scroll:after{content:"";position:absolute;right:0;top:0;bottom:0;width:28px;background:linear-gradient(90deg,transparent,#1a2026)}
+.ph2{height:120px;padding:10px;color:var(--t3);font-size:11px;display:flex;align-items:flex-start}
+.ph2 b{font-size:14px;color:#fff;text-shadow:0 0 8px rgba(255,255,255,.45);margin-right:12px}
+.notes{width:300px;font-size:13.5px;line-height:20px;color:var(--t2)}
+.notes b{color:var(--tx);display:block;margin:14px 0 3px}.notes b:first-child{margin-top:0}
+</style></head><body>
+<h1>FLOFILE REMOTE · FAVES</h1>
+<p class="s">The ten faves at the top of the verbs page, compact, with no "Goes to the …" cut-offs. Shown with Celebrates a Goal selected and Skates pinned.</p>
+<div class="row" id="r"></div>
+<script>
+const F=['Goes to the Net','Guards the Net','Skates','Shoots','Celebrates a Goal','Arrivals','Battles','Bench','Blocks','Checks'];
+const pill=(v)=>{const c=v=='Celebrates a Goal'?'sel':(v=='Skates'?'pin':'');return `<div class="pl ${c}">${v}${v=='Skates'?'<span class="pn"><i class="ph-fill ph-push-pin"></i></span>':''}</div>`};
+const head='<div class="fh"><i class="ph-fill ph-star"></i>FAVES<span class="ed">Edit</span></div>';
+const tabs='<div class="tabs"><div class="tab">TOR</div><div class="tab on"><i class="ph ph-lightning"></i></div><div class="tab">FLA</div></div>';
+const list='<div class="ph2"><b>A</b>Arrivals …</div>';
+const star='<span class="st"><i class="ph-fill ph-star"></i></span>';
+const opts=[
+['A · RECOMMENDED','Compact pills, wrapping',`<div class="fv"><div class="wrap">${star}${F.map(pill).join('')}</div></div>`],
+['B','One scrolling row (most compact)',`<div class="fv"><div class="scroll">${star}${F.map(pill).join('')}</div></div>`]];
+document.getElementById('r').innerHTML=opts.map(([k,t,h])=>`<div><div class="k">${k}</div><div style="font-weight:700;margin-bottom:10px">${t}</div><div class="card">${tabs}${h}${list}</div></div>`).join('')+`<div class="notes">
+<b>A · Compact pills (my pick)</b>Small 24 px pills exactly as wide as each name, wrapping. All ten show in full in about three tight rows, about the height of today's two rows of boxes. A small teal star at the start marks them as faves. No extra label row.
+<b>B · One scrolling row</b>A single 24 px row, the most compact, but faves past the edge need a sideways swipe.
+<b>Both</b>Selected is teal, and pinned gets the teal pin badge. Long-press a fave to pin, as now.
+</div>`;
+</script></body></html>

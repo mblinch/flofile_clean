@@ -205,16 +205,32 @@ class _VerbsColumnState extends State<VerbsColumn> {
                     ),
                     Padding(
                       padding: const EdgeInsets.fromLTRB(8, 6, 8, 12),
-                      child: _CustomVerbField(
-                        textController: _customVerbController,
-                        focusNode: _customVerbFocusNode,
-                        tokens: t,
-                        pinned: controller.customVerbPinned,
-                        canUseLast:
-                            controller.lastCustomVerbPhrase.trim().isNotEmpty,
-                        onChanged: controller.setCustomVerbPhrase,
-                        onTogglePin: controller.toggleCustomVerbPin,
-                        onUseLast: controller.useLastCustomVerb,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            'CUSTOM',
+                            style: FfTokens.panelLabel(color: t.textSecondary),
+                            textHeightBehavior: const TextHeightBehavior(
+                              applyHeightToFirstAscent: false,
+                              applyHeightToLastDescent: false,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          _CustomVerbField(
+                            textController: _customVerbController,
+                            focusNode: _customVerbFocusNode,
+                            tokens: t,
+                            pinned: controller.customVerbPinned,
+                            canUseLast: controller
+                                .lastCustomVerbPhrase
+                                .trim()
+                                .isNotEmpty,
+                            onChanged: controller.setCustomVerbPhrase,
+                            onTogglePin: controller.toggleCustomVerbPin,
+                            onUseLast: controller.useLastCustomVerb,
+                          ),
+                        ],
                       ),
                     ),
                   ],
@@ -872,14 +888,9 @@ class _CustomVerbField extends StatelessWidget {
                 fontSize: 11.5,
                 color: tokens.text,
               ),
-              decoration: InputDecoration(
+              decoration: const InputDecoration(
                 isDense: true,
-                hintText: 'Custom verb',
-                hintStyle: tokens.labelStyle.copyWith(
-                  fontSize: 11.5,
-                  color: tokens.textSecondary,
-                ),
-                contentPadding: const EdgeInsets.fromLTRB(8, 6, 4, 6),
+                contentPadding: EdgeInsets.fromLTRB(8, 6, 4, 6),
                 border: InputBorder.none,
               ),
             ),

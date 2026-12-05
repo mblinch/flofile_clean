@@ -256,19 +256,28 @@ class OrientedImageBytes {
   static Future<void> prefetchAll(
     List<OrientedPrefetchJob> jobs, {
     required bool Function() isCurrent,
+    void Function(int completed, int total)? onProgress,
   }) async {
-    if (jobs.isEmpty) return;
+    if (jobs.isEmpty) {
+      onProgress?.call(0, 0);
+      return;
+    }
     // Kick off in waves so we don't create thousands of waiters at once.
     // Phone: keep the wave near [_maxDecodes] so we don't queue huge isolate
     // spikes while the LRU is still filling.
     final wave = _isMobilePlatform ? 4 : 24;
+    var completed = 0;
+    final total = jobs.length;
     for (var i = 0; i < jobs.length; i += wave) {
       if (!isCurrent()) return;
       final end = (i + wave).clamp(0, jobs.length);
       final slice = jobs.sublist(i, end);
       await Future.wait([
         for (final job in slice)
-          load(job.path, maxWidth: job.maxWidth, priority: false),
+          load(job.path, maxWidth: job.maxWidth, priority: false).whenComplete(() {
+            completed++;
+            onProgress?.call(completed, total);
+          }),
       ]);
     }
   }

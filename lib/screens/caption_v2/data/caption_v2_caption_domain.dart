@@ -219,6 +219,50 @@ class CaptionV2CaptionDomain {
   /// connector so captions do not stack a second "after the game".
   static const postGameOpponentJoiner = 'after the game against';
 
+  /// When every entry in [captions] is the same non-empty string and there are
+  /// at least two photos, that string is folder-wide template boilerplate
+  /// (Photo Mechanic / Getty template stamped on every frame).
+  static String? sharedFolderCaptionBoilerplate(Iterable<String> captions) {
+    final list = [
+      for (final c in captions) c.trim(),
+    ];
+    if (list.length < 2) return null;
+    final first = list.first;
+    if (first.isEmpty) return null;
+    for (var i = 1; i < list.length; i++) {
+      if (list[i] != first) return null;
+    }
+    return first;
+  }
+
+  /// Subjectless freeform caption: [timingPhrase] naming both clubs.
+  ///
+  /// Examples (visitor listed first):
+  /// - Pre → `before the game between the Florida Panthers and the Toronto Maple Leafs`
+  /// - P1 → `during the first period of the game between the Florida Panthers and the Toronto Maple Leafs`
+  /// - Post → `after the game between the Florida Panthers and the Toronto Maple Leafs`
+  ///
+  /// When either club name is missing, returns [timingPhrase] alone.
+  /// When [timingPhrase] is empty (Time of Game off), still names the matchup
+  /// as `during the game between …`.
+  static String betweenTeamsTimingClause({
+    required String timingPhrase,
+    required String awayTeam,
+    required String homeTeam,
+  }) {
+    final away = awayTeam.trim();
+    final home = homeTeam.trim();
+    final timing = timingPhrase.trim();
+    if (away.isEmpty || home.isEmpty) return timing;
+    final between = 'between the $away and the $home';
+    if (timing.isEmpty) return 'during the game $between';
+    final lower = timing.toLowerCase();
+    if (lower == 'before the game' || lower == 'after the game') {
+      return '$timing $between';
+    }
+    return '$timing of the game $between';
+  }
+
   /// Whether Pre should use [preGameOpponentJoiner] for a team-only matchup.
   ///
   /// When named opposing players are already in the caption, skip the against

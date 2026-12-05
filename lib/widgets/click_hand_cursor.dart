@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -7,6 +8,10 @@ import 'package:flutter/rendering.dart';
 /// Material uses an arrow for buttons on desktop. This sits above the app and
 /// switches to a hand when the control under the pointer accepts a tap.
 /// Text, resize, grab, and other explicit cursors stay as they are.
+///
+/// On iOS/Android this is a no-op — the full-screen translucent [MouseRegion]
+/// steals hit-test participation and prevents the soft keyboard from attaching
+/// to [TextField]s.
 class ClickHandCursor extends StatefulWidget {
   const ClickHandCursor({super.key, required this.child});
 
@@ -18,6 +23,19 @@ class ClickHandCursor extends StatefulWidget {
 
 class _ClickHandCursorState extends State<ClickHandCursor> {
   MouseCursor _cursor = MouseCursor.defer;
+
+  static bool get _isTouchPrimaryPlatform {
+    switch (defaultTargetPlatform) {
+      case TargetPlatform.iOS:
+      case TargetPlatform.android:
+      case TargetPlatform.fuchsia:
+        return true;
+      case TargetPlatform.macOS:
+      case TargetPlatform.windows:
+      case TargetPlatform.linux:
+        return false;
+    }
+  }
 
   void _onHover(PointerHoverEvent event) {
     if (!mounted) return;
@@ -63,6 +81,9 @@ class _ClickHandCursorState extends State<ClickHandCursor> {
 
   @override
   Widget build(BuildContext context) {
+    if (_isTouchPrimaryPlatform) {
+      return widget.child;
+    }
     return Stack(
       fit: StackFit.passthrough,
       children: [

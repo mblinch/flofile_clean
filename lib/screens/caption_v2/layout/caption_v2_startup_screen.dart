@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'dart:ui' show FontFeature, ImageFilter;
 
 import 'package:desktop_drop/desktop_drop.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
@@ -8849,6 +8850,7 @@ class _GoTimeButtonState extends State<_GoTimeButton> {
     final enabled = widget.enabled && !widget.loading;
     final active = widget.enabled;
     final fg = active ? Colors.white : Colors.white.withValues(alpha: 0.4);
+    final buttonHeight = widget.height ?? (widget.compact ? 32 : 36);
     final gradient = !active
         ? null
         : _pressed
@@ -8875,7 +8877,7 @@ class _GoTimeButtonState extends State<_GoTimeButton> {
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 100),
             width: widget.fullWidth ? double.infinity : null,
-            height: widget.height ?? (widget.compact ? 32 : 36),
+            height: buttonHeight,
             padding: const EdgeInsets.symmetric(horizontal: 14),
             alignment: Alignment.center,
             decoration: BoxDecoration(

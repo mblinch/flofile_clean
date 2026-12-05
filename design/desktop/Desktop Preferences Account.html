@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Desktop Preferences – Account</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+<style>
+:root{--bg:#101315;--p:#181D22;--c:#1E242A;--hv:#2A3035;--in:#262D35;--tx:#E8EEF4;--t2:#959AA0;--t3:#6A6E73;--ln:rgba(232,238,244,.12);--ln2:rgba(232,238,244,.18);--ac:#4A7A96;--acb:#5A8EAB;--acs:#20313C;--ace:#3A6076;--gold:#E8C547;--ok:#7FD6A0;--danger:#F07167}
+*{box-sizing:border-box;margin:0}
+body{background:#07090A;font-family:Inter,system-ui,sans-serif;color:var(--tx);padding:40px;-webkit-font-smoothing:antialiased;font-feature-settings:"tnum"}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+.wrap{display:flex;gap:40px;align-items:flex-start;justify-content:center}
+.win{width:1100px;border-radius:14px;background:var(--bg);box-shadow:0 0 0 1px var(--ln),0 40px 80px rgba(0,0,0,.6);overflow:hidden}
+.wt{height:52px;display:flex;align-items:center;justify-content:space-between;padding:0 18px 0 22px;border-bottom:1px solid var(--ln)}
+.wt span{font-size:11px;font-weight:600;letter-spacing:.14em;color:var(--t3)}
+.wt button{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:var(--t2);font-size:16px}
+.body{display:flex}
+.side{width:210px;flex:none;background:var(--bg);padding:14px 10px;display:flex;flex-direction:column;gap:2px;border-right:1px solid var(--ln)}
+.side button{height:36px;border-radius:8px;display:flex;align-items:center;gap:10px;padding:0 12px;font-size:13.5px;font-weight:500;color:var(--t2);text-align:left}
+.side button i{font-size:17px}
+.side button.on{background:var(--c);color:var(--tx);box-shadow:inset 2px 0 0 var(--ac)}
+.side button.on i{color:var(--acb)}
+.main{flex:1;background:var(--p);padding:26px 32px 32px;display:flex;flex-direction:column;gap:26px}
+.pghd b{font-size:20px;font-weight:700;letter-spacing:-.01em;display:block}
+.pghd span{font-size:12.5px;color:var(--t2)}
+.sec{display:flex;flex-direction:column;gap:8px}
+.lbl{font-size:10.5px;font-weight:600;letter-spacing:.13em;text-transform:uppercase;color:var(--t3);padding-left:2px;display:flex;align-items:center;gap:8px}
+.card{border-radius:12px;background:var(--c);box-shadow:inset 0 0 0 1px rgba(232,238,244,.06)}
+.row{display:flex;align-items:center;gap:14px;padding:12px 16px;min-height:60px;border-top:1px solid rgba(232,238,244,.07)}
+.row:first-child{border-top:0}
+.ic{width:32px;height:32px;border-radius:8px;background:var(--p);display:grid;place-items:center;font-size:16px;color:var(--t2);flex:none}
+.row.on .ic{color:var(--acb)}
+.tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.tx b{font-size:13.5px;font-weight:600}
+.tx span{font-size:12px;color:var(--t2);line-height:16px}
+.ctl{display:flex;align-items:center;gap:10px;flex:none}
+.tg{width:38px;height:22px;border-radius:11px;background:var(--hv);position:relative;flex:none;box-shadow:inset 0 0 0 1px rgba(232,238,244,.08)}
+.tg::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:8px;background:#B9C0C6;transition:.15s}
+.tg.on{background:var(--ac);box-shadow:none}.tg.on::after{left:19px;background:#fff}
+.btn{height:30px;padding:0 12px;border-radius:8px;background:var(--hv);font-size:12.5px;font-weight:600;display:flex;align-items:center;gap:6px}
+.btn i{font-size:14px;color:var(--t2)}
+.btn.dim{opacity:.45}
+.sel{height:32px;min-width:170px;padding:0 10px 0 12px;border-radius:8px;background:var(--in);display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:13px;font-weight:500}
+.sel i{font-size:12px;color:var(--t2)}
+.fld{height:32px;padding:0 12px;border-radius:8px;background:var(--in);display:flex;align-items:center;font-size:13px;font-weight:500;gap:6px}
+.fld s{text-decoration:none;color:var(--t3);font-size:12px}
+.fld.empty{color:var(--t3);width:280px}
+.badge{height:18px;padding:0 7px;border-radius:9px;background:rgba(232,197,71,.14);color:var(--gold);font-size:10px;font-weight:700;letter-spacing:.04em;display:inline-flex;align-items:center;text-transform:none}
+/* bluetooth */
+.bt{padding:16px;display:flex;flex-direction:column;gap:14px}
+.bth{display:flex;align-items:center;gap:14px}
+.pin{display:flex;gap:6px;margin-left:auto}
+.pin span{width:38px;height:46px;border-radius:9px;background:var(--p);box-shadow:inset 0 0 0 1px var(--ln2);display:grid;place-items:center;font-size:22px;font-weight:700;letter-spacing:.02em}
+.btf{display:flex;align-items:center;gap:10px;padding-top:12px;border-top:1px solid rgba(232,238,244,.07)}
+.status{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--t2);flex:1}
+.status i.d{width:8px;height:8px;border-radius:4px;background:var(--gold);box-shadow:0 0 0 3px rgba(232,197,71,.15)}
+.status b{color:var(--tx);font-weight:600}
+.status a{color:var(--acb);font-weight:600;text-decoration:none;margin-left:4px}
+.btn.pri{background:linear-gradient(180deg,#243848,#15242E 60%,#0E181F);box-shadow:inset 0 0 0 1px rgba(74,122,150,.95);color:#fff}
+.btn.pri i{color:#9FC3D8}
+.notes{width:330px;padding-top:6px;display:flex;flex-direction:column;gap:9px;font-size:12px;line-height:17px;color:var(--t2)}
+.notes b{color:var(--tx);font-weight:600}
+.notes .l{font-size:10px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--t3);margin-top:6px}
+
+.side button.on2{background:var(--c);color:var(--tx);box-shadow:inset 2px 0 0 var(--ac)}.side button.on2 i{color:var(--acb)}
+.av{width:44px;height:44px;border-radius:22px;background:var(--acs);box-shadow:inset 0 0 0 1px var(--ac);display:grid;place-items:center;font-size:15px;font-weight:700;flex:none}
+.who{display:flex;align-items:center;gap:14px;padding:16px}
+.who .tx b{font-size:15px}
+.badge.ok{background:rgba(127,214,160,.13);color:var(--ok)}
+.badge.ac{background:var(--acs);color:#9FC3D8}
+.plans{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:0 16px 16px}
+.plan{border-radius:10px;background:var(--p);box-shadow:inset 0 0 0 1px rgba(232,238,244,.08);padding:14px;display:flex;flex-direction:column;gap:10px}
+.plan.best{box-shadow:inset 0 0 0 1px rgba(74,122,150,.7)}
+.plan .ph1{display:flex;align-items:center;gap:8px}
+.plan .ph1 b{font-size:14px;font-weight:700}
+.plan .pr{font-size:12px;color:var(--t2);line-height:16px}
+.plan .btn{justify-content:center;height:34px}
+.subst{display:flex;align-items:center;gap:14px;padding:16px}
+.note{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--t2);padding:11px 16px;border-top:1px solid rgba(232,238,244,.07)}
+.note i.d{width:8px;height:8px;border-radius:4px;background:var(--gold);box-shadow:0 0 0 3px rgba(232,197,71,.15);flex:none}
+.note b{color:var(--tx);font-weight:600}
+.lk{color:var(--acb);font-weight:600;font-size:12.5px;display:flex;align-items:center;gap:5px}
+.lk.dim{color:var(--t3)}
+.seats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding:16px}
+.seat{border-radius:10px;background:var(--p);padding:11px 12px;display:flex;flex-direction:column;gap:8px}
+.seat .sh{display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:600}
+.seat .sh i{font-size:15px;color:var(--t2)}
+.seat .sh em{margin-left:auto;font-style:normal;font-size:12.5px;color:var(--t2);font-weight:600}
+.seat .sh em b{color:var(--tx)}
+.bar{display:flex;gap:4px}.bar i{flex:1;height:5px;border-radius:3px;background:var(--hv)}.bar i.f{background:var(--ac)}
+.row.sm{min-height:56px}
+.tag{font-size:10.5px;font-weight:700;color:#9FC3D8;background:var(--acs);border-radius:5px;padding:2px 6px;margin-left:6px;vertical-align:1px}
+.tx b .tag{font-weight:700}
+.btn.dg{background:rgba(240,113,103,.1);color:var(--danger);box-shadow:inset 0 0 0 1px rgba(240,113,103,.35)}
+.btn.dg i{color:var(--danger)}
+.ic.dg{background:rgba(240,113,103,.1);color:var(--danger)}
+.card.dgc{box-shadow:inset 0 0 0 1px rgba(240,113,103,.18)}
+.btn.gh{background:transparent;box-shadow:inset 0 0 0 1px var(--ln2)}
+</style></head><body>
+<div class="wrap">
+<div class="win">
+ <div class="wt"><span>PREFERENCES</span><button><i class="ph ph-x"></i></button></div>
+ <div class="body">
+  <div class="side">
+   <button class="on"><i class="ph ph-user-circle"></i>Account</button>
+   <button><i class="ph ph-sliders-horizontal"></i>Application</button>
+   <button><i class="ph ph-speaker-high"></i>Sounds</button>
+   <button><i class="ph ph-cloud-arrow-up"></i>FTP</button>
+   <button><i class="ph ph-list-bullets"></i>Verbs</button>
+   <button><i class="ph ph-text-aa"></i>Caption</button>
+  </div>
+  <div class="main">
+   <div class="pghd"><b>Account</b><span>Your sign-in, subscription and the devices using FloFile.</span></div>
+
+   <div class="sec"><span class="lbl">Signed in</span><div class="card">
+    <div class="who"><span class="av">MB</span><span class="tx"><b>dev@flofilecaptions.com <span class="badge" style="margin-left:6px;vertical-align:2px">Admin</span></b><span>Settings, verbs and rosters sync to this account.</span></span><span class="ctl"><button class="btn gh"><i class="ph ph-sign-out"></i>Sign out</button></span></div>
+   </div></div>
+
+   <div class="sec"><span class="lbl">Subscription</span><div class="card">
+    <div class="subst"><span class="ic"><i class="ph ph-seal-check"></i></span><span class="tx"><b>No subscription</b><span>Subscribe to unlock FloFile Captions on this account.</span></span><span class="ctl"><a class="lk dim"><i class="ph ph-arrow-square-out"></i>Manage / cancel</a></span></div>
+    <div class="plans">
+     <div class="plan"><div class="ph1"><b>Monthly</b></div><span class="pr">Billed every month. Cancel any time.</span><button class="btn">Subscribe monthly</button></div>
+     <div class="plan best"><div class="ph1"><b>Yearly</b><span class="badge ac">Best value</span></div><span class="pr">Billed once a year.</span><button class="btn pri">Subscribe yearly</button></div>
+    </div>
+    <div class="note"><i class="d"></i><b>Beta.</b> Billing checks are off until Paddle goes live, so everything is unlocked for now.</div>
+   </div></div>
+
+   <div class="sec"><span class="lbl">Devices</span><div class="card">
+    <div class="seats">
+     <div class="seat"><span class="sh"><i class="ph ph-desktop"></i>Computers<em><b>1</b> / 2</em></span><span class="bar"><i class="f"></i><i></i></span></div>
+     <div class="seat"><span class="sh"><i class="ph ph-device-mobile"></i>iOS<em><b>1</b> / 1</em></span><span class="bar"><i class="f"></i></span></div>
+     <div class="seat"><span class="sh"><i class="ph ph-android-logo"></i>Android<em><b>0</b> / 1</em></span><span class="bar"><i></i></span></div>
+    </div>
+    <div class="row sm"><span class="ic" style="color:var(--acb)"><i class="ph ph-desktop"></i></span><span class="tx"><b>Mac Studio<span class="tag">This Mac</span></b><span>macOS · active now</span></span></div>
+    <div class="row sm"><span class="ic"><i class="ph ph-device-mobile"></i></span><span class="tx"><b>Mark's iPhone</b><span>iOS · last active 2 hours ago</span></span><span class="ctl"><button class="btn gh">Deactivate</button></span></div>
+   </div></div>
+
+   <div class="sec"><span class="lbl">Danger zone</span><div class="card dgc">
+    <div class="row"><span class="ic dg"><i class="ph ph-trash"></i></span><span class="tx"><b>Delete account</b><span>Permanently deletes your account, synced settings and devices. Cancel any Paddle subscription separately.</span></span><span class="ctl"><button class="btn dg">Delete account…</button></span></div>
+   </div></div>
+  </div>
+ </div>
+</div>
+<div class="notes">
+ <span class="l">Matches Application</span>
+ <span><b>Same parts:</b> page title and one-line description, small caps section labels, rounded cards, rows with an icon, name, description and the control on the right. Same buttons, badges and gold status line.</span>
+ <span class="l">What changed</span>
+ <span><b>Signed in</b> becomes one card with your initials, the email and an Admin badge. Sign out moves into the card instead of floating at the far right of the window.</span>
+ <span><b>Subscription:</b> Monthly and Yearly are two side-by-side plan cards, with Yearly as the primary button. Manage / cancel is a quiet link that greys out until you have a subscription. The beta message is the same gold status line as the Bluetooth card.</span>
+ <span><b>Devices:</b> "Computers 0/2 · iOS 0/1 · Android 0/1" becomes three seat meters, then one row per device with a "This Mac" tag. Deactivate sits on each other device. While loading, show two grey placeholder rows instead of the lone spinner.</span>
+ <span><b>Delete account</b> sits on its own in a red-edged Danger zone card at the bottom, with what it deletes spelled out. The confirm dialog stays as it is.</span>
+ <span style="color:var(--t3)">Device names and the "2 hours ago" times are sample data; the app's device list may not track last-active yet. Prices aren't shown; add them from Paddle once they're set.</span>
+</div>
+</div>
+</body></html>

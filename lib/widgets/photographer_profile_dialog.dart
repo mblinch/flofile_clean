@@ -8,6 +8,7 @@ import '../services/preferences_service.dart';
 import '../theme/ff_tokens.dart';
 import 'app_styled_dialogs.dart';
 import 'flo_boot_splash.dart';
+import 'flo_loading_rocket.dart';
 
 /// Blocking Name + Initials setup used on first launch / missing profile.
 class PhotographerProfileDialog extends StatefulWidget {
@@ -324,18 +325,34 @@ class _PhotographerProfileGateState extends State<PhotographerProfileGate> {
       return;
     }
 
-    final fallbackName =
-        name.isNotEmpty ? name : (CurrentUserService.currentDisplayName() ?? '');
+    // Prefer account display name / derived initials over blocking the boot.
+    final display = (CurrentUserService.currentDisplayName() ?? '').trim();
+    final fallbackName = name.isNotEmpty
+        ? name
+        : (display.isNotEmpty && display != CurrentUserService.placeholderName
+            ? display
+            : '');
     final fallbackInitials = initials.isNotEmpty
         ? initials
         : FtpRenameTemplate.initialsFromName(fallbackName);
 
+    // Already know who they are — persist quietly and never show the form.
+    if (fallbackName.isNotEmpty && fallbackInitials.isNotEmpty) {
+      try {
+        await prefs.savePhotographerName(fallbackName);
+        await prefs.saveRenameInitials(fallbackInitials.toUpperCase());
+        CurrentUserService.setPhotographerNameOverride(fallbackName);
+      } catch (_) {}
+      if (mounted) setState(() => _ready = true);
+      return;
+    }
+
+    // Truly missing — only then ask (should be rare).
     _prompting = true;
+    FloLaunchRoot.dismissHero();
     final saved = await PhotographerProfileDialog.show(
       context,
-      initialName: fallbackName == CurrentUserService.placeholderName
-          ? ''
-          : fallbackName,
+      initialName: fallbackName,
       initialInitials: fallbackInitials,
     );
     _prompting = false;
@@ -346,8 +363,6 @@ class _PhotographerProfileGateState extends State<PhotographerProfileGate> {
       return;
     }
 
-    // Dialog was dismissed without save — re-check (shouldn’t happen with
-    // barrierDismissible: false, but keep the gate from hanging).
     name = (await prefs.getPhotographerName()).trim();
     initials = (await prefs.getRenameInitials()).trim();
     if (name.isNotEmpty && initials.isNotEmpty) {
@@ -355,13 +370,18 @@ class _PhotographerProfileGateState extends State<PhotographerProfileGate> {
       if (mounted) setState(() => _ready = true);
       return;
     }
-    // Prompt again next frame if still incomplete.
     WidgetsBinding.instance.addPostFrameCallback((_) => _ensureProfile());
   }
 
   @override
   Widget build(BuildContext context) {
     if (_ready) return widget.child;
-    return const FloBootSplash();
+    // Transparent while FloLaunchRoot's rocket is still up. An opaque quiet
+    // splash here painted a solid blank nocturne whenever the hero had already
+    // been dismissed or moved behind the app.
+    if (FloLoadingRocket.hasActive && !FloLoadingRocket.departed.value) {
+      return const SizedBox.expand();
+    }
+    return const FloBootSplash(showRocket: false);
   }
 }

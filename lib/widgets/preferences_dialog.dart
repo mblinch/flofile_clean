@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -9,12 +10,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../screens/caption_v2/caption_v2_flag.dart';
 import '../services/admin_service.dart';
-import '../services/auth_service.dart';
 import '../services/camera_serial_service.dart';
 import '../services/crash_reporting_service.dart';
 import '../services/burst_detection_sound.dart';
 import '../services/ftp_complete_sound.dart';
 import '../services/preferences_service.dart';
+import '../services/bluetooth_remote/bluetooth_remote_host.dart';
 import '../theme/ff_tokens.dart';
 import '../utils/native_file_picker.dart';
 import 'account_billing_panel.dart';
@@ -25,6 +26,7 @@ import 'caption_layout_builder_dialog.dart';
 import 'ftp_settings_panel.dart';
 import 'file_rename_dialog.dart';
 import 'personal_verb_editor.dart';
+import 'preferences_shared.dart';
 import 'update_available_dialog.dart';
 import '../services/appcast_update_service.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
@@ -97,6 +99,7 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
   bool _isLoading = true;
   bool _isAdmin = false;
   late _PrefsCategory _selectedCategory;
+
   /// On phone: false = category list, true = selected category content.
   late bool _mobileInCategory;
   Offset _dialogOffset = Offset.zero;
@@ -462,7 +465,6 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
 
   Widget _buildDesktopShell() {
     const sidebarWidth = 168.0;
-    const contentPadding = 16.0;
     final size = MediaQuery.sizeOf(context);
     final width = math.min(1400.0, size.width * 0.94);
     final height = math.min(720.0, size.height * 0.90);
@@ -500,7 +502,8 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
                             cursor: SystemMouseCursors.grab,
                             child: Text(
                               'PREFERENCES',
-                              style: FfTokens.panelLabel(color: _t.textTertiary),
+                              style:
+                                  FfTokens.panelLabel(color: _t.textTertiary),
                             ),
                           ),
                         ),
@@ -554,8 +557,7 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
                             Expanded(
                               child: DecoratedBox(
                                 decoration: const BoxDecoration(),
-                                child: _selectedCategory ==
-                                        _PrefsCategory.verbs
+                                child: _selectedCategory == _PrefsCategory.verbs
                                     ? Padding(
                                         padding: const EdgeInsets.fromLTRB(
                                           16,
@@ -572,8 +574,11 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
                                                 _PrefsCategory.ftp
                                             ? Padding(
                                                 padding:
-                                                    const EdgeInsets.all(
-                                                  contentPadding,
+                                                    const EdgeInsets.fromLTRB(
+                                                  0,
+                                                  0,
+                                                  0,
+                                                  0,
                                                 ),
                                                 child: _buildFtpContent(
                                                   fill: true,
@@ -581,8 +586,11 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
                                               )
                                             : SingleChildScrollView(
                                                 padding:
-                                                    const EdgeInsets.all(
-                                                  contentPadding,
+                                                    const EdgeInsets.fromLTRB(
+                                                  32,
+                                                  26,
+                                                  32,
+                                                  32,
                                                 ),
                                                 child: _buildCategoryContent(),
                                               ),
@@ -669,168 +677,171 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
   Widget _buildSoundsContent() {
     final soundsOn = _currentPreferences?['soundsEnabled'] != false;
     final ftpOn = _currentPreferences?['ftpCompleteSoundEnabled'] != false;
-    final burstOn =
-        _currentPreferences?['burstDetectionSoundEnabled'] != false;
+    final burstOn = _currentPreferences?['burstDetectionSoundEnabled'] != false;
     final soundPath =
         _currentPreferences?['ftpCompleteSoundPath']?.toString().trim();
-    final custom = soundPath != null && soundPath.isNotEmpty;
+    final hasCustomPath = soundPath != null && soundPath.isNotEmpty;
+    final customFileExists = hasCustomPath && File(soundPath!).existsSync();
+    final ftpSoundName =
+        hasCustomPath ? _basename(soundPath!) : 'Built-in chime';
+    final ftpSoundSubtitle = !hasCustomPath
+        ? null
+        : customFileExists
+            ? 'Custom'
+            : 'Missing';
+    final ftpSoundIcon = !hasCustomPath
+        ? PhosphorIconsRegular.bellSimple
+        : PhosphorIconsRegular.fileAudio;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'MASTER',
-          style: FfTokens.panelLabel(color: _t.textTertiary),
-        ),
-        const SizedBox(height: 8),
-        Container(
-          decoration: BoxDecoration(
-            color: _t.surface,
-            borderRadius: BorderRadius.circular(FfTokens.radiusCard),
-          ),
-          child: _PrefsModeBuffButton(
-            icon: soundsOn
-                ? PhosphorIconsRegular.speakerHigh
-                : PhosphorIconsRegular.speakerSlash,
-            label: 'All sounds',
-            tooltip:
-                'Turn off every app chime. Individual sounds below are ignored while this is off.',
-            enabled: soundsOn,
-            onToggle: () => _setApplicationPref(
-              'soundsEnabled',
-              !soundsOn,
-              _preferencesService.saveSoundsEnabled,
-            ),
+          'Sounds',
+          style: TextStyle(
+            fontFamily: FfTokens.fontFamily,
+            fontSize: 20,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.2,
+            color: _t.text,
           ),
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 4),
         Text(
-          'CHIMES',
-          style: FfTokens.panelLabel(color: _t.textTertiary),
+          'Chimes for things that happen while you\'re looking at the photo.',
+          style: TextStyle(
+            fontFamily: FfTokens.fontFamily,
+            fontSize: 12.5,
+            color: _t.textSecondary,
+          ),
         ),
-        const SizedBox(height: 8),
-        Opacity(
-          opacity: soundsOn ? 1 : 0.45,
-          child: Container(
-            decoration: BoxDecoration(
-              color: _t.surface,
-              borderRadius: BorderRadius.circular(FfTokens.radiusCard),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _PrefsModeBuffButton(
-                  icon: PhosphorIconsRegular.cloudArrowUp,
-                  label: 'FTP complete',
-                  tooltip:
-                      'Play a chime when an FTP batch finishes successfully.',
-                  enabled: ftpOn,
-                  onToggle: () => _setApplicationPref(
-                    'ftpCompleteSoundEnabled',
-                    !ftpOn,
-                    _preferencesService.saveFtpCompleteSoundEnabled,
-                  ),
+        const SizedBox(height: 26),
+        _buildPrefSection(
+          label: 'All sounds',
+          child: _buildPrefCard(
+            rows: [
+              _buildPrefRow(
+                icon: soundsOn
+                    ? PhosphorIconsRegular.speakerHigh
+                    : PhosphorIconsRegular.speakerSlash,
+                title: 'Play sounds',
+                description: soundsOn
+                    ? 'Turn off to mute every chime below.'
+                    : 'All chimes are muted. Your choices below are kept.',
+                isOn: soundsOn,
+                onTap: () => unawaited(_setApplicationPref(
+                  'soundsEnabled',
+                  !soundsOn,
+                  _preferencesService.saveSoundsEnabled,
+                )),
+                trailing: _PrefsToggle(
+                  value: soundsOn,
+                  onChanged: (_) => unawaited(_setApplicationPref(
+                    'soundsEnabled',
+                    !soundsOn,
+                    _preferencesService.saveSoundsEnabled,
+                  )),
                 ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 26),
+        _buildPrefSection(
+          label: 'Chimes',
+          child: Opacity(
+            opacity: soundsOn ? 1 : 0.45,
+            child: _buildPrefCard(
+              rows: [
+                _buildPrefRow(
+                  icon: PhosphorIconsRegular.cloudCheck,
+                  title: 'FTP complete',
+                  description: 'When a batch finishes sending.',
+                  isOn: ftpOn,
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Row(
-                        children: [
-                          ElevatedGreyButton(
-                            label: 'Play',
-                            fontSize: 11,
-                            onPressed: () {
-                              unawaited(
-                                FtpCompleteSound.play(preview: true),
-                              );
-                            },
-                          ),
-                          const SizedBox(width: 8),
-                          ElevatedGreyButton(
-                            label: 'Choose',
-                            fontSize: 11,
-                            onPressed: () async {
-                              final path = await NativeFilePicker.pickFile(
-                                allowedExtensions:
-                                    defaultTargetPlatform ==
-                                            TargetPlatform.macOS
-                                        ? const ['public.audio']
-                                        : const [
-                                            'wav',
-                                            'mp3',
-                                            'm4a',
-                                            'aiff',
-                                            'aif',
-                                            'caf',
-                                            'aac',
-                                          ],
-                              );
-                              if (path == null || path.isEmpty || !mounted) {
-                                return;
-                              }
-                              await _preferencesService
-                                  .saveFtpCompleteSoundPath(path);
-                              await _loadCurrentPreferences();
-                              unawaited(
-                                FtpCompleteSound.play(preview: true),
-                              );
-                            },
-                          ),
-                          if (custom) ...[
-                            const SizedBox(width: 8),
-                            ElevatedGreyButton(
-                              label: 'Built-in',
-                              fontSize: 11,
-                              onPressed: () async {
-                                await _preferencesService
-                                    .saveFtpCompleteSoundPath(null);
-                                await _loadCurrentPreferences();
-                              },
-                            ),
-                          ],
-                        ],
+                      _SoundPreviewButton(
+                        onPressed: () => FtpCompleteSound.play(preview: true),
                       ),
-                      if (custom) ...[
-                        const SizedBox(height: 8),
-                        SelectableText(
-                          soundPath,
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: _t.textSecondary,
-                          ),
-                        ),
-                      ],
+                      const SizedBox(width: 10),
+                      _FtpSoundPicker(
+                        path: soundPath,
+                        fileExists: customFileExists,
+                        label: ftpSoundName,
+                        subtitle: ftpSoundSubtitle,
+                        icon: ftpSoundIcon,
+                        onChooseBuiltIn: () async {
+                          await _preferencesService
+                              .saveFtpCompleteSoundPath(null);
+                          await _loadCurrentPreferences();
+                          unawaited(FtpCompleteSound.play(preview: true));
+                        },
+                        onChooseCustom: () async {
+                          final path = await NativeFilePicker.pickFile(
+                            allowedExtensions:
+                                defaultTargetPlatform == TargetPlatform.macOS
+                                    ? const ['public.audio']
+                                    : const [
+                                        'wav',
+                                        'mp3',
+                                        'm4a',
+                                        'aiff',
+                                        'aif',
+                                        'caf',
+                                        'aac',
+                                      ],
+                          );
+                          if (path == null || path.isEmpty || !mounted) {
+                            return;
+                          }
+                          await _preferencesService
+                              .saveFtpCompleteSoundPath(path);
+                          await _loadCurrentPreferences();
+                          unawaited(FtpCompleteSound.play(preview: true));
+                        },
+                        onReplayExisting: hasCustomPath && customFileExists
+                            ? () {
+                                unawaited(FtpCompleteSound.play(preview: true));
+                              }
+                            : null,
+                      ),
+                      const SizedBox(width: 10),
+                      _PrefsToggle(
+                        value: ftpOn,
+                        onChanged: (_) => unawaited(_setApplicationPref(
+                          'ftpCompleteSoundEnabled',
+                          !ftpOn,
+                          _preferencesService.saveFtpCompleteSoundEnabled,
+                        )),
+                      ),
                     ],
                   ),
                 ),
-                Divider(height: 1, color: _t.divider),
-                _PrefsModeBuffButton(
+                _buildPrefRow(
                   icon: PhosphorIconsRegular.stack,
-                  label: 'Burst detection',
-                  tooltip:
-                      'Play a short beep when you land on a multi-frame burst.',
-                  enabled: burstOn,
-                  onToggle: () => _setApplicationPref(
-                    'burstDetectionSoundEnabled',
-                    !burstOn,
-                    _preferencesService.saveBurstDetectionSoundEnabled,
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: ElevatedGreyButton(
-                      label: 'Play',
-                      fontSize: 11,
-                      onPressed: () {
-                        unawaited(
-                          BurstDetectionSound.play(preview: true),
-                        );
-                      },
-                    ),
+                  title: 'Burst detection',
+                  description: 'When you land on a multi-frame burst.',
+                  isOn: burstOn,
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _SoundPreviewButton(
+                        onPressed: () =>
+                            BurstDetectionSound.play(preview: true),
+                      ),
+                      const SizedBox(width: 10),
+                      const _BuiltInSoundLabel(label: 'Built-in beep'),
+                      const SizedBox(width: 10),
+                      _PrefsToggle(
+                        value: burstOn,
+                        onChanged: (_) => unawaited(_setApplicationPref(
+                          'burstDetectionSoundEnabled',
+                          !burstOn,
+                          _preferencesService.saveBurstDetectionSoundEnabled,
+                        )),
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -843,639 +854,1029 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
 
   Widget _buildApplicationContent() {
     final ftpMode = _currentPreferences?['ftpModeEnabled'] != false;
+    final bluetoothRemoteHost =
+        _currentPreferences?['bluetoothRemoteHostEnabled'] == true;
+    // Default on when unset (matches PreferencesService getter).
+    final bigPictureOnRemoteConnect =
+        _currentPreferences?['bigPictureOnRemoteConnect'] != false;
     final serialBylines = _currentPreferences?['serialNumberBylines'] == true;
     final burstOn = _currentPreferences?['burstDetectionEnabled'] == true;
     final jerseyOcr = _currentPreferences?['jerseyOcrEnabled'] == true;
     final firebarOn = _currentPreferences?['hideFirebar'] != true;
-    final sendCrashReports =
-        _currentPreferences?['sendCrashReports'] != false;
+    final sendCrashReports = _currentPreferences?['sendCrashReports'] != false;
+    final showBluetoothHost = !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.macOS ||
+            defaultTargetPlatform == TargetPlatform.windows ||
+            defaultTargetPlatform == TargetPlatform.linux);
     final showJerseyOcr = defaultTargetPlatform == TargetPlatform.macOS;
     final resolutionThreshold =
         _currentPreferences?['resolutionWarningThreshold'] as int? ?? 3000;
     final resolutionEnabled = resolutionThreshold > 0;
+    final fileRenamingEnabled =
+        _currentPreferences?['fileRenamingEnabled'] != false;
+    final showKeywords = _currentPreferences?['showKeywordsField'] == true;
+    final showPersonality =
+        _currentPreferences?['showPersonalityField'] != false;
+    final photoshopPath =
+        _currentPreferences?['photoshopPath']?.toString().trim() ?? '';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (AppcastUpdateService.shouldUseDartChecker) ...[
-          Text(
-            'UPDATES',
-            style: FfTokens.panelLabel(color: _t.textTertiary),
-          ),
-          const SizedBox(height: 10),
-          ElevatedGreyButton(
-            label: 'Check for updates…',
-            fontSize: 11,
-            onPressed: () => AppUpdateCoordinator.checkNow(context),
-          ),
-          const SizedBox(height: 20),
-          Divider(height: 1, color: _t.divider),
-          const SizedBox(height: 20),
-        ],
-        Text(
-          'MODES',
-          style: FfTokens.panelLabel(color: _t.textTertiary),
+        PreferencesPageHeader(
+          title: 'Application',
+          description: 'How FloFile behaves while you caption, save and send.',
+          trailing: AppcastUpdateService.shouldUseDartChecker
+              ? _PrefButton(
+                  label: 'Check for updates…',
+                  onPressed: () => AppUpdateCoordinator.checkNow(context),
+                )
+              : null,
         ),
-        const SizedBox(height: 8),
-        Container(
-          decoration: BoxDecoration(
-            color: _t.surface,
-            borderRadius: BorderRadius.circular(FfTokens.radiusCard),
-          ),
-          child: Column(
-            children: [
-            _PrefsModeBuffButton(
-              icon: PhosphorIconsRegular.cloudArrowUp,
-              label: 'FTP mode',
-              tooltip:
-                  'Show FTP transmit buttons and shortcuts. Turn off for caption-only sessions.',
-              enabled: ftpMode,
-              onToggle: () => _setApplicationPref(
-                'ftpModeEnabled',
-                !ftpMode,
-                _preferencesService.saveFtpModeEnabled,
+        const SizedBox(height: 26),
+        _buildPrefSection(
+          label: 'Defaults',
+          child: _buildPrefCard(
+            rows: [
+              _buildPrefRow(
+                icon: PhosphorIconsRegular.hockey,
+                title: 'Default sport',
+                description: 'Selected when you start a new session.',
+                trailing: _buildSportDropdown(),
               ),
-            ),
-            _PrefsModeBuffButton(
-              icon: PhosphorIconsRegular.textbox,
-              label: 'File renaming',
-              tooltip:
-                  'Rename files on FTP upload using the profile pattern ({date}, {n}, …).',
-              enabled: _currentPreferences?['fileRenamingEnabled'] != false,
-              onToggle: () => _setApplicationPref(
-                'fileRenamingEnabled',
-                !(_currentPreferences?['fileRenamingEnabled'] != false),
-                _preferencesService.saveFileRenamingEnabled,
+              _buildPrefRow(
+                icon: PhosphorIconsRegular.image,
+                title: 'Save quality',
+                description:
+                    'JPEG quality for edited photos (crop, straighten, grade). Caption-only saves keep the original file.',
+                trailing: _buildSaveQualityDropdown(),
               ),
-              editLabel: 'Edit rename pattern',
-              onEdit: () async {
-                FileRenamePreviewData? preview;
-                try {
-                  final prefs = await SharedPreferences.getInstance();
-                  final folder = prefs.getString('last_images_folder')?.trim();
-                  if (folder != null && folder.isNotEmpty) {
-                    preview =
-                        await FileRenameDialog.previewDataFromFolder(folder);
-                  }
-                } catch (_) {}
-                if (!mounted) return;
-                await FileRenameDialog.show(
-                  context,
-                  preview: preview,
-                );
-                if (!mounted) return;
-                await _loadCurrentPreferences();
-              },
-            ),
-            _PrefsModeBuffButton(
-              icon: PhosphorIconsRegular.stack,
-              label: 'Burst detection mode',
-              tooltip:
-                  'When saving, detect rapid bursts forward from the current photo and offer to apply the same caption to those frames.',
-              enabled: burstOn,
-              onToggle: () => _setApplicationPref(
-                'burstDetectionEnabled',
-                !burstOn,
-                _preferencesService.saveBurstDetectionEnabled,
-              ),
-            ),
-            if (showJerseyOcr)
-              _PrefsModeBuffButton(
-                icon: PhosphorIconsRegular.scan,
-                label: 'Text Recognition',
-                tooltip:
-                    'Scan jersey numbers and names on the current photo (macOS).',
-                enabled: jerseyOcr,
-                onToggle: () => _setApplicationPref(
-                  'jerseyOcrEnabled',
-                  !jerseyOcr,
-                  _preferencesService.saveJerseyOcrEnabled,
+              _buildPrefRow(
+                icon: PhosphorIconsRegular.warningCircle,
+                title: 'Resolution warning',
+                description:
+                    'Warn when the longest side is under this many pixels.',
+                isOn: resolutionEnabled,
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _buildResolutionField(enabled: resolutionEnabled),
+                    const SizedBox(width: 10),
+                    _PrefsToggle(
+                      value: resolutionEnabled,
+                      onChanged: (v) async {
+                        if (v) {
+                          await _preferencesService
+                              .saveResolutionWarningThreshold(3000);
+                          _resolutionController.text = '3000';
+                        } else {
+                          await _preferencesService
+                              .saveResolutionWarningThreshold(0);
+                          _resolutionController.text = '0';
+                        }
+                        await _loadCurrentPreferences();
+                      },
+                    ),
+                  ],
                 ),
               ),
-            _PrefsModeBuffButton(
-              icon: PhosphorIconsRegular.camera,
-              label: 'Serial number byline mode',
-              tooltip:
-                  'Write photographer name and bylines according to camera serial numbers.',
-              enabled: serialBylines,
-              onToggle: () => _setApplicationPref(
-                'serialNumberBylines',
-                !serialBylines,
-                _preferencesService.saveSerialNumberBylines,
-              ),
-              editLabel: 'Edit serial number list',
-              onEdit: () async {
-                final cameraService = CameraSerialService.instance;
-                await cameraService.initialize();
-                if (!context.mounted) return;
-                await showDialog<void>(
-                  context: context,
-                  builder: (context) => CameraSerialDialog(
-                    cameraService: cameraService,
-                  ),
-                );
-              },
-            ),
-            _PrefsModeBuffButton(
-              icon: PhosphorIconsRegular.lightning,
-              label: 'Firebar',
-              tooltip:
-                  'Show the Firebar under the caption for quick player and verb search.',
-              enabled: firebarOn,
-              onToggle: () => _setApplicationPref(
-                'hideFirebar',
-                firebarOn,
-                _preferencesService.saveHideFirebar,
-              ),
-            ),
-            _PrefsModeBuffButton(
-              icon: PhosphorIconsRegular.bug,
-              label: 'Send crash reports',
-              tooltip:
-                  'Send crash, error, and bug reports during beta. Never includes captions, IPTC values, file paths, photos, screenshots, or email.',
-              enabled: sendCrashReports,
-              onToggle: () async {
-                final next = !sendCrashReports;
-                await _setApplicationPref(
-                  'sendCrashReports',
-                  next,
-                  _preferencesService.saveSendCrashReports,
-                );
-                await CrashReportingService.setEnabled(next);
-              },
-            ),
             ],
           ),
         ),
-        const SizedBox(height: 10),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: ElevatedGreyButton(
-            label: 'Report a problem…',
-            fontSize: 11,
-            onPressed: () {
-              unawaited(
-                showBugReportDialog(context, screen: 'preferences'),
-              );
-            },
+        const SizedBox(height: 26),
+        _buildPrefSection(
+          label: 'Workflow',
+          child: _buildPrefCard(
+            rows: [
+              _buildPrefRow(
+                icon: PhosphorIconsRegular.cloudArrowUp,
+                title: 'FTP mode',
+                description: 'Show FTP controls and send after saving.',
+                isOn: ftpMode,
+                onTap: () => unawaited(_setApplicationPref(
+                  'ftpModeEnabled',
+                  !ftpMode,
+                  _preferencesService.saveFtpModeEnabled,
+                )),
+                trailing: _buildWorkflowEditControls(
+                  buttonLabel: 'Edit FTP',
+                  buttonIcon: PhosphorIconsRegular.slidersHorizontal,
+                  onPressed: () =>
+                      unawaited(_selectCategory(_PrefsCategory.ftp)),
+                  toggle: _PrefsToggle(
+                    value: ftpMode,
+                    onChanged: (_) => unawaited(_setApplicationPref(
+                      'ftpModeEnabled',
+                      !ftpMode,
+                      _preferencesService.saveFtpModeEnabled,
+                    )),
+                  ),
+                ),
+              ),
+              _buildPrefRow(
+                icon: PhosphorIconsRegular.textbox,
+                title: 'File renaming',
+                description: 'Rename files on save using your pattern.',
+                isOn: fileRenamingEnabled,
+                onTap: () => unawaited(_setApplicationPref(
+                  'fileRenamingEnabled',
+                  !fileRenamingEnabled,
+                  _preferencesService.saveFileRenamingEnabled,
+                )),
+                trailing: _buildWorkflowEditControls(
+                  buttonLabel: 'Edit pattern',
+                  buttonIcon: PhosphorIconsRegular.pencilSimple,
+                  enabled: fileRenamingEnabled,
+                  onPressed: fileRenamingEnabled
+                      ? () => unawaited(_editRenamePattern())
+                      : null,
+                  toggle: _PrefsToggle(
+                    value: fileRenamingEnabled,
+                    onChanged: (_) => unawaited(_setApplicationPref(
+                      'fileRenamingEnabled',
+                      !fileRenamingEnabled,
+                      _preferencesService.saveFileRenamingEnabled,
+                    )),
+                  ),
+                ),
+              ),
+              _buildPrefRow(
+                icon: PhosphorIconsRegular.stack,
+                title: 'Burst detection',
+                description:
+                    'Group frames shot in a burst so one caption covers them.',
+                isOn: burstOn,
+                onTap: () => unawaited(_setApplicationPref(
+                  'burstDetectionEnabled',
+                  !burstOn,
+                  _preferencesService.saveBurstDetectionEnabled,
+                )),
+                trailing: _PrefsToggle(
+                  value: burstOn,
+                  onChanged: (_) => unawaited(_setApplicationPref(
+                    'burstDetectionEnabled',
+                    !burstOn,
+                    _preferencesService.saveBurstDetectionEnabled,
+                  )),
+                ),
+              ),
+              if (showJerseyOcr)
+                _buildPrefRow(
+                  icon: PhosphorIconsRegular.scan,
+                  title: 'Text recognition',
+                  description:
+                      'Read jersey numbers from the photo to suggest players.',
+                  isOn: jerseyOcr,
+                  onTap: () => unawaited(_setApplicationPref(
+                    'jerseyOcrEnabled',
+                    !jerseyOcr,
+                    _preferencesService.saveJerseyOcrEnabled,
+                  )),
+                  trailing: _PrefsToggle(
+                    value: jerseyOcr,
+                    onChanged: (_) => unawaited(_setApplicationPref(
+                      'jerseyOcrEnabled',
+                      !jerseyOcr,
+                      _preferencesService.saveJerseyOcrEnabled,
+                    )),
+                  ),
+                ),
+              _buildPrefRow(
+                icon: PhosphorIconsRegular.camera,
+                title: 'Serial number bylines',
+                description:
+                    'Pick the byline from the camera\'s serial number.',
+                isOn: serialBylines,
+                onTap: () => unawaited(_setApplicationPref(
+                  'serialNumberBylines',
+                  !serialBylines,
+                  _preferencesService.saveSerialNumberBylines,
+                )),
+                trailing: _buildWorkflowEditControls(
+                  buttonLabel: 'Edit list',
+                  buttonIcon: PhosphorIconsRegular.pencilSimple,
+                  enabled: serialBylines,
+                  onPressed: serialBylines
+                      ? () => unawaited(_editSerialNumberBylines())
+                      : null,
+                  toggle: _PrefsToggle(
+                    value: serialBylines,
+                    onChanged: (_) => unawaited(_setApplicationPref(
+                      'serialNumberBylines',
+                      !serialBylines,
+                      _preferencesService.saveSerialNumberBylines,
+                    )),
+                  ),
+                ),
+              ),
+              _buildPrefRow(
+                icon: PhosphorIconsRegular.lightning,
+                title: 'Firebar',
+                description: 'Type-to-caption bar (⌘K).',
+                isOn: firebarOn,
+                onTap: () => unawaited(_setApplicationPref(
+                  'hideFirebar',
+                  firebarOn,
+                  _preferencesService.saveHideFirebar,
+                )),
+                trailing: _PrefsToggle(
+                  value: firebarOn,
+                  onChanged: (_) => unawaited(_setApplicationPref(
+                    'hideFirebar',
+                    firebarOn,
+                    _preferencesService.saveHideFirebar,
+                  )),
+                ),
+              ),
+            ],
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 16),
-          child: Divider(height: 1, thickness: 1, color: _t.divider),
-        ),
-        _buildInlineRow('Resolution warning',
-            child: Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      _PrefsToggle(
-                        value: resolutionEnabled,
-                        onChanged: (v) async {
-                          if (v) {
-                            await _preferencesService
-                                .saveResolutionWarningThreshold(3000);
-                            _resolutionController.text = '3000';
-                          } else {
-                            await _preferencesService
-                                .saveResolutionWarningThreshold(0);
-                            _resolutionController.text = '0';
-                          }
-                          await _loadCurrentPreferences();
-                        },
-                      ),
-                      const SizedBox(width: 12),
-                      SizedBox(
-                        width: 100,
-                        child: TextField(
-                          controller: _resolutionController,
-                          enabled: resolutionEnabled,
-                          keyboardType: TextInputType.number,
-                          inputFormatters: [
-                            FilteringTextInputFormatter.digitsOnly
-                          ],
-                          style: TextStyle(fontSize: 11, color: _t.text),
-                          decoration: _fieldDecoration(hintText: 'e.g. 3000'),
-                          onSubmitted: _saveResolutionThreshold,
-                          onEditingComplete: () =>
-                              _saveResolutionThreshold(_resolutionController.text),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Threshold at which a warning is displayed if your picture is below a certain number of pixels on the longest side. Off or set 0 to disable.',
-                    style: TextStyle(fontSize: 11, color: _t.textSecondary),
-                  ),
-                ],
+        const SizedBox(height: 26),
+        _buildPrefSection(
+          label: 'Caption fields',
+          child: _buildPrefCard(
+            rows: [
+              _buildPrefRow(
+                icon: PhosphorIconsRegular.user,
+                title: 'Personality',
+                description: 'Shown in a column beside the main caption.',
+                isOn: showPersonality,
+                onTap: () => unawaited(_saveCaptionFieldVisibility(
+                  isPersonality: true,
+                  value: !showPersonality,
+                )),
+                trailing: _PrefsToggle(
+                  value: showPersonality,
+                  onChanged: (on) => unawaited(_saveCaptionFieldVisibility(
+                    isPersonality: true,
+                    value: on,
+                  )),
+                ),
               ),
-            )),
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Divider(height: 1, thickness: 1, color: _t.divider),
+              _buildPrefRow(
+                icon: PhosphorIconsRegular.tag,
+                title: 'Keywords',
+                description:
+                    'Shown after Personality. Caption structure is edited under Caption.',
+                isOn: showKeywords,
+                onTap: () => unawaited(_saveCaptionFieldVisibility(
+                  isPersonality: false,
+                  value: !showKeywords,
+                )),
+                trailing: _PrefsToggle(
+                  value: showKeywords,
+                  onChanged: (on) => unawaited(_saveCaptionFieldVisibility(
+                    isPersonality: false,
+                    value: on,
+                  )),
+                ),
+              ),
+            ],
+          ),
         ),
-        _buildInlineRow(
-          'Save quality',
-          child: Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: _isPhone ? double.infinity : 220,
-                  ),
-                  child: DropdownFlutter<String>(
-                    key: ValueKey<int>(
-                      PreferencesService.nearestSaveJpegQualityPreset(
-                        _currentPreferences?['saveJpegQuality'] as int? ??
-                            PreferencesService.saveJpegQualityDefault,
-                      ),
-                    ),
-                    items: [
-                      for (final preset
-                          in PreferencesService.saveJpegQualityPresets)
-                        preset.label,
-                    ],
-                    initialItem: PreferencesService.saveJpegQualityLabel(
-                      PreferencesService.nearestSaveJpegQualityPreset(
-                        _currentPreferences?['saveJpegQuality'] as int? ??
-                            PreferencesService.saveJpegQualityDefault,
-                      ),
-                    ),
-                    closedHeaderPadding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
-                    ),
-                    expandedHeaderPadding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
-                    ),
-                    listItemPadding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
-                    ),
-                    decoration: CustomDropdownDecoration(
-                      closedFillColor: _t.sunken,
-                      expandedFillColor: _t.surface,
-                      closedBorder: Border.all(color: Colors.transparent),
-                      expandedBorder: Border.all(color: _t.accent),
-                      closedBorderRadius: BorderRadius.circular(8),
-                      expandedBorderRadius: BorderRadius.circular(8),
-                      headerStyle: TextStyle(fontSize: 13, color: _t.text),
-                      listItemStyle: TextStyle(fontSize: 13, color: _t.text),
-                      listItemDecoration: ListItemDecoration(
-                        selectedColor: _t.hover,
-                      ),
-                    ),
-                    onChanged: (label) async {
-                      if (label == null) return;
-                      final match =
-                          PreferencesService.saveJpegQualityPresets.where(
-                        (p) => p.label == label,
-                      );
-                      if (match.isEmpty) return;
-                      await _preferencesService
-                          .saveSaveJpegQuality(match.first.quality);
-                      await _loadCurrentPreferences();
-                    },
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'JPEG quality when saving an edited photo (crop, straighten, or grade). Caption-only saves keep the original file.',
-                  style: TextStyle(fontSize: 11, color: _t.textSecondary),
-                ),
-              ],
+        if (showBluetoothHost) ...[
+          const SizedBox(height: 26),
+          _buildPrefSection(
+            label: 'Bluetooth remote',
+            child: _buildBluetoothRemoteCard(
+              enabled: bluetoothRemoteHost,
+              bigPictureOnRemoteConnect: bigPictureOnRemoteConnect,
             ),
           ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Divider(height: 1, thickness: 1, color: _t.divider),
-        ),
-        _buildInlineRow('Photoshop Path',
-            child: Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxWidth: _isPhone ? double.infinity : 320,
+        ],
+        const SizedBox(height: 26),
+        _buildPrefSection(
+          label: 'Integrations',
+          child: _buildPrefCard(
+            rows: [
+              _buildPrefRow(
+                icon: PhosphorIconsRegular.appWindow,
+                title: 'Photoshop',
+                description: 'Used for “Open in Photoshop”.',
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _buildPhotoshopField(photoshopPath),
+                    const SizedBox(width: 10),
+                    _PrefButton(
+                      label: 'Browse…',
+                      onPressed: () => unawaited(_browsePhotoshopPath()),
                     ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _photoshopPathController,
-                            style: TextStyle(fontSize: 11, color: _t.text),
-                            decoration: _fieldDecoration(
-                              hintText: 'Path to Photoshop.app',
-                            ),
-                            onSubmitted: (text) async {
-                              await _preferencesService.savePhotoshopPath(
-                                  text.isEmpty ? null : text);
-                              await _loadCurrentPreferences();
-                            },
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        ElevatedGreyButton(
-                          label: 'Browse',
-                          fontSize: 11,
-                          onPressed: () async {
-                            final path =
-                                await NativeFilePicker.pickApplication();
-                            if (path == null || path.isEmpty || !mounted) {
-                              return;
-                            }
-                            _photoshopPathController.text = path;
-                            await _preferencesService.savePhotoshopPath(path);
-                            await _loadCurrentPreferences();
-                          },
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Path to your Photoshop application.',
-                    style: TextStyle(fontSize: 11, color: _t.textSecondary),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            )),
+            ],
+          ),
+        ),
         if (_isAdmin) ...[
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            child: Divider(height: 1, thickness: 1, color: _t.divider),
-          ),
-          _buildInlineRow(
-            'MLB inning (EXIF timezone)',
-            adminOnly: true,
-            child: Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: _isPhone ? double.infinity : 320,
-                  ),
-                  child: TextField(
-                    controller: _mlbInningTzController,
-                    style: TextStyle(fontSize: 11, color: _t.text),
-                    decoration: _fieldDecoration(
-                      hintText: 'e.g. America/New_York',
-                    ),
-                    onSubmitted: (text) async {
-                      await _preferencesService.setMlbInningExifTimezone(text);
-                      await _loadCurrentPreferences();
-                    },
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'Used only when the MLB inning-from-photo-time feature is on for '
-                  'your account: EXIF time is read as local time in this zone, then '
-                  'matched to MLB play-by-play (UTC). Examples: America/New_York, '
-                  'America/Los_Angeles.',
-                  style: TextStyle(fontSize: 11, color: _t.textSecondary),
+          const SizedBox(height: 26),
+          _buildPrefSection(
+            label: 'Admin',
+            badge: 'Admin only',
+            child: _buildPrefCard(
+              rows: [
+                _buildPrefRow(
+                  icon: PhosphorIconsRegular.baseball,
+                  title: 'MLB inning timezone',
+                  description:
+                      'EXIF time is read as local time in this zone, then matched to MLB play-by-play.',
+                  trailing: _buildMlbTimezoneField(),
                 ),
               ],
             ),
-          ),
           ),
         ],
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Divider(height: 1, thickness: 1, color: _t.divider),
-        ),
-        _buildInlineRow(
-          'Caption fields',
-          child: Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _buildCaptionFieldVisibilityRow(
-                  label: 'Keywords',
-                  isOn: _currentPreferences?['showKeywordsField'] == true,
-                  onChanged: (on) async {
-                    await _preferencesService.saveShowKeywordsField(on);
-                    await _loadCurrentPreferences();
+        const SizedBox(height: 26),
+        _buildPrefSection(
+          label: 'Privacy & support',
+          child: _buildPrefCard(
+            rows: [
+              _buildPrefRow(
+                icon: PhosphorIconsRegular.bug,
+                title: 'Send crash reports',
+                description: 'Anonymous crash details help fix bugs faster.',
+                isOn: sendCrashReports,
+                onTap: () => unawaited(_toggleCrashReports(sendCrashReports)),
+                trailing: _PrefsToggle(
+                  value: sendCrashReports,
+                  onChanged: (_) =>
+                      unawaited(_toggleCrashReports(sendCrashReports)),
+                ),
+              ),
+              _buildPrefRow(
+                icon: PhosphorIconsRegular.chatCircleText,
+                title: 'Report a problem',
+                description: 'Send logs and a note to support.',
+                trailing: _PrefButton(
+                  label: 'Report…',
+                  onPressed: () {
+                    unawaited(
+                      showBugReportDialog(context, screen: 'preferences'),
+                    );
                   },
                 ),
-                const SizedBox(height: 10),
-                _buildCaptionFieldVisibilityRow(
-                  label: 'Personality',
-                  isOn: _currentPreferences?['showPersonalityField'] != false,
-                  onChanged: (on) async {
-                    await _preferencesService.saveShowPersonalityField(on);
-                    await _loadCurrentPreferences();
-                  },
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'Show or hide optional Personality and Keywords beside the main caption. '
-                  'They stack in a column to the right; Keywords is the field after Personality. '
-                  'Caption structure is edited under Caption.',
-                  style: TextStyle(fontSize: 11, color: _t.textSecondary),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Divider(height: 1, thickness: 1, color: _t.divider),
-        ),
-        _buildInlineRow('Sport Default',
-            child: Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxWidth: _isPhone ? double.infinity : 220,
-                    ),
-                    child: DropdownFlutter<String>(
-                      hintText: 'Select sport',
-                      items: const [
-                        'None',
-                        'Baseball',
-                        'Hockey',
-                        'Basketball',
-                        'WNBA',
-                        'Soccer'
-                      ],
-                      initialItem: _sportForDefault.isEmpty
-                          ? 'None'
-                          : (_sportForDefault == 'wnba'
-                              ? 'WNBA'
-                              : _sportForDefault[0].toUpperCase() +
-                                  _sportForDefault.substring(1)),
-                      closedHeaderPadding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 8),
-                      expandedHeaderPadding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 8),
-                      listItemPadding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 8),
-                      decoration: CustomDropdownDecoration(
-                        closedFillColor: _t.sunken,
-                        expandedFillColor: _t.surface,
-                        closedBorder: Border.all(color: Colors.transparent),
-                        expandedBorder: Border.all(color: _t.accent),
-                        closedBorderRadius: BorderRadius.circular(8),
-                        expandedBorderRadius: BorderRadius.circular(8),
-                        hintStyle:
-                            TextStyle(fontSize: 13, color: _t.textSecondary),
-                        headerStyle: TextStyle(fontSize: 13, color: _t.text),
-                        listItemStyle: TextStyle(fontSize: 13, color: _t.text),
-                        listItemDecoration: ListItemDecoration(
-                          selectedColor: _t.hover,
-                        ),
-                      ),
-                      onChanged: (label) async {
-                        if (label == null) return;
-                        final map = {
-                          'None': '',
-                          'Baseball': 'baseball',
-                          'Hockey': 'hockey',
-                          'Basketball': 'basketball',
-                          'WNBA': 'wnba',
-                          'Soccer': 'soccer',
-                        };
-                        final v = map[label] ?? '';
-                        setState(() => _sportForDefault = v);
-                        try {
-                          if (v.isEmpty) {
-                            await _preferencesService.saveCurrentSport('');
-                          } else {
-                            await _preferencesService
-                                .setCurrentSportAsDefault(v);
-                          }
-                          await _loadCurrentPreferences();
-                        } catch (_) {}
-                      },
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Select which sport is defaulted when you open the app.',
-                    style: TextStyle(fontSize: 11, color: _t.textSecondary),
-                  ),
-                ],
-              ),
-            )),
       ],
     );
   }
 
-  Widget _buildCaptionFieldVisibilityRow({
+  Widget _buildPrefSection({
     required String label,
-    required bool isOn,
-    required Future<void> Function(bool on) onChanged,
-  }) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Expanded(
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => onChanged(!isOn),
-            child: Text(
-              label,
-              style: TextStyle(fontSize: 11, color: _t.text),
-            ),
-          ),
-        ),
-        const SizedBox(width: 8),
-        _PrefsToggle(
-          value: isOn,
-          onChanged: onChanged,
-        ),
-      ],
-    );
-  }
-
-  Widget _unwrapFlexChild(Widget child) {
-    if (child is Expanded) return child.child;
-    if (child is Flexible) return child.child;
-    return child;
-  }
-
-  Widget _buildInlineRow(
-    String label, {
+    String? badge,
     required Widget child,
-    bool adminOnly = false,
   }) {
-    final labelCol = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w500,
-            color: _t.text,
-          ),
-        ),
-        if (adminOnly) ...[
-          const SizedBox(height: 6),
-          Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: 6,
-              vertical: 2,
-            ),
-            decoration: BoxDecoration(
-              color: FfTokens.gold,
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: const Text(
-              'Admin only',
-              style: TextStyle(
-                fontSize: 9,
-                fontWeight: FontWeight.w600,
-                color: FfTokens.inkOnGold,
-                height: 1.1,
-              ),
-            ),
-          ),
-        ],
-      ],
+    return PreferencesSection(label: label, badge: badge, child: child);
+  }
+
+  Widget _buildPrefCard({required List<Widget> rows}) {
+    return PreferencesRowsCard(rows: rows);
+  }
+
+  String _basename(String path) {
+    if (path.isEmpty) return path;
+    return path.split(RegExp(r'[\\/]')).last;
+  }
+
+  Widget _buildPrefRow({
+    required IconData icon,
+    required String title,
+    required String description,
+    Widget? trailing,
+    bool isOn = false,
+    VoidCallback? onTap,
+  }) {
+    return PreferencesRow(
+      icon: icon,
+      title: title,
+      description: description,
+      trailing: trailing,
+      isActive: isOn,
+      onTap: onTap,
     );
-    if (_isPhone) {
-      return Padding(
-        padding: const EdgeInsets.only(top: 10, bottom: 10),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            labelCol,
-            const SizedBox(height: 8),
-            _unwrapFlexChild(child),
-          ],
-        ),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.only(top: 10, bottom: 10),
+  }
+
+  Future<void> _editRenamePattern() async {
+    FileRenamePreviewData? preview;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final folder = prefs.getString('last_images_folder')?.trim();
+      if (folder != null && folder.isNotEmpty) {
+        preview = await FileRenameDialog.previewDataFromFolder(folder);
+      }
+    } catch (_) {}
+    if (!mounted) return;
+    await FileRenameDialog.show(
+      context,
+      preview: preview,
+    );
+    if (!mounted) return;
+    await _loadCurrentPreferences();
+  }
+
+  Widget _buildWorkflowEditControls({
+    required Widget toggle,
+    required String buttonLabel,
+    required IconData buttonIcon,
+    VoidCallback? onPressed,
+    bool enabled = true,
+  }) {
+    return SizedBox(
+      width: 172,
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(
-            width: 160,
-            child: Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: labelCol,
-            ),
+          _PrefButton.icon(
+            label: buttonLabel,
+            icon: buttonIcon,
+            enabled: enabled,
+            onPressed: onPressed,
           ),
-          const SizedBox(width: 16),
-          child,
+          const Spacer(),
+          toggle,
         ],
       ),
     );
+  }
+
+  Future<void> _editSerialNumberBylines() async {
+    final cameraService = CameraSerialService.instance;
+    await cameraService.initialize();
+    if (!context.mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => CameraSerialDialog(
+        cameraService: cameraService,
+      ),
+    );
+  }
+
+  Future<void> _saveCaptionFieldVisibility({
+    required bool isPersonality,
+    required bool value,
+  }) async {
+    if (isPersonality) {
+      await _preferencesService.saveShowPersonalityField(value);
+    } else {
+      await _preferencesService.saveShowKeywordsField(value);
+    }
+    await _loadCurrentPreferences();
+  }
+
+  Future<void> _toggleCrashReports(bool currentValue) async {
+    final next = !currentValue;
+    await _setApplicationPref(
+      'sendCrashReports',
+      next,
+      _preferencesService.saveSendCrashReports,
+    );
+    await CrashReportingService.setEnabled(next);
+  }
+
+  Future<void> _browsePhotoshopPath() async {
+    final path = await NativeFilePicker.pickApplication();
+    if (path == null || path.isEmpty || !mounted) {
+      return;
+    }
+    _photoshopPathController.text = path;
+    await _preferencesService.savePhotoshopPath(path);
+    await _loadCurrentPreferences();
+  }
+
+  CustomDropdownDecoration _prefDropdownDecoration() {
+    return CustomDropdownDecoration(
+      closedFillColor: _t.sunken,
+      expandedFillColor: _t.surface,
+      closedBorder: Border.all(color: Colors.transparent),
+      expandedBorder: Border.all(color: _t.accent),
+      closedBorderRadius: BorderRadius.circular(8),
+      expandedBorderRadius: BorderRadius.circular(8),
+      hintStyle: TextStyle(fontSize: 13, color: _t.textSecondary),
+      headerStyle: TextStyle(fontSize: 13, color: _t.text),
+      listItemStyle: TextStyle(fontSize: 13, color: _t.text),
+      listItemDecoration: ListItemDecoration(
+        selectedColor: _t.hover,
+      ),
+    );
+  }
+
+  Widget _buildSportDropdown() {
+    return SizedBox(
+      width: 170,
+      child: DropdownFlutter<String>(
+        hintText: 'Select sport',
+        items: const [
+          'None',
+          'Baseball',
+          'Hockey',
+          'Basketball',
+          'WNBA',
+          'Soccer',
+        ],
+        initialItem: _sportForDefault.isEmpty
+            ? 'None'
+            : (_sportForDefault == 'wnba'
+                ? 'WNBA'
+                : _sportForDefault[0].toUpperCase() +
+                    _sportForDefault.substring(1)),
+        closedHeaderPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        expandedHeaderPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        listItemPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: _prefDropdownDecoration(),
+        onChanged: (label) async {
+          if (label == null) return;
+          final map = {
+            'None': '',
+            'Baseball': 'baseball',
+            'Hockey': 'hockey',
+            'Basketball': 'basketball',
+            'WNBA': 'wnba',
+            'Soccer': 'soccer',
+          };
+          final v = map[label] ?? '';
+          setState(() => _sportForDefault = v);
+          try {
+            if (v.isEmpty) {
+              await _preferencesService.saveCurrentSport('');
+            } else {
+              await _preferencesService.setCurrentSportAsDefault(v);
+            }
+            await _loadCurrentPreferences();
+          } catch (_) {}
+        },
+      ),
+    );
+  }
+
+  Widget _buildSaveQualityDropdown() {
+    return SizedBox(
+      width: 170,
+      child: DropdownFlutter<String>(
+        key: ValueKey<int>(
+          PreferencesService.nearestSaveJpegQualityPreset(
+            _currentPreferences?['saveJpegQuality'] as int? ??
+                PreferencesService.saveJpegQualityDefault,
+          ),
+        ),
+        items: [
+          for (final preset in PreferencesService.saveJpegQualityPresets)
+            preset.label,
+        ],
+        initialItem: PreferencesService.saveJpegQualityLabel(
+          PreferencesService.nearestSaveJpegQualityPreset(
+            _currentPreferences?['saveJpegQuality'] as int? ??
+                PreferencesService.saveJpegQualityDefault,
+          ),
+        ),
+        closedHeaderPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        expandedHeaderPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        listItemPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: _prefDropdownDecoration(),
+        onChanged: (label) async {
+          if (label == null) return;
+          final match = PreferencesService.saveJpegQualityPresets.where(
+            (p) => p.label == label,
+          );
+          if (match.isEmpty) return;
+          await _preferencesService.saveSaveJpegQuality(match.first.quality);
+          await _loadCurrentPreferences();
+        },
+      ),
+    );
+  }
+
+  Widget _buildResolutionField({required bool enabled}) {
+    return SizedBox(
+      width: 100,
+      child: TextField(
+        controller: _resolutionController,
+        enabled: enabled,
+        keyboardType: TextInputType.number,
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+        style: TextStyle(
+          fontFamily: FfTokens.fontFamily,
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+          color: enabled ? _t.text : _t.textSecondary,
+        ),
+        decoration: InputDecoration(
+          isDense: true,
+          filled: true,
+          fillColor: _t.sunken,
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          suffixText: 'px',
+          suffixStyle: TextStyle(
+            fontFamily: FfTokens.fontFamily,
+            fontSize: 12,
+            color: _t.textTertiary,
+          ),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: BorderSide.none,
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: BorderSide.none,
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: BorderSide(color: _t.accent),
+          ),
+          disabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: BorderSide.none,
+          ),
+        ),
+        onSubmitted: _saveResolutionThreshold,
+        onEditingComplete: () =>
+            _saveResolutionThreshold(_resolutionController.text),
+      ),
+    );
+  }
+
+  Widget _buildPhotoshopField(String photoshopPath) {
+    return SizedBox(
+      width: 280,
+      child: TextField(
+        controller: _photoshopPathController,
+        style: TextStyle(
+          fontFamily: FfTokens.fontFamily,
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+          color: photoshopPath.isEmpty ? _t.textTertiary : _t.text,
+        ),
+        decoration: InputDecoration(
+          isDense: true,
+          filled: true,
+          fillColor: _t.sunken,
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          hintText: 'Not set',
+          hintStyle: TextStyle(
+            fontFamily: FfTokens.fontFamily,
+            fontSize: 13,
+            color: _t.textTertiary,
+          ),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: BorderSide.none,
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: BorderSide.none,
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: BorderSide(color: _t.accent),
+          ),
+        ),
+        onSubmitted: (text) async {
+          await _preferencesService
+              .savePhotoshopPath(text.isEmpty ? null : text);
+          await _loadCurrentPreferences();
+        },
+      ),
+    );
+  }
+
+  Widget _buildMlbTimezoneField() {
+    return SizedBox(
+      width: 280,
+      child: TextField(
+        controller: _mlbInningTzController,
+        style: TextStyle(
+          fontFamily: FfTokens.fontFamily,
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+          color: _t.text,
+        ),
+        decoration: InputDecoration(
+          isDense: true,
+          filled: true,
+          fillColor: _t.sunken,
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: BorderSide.none,
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: BorderSide.none,
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: BorderSide(color: _t.accent),
+          ),
+        ),
+        onSubmitted: (text) async {
+          await _preferencesService.setMlbInningExifTimezone(text);
+          await _loadCurrentPreferences();
+        },
+      ),
+    );
+  }
+
+  Widget _buildBluetoothRemoteCard({
+    required bool enabled,
+    required bool bigPictureOnRemoteConnect,
+  }) {
+    return _buildPrefCard(
+      rows: [
+        _buildPrefRow(
+          icon: PhosphorIconsRegular.bluetooth,
+          title: 'Accept Bluetooth remote',
+          description: 'Let your phone drive this Mac\'s FloFile.',
+          isOn: enabled,
+          onTap: () => unawaited(_toggleBluetoothRemote(enabled)),
+          trailing: _PrefsToggle(
+            value: enabled,
+            onChanged: (_) => unawaited(_toggleBluetoothRemote(enabled)),
+          ),
+        ),
+        if (enabled)
+          ListenableBuilder(
+            listenable: BluetoothRemoteHost.instance,
+            builder: (context, _) {
+              final host = BluetoothRemoteHost.instance;
+              final status = _bluetoothStatusView(host);
+              final pin = host.pin ?? '----';
+              return Container(
+                decoration: const BoxDecoration(
+                  border: Border(
+                    top: BorderSide(color: Color(0x12E8EEF4)),
+                  ),
+                ),
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Pairing PIN',
+                                style: TextStyle(
+                                  fontFamily: FfTokens.fontFamily,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: _t.text,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                'Enter this once on the phone; it reconnects automatically after that.',
+                                style: TextStyle(
+                                  fontFamily: FfTokens.fontFamily,
+                                  fontSize: 12,
+                                  height: 16 / 12,
+                                  color: _t.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Row(
+                          children: [
+                            for (var i = 0; i < pin.length; i++)
+                              Padding(
+                                padding: EdgeInsets.only(left: i == 0 ? 0 : 6),
+                                child: Container(
+                                  width: 38,
+                                  height: 46,
+                                  decoration: BoxDecoration(
+                                    color: FfTokens.nocturneEl,
+                                    borderRadius: BorderRadius.circular(9),
+                                    border: Border.all(
+                                      color: FfTokens.nocturneLn2,
+                                    ),
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Text(
+                                    pin[i],
+                                    style: TextStyle(
+                                      fontFamily: FfTokens.fontFamily,
+                                      fontSize: 22,
+                                      fontWeight: FontWeight.w700,
+                                      color: _t.text,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Container(
+                      padding: const EdgeInsets.only(top: 12),
+                      decoration: const BoxDecoration(
+                        border: Border(
+                          top: BorderSide(color: Color(0x12E8EEF4)),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 8,
+                              runSpacing: 4,
+                              children: [
+                                Container(
+                                  width: 8,
+                                  height: 8,
+                                  decoration: BoxDecoration(
+                                    color: status.dotColor,
+                                    shape: BoxShape.circle,
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: status.dotColor.withValues(
+                                          alpha: 0.15,
+                                        ),
+                                        blurRadius: 0,
+                                        spreadRadius: 3,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                RichText(
+                                  text: TextSpan(
+                                    style: TextStyle(
+                                      fontFamily: FfTokens.fontFamily,
+                                      fontSize: 12.5,
+                                      color: _t.textSecondary,
+                                    ),
+                                    children: [
+                                      TextSpan(
+                                        text: status.primaryText,
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                          color: _t.text,
+                                        ),
+                                      ),
+                                      if (status.secondaryText.isNotEmpty)
+                                        TextSpan(
+                                          text: ' ${status.secondaryText}',
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                if (status.showRestart)
+                                  InkWell(
+                                    onTap: () =>
+                                        unawaited(_restartBluetoothPairing()),
+                                    child: Text(
+                                      'Restart',
+                                      style: TextStyle(
+                                        fontFamily: FfTokens.fontFamily,
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: FfTokens.accentHover,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          _PrefButton(
+                            label: 'New PIN',
+                            onPressed: () => unawaited(host.rotatePairingPin()),
+                          ),
+                          const SizedBox(width: 8),
+                          _PrefButton.icon(
+                            label: 'Pair phone',
+                            icon: PhosphorIconsRegular.link,
+                            primary: true,
+                            onPressed: () => unawaited(host.beginPairing()),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        _buildPrefRow(
+          icon: PhosphorIconsRegular.frameCorners,
+          title: 'Switch to Big Picture on connect',
+          description:
+              'Enter the review layout while the phone remote is connected, then return when it disconnects.',
+          isOn: bigPictureOnRemoteConnect,
+          onTap: () => unawaited(_setApplicationPref(
+            'bigPictureOnRemoteConnect',
+            !bigPictureOnRemoteConnect,
+            _preferencesService.saveBigPictureOnRemoteConnect,
+          )),
+          trailing: _PrefsToggle(
+            value: bigPictureOnRemoteConnect,
+            onChanged: (_) => unawaited(_setApplicationPref(
+              'bigPictureOnRemoteConnect',
+              !bigPictureOnRemoteConnect,
+              _preferencesService.saveBigPictureOnRemoteConnect,
+            )),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _toggleBluetoothRemote(bool enabled) async {
+    final next = !enabled;
+    await _setApplicationPref(
+      'bluetoothRemoteHostEnabled',
+      next,
+      _preferencesService.saveBluetoothRemoteHostEnabled,
+    );
+    if (next) {
+      await BluetoothRemoteHost.instance.ensurePinLoaded();
+    }
+  }
+
+  Future<void> _restartBluetoothPairing() async {
+    final host = BluetoothRemoteHost.instance;
+    await host.stopListening();
+    await host.startListening();
+  }
+
+  _BluetoothStatusView _bluetoothStatusView(BluetoothRemoteHost host) {
+    final error = host.lastError?.trim().toLowerCase() ?? '';
+    final status = host.status?.trim().toLowerCase() ?? '';
+
+    if (host.isAuthed || status.contains('connected')) {
+      final device = host.connectedDeviceLabel?.trim();
+      final name =
+          (device != null && device.isNotEmpty) ? device : 'Phone';
+      return _BluetoothStatusView(
+        dotColor: FfTokens.sessionOk,
+        primaryText: '$name connected.',
+      );
+    }
+
+    if (error.contains('already started') ||
+        error.contains('already advertising')) {
+      return const _BluetoothStatusView(
+        dotColor: FfTokens.gold,
+        primaryText: 'Already broadcasting.',
+        secondaryText: 'FloFile is visible to phones from an earlier start.',
+        showRestart: true,
+      );
+    }
+
+    if (host.isListening || status.contains('advertising')) {
+      return const _BluetoothStatusView(
+        dotColor: FfTokens.sessionOk,
+        primaryText: 'Ready to pair.',
+      );
+    }
+
+    if (error.isNotEmpty) {
+      return _BluetoothStatusView(
+        dotColor: FfTokens.danger,
+        primaryText: 'Bluetooth unavailable:',
+        secondaryText: _summarizeBluetoothError(error),
+      );
+    }
+
+    return const _BluetoothStatusView(
+      dotColor: FfTokens.nocturneT2,
+      primaryText: 'Pair when a caption session is open.',
+    );
+  }
+
+  String _summarizeBluetoothError(String error) {
+    if (error.contains('desktop only')) {
+      return 'Desktop pairing is only available on macOS, Windows, and Linux.';
+    }
+    if (error.contains('turn bluetooth on')) {
+      return 'Turn Bluetooth on in System Settings.';
+    }
+    if (error.contains('allow flofile bluetooth access')) {
+      return 'Allow FloFile Bluetooth access in System Settings.';
+    }
+    if (error.contains('does not support bluetooth peripheral mode') ||
+        error.contains('does not support ble peripheral mode')) {
+      return 'This computer does not support Bluetooth pairing mode.';
+    }
+    if (error.contains('bluetooth not ready')) {
+      return 'Bluetooth is still starting up.';
+    }
+    return 'Check Bluetooth power and permissions.';
   }
 
   Widget _buildCaptionContent() {
@@ -1486,8 +1887,7 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
   }
 
   Widget _buildVerbsContent() {
-    final sport =
-        _sportForDefault.isEmpty ? 'baseball' : _sportForDefault;
+    final sport = _sportForDefault.isEmpty ? 'baseball' : _sportForDefault;
     return PersonalVerbEditor(
       key: ValueKey(
         'prefs-verbs-$sport-${widget.initialVerbKey ?? ''}-'
@@ -1503,110 +1903,28 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
   }
 
   Widget _buildAccountSection() {
-    final signedIn = AuthService.instance.isSignedIn;
-    final user = AuthService.instance.currentUser;
-    final email = user?.email?.trim();
-    final label = !signedIn
-        ? 'Not signed in'
-        : ((email != null && email.isNotEmpty)
-            ? email
-            : (user?.uid ?? 'Signed in'));
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          'SIGNED IN',
-          style: FfTokens.panelLabel(color: _t.textTertiary),
+        const PreferencesPageHeader(
+          title: 'Account',
+          description:
+              'Your sign-in, subscription and the devices using FloFile.',
         ),
-        const SizedBox(height: 10),
-        if (!AuthService.instance.isFirebaseReady)
-          Text(
-            'Sign-in is not available on this build.',
-            style: TextStyle(fontSize: 11, color: _t.textSecondary),
-          )
-        else if (!signedIn) ...[
-          Text(
-            'Sign in to sync settings, manage your subscription, and register this device.',
-            style: TextStyle(fontSize: 11, color: _t.textSecondary),
-          ),
-          const SizedBox(height: 12),
-          ElevatedGreyButton(
-            label: 'Sign in with Google',
-            fontSize: 11,
-            onPressed: () async {
-              try {
-                await AuthService.instance.signInWithGoogle();
-              } catch (_) {}
-              if (mounted) setState(() {});
-            },
-          ),
-        ] else ...[
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      'Signed in as',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w500,
-                        color: _t.text,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      label,
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: _t.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 12),
-              ElevatedGreyButton(
-                label: 'Sign out',
-                fontSize: 11,
-                isDanger: true,
-                onPressed: () async {
-                  await AuthService.instance.signOut();
-                  if (!context.mounted) return;
-                  Navigator.maybePop(context);
-                },
-              ),
-            ],
-          ),
-          const SizedBox(height: 22),
-          AccountBillingPanel(
-            onSignedOut: () {
-              if (context.mounted) Navigator.maybePop(context);
-            },
-          ),
-        ],
+        const SizedBox(height: 26),
+        AccountBillingPanel(
+          onSignedOut: () {
+            if (context.mounted) Navigator.maybePop(context);
+          },
+        ),
       ],
     );
   }
 
   Widget _buildFtpContent({bool fill = false}) {
-    final panel = DecoratedBox(
-      decoration: BoxDecoration(
-        color: FfTokens.sessionPanel,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: FfTokens.sessionLn),
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: FtpSettingsPanel(
-          key: _ftpPanelKey,
-          embedded: true,
-        ),
-      ),
+    final panel = FtpSettingsPanel(
+      key: _ftpPanelKey,
+      embedded: true,
     );
     if (fill) {
       return panel;
@@ -1618,69 +1936,333 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
       ],
     );
   }
+}
 
-  // Build a traditional list row (no box, no icon): label and value with optional tap
-  Widget _buildModernPreferenceItem(
-    String label,
-    String value, {
-    VoidCallback? onTap,
-  }) {
-    final row = Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
+class _BluetoothStatusView {
+  const _BluetoothStatusView({
+    required this.dotColor,
+    required this.primaryText,
+    this.secondaryText = '',
+    this.showRestart = false,
+  });
+
+  final Color dotColor;
+  final String primaryText;
+  final String secondaryText;
+  final bool showRestart;
+}
+
+class _PrefButton extends StatelessWidget {
+  const _PrefButton({
+    required this.label,
+    this.onPressed,
+    this.primary = false,
+    this.enabled = true,
+  }) : icon = null;
+
+  const _PrefButton.icon({
+    required this.label,
+    required IconData this.icon,
+    this.onPressed,
+    this.primary = false,
+    this.enabled = true,
+  });
+
+  final String label;
+  final IconData? icon;
+  final VoidCallback? onPressed;
+  final bool primary;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    return PreferencesButton(
+      label: label,
+      icon: icon,
+      onPressed: onPressed,
+      primary: primary,
+      enabled: enabled,
+    );
+  }
+}
+
+class _SoundPreviewButton extends StatefulWidget {
+  const _SoundPreviewButton({required this.onPressed});
+
+  final FutureOr<void> Function() onPressed;
+
+  @override
+  State<_SoundPreviewButton> createState() => _SoundPreviewButtonState();
+}
+
+class _SoundPreviewButtonState extends State<_SoundPreviewButton> {
+  bool _playing = false;
+
+  Future<void> _handlePressed() async {
+    if (_playing) return;
+    setState(() => _playing = true);
+    try {
+      await widget.onPressed();
+    } finally {
+      if (mounted) setState(() => _playing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: _handlePressed,
+        customBorder: const CircleBorder(),
+        child: Ink(
+          width: 30,
+          height: 30,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: _playing ? FfTokens.nocturneAccentSoft : FfTokens.nocturneHv,
+            border: _playing ? Border.all(color: t.accent) : null,
+          ),
+          child: const Center(
+            child: Icon(
+              PhosphorIconsFill.play,
+              size: 13,
+              color: Colors.white,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FtpSoundPicker extends StatelessWidget {
+  const _FtpSoundPicker({
+    required this.path,
+    required this.fileExists,
+    required this.label,
+    required this.subtitle,
+    required this.icon,
+    required this.onChooseBuiltIn,
+    required this.onChooseCustom,
+    this.onReplayExisting,
+  });
+
+  final String? path;
+  final bool fileExists;
+  final String label;
+  final String? subtitle;
+  final IconData icon;
+  final Future<void> Function() onChooseBuiltIn;
+  final Future<void> Function() onChooseCustom;
+  final VoidCallback? onReplayExisting;
+
+  bool get _hasCustomPath => path != null && path!.isNotEmpty;
+  bool get _usingBuiltIn => !_hasCustomPath;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
+    final titleColor = fileExists || _usingBuiltIn ? t.text : FfTokens.danger;
+    final subtitleColor =
+        subtitle == 'Missing' ? FfTokens.danger : t.textTertiary;
+
+    return Tooltip(
+      message: _hasCustomPath ? path! : 'Built-in chime',
+      waitDuration: const Duration(milliseconds: 350),
+      child: PopupMenuButton<_FtpSoundMenuAction>(
+        tooltip: '',
+        padding: EdgeInsets.zero,
+        offset: const Offset(0, 6),
+        color: const Color(0xFF20262C),
+        shadowColor: Colors.black.withValues(alpha: 0.55),
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: const BorderSide(color: Color(0x1AE8EEF4)),
+        ),
+        itemBuilder: (context) => [
+          PopupMenuItem<_FtpSoundMenuAction>(
+            value: _FtpSoundMenuAction.builtIn,
+            height: 32,
+            child: _FtpSoundMenuItem(
+              icon: PhosphorIconsRegular.bellSimple,
+              label: 'Built-in chime',
+              selected: _usingBuiltIn,
+            ),
+          ),
+          if (_hasCustomPath) ...[
+            PopupMenuItem<_FtpSoundMenuAction>(
+              value: _FtpSoundMenuAction.custom,
+              height: 32,
+              child: _FtpSoundMenuItem(
+                icon: PhosphorIconsRegular.fileAudio,
+                label: label,
+                selected: !_usingBuiltIn,
+              ),
+            ),
+            const PopupMenuDivider(height: 10),
+          ],
+          PopupMenuItem<_FtpSoundMenuAction>(
+            value: _FtpSoundMenuAction.chooseFile,
+            height: 32,
+            child: _FtpSoundMenuItem(
+              icon: PhosphorIconsRegular.folderOpen,
+              label: 'Choose file…',
+              selected: false,
+            ),
+          ),
+        ],
+        onSelected: (action) async {
+          switch (action) {
+            case _FtpSoundMenuAction.builtIn:
+              await onChooseBuiltIn();
+              break;
+            case _FtpSoundMenuAction.custom:
+              onReplayExisting?.call();
+              break;
+            case _FtpSoundMenuAction.chooseFile:
+              await onChooseCustom();
+              break;
+          }
+        },
+        child: Container(
+          constraints: const BoxConstraints(minWidth: 200),
+          height: 30,
+          padding: const EdgeInsets.fromLTRB(10, 0, 8, 0),
+          decoration: BoxDecoration(
+            color: t.sunken,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              PhosphorIcon(
+                icon,
+                size: 14,
+                color: _usingBuiltIn ? t.textSecondary : t.textSecondary,
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
                   label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 11,
+                    fontFamily: FfTokens.fontFamily,
+                    fontSize: 12.5,
                     fontWeight: FontWeight.w500,
-                    color: _t.text,
+                    color: titleColor,
                   ),
                 ),
-                const SizedBox(height: 2),
+              ),
+              if (subtitle != null) ...[
+                const SizedBox(width: 8),
                 Text(
-                  value,
+                  subtitle!,
                   style: TextStyle(
-                    fontSize: 11,
-                    color: _t.textSecondary,
+                    fontFamily: FfTokens.fontFamily,
+                    fontSize: 11.5,
+                    color: subtitleColor,
                   ),
                 ),
               ],
+              const SizedBox(width: 8),
+              PhosphorIcon(
+                PhosphorIconsBold.caretDown,
+                size: 11,
+                color: t.textSecondary,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+enum _FtpSoundMenuAction { builtIn, custom, chooseFile }
+
+class _FtpSoundMenuItem extends StatelessWidget {
+  const _FtpSoundMenuItem({
+    required this.icon,
+    required this.label,
+    required this.selected,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
+    return Row(
+      children: [
+        PhosphorIcon(icon, size: 14, color: t.textSecondary),
+        const SizedBox(width: 9),
+        Expanded(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontFamily: FfTokens.fontFamily,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w500,
+              color: t.text,
             ),
           ),
-          if (onTap != null)
-            PhosphorIcon(PhosphorIconsRegular.caretRight,
-              size: 14,
-              color: _t.textSecondary,
+        ),
+        if (selected)
+          const PhosphorIcon(
+            PhosphorIconsBold.check,
+            size: 14,
+            color: FfTokens.accentHover,
+          ),
+      ],
+    );
+  }
+}
+
+class _BuiltInSoundLabel extends StatelessWidget {
+  const _BuiltInSoundLabel({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
+    return Container(
+      constraints: const BoxConstraints(minWidth: 200),
+      height: 30,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0x14E8EEF4)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          PhosphorIcon(
+            PhosphorIconsRegular.bellSimple,
+            size: 14,
+            color: t.textSecondary,
+          ),
+          const SizedBox(width: 8),
+          Text(
+            label,
+            style: TextStyle(
+              fontFamily: FfTokens.fontFamily,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w500,
+              color: t.textSecondary,
             ),
+          ),
         ],
       ),
     );
-
-    final withDivider = Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        row,
-        Divider(height: 1, thickness: 1, color: _t.divider),
-      ],
-    );
-
-    if (onTap != null) {
-      return GestureDetector(
-        onTap: onTap,
-        behavior: HitTestBehavior.opaque,
-        child: withDivider,
-      );
-    }
-
-    return withDivider;
   }
 }
 
@@ -1696,48 +2278,7 @@ class _PrefsToggle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => onChanged(!value),
-          child: Text(
-            value ? 'On' : 'Off',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              color: value ? t.accent : t.textSecondary,
-            ),
-          ),
-        ),
-        const SizedBox(width: 8),
-        SizedBox(
-          width: 40,
-          height: 24,
-          child: FittedBox(
-            fit: BoxFit.contain,
-            alignment: Alignment.center,
-            child: Switch(
-              value: value,
-              onChanged: onChanged,
-              activeTrackColor: t.accent,
-              activeThumbColor: Colors.white,
-              inactiveTrackColor: t.sunken,
-              inactiveThumbColor: Colors.white,
-              trackOutlineColor: WidgetStateProperty.resolveWith((states) {
-                if (states.contains(WidgetState.selected)) {
-                  return t.accent;
-                }
-                return t.divider;
-              }),
-              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-          ),
-        ),
-      ],
-    );
+    return PreferencesToggle(value: value, onChanged: onChanged);
   }
 }
 
@@ -1823,14 +2364,9 @@ class _PrefsModeBuffButton extends StatelessWidget {
                 ),
               ],
               const SizedBox(width: 4),
-              Switch(
+              _PrefsToggle(
                 value: enabled,
                 onChanged: (_) => onToggle(),
-                activeTrackColor: t.accent,
-                activeThumbColor: Colors.white,
-                inactiveTrackColor: t.sunken,
-                inactiveThumbColor: Colors.white,
-                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
             ],
           ),

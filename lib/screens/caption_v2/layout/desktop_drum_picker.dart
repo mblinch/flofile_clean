@@ -1489,16 +1489,30 @@ class _DrumPickerState extends State<DrumPicker> {
             if (showCustom)
               Padding(
                 padding: const EdgeInsets.fromLTRB(4, 2, 4, 12),
-                child: _DrumCustomVerbField(
-                  textController: _customVerbController,
-                  focusNode: _customVerbFocusNode,
-                  tokens: tokens,
-                  pinned: controller.customVerbPinned,
-                  canUseLast:
-                      controller.lastCustomVerbPhrase.trim().isNotEmpty,
-                  onChanged: controller.setCustomVerbPhrase,
-                  onTogglePin: controller.toggleCustomVerbPin,
-                  onUseLast: controller.useLastCustomVerb,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'CUSTOM',
+                      style: FfTokens.panelLabel(color: tokens.textSecondary),
+                      textHeightBehavior: const TextHeightBehavior(
+                        applyHeightToFirstAscent: false,
+                        applyHeightToLastDescent: false,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    _DrumCustomVerbField(
+                      textController: _customVerbController,
+                      focusNode: _customVerbFocusNode,
+                      tokens: tokens,
+                      pinned: controller.customVerbPinned,
+                      canUseLast:
+                          controller.lastCustomVerbPhrase.trim().isNotEmpty,
+                      onChanged: controller.setCustomVerbPhrase,
+                      onTogglePin: controller.toggleCustomVerbPin,
+                      onUseLast: controller.useLastCustomVerb,
+                    ),
+                  ],
                 ),
               ),
           ],
@@ -1855,14 +1869,6 @@ class _DrumCustomVerbField extends StatelessWidget {
                 isDense: true,
                 contentPadding: EdgeInsets.symmetric(vertical: 0),
                 border: InputBorder.none,
-                hintText: 'Custom verb',
-                hintStyle: TextStyle(
-                  fontFamily: FfTokens.fontFamily,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w400,
-                  color: FfTokens.nocturneT3,
-                  height: 1,
-                ),
               ),
             ),
           ),

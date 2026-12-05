@@ -1,0 +1,126 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Remote – design polish</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+<style>
+:root{--bg:#101315;--p:#181D22;--chip:#1E242A;--hv:#2A3035;--in:#262D35;--tx:#E8EEF4;--t2:#959AA0;--t3:#6A6E73;--ac:#4A7A96;--acb:#5A8EAB;--acs:#20313C;--ace:#3A6076;--gold:#E8C547;--warm:#E8763A;--ok:#7FD6A0;--hair:rgba(255,255,255,.06)}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0A0C0E;color:var(--tx);font-family:Inter,system-ui,sans-serif;padding:36px}
+button{font:inherit;color:inherit;background:none;border:0}
+h1{font-size:13px;letter-spacing:.14em;color:var(--t3);margin-bottom:6px}
+p.s{color:var(--t2);font-size:14.5px;margin-bottom:24px;max-width:1180px;line-height:21px}
+.row{display:flex;gap:40px;align-items:flex-start}
+.col{width:390px}
+.cap{margin-bottom:12px}.cap .k{font-size:11px;font-weight:700;letter-spacing:.14em;color:var(--acb)}.cap b{display:block;font-size:17px;margin:4px 0 3px}
+.phone{width:390px;height:844px;border-radius:52px;background:#000;padding:10px;box-shadow:0 0 0 2px #3a3a3a}
+.scr{position:relative;width:100%;height:100%;border-radius:43px;background:var(--bg);overflow:hidden;display:flex;flex-direction:column;padding-top:46px}
+.sb{position:absolute;top:14px;left:30px;right:26px;display:flex;justify-content:space-between;font-size:15px;font-weight:600}
+.sb span:last-child{font-size:12px;color:var(--t2)}
+.pad{padding:0 14px}
+/* header */
+.hd{display:flex;align-items:center;gap:10px;height:46px}
+.hd>i{font-size:19px;color:var(--t2);width:22px}
+.hd .tt{flex:1}.hd .tt b{display:block;font-size:16px;font-weight:700}
+.hd .tt span{font-size:12px;color:var(--t2);display:flex;align-items:center;gap:6px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px rgba(127,214,160,.15)}
+.cnt{height:30px;padding:0 11px;border-radius:9px;background:var(--chip);display:flex;align-items:center;font-size:13px;font-weight:700;font-variant-numeric:tabular-nums}
+.cnt em{font-style:normal;color:var(--t3);font-weight:600;margin-left:3px}
+.more{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;color:var(--t2);font-size:18px}
+/* caption */
+.capbox{margin-top:6px;background:var(--p);border:1px solid var(--hair);border-radius:14px;padding:10px 12px 11px;font-size:13.5px;line-height:19px;color:#D9DFE5;position:relative}
+.capbox mark{background:none;color:var(--tx);font-weight:600}
+.capbox .ver{color:#8EC3DD;font-weight:600}
+/* segmented */
+.segrow{display:flex;align-items:center;gap:10px;margin-top:10px}
+.lbl{font-size:10.5px;font-weight:700;letter-spacing:.14em;color:var(--t3)}
+.seg{flex:1;display:flex;background:var(--p);border:1px solid var(--hair);border-radius:11px;padding:3px;gap:2px}
+.seg button{flex:1;height:30px;border-radius:8px;font-size:13.5px;font-weight:600;color:var(--t2);display:flex;align-items:center;justify-content:center;gap:6px}
+.seg button.on{background:var(--acs);color:var(--tx);box-shadow:inset 0 0 0 1px var(--ace)}
+.seg.big button{height:34px;font-size:13px;letter-spacing:.06em;font-weight:700}
+.vdot{width:6px;height:6px;border-radius:50%;background:var(--acb)}
+.badge{height:17px;padding:0 6px;border-radius:9px;background:rgba(232,118,58,.14);color:#F3A273;font-size:10.5px;font-weight:700;letter-spacing:0;display:flex;align-items:center;gap:3px;max-width:92px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.badge i{color:var(--gold);font-size:10px}
+/* actions header */
+.ah{display:flex;align-items:center;justify-content:space-between;margin:14px 0 8px}
+.tog{display:flex;background:var(--p);border:1px solid var(--hair);border-radius:9px;padding:2px}
+.tog button{height:24px;padding:0 9px;border-radius:7px;font-size:11.5px;font-weight:600;color:var(--t2);display:flex;align-items:center;gap:5px}
+.tog button.on{background:var(--acs);color:var(--tx);box-shadow:inset 0 0 0 1px var(--ace)}
+/* verbs */
+.vscroll{flex:1;overflow:hidden;position:relative}
+.vscroll:after{content:"";position:absolute;left:0;right:0;bottom:0;height:26px;background:linear-gradient(transparent,var(--bg))}
+.vg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:6px}
+.vc{display:flex;flex-direction:column;gap:5px}
+.vr{display:flex;align-items:center;gap:4px}
+.lt{position:absolute;left:6px;top:3px;font-size:8.5px;font-weight:800;color:var(--acb);opacity:.8;line-height:10px}
+.vt{flex:1;min-width:0;height:38px;padding:0 10px!important;border-radius:10px;background:var(--p);border:1px solid transparent;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600;color:#DDE3E8;white-space:nowrap;padding:0 6px;position:relative;letter-spacing:-.005em}
+.vt.sm{font-size:11.8px;letter-spacing:-.015em}
+.vt.sel{background:#20313C;border-color:#5A8EAB;color:#CFE7F3}
+.vt.pin{border-color:#3A6076}
+.vt .pn{position:absolute;top:-5px;right:-4px;width:16px;height:16px;border-radius:50%;background:#5A8EAB;color:#0C1A22;font-size:9.5px;display:grid;place-items:center;box-shadow:0 0 0 2px var(--bg)}
+.vt .tx{display:block;min-width:0;max-width:100%;overflow:hidden;white-space:nowrap}
+.custom{margin:6px 0 0;height:38px;border-radius:10px;border:1px dashed rgba(90,142,171,.45);color:var(--acb);font-size:13px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:6px}
+/* roster */
+.rg{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}
+.pt{height:54px;border-radius:11px;background:var(--p);border:1px solid transparent;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;position:relative}
+.pt s{text-decoration:none;overflow:hidden;font-size:9px;font-weight:600;letter-spacing:.05em;color:var(--t2);text-transform:uppercase;white-space:nowrap;max-width:100%;padding:0 3px}
+.pt b{font-size:23px;font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:25px}
+.pt.sel{background:#20313C;border-color:#5A8EAB}.pt.sel b{color:#CFE7F3}.pt.sel s{color:#9FC7DB}
+.pt .pn{position:absolute;top:-5px;right:-4px;width:16px;height:16px;border-radius:50%;background:#5A8EAB;color:#0C1A22;font-size:9.5px;display:grid;place-items:center;box-shadow:0 0 0 2px var(--bg)}
+.pt.pinp{border-color:#3A6076}
+.also{display:flex;align-items:center;gap:6px;margin-top:10px}
+.ch{height:32px;padding:0 12px;border-radius:9px;background:var(--p);border:1px solid var(--hair);font-size:13px;font-weight:600;display:flex;align-items:center;gap:5px}
+.ch em{font-style:normal;color:var(--t3);font-size:11px;font-weight:700}
+/* bottom */
+.bot{padding:8px 14px 26px;background:linear-gradient(transparent,var(--bg) 14px)}
+.tools{display:flex;gap:7px;height:40px}
+.tools button{flex:1;display:flex;align-items:center;justify-content:center;gap:5px;font-size:12px;font-weight:600;color:#C9D0D6;white-space:nowrap;padding:0 4px;border:1px solid rgba(255,255,255,.09);border-radius:10px}
+.tools i{font-size:15px;color:var(--t2)}
+.dock{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:8px}
+.dock button{height:52px;border-radius:12px;background:var(--chip);font-size:17px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:4px}
+.dock .ftp{background:linear-gradient(180deg,#22343F,#16222A);border:1px solid #4A7A96;color:#fff;font-weight:700}
+.notes{width:360px;font-size:13.5px;line-height:20px;color:var(--t2)}
+.notes b{color:var(--tx);display:block;margin:14px 0 3px;font-size:13.5px}
+</style></head><body>
+<h1>FLOFILE REMOTE · DESIGN POLISH</h1>
+<p class="s">Same functions, same places. Tidier spacing, one teal "selected" style everywhere, and one-line verb buttons. Your existing Copy/Paste and Save/FTP buttons stay exactly as they are.</p>
+<div class="row">
+ <div class="col"><div class="cap"><div class="k">VERBS PAGE</div><b>List view</b></div><div class="phone"><div class="scr" id="s1"></div></div></div>
+ <div class="col"><div class="cap"><div class="k">TEAM PAGE</div><b>TOR roster</b></div><div class="phone"><div class="scr" id="s2"></div></div></div>
+ <div class="notes">
+  <b>Spacing</b>Everything sits on the same 14 pt side margins, so the grids line up with the caption box.
+  <b>One page switcher</b>TOR · Verbs · FLA is a segmented control like Period. Swipe still works, and the separate dots are gone. On a team page, the Verbs tab shows a teal dot when a verb is chosen and a teal pin when one is pinned.
+  <b>Selected and pinned</b>No orange anywhere. A selected verb or player gets a teal fill and a bright teal border. Pinned gets a teal pin badge in the corner and a soft teal border, so pinned and selected can show together.
+  <b>Verb buttons</b>One line, with long names shrinking to fit instead of wrapping. The A–Z index letter moves into the corner of the first button in each group, so the buttons get the full width. Custom is a full-width dashed button at the end of the list.
+  <b>Players</b>Names shrink to fit instead of cutting off ("EKMAN-LARSSON"). The tiles are a little shorter, so the ALSO row and tools are visible without scrolling.
+  <b>Bottom</b>Copy · Paste · Paste last · Clear and ‹ Save · FTP · Save › keep your current look, just on the same margins as everything else.
+ </div>
+</div>
+<script>
+const head=(dotCol)=>`<div class="sb"><span>12:46</span><span><i class="ph-fill ph-cell-signal-full"></i> <i class="ph-bold ph-wifi-high"></i> 100%</span></div>
+<div class="pad"><div class="hd"><i class="ph ph-caret-left"></i><div class="tt"><b>Remote</b><span><i class="dot" style="${dotCol}"></i>Mark's Mac Studio</span></div><div class="cnt">24<em>/ 82</em></div><button class="more"><i class="ph-bold ph-dots-three"></i></button></div>
+<div class="capbox">TORONTO, CANADA - DECEMBER 3: <mark>Auston Matthews #34</mark> of the Toronto Maple Leafs <span class="ver">takes part in player introductions</span> before the game against the Florida Panthers at Scotiabank Arena on December 3, 2026 in Toronto, Canada. (Photo by Mark Blinch/NHLI via Getty Images)</div>
+<div class="segrow"><span class="lbl">PERIOD</span><div class="seg">${['Pre','1','2','3','OT','Post'].map(x=>`<button class="${x=='1'?'on':''}">${x}</button>`).join('')}</div></div></div>`;
+const sw=(on)=>`<div class="pad" style="margin-top:8px"><div class="seg big">
+<button class="${on=='TOR'?'on':''}">TOR</button>
+<button class="${on=='V'?'on':''}">VERBS${on!='V'?'<span class="vdot"></span><i class="ph-fill ph-push-pin" style="color:#7FB4CF;font-size:12px;margin-left:-2px"></i>':''}</button>
+<button class="${on=='FLA'?'on':''}">FLA</button></div></div>`;
+const bot=`<div class="bot"><div class="tools"><button><i class="ph ph-copy"></i>Copy</button><button><i class="ph ph-clipboard-text"></i>Paste</button><button><i class="ph ph-arrow-bend-down-left"></i>Paste last</button><button><i class="ph ph-eraser"></i>Clear</button></div>
+<div class="dock"><button>‹ Save</button><button class="ftp">FTP</button><button>Save ›</button></div></div>`;
+// verbs
+const cols=[
+['Arrivals','Battles','Bench','Blocks','Celebrates a Goal','Checks','Clears','Comes Off the Ice','Defends','Dejection','Faceoff','Fights'],
+['Goes to the Net','Guards the Net','Hallway','Handles the Puck','Hops the Boards','Locker Room','Looks On','National Anthem','Passes','Player Introductions','Player Intros','Post Game Loss'],
+['Post Game Win','Saves','Scores','Shoots','Skates','Speaks','Stands in Net','Stretching','Takes the Ice','Three Stars','Walks to the Ice','Warm Ups']];
+let prev='';
+const vcol=c=>`<div class="vc">${c.map(v=>{const L=v[0];const show=L!==prev;prev=L;
+ const cls=['vt',v.length>17?'sm':'',v=='Player Introductions'?'sel':'',v=='Celebrates a Goal'?'pin':''].join(' ');
+ return `<div class="vr"><div class="${cls}">${show?`<span class="lt">${L}</span>`:''}<span class="tx">${v}</span>${v=='Celebrates a Goal'?'<span class="pn"><i class="ph-fill ph-push-pin"></i></span>':''}</div></div>`}).join('')}</div>`;
+document.getElementById('s1').innerHTML=head('')+sw('V')+`<div class="pad"><div class="ah"><span class="lbl">ACTIONS</span><div class="tog"><button class="on"><i class="ph ph-list"></i>List</button><button><i class="ph ph-steering-wheel"></i>Wheel</button></div></div></div>
+<div class="vscroll pad"><div class="vg">${cols.map(vcol).join('')}</div><div class="custom"><i class="ph-bold ph-plus"></i>Custom verb</div></div>`+bot;
+// roster
+const P=[['Blankenburg',3],['Sissons',15],['MacEwen',19],['Paul',20],['McCabe',22],['Duhaime',24],['Raty',26],['Stecher',28],['Matthews',34],['Mermis',36],['Stolarz',41],['Raddysh',43],['Rielly',44],['Cowan',53],['Bobrovsky',72],['Blueger',73],['Joshua',81],['Marchenko',86],['Nylander',88],['Brisson',90],['Tavares',91],['McKenna',92],['Ekman-Larsson',95],['Roslovic',96]];
+document.getElementById('s2').innerHTML=head('background:#E8C547;box-shadow:0 0 0 3px rgba(232,197,71,.15)')+sw('TOR')+`<div class="pad" style="margin-top:12px;flex:1"><div class="rg">${P.map(([n,k])=>`<div class="pt ${k==34?'sel':''} ${k==88?'pinp':''}">${k==88?'<span class="pn"><i class="ph-fill ph-push-pin"></i></span>':''}<s style="${n.length>11?'font-size:'+(9*11/n.length).toFixed(1)+'px;letter-spacing:.02em':''}">${n}</s><b>${k}</b></div>`).join('')}</div>
+<div class="also"><span class="lbl" style="margin-right:4px">ALSO</span><div class="ch"><em>HC</em>Hiller</div><div class="ch">Players</div><div class="ch">Team</div><div class="ch">Teams</div></div></div>`+bot;
+
+function fit(sel,min){document.querySelectorAll(sel).forEach(e=>{let f=parseFloat(getComputedStyle(e).fontSize);while(e.scrollWidth>e.clientWidth+0.5&&f>min){f-=0.25;e.style.fontSize=f+'px';e.style.letterSpacing='-.01em'}})}
+document.fonts.ready.then(()=>{fit('.vt .tx',10.5);fit('.pt s',6.5)});
+</script></body></html>

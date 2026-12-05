@@ -433,7 +433,7 @@ class _PhotoCard extends StatelessWidget {
         ),
       );
     }
-    return _PhotoLoupePreview(
+    return PhotoLoupePreview(
       key: ValueKey(path),
       path: path,
       version: controller.imageContentStamp(path),
@@ -704,8 +704,9 @@ class _MultiPhotoPreview extends StatelessWidget {
   }
 }
 
-class _PhotoLoupePreview extends StatefulWidget {
-  const _PhotoLoupePreview({
+/// Hover / hold loupe for the current frame preview (captioning + Big Picture).
+class PhotoLoupePreview extends StatefulWidget {
+  const PhotoLoupePreview({
     super.key,
     required this.path,
     required this.version,
@@ -727,10 +728,10 @@ class _PhotoLoupePreview extends StatefulWidget {
   final GestureTapDownCallback onSecondaryTapDown;
 
   @override
-  State<_PhotoLoupePreview> createState() => _PhotoLoupePreviewState();
+  State<PhotoLoupePreview> createState() => _PhotoLoupePreviewState();
 }
 
-class _PhotoLoupePreviewState extends State<_PhotoLoupePreview>
+class _PhotoLoupePreviewState extends State<PhotoLoupePreview>
     with SingleTickerProviderStateMixin {
   static const double _loupeSize = 148;
   static const double _holdLoupeSize = 196;
@@ -773,7 +774,7 @@ class _PhotoLoupePreviewState extends State<_PhotoLoupePreview>
   JerseyOcrSuggestion? _verbAnchor;
 
   @override
-  void didUpdateWidget(covariant _PhotoLoupePreview oldWidget) {
+  void didUpdateWidget(covariant PhotoLoupePreview oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.path != widget.path || oldWidget.version != widget.version) {
       widget.ocrHover.value = null;
@@ -2194,9 +2195,9 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
       case _BrowseScope.all:
         return true;
       case _BrowseScope.toCaption:
-        return !controller.captionedImages.contains(path);
+        return !controller.isFloCaptioned(path);
       case _BrowseScope.captioned:
-        return controller.captionedImages.contains(path);
+        return controller.isFloCaptioned(path);
       case _BrowseScope.toFtp:
         return !controller.sentImages.contains(path);
       case _BrowseScope.ftp:
@@ -2259,6 +2260,7 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
 
   void _setScope(_BrowseScope scope) {
     if (_scope == scope) return;
+    controller.rebuildCaptionedFromClasses();
     setState(() {
       _scope = scope;
       _selectedPaths.clear();
@@ -2596,9 +2598,8 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
     }
 
     final paths = _visiblePaths;
-    final captionedCount = allPaths
-        .where((path) => controller.captionedImages.contains(path))
-        .length;
+    final captionedCount =
+        allPaths.where(controller.isFloCaptioned).length;
     final sentCount =
         allPaths.where((path) => controller.sentImages.contains(path)).length;
     final maxColumns = widget.maxColumns;

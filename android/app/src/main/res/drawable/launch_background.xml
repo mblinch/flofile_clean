@@ -1,9 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Solid Nocturne bridge until Flutter paints FloBootSplash + rocket. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:drawable="@color/flo_boot" />
-    <item>
-        <bitmap
-            android:gravity="center"
-            android:src="@drawable/flo_boot_logo" />
-    </item>
 </layer-list>

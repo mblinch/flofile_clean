@@ -1,0 +1,90 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Big Picture – right panel grouping</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+<style>
+:root{--bg:#101315;--p:#181D22;--chip:#1E242A;--tx:#E8EEF4;--t2:#959AA0;--t3:#6A6E73;--ac:#4A7A96;--acb:#5A8EAB;--acs:#20313C;--ace:#3A6076;--hair:rgba(255,255,255,.07)}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0A0C0E;color:var(--tx);font-family:Inter,system-ui,sans-serif;padding:32px}
+h1{font-size:13px;letter-spacing:.14em;color:var(--t3);margin-bottom:6px}
+p.s{color:var(--t2);font-size:14.5px;margin-bottom:22px;line-height:21px;max-width:1100px}
+.row{display:flex;gap:40px;align-items:flex-start}
+.panel{width:540px;height:790px;background:#0B0E10;border-radius:14px;border:1px solid #1b2025;display:flex;flex-direction:column;overflow:hidden}
+.in{padding:12px 12px 0;display:flex;flex-direction:column;gap:12px;flex:1;min-height:0}
+.card{background:#181D22;border:1px solid rgba(255,255,255,.07);border-radius:14px;overflow:hidden;flex:none}
+.hdr{display:flex;align-items:center;gap:8px;height:40px;padding:0 8px 0 14px;background:rgba(255,255,255,.03);border-bottom:1px solid var(--hair)}
+.ctl{font-size:11px;font-weight:700;letter-spacing:.14em;color:#959AA0}
+.rt{margin-left:auto;display:flex;gap:6px}
+.aa{display:flex;height:26px;border-radius:7px;background:#262D35;overflow:hidden}
+.aa b{width:28px;display:grid;place-items:center;color:var(--t2);font-weight:700;font-size:10.5px}.aa b+b{font-size:14px;color:var(--tx);border-left:1px solid var(--hair)}
+.ib{width:26px;height:26px;border-radius:7px;background:#262D35;display:grid;place-items:center;color:var(--t2);font-size:13px}
+.fb{height:26px;padding:0 10px;border-radius:7px;background:#262D35;display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:#C9D0D6}.fb i{color:var(--t2)}
+.bd{padding:10px 14px 16px;position:relative}
+.pl{display:flex;gap:8px;align-items:center;margin-bottom:6px}
+.lbl{font-size:10px;font-weight:700;letter-spacing:.14em;color:var(--t3)}
+.nm{font-size:13px;font-weight:600}
+.txt{font-size:15.5px;line-height:22px;color:#E2E7EC}
+.grip{position:absolute;left:50%;bottom:6px;width:36px;height:4px;margin-left:-18px;border-radius:2px;background:#353C43}
+/* period footer */
+.foot{display:flex;align-items:center;gap:8px;height:36px;padding:0 6px 0 14px;border-top:1px solid var(--hair);background:rgba(255,255,255,.03)}
+.seg{flex:1;display:flex;gap:2px}
+.seg button{flex:1;height:26px;border:0;background:none;border-radius:7px;font:600 13.5px Inter;color:var(--t2)}
+.seg button.on{background:var(--acs);color:var(--tx);box-shadow:inset 0 0 0 1px var(--ace)}
+/* roster card */
+.rc{flex:1;min-height:0;display:flex;flex-direction:column}
+.tabs{display:flex;align-items:center;gap:2px;height:36px;padding:0 6px;border-bottom:1px solid var(--hair);background:rgba(255,255,255,.03)}
+.tab{flex:1;height:26px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:13.5px;font-weight:700;letter-spacing:.08em;color:var(--t2);position:relative;padding:0 30px}
+.tab i{position:absolute;right:10px;top:50%;transform:translateY(-50%);font-size:14px;color:var(--t3)}
+.tab.on{color:var(--tx);background:var(--acs);box-shadow:inset 0 0 0 1px var(--ace)}
+
+
+.grid{padding:10px;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;flex:1;align-content:start}
+.pt{height:66px;border-radius:10px;background:#242B32;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.pt s{text-decoration:none;font-size:9.5px;font-weight:700;letter-spacing:.04em;color:var(--t2);white-space:nowrap}
+.pt b{font-size:24px;font-weight:800;line-height:28px}
+.also{display:flex;gap:6px;padding:0 10px 10px}
+.ch{flex:1;height:30px;border-radius:9px;background:#242B32;display:flex;align-items:center;justify-content:center;gap:4px;font-size:12.5px;font-weight:600}
+.ch em{font-style:normal;font-size:10.5px;color:var(--t3);font-weight:700}
+/* dock area */
+.dockarea{margin-top:12px;background:#0B0E10;border-top:1px solid var(--hair);padding:10px 12px 12px;display:flex;flex-direction:column;gap:8px;flex:none}
+.tools{display:flex;height:36px;background:#181D22;border:1px solid rgba(255,255,255,.07);border-radius:10px}
+.tools button{flex:1;border:0;background:none;display:flex;align-items:center;justify-content:center;gap:6px;font:600 12px Inter;color:#C9D0D6;white-space:nowrap}
+.tools button i{font-size:14px;color:var(--t2)}
+.tools .dv{width:1px;background:rgba(255,255,255,.12);margin:8px 0}
+.dock{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.dock button{height:42px;border-radius:11px;border:0;background:#1E242A;font:600 15px Inter;color:var(--tx)}
+.dock .ftp{background:linear-gradient(180deg,#22343F,#16222A);border:1px solid #4A7A96;font-weight:700}
+.notes{width:330px;font-size:13.5px;line-height:20px;color:var(--t2)}
+.notes b{color:var(--tx);display:block;margin:14px 0 3px}.notes b:first-child{margin-top:0}
+</style></head><body>
+<h1>FLOFILE BIG PICTURE · RIGHT PANEL</h1>
+<p class="s">Dark background behind the boxes; the boxes keep their grey fill. Three clear areas: the caption card owns the period, the roster card owns its team tabs, and the action buttons sit in their own dock at the bottom.</p>
+<div class="row">
+<div class="panel"><div class="in">
+ <div class="card">
+  <div class="hdr"><span class="ctl">CAPTION</span><div class="rt"><div class="aa"><b>A</b><b>A</b></div><div class="ib"><i class="ph ph-pencil-simple"></i></div><div class="fb"><i class="ph ph-pencil-simple-line"></i>Freeform</div></div></div>
+  <div class="bd"><div class="pl"><span class="lbl">PERSONALITY</span><span class="nm">Jake McCabe</span></div>
+  <div class="txt">TORONTO, CANADA - DECEMBER 3: Jake McCabe #22 of the Toronto Maple Leafs walks through the hallway tunnel in their matchup with the Florida Panthers during the first period at Scotiabank Arena on December 3, 2026 in Toronto, Canada. (Photo by Mark Blinch/NHLI via Getty Images)</div><div class="grip"></div></div>
+  <div class="foot"><span class="lbl">PERIOD</span><div class="seg"><button>Pre</button><button class="on">1</button><button>2</button><button>3</button><button>OT</button><button>Post</button></div></div>
+ </div>
+ <div class="card rc">
+  <div class="tabs"><div class="tab on">TOR <i class="ph ph-pencil-simple"></i></div><div class="tab">VERBS <i class="ph ph-pencil-simple"></i></div><div class="tab">FLA <i class="ph ph-pencil-simple"></i></div></div>
+  <div class="grid" id="g"></div>
+  <div class="also"><div class="ch"><em>HC</em>Hiller</div><div class="ch">Players</div><div class="ch">Team</div><div class="ch">Teams</div></div>
+ </div>
+</div>
+<div class="dockarea">
+ <div class="tools"><button><i class="ph ph-copy"></i>Copy</button><button><i class="ph ph-clipboard-text"></i>Paste</button><button><i class="ph ph-arrow-bend-down-left"></i>Paste last</button><button><i class="ph ph-clock-counter-clockwise"></i>History</button><button><i class="ph ph-arrow-clockwise"></i>Refresh</button></div>
+ <div class="dock"><button>‹ Save</button><button class="ftp">FTP</button><button>Save ›</button></div>
+</div>
+</div>
+<div class="notes">
+<b>Caption card owns the period</b>Period becomes the footer strip of the caption card, so the caption and its period read as one thing.
+<b>Roster card owns its tabs</b>TOR · VERBS · FLA become tabs across the top of the roster card. The tab bar is the same height as the Period row, and the selected tab uses the same teal box as the selected period. The player chips are a step lighter than the box so they still stand out. The edit pencils stay on each tab. ALSO sits inside the same card at the bottom.
+<b>Buttons get their own area</b>Copy · Paste · Paste last · History · Refresh and ‹ Save · FTP · Save › live in a dock pinned to the bottom of the panel, on the same dark background with a hairline above it. Same button looks as now.
+<b>Spacing</b>12 px between the two cards and around the edges, so the three areas are easy to tell apart.
+</div></div>
+<script>
+const P=[['Blankenburg',3],['Sissons',15],['MacEwen',19],['Paul',20],['McCabe',22],['Duhaime',24],['Raty',26],['Stecher',28],['Matthews',34],['Mermis',36],['Stolarz',41],['Raddysh',43],['Rielly',44],['Cowan',53],['Bobrovsky',72],['Blueger',73],['Joshua',81],['Marchenko',86],['Nylander',88],['Brisson',90],['Tavares',91],['McKenna',92],['Ekman-Larsson',95],['Roslovic',96]];
+document.getElementById('g').innerHTML=P.map(([n,k])=>`<div class="pt"><s>${n.toUpperCase()}</s><b>${k}</b></div>`).join('');
+document.fonts.ready.then(()=>document.querySelectorAll('.pt s').forEach(e=>{let f=9.5;while(e.scrollWidth>e.parentElement.clientWidth-8&&f>6){f-=.25;e.style.fontSize=f+'px'}}));
+</script></body></html>

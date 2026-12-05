@@ -55,6 +55,7 @@ dependencies:
 
   # App version / build for update prompts
   package_info_plus: ^8.0.0
+  device_info_plus: ^11.3.0
   
   # File picker for importing camera serial numbers
   file_picker: ^8.0.0+1
@@ -81,6 +82,8 @@ dependencies:
   uuid: ^4.6.0
   # System share sheet (AirDrop) on iOS / macOS
   share_plus: ^10.1.4
+  universal_ble: ^3.4.2
+  crypto: ^3.0.8
 
 dev_dependencies:
   flutter_test:

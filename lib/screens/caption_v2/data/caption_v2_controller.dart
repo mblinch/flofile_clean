@@ -59,6 +59,7 @@ import '../../../utils/native_file_picker.dart';
 import '../../../utils/oriented_image_bytes.dart';
 import '../widgets/frame_status_dot.dart';
 import 'burst_groups.dart';
+import 'caption_file_class.dart';
 import 'caption_transfer_payload.dart';
 import 'caption_v2_caption_domain.dart';
 import 'effective_verb_catalog.dart';
@@ -67,6 +68,54 @@ import 'caption_history.dart';
 import 'ftp_history.dart';
 import 'iptc_caption_writer.dart';
 import 'team_abbrev.dart';
+
+/// Snackbar payload after toggling Freeform.
+class FreeformToggleResult {
+  const FreeformToggleResult({
+    required this.hadUserContent,
+    required this.wasExternal,
+    required this.undo,
+  });
+
+  final bool hadUserContent;
+  final bool wasExternal;
+  final CaptionUndoSnapshot undo;
+}
+
+/// Board state for Freeform Undo.
+class CaptionUndoSnapshot {
+  const CaptionUndoSnapshot({
+    required this.selectedPlayers,
+    required this.selectedPlayer,
+    required this.selectedIsHome,
+    required this.teamPlayersIsHome,
+    required this.opposingTeamPlayersIsHome,
+    required this.withTeammatesIsHome,
+    required this.selectedVerb,
+    required this.customVerbPhrase,
+    required this.freeformMode,
+    required this.freeformLead,
+    required this.freeformFrozen,
+    required this.manualCaptionOverride,
+    required this.externalCaptionEdited,
+    required this.captionSelectionStarted,
+  });
+
+  final List<RosterHit> selectedPlayers;
+  final Player? selectedPlayer;
+  final bool selectedIsHome;
+  final bool? teamPlayersIsHome;
+  final bool? opposingTeamPlayersIsHome;
+  final bool? withTeammatesIsHome;
+  final String? selectedVerb;
+  final String customVerbPhrase;
+  final bool freeformMode;
+  final String freeformLead;
+  final bool freeformFrozen;
+  final String? manualCaptionOverride;
+  final bool externalCaptionEdited;
+  final bool captionSelectionStarted;
+}
 
 class LastUsedCombo {
   const LastUsedCombo({
@@ -591,6 +640,10 @@ class CaptionV2Controller extends ChangeNotifier {
   /// Last 10 picked verb keys, newest first.
   List<String> verbIndexHistory = [];
 
+  /// User-curated quick-use verb keys for the remote strip (newest first, max 12).
+  List<String> quickVerbKeys = [];
+  static const int quickVerbLimit = 12;
+
   /// Faint caption preview while searching or burst-remembering a verb.
   String? verbGhostPreview;
 
@@ -720,6 +773,17 @@ class CaptionV2Controller extends ChangeNotifier {
   String? sessionLoadingLabel;
   int sessionGeneration = 0;
 
+  /// Honest 0..1 session/folder load progress (kept for status / remote sync).
+  /// Never decreases within one load.
+  double sessionLoadProgress = 0;
+
+  /// Upper bound of the stage currently running (creep ceiling for the UI).
+  double sessionLoadStageEnd = 0;
+
+  double _sessionLoadStageStart = 0;
+  DateTime? _sessionLoadNotifyAt;
+  Timer? _sessionLoadNotifyTimer;
+
   String get homeAbbr => mlbTeamAbbreviation(homeTeam);
   String get awayAbbr => mlbTeamAbbreviation(awayTeam);
 
@@ -772,6 +836,45 @@ class CaptionV2Controller extends ChangeNotifier {
   String customVerbPhrase = '';
   String lastCustomVerbPhrase = '';
   bool customVerbPinned = false;
+
+  /// Freeform mode — only on via pill tap or restoring a Flo-saved freeform
+  /// frame. Never auto-enabled from classification, and never carried onto
+  /// the next frame after Save.
+  bool freeformMode = false;
+
+  /// User-typed freeform lead (primary colour). Empty → placeholder in UI.
+  String freeformLead = '';
+
+  /// When true, caption text is frozen exactly as typed (period taps ignored).
+  bool freeformFrozen = false;
+
+  /// Session IPTC template Caption from New Session (BOILERPLATE match).
+  String sessionTemplateCaption = '';
+
+  /// Taught boilerplate (normalizeLoose), persisted per session folder.
+  final List<String> taughtBoilerplateLoose = [];
+
+  /// Cached file class per path — compute on load / ingest, never per paint.
+  final Map<String, CaptionFileClass> captionClassByPath = {};
+
+  /// Embedded caption text cached at classify time (for EXTERNAL baseline).
+  final Map<String, String> fileCaptionByPath = {};
+
+  /// Flo XMP meta per path (saved/hash/mode/lead/period).
+  final Map<String, FloCaptionFileMeta> floCaptionMetaByPath = {};
+
+  /// Paths that have been opened (or have an in-memory draft).
+  final Set<String> openedCaptionPaths = {};
+
+  /// Set when a player pick turns Freeform off — UI shows Undo snackbar.
+  CaptionUndoSnapshot? pendingFreeformPlayerUndo;
+
+  /// EXTERNAL frame baseline caption for "Revert to file caption".
+  String? externalFileCaptionBaseline;
+
+  /// True after the user edits an EXTERNAL caption (before save).
+  bool externalCaptionEdited = false;
+
   String lastCustomPlayerName = '';
   String lastCustomPlayerJersey = '';
   bool captionSelectionStarted = false;
@@ -892,6 +995,7 @@ class CaptionV2Controller extends ChangeNotifier {
   /// Which bench wears the dark jersey. Null → use the sport default
   /// (hockey: home dark; basketball/baseball: home light) until picks teach us.
   bool? homeWearsDarkOverride;
+  DateTime? _lastRemoteCaptionChangeAt;
 
   /// +1 per pick that says "home is dark", −1 per pick that says "home is light".
   int _homeDarkVotes = 0;
@@ -1647,6 +1751,12 @@ class CaptionV2Controller extends ChangeNotifier {
     return spans;
   }
 
+  DateTime? get lastRemoteCaptionChangeAt => _lastRemoteCaptionChangeAt;
+
+  void noteRemoteCaptionChange() {
+    _lastRemoteCaptionChangeAt = DateTime.now();
+  }
+
   /// Tip for caption text that did not match a known player, verb, or field.
   String get captionUnmatchedTip {
     if (manualCaptionOverride != null) return 'Typed in the caption box';
@@ -2376,10 +2486,11 @@ class CaptionV2Controller extends ChangeNotifier {
 
   String get originalCaption =>
       _metaFirst(const [
+        // Caption-Abstract is the IPTC caption Photo Mechanic / wires write.
+        'IPTC:Caption-Abstract',
+        'Caption-Abstract',
         'IPTC:Description',
         'Description',
-        'Caption-Abstract',
-        'IPTC:Caption-Abstract',
         'ImageDescription',
         'XMP:Description',
       ]) ??
@@ -2394,6 +2505,75 @@ class CaptionV2Controller extends ChangeNotifier {
     if (sentImages.contains(path)) return FrameState.sent;
     if (savedImages.contains(path)) return FrameState.saved;
     return FrameState.todo;
+  }
+
+  /// EXTERNAL captions show as ON FILE (not CAPTIONED).
+  bool isOnFile(String path) =>
+      captionClassByPath[path] == CaptionFileClass.external &&
+      !captionedImages.contains(path);
+
+  /// Flo-saved caption (hash match). Prefers [captionClassByPath] over the
+  /// prefs-backed [captionedImages] set, which can lag or over-include FTP.
+  bool isFloCaptioned(String path) {
+    final cls = captionClassByPath[path];
+    if (cls != null) return cls == CaptionFileClass.floSaved;
+    return captionedImages.contains(path);
+  }
+
+  /// Drop stale captioned marks that aren't FLO_SAVED (prefs / old FTP path).
+  void rebuildCaptionedFromClasses() {
+    var changed = false;
+    for (final path in imagePaths) {
+      final cls = captionClassByPath[path];
+      if (cls == null) continue;
+      if (cls == CaptionFileClass.floSaved) {
+        if (captionedImages.add(path)) changed = true;
+      } else if (captionedImages.remove(path)) {
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    unawaited(_persistSaved());
+    notifyListeners();
+  }
+
+  /// Apply classification / Freeform restore for the open frame.
+  void _applyOpenFrameCaptionPolicy() {
+    final path = currentPath;
+    if (path == null) return;
+    openedCaptionPaths.add(path);
+
+    // In-memory draft (remembered clicks) wins over classification.
+    if (_restoreClicksOnOpen.contains(path) && _clicksByPath.containsKey(path)) {
+      return;
+    }
+
+    final cls = captionClassByPath[path] ?? CaptionFileClass.blank;
+    final meta = floCaptionMetaByPath[path];
+
+    externalFileCaptionBaseline = cls == CaptionFileClass.external
+        ? (fileCaptionByPath[path] ?? originalCaption)
+        : null;
+    externalCaptionEdited = false;
+
+    // Restore Flo-saved Freeform (user's earlier choice on this frame).
+    if (cls == CaptionFileClass.floSaved &&
+        meta != null &&
+        meta.mode == FloCaptionMark.modeFreeform) {
+      freeformMode = true;
+      freeformLead = meta.lead;
+      freeformFrozen = false;
+      manualCaptionOverride = null;
+      if (meta.period.isNotEmpty) {
+        _applyFreeformPeriodToken(meta.period);
+      }
+      captionSelectionStarted = freeformLead.trim().isNotEmpty;
+      return;
+    }
+
+    freeformMode = false;
+    freeformLead = '';
+    freeformFrozen = false;
   }
 
   FrameState get currentFrameState {
@@ -2665,6 +2845,7 @@ class CaptionV2Controller extends ChangeNotifier {
   }) {
     captionSelectionStarted = true;
     manualCaptionOverride = null;
+    _turnFreeformOff(notify: false);
     // Named athletes + Teammates: keep the picks and fold "teammates" into the
     // lead like another player. Alone, Teammates is a whole-side subject.
     if (kind == TeamSubjectKind.teammates && selectedPlayers.isNotEmpty) {
@@ -2781,7 +2962,8 @@ class CaptionV2Controller extends ChangeNotifier {
     if (aId != null && aId.isNotEmpty && bId != null && bId.isNotEmpty) {
       return aId == bId;
     }
-    return a.fullName == b.fullName && a.jerseyNumber == b.jerseyNumber;
+    return a.fullName.trim() == b.fullName.trim() &&
+        (a.jerseyNumber ?? '').trim() == (b.jerseyNumber ?? '').trim();
   }
 
   String get verbChipLabel {
@@ -2808,6 +2990,227 @@ class CaptionV2Controller extends ChangeNotifier {
     return false;
   }
 
+  /// Cached class for the open frame, or null before classify finishes.
+  CaptionFileClass? get currentCaptionClassOrNull {
+    final path = currentPath;
+    if (path == null) return null;
+    return captionClassByPath[path];
+  }
+
+  /// Cached class for the open frame (BLANK when unknown).
+  CaptionFileClass get currentCaptionClass =>
+      currentCaptionClassOrNull ?? CaptionFileClass.blank;
+
+  /// User typed a freeform lead.
+  bool get hasFreeformLead => freeformLead.trim().isNotEmpty;
+
+  /// Player-chip empty state (BLANK / BOILERPLATE, Freeform off, no subject).
+  bool get showsPlayerTemplateEmpty {
+    if (freeformMode || hasCaptionSubject) return false;
+    if (manualCaptionOverride != null) return false;
+    if (showsFileCaption) return false;
+    final cls = currentCaptionClassOrNull;
+    // Not classified yet — only empty when the file caption is empty too.
+    if (cls == null) return originalCaption.trim().isEmpty;
+    return cls == CaptionFileClass.blank ||
+        cls == CaptionFileClass.boilerplate;
+  }
+
+  /// Show the file's existing caption (FLO_SAVED verb / EXTERNAL).
+  ///
+  /// Pin-only state (restored player/verb pins with no real user picks) must
+  /// not hide an original / Flo file caption — otherwise sticking pins after
+  /// Save make every next frame look blank / wipe the IPTC caption. Pins only
+  /// compose over a file caption once the user clicks something beyond pins.
+  bool get showsFileCaption {
+    if (freeformMode) return false;
+    if (manualCaptionOverride != null) return false;
+    // Real frame picks (not just restored pins) compose over the file caption.
+    if (_frameHasUserClicks || hasTeamPlayersSubject) {
+      if (hasCaptionSubject && hasVerbSelection) return false;
+      if (hasCaptionSubject) return false;
+    }
+    final cls = currentCaptionClassOrNull;
+    if (cls == CaptionFileClass.floSaved ||
+        cls == CaptionFileClass.external) {
+      return true;
+    }
+    // Before classify: still show whatever is on the file.
+    if (cls == null && originalCaption.trim().isNotEmpty) return true;
+    // Classify missed / blank, but IPTC still has text — show it.
+    final path = currentPath;
+    final cached =
+        path == null ? '' : (fileCaptionByPath[path] ?? '').trim();
+    if (cached.isNotEmpty && cls != CaptionFileClass.boilerplate) {
+      return true;
+    }
+    if (originalCaption.trim().isNotEmpty &&
+        cls != CaptionFileClass.boilerplate) {
+      return true;
+    }
+    return false;
+  }
+
+  /// EXTERNAL label above the caption ("From file" / revert). Null once saved.
+  String? get fileCaptionLabel {
+    if (currentCaptionClass != CaptionFileClass.external) return null;
+    final path = currentPath;
+    if (path != null &&
+        captionedImages.contains(path) &&
+        !externalCaptionEdited) {
+      return null;
+    }
+    if (externalCaptionEdited) return 'Edited · Revert to file caption';
+    return 'From file';
+  }
+
+  /// Non-empty lead, or player+verb, or frozen freeform text.
+  bool get hasFreeformUserContent {
+    if (freeformFrozen) {
+      final text = (manualCaptionOverride ?? displayedCaption).trim();
+      return text.isNotEmpty;
+    }
+    return hasFreeformLead;
+  }
+
+  static const String freeformEmptyLeadHint = "Type what's happening first.";
+
+  /// Toggle Freeform on (pill). Returns snackbar kind for UI.
+  ///
+  /// [hadUserContent] true → UI shows "Switched to Freeform · Undo".
+  FreeformToggleResult turnFreeformOn() {
+    final hadContent = hasCaptionSubject ||
+        hasFreeformLead ||
+        (manualCaptionOverride?.trim().isNotEmpty ?? false) ||
+        (showsFileCaption && originalCaption.trim().isNotEmpty);
+    final wasExternal = currentCaptionClass == CaptionFileClass.external &&
+        originalCaption.trim().isNotEmpty;
+    final previous = _captureCaptionUndoSnapshot();
+
+    selectedPlayers.clear();
+    selectedPlayer = null;
+    _clearTeamPlayersSubject();
+    withTeammatesIsHome = null;
+    selectedVerb = null;
+    if (!customVerbPinned) {
+      customVerbPhrase = '';
+    }
+    celebrationType = null;
+    verbModifierSelections.clear();
+    rbi = 0;
+    selectedBase = null;
+    manualCaptionOverride = null;
+    freeformMode = true;
+    freeformFrozen = false;
+    freeformLead = '';
+    externalCaptionEdited = false;
+    captionSelectionStarted = true;
+    _syncKeywords();
+    notifyListeners();
+    return FreeformToggleResult(
+      hadUserContent: hadContent,
+      wasExternal: wasExternal,
+      undo: previous,
+    );
+  }
+
+  /// Turn Freeform off (pill again or player pick).
+  FreeformToggleResult turnFreeformOff({bool notify = true}) {
+    final previous = _captureCaptionUndoSnapshot();
+    final hadContent = freeformMode &&
+        (hasFreeformLead ||
+            freeformFrozen ||
+            (manualCaptionOverride?.trim().isNotEmpty ?? false));
+    _turnFreeformOff(notify: false);
+    if (notify) notifyListeners();
+    return FreeformToggleResult(
+      hadUserContent: hadContent,
+      wasExternal: false,
+      undo: previous,
+    );
+  }
+
+  void _turnFreeformOff({required bool notify}) {
+    freeformMode = false;
+    freeformLead = '';
+    freeformFrozen = false;
+    if (notify) notifyListeners();
+  }
+
+  /// Restore a prior caption board after Undo on the Freeform snackbar.
+  void restoreCaptionUndoSnapshot(CaptionUndoSnapshot snap) {
+    selectedPlayers
+      ..clear()
+      ..addAll(snap.selectedPlayers);
+    selectedPlayer = snap.selectedPlayer;
+    selectedIsHome = snap.selectedIsHome;
+    teamPlayersIsHome = snap.teamPlayersIsHome;
+    opposingTeamPlayersIsHome = snap.opposingTeamPlayersIsHome;
+    withTeammatesIsHome = snap.withTeammatesIsHome;
+    selectedVerb = snap.selectedVerb;
+    customVerbPhrase = snap.customVerbPhrase;
+    freeformMode = snap.freeformMode;
+    freeformLead = snap.freeformLead;
+    freeformFrozen = snap.freeformFrozen;
+    manualCaptionOverride = snap.manualCaptionOverride;
+    externalCaptionEdited = snap.externalCaptionEdited;
+    captionSelectionStarted = snap.captionSelectionStarted;
+    _syncPrimaryPlayer();
+    _syncKeywords();
+    notifyListeners();
+  }
+
+  CaptionUndoSnapshot _captureCaptionUndoSnapshot() {
+    return CaptionUndoSnapshot(
+      selectedPlayers: List<RosterHit>.from(selectedPlayers),
+      selectedPlayer: selectedPlayer,
+      selectedIsHome: selectedIsHome,
+      teamPlayersIsHome: teamPlayersIsHome,
+      opposingTeamPlayersIsHome: opposingTeamPlayersIsHome,
+      withTeammatesIsHome: withTeammatesIsHome,
+      selectedVerb: selectedVerb,
+      customVerbPhrase: customVerbPhrase,
+      freeformMode: freeformMode,
+      freeformLead: freeformLead,
+      freeformFrozen: freeformFrozen,
+      manualCaptionOverride: manualCaptionOverride,
+      externalCaptionEdited: externalCaptionEdited,
+      captionSelectionStarted: captionSelectionStarted,
+    );
+  }
+
+  /// Part E — teach this EXTERNAL caption as session boilerplate.
+  Future<void> treatCurrentCaptionAsTemplate() async {
+    final caption = (externalFileCaptionBaseline ?? originalCaption).trim();
+    if (caption.isEmpty) return;
+    final loose = CaptionFileClassifiers.normalizeLoose(caption);
+    if (loose.isEmpty) return;
+    if (!taughtBoilerplateLoose.contains(loose)) {
+      taughtBoilerplateLoose.add(loose);
+      await _persistTaughtBoilerplate();
+    }
+    await _reclassifyNeverOpenedFrames();
+    notifyListeners();
+  }
+
+  /// Revert an edited EXTERNAL caption to the file text.
+  CaptionUndoSnapshot? takePendingFreeformPlayerUndo() {
+    final snap = pendingFreeformPlayerUndo;
+    pendingFreeformPlayerUndo = null;
+    return snap;
+  }
+
+  void revertToFileCaption() {
+    final baseline = externalFileCaptionBaseline;
+    if (baseline == null) return;
+    manualCaptionOverride = null;
+    externalCaptionEdited = false;
+    freeformMode = false;
+    freeformLead = '';
+    freeformFrozen = false;
+    notifyListeners();
+  }
+
   String get rbiChipLabel => rbi > 0 ? 'RBI $rbi' : '';
 
   String get baseChipLabel {
@@ -2823,6 +3226,7 @@ class CaptionV2Controller extends ChangeNotifier {
         return 3;
       case 'basketball':
       case 'wnba':
+      case 'football':
         return 4;
       case 'soccer':
         return 2;
@@ -2867,11 +3271,33 @@ class CaptionV2Controller extends ChangeNotifier {
         return 'Half/Quarter';
       case 'hockey':
         return 'Period';
+      case 'football':
+        return 'QTR';
       case 'soccer':
         return 'Half';
       case 'baseball':
       default:
         return 'Inning';
+    }
+  }
+
+  /// Compact track label for mobile/remote (reflects basketball half vs quarter).
+  String get timingTrackLabel {
+    if (supportsTimingHalves) {
+      return timingByQuarter ? 'QTR' : 'HALF';
+    }
+    return timingUnitTitle;
+  }
+
+  /// Extra-time chip label (OT / ET / X).
+  String get timingExtraLabel {
+    switch (sport.toLowerCase()) {
+      case 'soccer':
+        return 'ET';
+      case 'baseball':
+        return 'X';
+      default:
+        return 'OT';
     }
   }
 
@@ -3087,8 +3513,18 @@ class CaptionV2Controller extends ChangeNotifier {
   /// Builds as soon as a player is selected (even before a verb), so the
   /// configured caption style can still wrap date / venue / byline around a
   /// partial body — matching V1.
+  ///
+  /// Freeform (pill on): lead + matchup clause. Never auto-opens Freeform.
   String buildCaptionBody() {
-    if (!hasCaptionSubject) return '';
+    if (freeformMode && !hasCaptionSubject) {
+      if (freeformFrozen && manualCaptionOverride != null) {
+        return manualCaptionOverride!.trim();
+      }
+      return _freeformCaptionBody();
+    }
+    if (!hasCaptionSubject) {
+      return '';
+    }
     final lead = hasTeamPlayersSubject
         ? _teamPlayersLead(captionTemplate)
         : _playerLead(captionTemplate);
@@ -3122,6 +3558,82 @@ class CaptionV2Controller extends ChangeNotifier {
     }
     // e.g. "head coach Jim Hiller …" → "Head coach Jim Hiller …"
     return _capitalizeSentenceStart(raw);
+  }
+
+  /// Matchup timing clause naming both clubs (visitor first).
+  String freeformMatchupClause() {
+    return CaptionV2CaptionDomain.betweenTeamsTimingClause(
+      timingPhrase: timingCaptionClause,
+      awayTeam: awayTeam,
+      homeTeam: homeTeam,
+    ).trim();
+  }
+
+  /// Strip trailing spaces/punctuation from the freeform lead before joining.
+  static String _stripLeadTrailing(String lead) {
+    return lead.trimRight().replaceFirst(RegExp(r'[\s.,;:!?]+$'), '').trim();
+  }
+
+  /// Freeform body: lead + live matchup clause (not frozen).
+  /// Keeps the lead's casing as typed — no forced sentence capital.
+  String _freeformCaptionBody({String? leadOverride}) {
+    final rawLead = (leadOverride ?? freeformLead).trim();
+    final lead = _stripLeadTrailing(rawLead);
+    final clause = freeformMatchupClause();
+    if (lead.isNotEmpty) {
+      if (clause.isEmpty) return lead;
+      return '$lead $clause'.replaceAll(RegExp(r'\s+'), ' ').trim();
+    }
+    // Empty lead — body is just the clause; UI paints the placeholder.
+    return clause;
+  }
+
+  /// Period token written to XMP-flofile:CaptionPeriod.
+  String freeformPeriodToken() {
+    if (preGame) return 'pre';
+    if (postGame) return 'post';
+    if (timingHalf == '1H') return '1H';
+    if (timingHalf == '2H') return '2H';
+    final max = timingRegulationCount;
+    final s = sport.toLowerCase();
+    if (inning > max && s != 'baseball') {
+      if (s == 'soccer') return 'et';
+      return 'ot';
+    }
+    return '$inning';
+  }
+
+  void _applyFreeformPeriodToken(String token) {
+    final t = token.trim().toLowerCase();
+    if (t.isEmpty) return;
+    if (t == 'pre') {
+      setPre(true);
+      return;
+    }
+    if (t == 'post') {
+      setPost(true);
+      return;
+    }
+    if (t == '1h') {
+      setTimingHalf('1H');
+      return;
+    }
+    if (t == '2h') {
+      setTimingHalf('2H');
+      return;
+    }
+    if (t == 'ot' || t == 'et' || t == 'so') {
+      setPre(false);
+      setPost(false);
+      inning = timingRegulationCount + 1;
+      timingHalf = null;
+      notifyListeners();
+      return;
+    }
+    final n = int.tryParse(t);
+    if (n != null && n > 0) {
+      setInning(n);
+    }
   }
 
   /// Uppercase the first letter when a lowercase title opens the sentence.
@@ -3244,7 +3756,9 @@ class CaptionV2Controller extends ChangeNotifier {
     return 'against $target $timingCaptionClause';
   }
 
-  bool get hasCompleteCaption => hasCaptionSubject && hasVerbSelection;
+  bool get hasCompleteCaption =>
+      (hasCaptionSubject && hasVerbSelection) ||
+      (freeformMode && hasFreeformUserContent);
 
   Map<String, String> captionValues() {
     final caption = buildCaptionSentence();
@@ -3825,6 +4339,7 @@ class CaptionV2Controller extends ChangeNotifier {
     verbIndexHistoryLimit = await _prefs!.getVerbIndexHistoryLimit();
     verbIndexShowHistory = await _prefs!.getVerbIndexShowHistory();
     verbIndexHistory = await _prefs!.getVerbIndexHistory();
+    quickVerbKeys = await _prefs!.getQuickVerbs(sport: sport);
     _verbUsageCounts = await _prefs!.getVerbUsageCountsForSport(sport);
     await _loadVerbCatalog();
     await _loadFavoritePlayers();
@@ -4058,6 +4573,17 @@ class CaptionV2Controller extends ChangeNotifier {
     customVerbPhrase = '';
     lastCustomVerbPhrase = '';
     customVerbPinned = false;
+    freeformMode = false;
+    freeformLead = '';
+    freeformFrozen = false;
+    sessionTemplateCaption = '';
+    taughtBoilerplateLoose.clear();
+    captionClassByPath.clear();
+    fileCaptionByPath.clear();
+    floCaptionMetaByPath.clear();
+    openedCaptionPaths.clear();
+    externalFileCaptionBaseline = null;
+    externalCaptionEdited = false;
     lastCustomPlayerName = '';
     lastCustomPlayerJersey = '';
     captionSelectionStarted = false;
@@ -4090,12 +4616,15 @@ class CaptionV2Controller extends ChangeNotifier {
     sessionLoading = true;
     sessionLoadingLabel = 'Loading rosters…';
     sessionReady = false;
+    _resetSessionLoadProgress();
+    _beginLoadStage(0.0, 0.10);
     notifyListeners();
 
     _api.setSport(sport);
     await _prefs?.saveCurrentSport(sport);
     await reloadApplicationModes();
     await _loadVerbCatalog();
+    quickVerbKeys = await _prefs?.getQuickVerbs(sport: sport) ?? const [];
     await _loadFavoritePlayers();
     await _loadCaptionStyleCatalog();
 
@@ -4103,6 +4632,7 @@ class CaptionV2Controller extends ChangeNotifier {
       homeOverride: homeRosterOverride,
       awayOverride: singleTeamMode ? const <Player>[] : awayRosterOverride,
     );
+    _setLoadStageFraction(1.0);
     sessionLoadingLabel = 'Loading images…';
     notifyListeners();
     await loadFolder(folderPath);
@@ -4115,6 +4645,7 @@ class CaptionV2Controller extends ChangeNotifier {
     await _preloadSessionDuringLoad();
     await applyDatedRosterHistory(chooseOlderRoster: chooseOlderRoster);
 
+    _completeSessionLoadProgress();
     sessionLoading = false;
     sessionLoadingLabel = null;
     sessionReady = true;
@@ -4134,24 +4665,38 @@ class CaptionV2Controller extends ChangeNotifier {
     final generation = sessionGeneration;
 
     // 1) Enough strip thumbs that the filmstrip isn't all spinners.
+    _beginLoadStage(0.40, 0.82);
     await _preloadThumbsDuringLoad(generation);
     if (generation != sessionGeneration || !sessionLoading) return;
 
-    // 2) Current + neighbor main previews.
+    // 2) Current + neighbor main previews. Cap wait so a slow decode can't
+    // hang session open (and the Bluetooth remote) forever.
+    _beginLoadStage(0.82, 0.92);
     _setSessionLoadingLabel('Preparing preview…');
     final previewGen = ++_previewWarmGeneration;
-    await _warmPreviews(previewGen);
+    try {
+      await _warmPreviews(previewGen).timeout(const Duration(seconds: 8));
+    } on TimeoutException {
+      // Continue opening; background warm keeps going via [_schedulePreviewWarmup].
+    }
+    _setLoadStageFraction(1.0);
     if (generation != sessionGeneration || !sessionLoading) return;
 
     // 3) Sample home/away jersey colours before OCR so the first matches
-    // already know which bench is which.
+    // already know which bench is which. Don't move progress while open.
     await _awaitJerseyColorsIfNeeded(generation);
     if (generation != sessionGeneration || !sessionLoading) return;
 
     // 4) Text recognition for the frame they'll see first. The rest of the
     // folder keeps scanning after the session opens.
     if (jerseyOcrEnabled) {
+      _beginLoadStage(0.92, 0.99);
       await _prescanJerseyOcrDuringLoad(generation);
+      _setLoadStageFraction(1.0);
+    } else {
+      sessionLoadProgress = math.max(sessionLoadProgress, 0.99);
+      sessionLoadStageEnd = 0.99;
+      notifyListeners();
     }
   }
 
@@ -4199,37 +4744,39 @@ class CaptionV2Controller extends ChangeNotifier {
       ...paths.sublist(0, index),
     ];
     final thumbGen = ++_thumbWarmGeneration;
-    const wave = 24;
     final budget = ordered.length < _loadThumbBudget
         ? ordered.length
         : _loadThumbBudget;
-    var done = 0;
     _setSessionLoadingLabel('Warming thumbnails 0/$budget…');
+    _setLoadStageFraction(0);
 
-    for (var i = 0; i < budget; i += wave) {
-      if (generation != sessionGeneration ||
-          thumbGen != _thumbWarmGeneration ||
-          !sessionLoading) {
-        return;
-      }
-      final end = (i + wave).clamp(0, budget);
-      final slice = ordered.sublist(i, end);
-      await OrientedImageBytes.prefetchAll(
-        [
-          for (final path in slice)
-            OrientedPrefetchJob(
-              path: path,
-              maxWidth: OrientedImageBytes.thumbMaxWidth,
-            ),
-        ],
-        isCurrent: () =>
-            generation == sessionGeneration &&
-            thumbGen == _thumbWarmGeneration &&
-            sessionLoading,
-      );
-      done = end;
-      _setSessionLoadingLabel('Warming thumbnails $done/$budget…');
+    if (generation != sessionGeneration ||
+        thumbGen != _thumbWarmGeneration ||
+        !sessionLoading) {
+      return;
     }
+    await OrientedImageBytes.prefetchAll(
+      [
+        for (final path in ordered.take(budget))
+          OrientedPrefetchJob(
+            path: path,
+            maxWidth: OrientedImageBytes.thumbMaxWidth,
+          ),
+      ],
+      isCurrent: () =>
+          generation == sessionGeneration &&
+          thumbGen == _thumbWarmGeneration &&
+          sessionLoading,
+      onProgress: (done, total) {
+        if (generation != sessionGeneration ||
+            thumbGen != _thumbWarmGeneration ||
+            !sessionLoading) {
+          return;
+        }
+        _setLoadStageFraction(total == 0 ? 1.0 : done / total);
+        _setSessionLoadingLabel('Warming thumbnails $done/$total…');
+      },
+    );
   }
 
   /// One frame on the loading screen. A stuck Vision pass must not hold the
@@ -4367,7 +4914,11 @@ class CaptionV2Controller extends ChangeNotifier {
   }
 
   void _reconcileSelectedPlayersAfterRosterChange() {
-    pinnedPlayer = _resolvePinnedPlayer();
+    // Refresh the pinned Player object from roster when possible — never
+    // clear the pin just because the resolve missed (that was wiping pins
+    // after save / roster reloads).
+    final resolvedPin = _resolvePinnedPlayer();
+    if (resolvedPin != null) pinnedPlayer = resolvedPin;
     if (selectedPlayers.isEmpty) {
       _syncPrimaryPlayer();
       return;
@@ -4427,6 +4978,7 @@ class CaptionV2Controller extends ChangeNotifier {
     sessionReady = false;
     sessionLoading = false;
     sessionLoadingLabel = null;
+    _resetSessionLoadProgress();
     imagePaths = [];
     currentIndex = 0;
     selectedImagePaths.clear();
@@ -4447,6 +4999,11 @@ class CaptionV2Controller extends ChangeNotifier {
     customVerbPhrase = '';
     lastCustomVerbPhrase = '';
     customVerbPinned = false;
+    freeformMode = false;
+    freeformLead = '';
+    freeformFrozen = false;
+    externalFileCaptionBaseline = null;
+    externalCaptionEdited = false;
     lastCustomPlayerName = '';
     lastCustomPlayerJersey = '';
     personality = '';
@@ -5114,8 +5671,67 @@ class CaptionV2Controller extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _resetSessionLoadProgress() {
+    sessionLoadProgress = 0;
+    sessionLoadStageEnd = 0;
+    _sessionLoadStageStart = 0;
+    _sessionLoadNotifyTimer?.cancel();
+    _sessionLoadNotifyTimer = null;
+    _sessionLoadNotifyAt = null;
+  }
+
+  void _completeSessionLoadProgress() {
+    sessionLoadProgress = 1.0;
+    sessionLoadStageEnd = 1.0;
+    _sessionLoadStageStart = 1.0;
+    _sessionLoadNotifyTimer?.cancel();
+    _sessionLoadNotifyTimer = null;
+    _sessionLoadNotifyAt = DateTime.now();
+  }
+
+  /// Starts a progress stage. Always notifies (not throttled).
+  void _beginLoadStage(double start, double end) {
+    sessionLoadProgress = math.max(sessionLoadProgress, start);
+    sessionLoadStageEnd = end;
+    _sessionLoadStageStart = start;
+    _sessionLoadNotifyTimer?.cancel();
+    _sessionLoadNotifyTimer = null;
+    _sessionLoadNotifyAt = DateTime.now();
+    notifyListeners();
+  }
+
+  /// Advances fraction within the current stage. Notifies ≤ every 100 ms.
+  void _setLoadStageFraction(double f) {
+    final start = _sessionLoadStageStart;
+    final end = sessionLoadStageEnd;
+    final next = math.max(
+      sessionLoadProgress,
+      start + (end - start) * f.clamp(0.0, 1.0),
+    );
+    if (next == sessionLoadProgress) return;
+    sessionLoadProgress = next;
+    final now = DateTime.now();
+    final last = _sessionLoadNotifyAt;
+    if (last != null && now.difference(last) < const Duration(milliseconds: 100)) {
+      _sessionLoadNotifyTimer ??= Timer(const Duration(milliseconds: 100), () {
+        _sessionLoadNotifyTimer = null;
+        if (!sessionLoading) return;
+        _sessionLoadNotifyAt = DateTime.now();
+        notifyListeners();
+      });
+      return;
+    }
+    _sessionLoadNotifyTimer?.cancel();
+    _sessionLoadNotifyTimer = null;
+    _sessionLoadNotifyAt = now;
+    notifyListeners();
+  }
+
   Future<void> loadFolder(String dirPath) async {
     final blockingLoad = sessionReady;
+    // Startup applyStartup owns progress bands; mid-session blockingLoad uses
+    // its own 0→1 bands.
+    final startupLoad = !sessionReady && sessionLoading;
     loadingImages = true;
     // Drop prior shoot's captions immediately; restore after scan if this
     // folder already has saved history.
@@ -5123,6 +5739,10 @@ class CaptionV2Controller extends ChangeNotifier {
     if (blockingLoad) {
       sessionLoading = true;
       sessionLoadingLabel = 'Loading images…';
+      _resetSessionLoadProgress();
+      _beginLoadStage(0.0, 0.25);
+    } else if (startupLoad) {
+      _beginLoadStage(0.10, 0.20);
     }
     notifyListeners();
     final generation = ++_folderWatchGeneration;
@@ -5145,6 +5765,8 @@ class CaptionV2Controller extends ChangeNotifier {
       final ready = <String>[];
       final pending = <String>[];
       final recentCutoff = DateTime.now().subtract(const Duration(minutes: 2));
+      final listedCount = listed.length;
+      var checked = 0;
       for (final path in listed) {
         var includeNow = true;
         try {
@@ -5160,6 +5782,15 @@ class CaptionV2Controller extends ChangeNotifier {
         } else {
           pending.add(path);
         }
+        checked++;
+        if (blockingLoad || startupLoad) {
+          _setLoadStageFraction(
+            listedCount == 0 ? 1.0 : checked / listedCount,
+          );
+        }
+      }
+      if (blockingLoad || startupLoad) {
+        _setLoadStageFraction(1.0);
       }
       if (generation != _folderWatchGeneration) return;
       ready.sort();
@@ -5186,10 +5817,22 @@ class CaptionV2Controller extends ChangeNotifier {
       _startFolderWatch(dirPath, generation);
       // Wait for saved/uploaded marks + preview EXIF before revealing the UI,
       // so header/footer and status icons don't pop in later.
+      if (blockingLoad) {
+        _beginLoadStage(0.25, 0.85);
+      } else if (startupLoad) {
+        _beginLoadStage(0.20, 0.40);
+      }
       await _finishFolderMetadata(dirPath, generation);
       if (generation != _folderWatchGeneration) return;
       await _loadCaptionHistoryForFolder(dirPath);
+      if (blockingLoad || startupLoad) {
+        _setLoadStageFraction(1.0);
+      }
       if (generation != _folderWatchGeneration) return;
+      if (blockingLoad) {
+        _beginLoadStage(0.85, 1.0);
+        _setLoadStageFraction(1.0);
+      }
       unawaited(_ingestFolderAdditions(generation));
       for (final path in pending) {
         unawaited(_addImageWhenReady(path, generation));
@@ -5198,6 +5841,7 @@ class CaptionV2Controller extends ChangeNotifier {
       if (generation == _folderWatchGeneration) {
         loadingImages = false;
         if (blockingLoad) {
+          _completeSessionLoadProgress();
           sessionLoading = false;
           sessionLoadingLabel = null;
         }
@@ -5224,10 +5868,19 @@ class CaptionV2Controller extends ChangeNotifier {
       return;
     }
 
+    // Four equal bumps across metadata + caption history (caller finishes #4).
+    const metaSteps = 4;
+    var step = 0;
+    void bumpMeta() {
+      step++;
+      if (sessionLoading) _setLoadStageFraction(step / metaSteps);
+    }
+
     _setSessionLoadingLabel(
       'Reading capture times 0/${imagePaths.length}…',
     );
     await _loadCaptureTimes();
+    bumpMeta();
     if (generation != _folderWatchGeneration) return;
     // [_loadCaptureTimes] re-sorts by capture time. Always keep the first
     // frame selected — restoring the pre-sort path jumped into the middle
@@ -5236,20 +5889,236 @@ class CaptionV2Controller extends ChangeNotifier {
     notifyListeners();
 
     _setSessionLoadingLabel('Checking saved & uploaded status…');
-    final marked = await FloCaptionMark.savedPaths(List<String>.from(imagePaths));
+    final floMeta =
+        await FloCaptionMark.readMeta(List<String>.from(imagePaths));
+    bumpMeta();
     if (generation != _folderWatchGeneration) return;
+    floCaptionMetaByPath
+      ..clear()
+      ..addAll(floMeta);
+    final marked = {
+      for (final e in floMeta.entries)
+        if (e.value.saved) e.key,
+    };
     savedImages.addAll(marked);
     captionedImages.addAll(marked);
     // Chirp after saved status is known so already-captioned bursts stay quiet.
     _maybePlayBurstDetectionSound(null);
     await _restoreSavedPrefs(dirPath);
+    await _restoreTaughtBoilerplate(dirPath);
     _restoreSentFromFtpHistory();
+    await _hydrateSessionTemplateCaption();
     await _applyIptcTemplateOnImportIfEnabled();
+    if (generation != _folderWatchGeneration) return;
+
+    _setSessionLoadingLabel('Checking folder captions…');
+    await _classifyFolderCaptions(paths: List<String>.from(imagePaths));
     if (generation != _folderWatchGeneration) return;
 
     _setSessionLoadingLabel('Loading photo details…');
     await _refreshFrameIptc();
+    bumpMeta();
+    _applyOpenFrameCaptionPolicy();
     notifyListeners();
+  }
+
+  Future<void> _hydrateSessionTemplateCaption() async {
+    final preset = await _loadSelectedIptcPreset();
+    sessionTemplateCaption =
+        IptcTemplateApplyService.lookupValue(preset, 'Caption')?.trim() ??
+            preset['Caption']?.trim() ??
+            preset['IPTC:Caption-Abstract']?.trim() ??
+            preset['Caption-Abstract']?.trim() ??
+            '';
+  }
+
+  Future<void> _restoreTaughtBoilerplate(String folder) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final list =
+          prefs.getStringList('caption_v2_taught_bp_${folder.hashCode}') ??
+              const [];
+      taughtBoilerplateLoose
+        ..clear()
+        ..addAll(list);
+    } catch (_) {}
+  }
+
+  Future<void> _persistTaughtBoilerplate() async {
+    if (imagePaths.isEmpty) return;
+    final folder = p.dirname(imagePaths.first);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(
+        'caption_v2_taught_bp_${folder.hashCode}',
+        taughtBoilerplateLoose,
+      );
+    } catch (_) {}
+  }
+
+  /// Classify captions for [paths] (full folder or a new ingest batch).
+  Future<void> _classifyFolderCaptions({
+    required List<String> paths,
+    bool onlyNeverOpened = false,
+  }) async {
+    final targets = onlyNeverOpened
+        ? [
+            for (final path in paths)
+              if (!openedCaptionPaths.contains(path) &&
+                  !_clicksByPath.containsKey(path))
+                path,
+          ]
+        : List<String>.from(paths);
+    if (targets.isEmpty) return;
+
+    final captions = Map<String, String>.from(
+      await _captionsEmbeddedInPaths(targets),
+    );
+    // Refresh Flo meta for targets that may be new.
+    final missingMeta = [
+      for (final path in targets)
+        if (!floCaptionMetaByPath.containsKey(path)) path,
+    ];
+    if (missingMeta.isNotEmpty) {
+      floCaptionMetaByPath.addAll(await FloCaptionMark.readMeta(missingMeta));
+    }
+
+    // Shared-boilerplate step needs the full never-opened pool.
+    final peerPaths = onlyNeverOpened
+        ? [
+            for (final path in imagePaths)
+              if (!openedCaptionPaths.contains(path)) path,
+          ]
+        : targets;
+    if (onlyNeverOpened && peerPaths.length > targets.length) {
+      captions.addAll(
+        await _captionsEmbeddedInPaths([
+          for (final path in peerPaths)
+            if (!captions.containsKey(path)) path,
+        ]),
+      );
+    }
+
+    final probePaths = onlyNeverOpened ? peerPaths : targets;
+    final probes = <CaptionFileProbe>[
+      for (final path in probePaths)
+        CaptionFileProbe(
+          path: path,
+          caption: captions[path] ?? '',
+          captionSaved: floCaptionMetaByPath[path]?.saved ?? false,
+          captionHash: floCaptionMetaByPath[path]?.hash ?? '',
+          captionMode: floCaptionMetaByPath[path]?.mode ?? '',
+          captionLead: floCaptionMetaByPath[path]?.lead ?? '',
+          captionPeriod: floCaptionMetaByPath[path]?.period ?? '',
+          captureTime: captureByPath[path],
+        ),
+    ];
+
+    final classified = classifyCaptionFiles(
+      probes: probes,
+      sessionTemplateCaption: sessionTemplateCaption,
+      taughtBoilerplateLoose: taughtBoilerplateLoose,
+    );
+    for (final path in targets) {
+      final cls = classified[path];
+      if (cls != null) captionClassByPath[path] = cls;
+      fileCaptionByPath[path] = captions[path] ?? '';
+    }
+
+    // CAPTIONED only when class is FLO_SAVED. Clear prefs/FTP leftovers so
+    // EXTERNAL / blank / boilerplate still show under Needs caption.
+    for (final path in targets) {
+      final cls = captionClassByPath[path];
+      if (cls == CaptionFileClass.floSaved) {
+        captionedImages.add(path);
+        savedImages.add(path);
+      } else {
+        captionedImages.remove(path);
+      }
+    }
+    unawaited(_persistSaved());
+  }
+
+  Future<void> _reclassifyNeverOpenedFrames() async {
+    await _classifyFolderCaptions(
+      paths: List<String>.from(imagePaths),
+      onlyNeverOpened: true,
+    );
+  }
+
+  /// Re-run folder classification (e.g. after select-all demotion rules change).
+  Future<void> reclassifyAllFolderCaptions() async {
+    if (imagePaths.isEmpty) return;
+    await _classifyFolderCaptions(paths: List<String>.from(imagePaths));
+    notifyListeners();
+  }
+
+  /// Lightweight caption-only read for folder boilerplate detection.
+  Future<Map<String, String>> _captionsEmbeddedInPaths(
+    List<String> paths,
+  ) async {
+    if (paths.isEmpty) return const {};
+    if (FloFileStorage.isMobilePlatform) {
+      final out = <String, String>{};
+      for (final path in paths) {
+        final meta = await DartJpegMetadataReader.readFile(path);
+        if (meta == null) continue;
+        final caption = _captionFromMetaMap(meta);
+        if (caption != null) out[path] = caption;
+      }
+      return out;
+    }
+    final out = <String, String>{};
+    const chunk = 40;
+    for (var i = 0; i < paths.length; i += chunk) {
+      final end = i + chunk > paths.length ? paths.length : i + chunk;
+      final slice = paths.sublist(i, end);
+      try {
+        final proc = await ExiftoolHelper.run([
+          '-j',
+          '-Caption-Abstract',
+          '-IPTC:Caption-Abstract',
+          '-Description',
+          '-IPTC:Description',
+          '-XMP:Description',
+          '-ImageDescription',
+          ...slice,
+        ]);
+        if (!proc.isSuccess || proc.stdoutText.trim().isEmpty) continue;
+        final decoded = jsonDecode(proc.stdoutText);
+        if (decoded is! List) continue;
+        for (var j = 0; j < decoded.length; j++) {
+          final item = decoded[j];
+          if (item is! Map) continue;
+          final map = Map<String, dynamic>.from(item);
+          final source = map['SourceFile']?.toString();
+          final path = (source != null && source.isNotEmpty)
+              ? source
+              : (j < slice.length ? slice[j] : null);
+          if (path == null || path.isEmpty) continue;
+          final caption = _captionFromMetaMap(map);
+          if (caption != null) out[path] = caption;
+          if (j < slice.length) out[slice[j]] = caption ?? '';
+        }
+      } catch (_) {}
+    }
+    return out;
+  }
+
+  static String? _captionFromMetaMap(Map<String, dynamic> meta) {
+    for (final key in const [
+      // Caption-Abstract is the IPTC caption Photo Mechanic / wires write.
+      'IPTC:Caption-Abstract',
+      'Caption-Abstract',
+      'IPTC:Description',
+      'Description',
+      'ImageDescription',
+      'XMP:Description',
+    ]) {
+      final value = meta[key]?.toString().trim() ?? '';
+      if (value.isNotEmpty) return value;
+    }
+    return null;
   }
 
   /// Re-apply successful FTP history onto [sentImages] for this folder.
@@ -5261,7 +6130,8 @@ class CaptionV2Controller extends ChangeNotifier {
       if (!inFolder.contains(entry.path)) continue;
       sentImages.add(entry.path);
       savedImages.add(entry.path);
-      captionedImages.add(entry.path);
+      // Do not touch captionedImages — Flo-saved vs EXTERNAL is decided by
+      // [_classifyFolderCaptions]. FTP alone must not hide Needs caption.
     }
   }
 
@@ -5722,12 +6592,14 @@ class CaptionV2Controller extends ChangeNotifier {
       unawaited(_ocrScanOnArrival(path));
     }
     unawaited(() async {
-      if (await FloCaptionMark.isSaved(path)) {
-        savedImages.add(path);
-        captionedImages.add(path);
-        notifyListeners();
-      }
+      floCaptionMetaByPath.addAll(await FloCaptionMark.readMeta([path]));
       await _applyIptcTemplateOnImportToPath(path);
+      // Reclassify never-opened frames so shared-boilerplate can update.
+      await _classifyFolderCaptions(
+        paths: List<String>.from(imagePaths),
+        onlyNeverOpened: true,
+      );
+      notifyListeners();
     }());
   }
 
@@ -5887,7 +6759,6 @@ class CaptionV2Controller extends ChangeNotifier {
     final total = paths.length;
     for (var i = 0; i < paths.length; i += chunk) {
       final end = i + chunk > paths.length ? paths.length : i + chunk;
-      _setSessionLoadingLabel('Reading capture times $end/$total…');
       final slice = paths.sublist(i, end);
       final parsed = await _captureTimesFor(slice);
       for (final path in slice) {
@@ -5900,6 +6771,8 @@ class CaptionV2Controller extends ChangeNotifier {
           captureByPath[path] = await File(path).lastModified();
         } catch (_) {}
       }
+      // Count only after the chunk finishes — never preview the next half.
+      _setSessionLoadingLabel('Reading capture times $end/$total…');
     }
     // Re-sort by capture time when available.
     _sortImagePathsByCapture();
@@ -6066,6 +6939,11 @@ class CaptionV2Controller extends ChangeNotifier {
   Future<void> markPathsSaved(
     Iterable<String> paths, {
     bool captioned = true,
+    String? captionHash,
+    String? captionMode,
+    String? captionLead,
+    String? captionPeriod,
+    bool clearFreeformFields = false,
   }) async {
     final targets = <String>[
       for (final path in paths)
@@ -6075,7 +6953,24 @@ class CaptionV2Controller extends ChangeNotifier {
     savedImages.addAll(targets);
     if (captioned) {
       captionedImages.addAll(targets);
-      unawaited(FloCaptionMark.markSaved(targets));
+      unawaited(FloCaptionMark.markSaved(
+        targets,
+        captionHash: captionHash,
+        captionMode: captionMode,
+        captionLead: captionLead,
+        captionPeriod: captionPeriod,
+        clearFreeformFields: clearFreeformFields,
+      ));
+      for (final path in targets) {
+        captionClassByPath[path] = CaptionFileClass.floSaved;
+        floCaptionMetaByPath[path] = FloCaptionFileMeta(
+          saved: true,
+          hash: captionHash ?? '',
+          mode: captionMode ?? '',
+          lead: captionLead ?? '',
+          period: captionPeriod ?? '',
+        );
+      }
     }
     await _persistSaved();
     notifyListeners();
@@ -6233,6 +7128,11 @@ class CaptionV2Controller extends ChangeNotifier {
         _rememberRecentPick(player, isHome: isHome);
         _learnJerseyToneFromPick(player, isHome: isHome);
       }
+    }
+    // Player caption turns Freeform off.
+    if (selectedPlayers.isNotEmpty && freeformMode) {
+      pendingFreeformPlayerUndo = _captureCaptionUndoSnapshot();
+      _turnFreeformOff(notify: false);
     }
     manualCaptionOverride = null;
     _syncPrimaryPlayer();
@@ -6742,13 +7642,20 @@ class CaptionV2Controller extends ChangeNotifier {
   /// does not rebuild the whole Caption V2 tree (rosters, verbs, photo column).
   /// Call [commitManualCaptionEdits] on focus loss to refresh provenance UI.
   /// Jersey-token expansion always notifies so roster selection stays in sync.
+  ///
+  /// In Freeform (not frozen): keep lead live while the text still ends with
+  /// (" " + matchupClause + templateTail). Otherwise freeze.
   void setManualCaption(String? value, {bool notify = true}) {
     if (value == null) {
-      if (manualCaptionOverride == null) {
+      if (manualCaptionOverride == null &&
+          freeformLead.isEmpty &&
+          !freeformMode) {
         if (notify) notifyListeners();
         return;
       }
       manualCaptionOverride = null;
+      freeformLead = '';
+      freeformFrozen = false;
       if (notify) notifyListeners();
       return;
     }
@@ -6759,6 +7666,7 @@ class CaptionV2Controller extends ChangeNotifier {
         _ensurePlayerSelected(hit.player, isHome: hit.isHome);
       }
       captionSelectionStarted = true;
+      _turnFreeformOff(notify: false);
       if (expanded.clearManual) {
         manualCaptionOverride = null;
       } else {
@@ -6766,9 +7674,35 @@ class CaptionV2Controller extends ChangeNotifier {
       }
       _syncPrimaryPlayer();
       _syncKeywords();
-      // Roster / formula changes must always reach the UI.
       notifyListeners();
       return;
+    }
+
+    if (freeformMode && !hasCaptionSubject) {
+      if (value.trim().isEmpty) {
+        freeformLead = '';
+        freeformFrozen = false;
+        manualCaptionOverride = null;
+        captionSelectionStarted = true;
+        if (notify) notifyListeners();
+        return;
+      }
+      if (!freeformFrozen && _applyFreeformCaptionEdit(value)) {
+        manualCaptionOverride = null;
+        captionSelectionStarted = hasFreeformLead;
+        if (notify) notifyListeners();
+        return;
+      }
+      // Freeze: keep exact typed text.
+      freeformFrozen = true;
+      manualCaptionOverride = value;
+      captionSelectionStarted = value.trim().isNotEmpty;
+      if (notify) notifyListeners();
+      return;
+    }
+
+    if (currentCaptionClass == CaptionFileClass.external) {
+      externalCaptionEdited = true;
     }
 
     if (manualCaptionOverride == value) {
@@ -6779,8 +7713,50 @@ class CaptionV2Controller extends ChangeNotifier {
     if (notify) notifyListeners();
   }
 
+  /// Pulls [freeformLead] when the caption still ends with the live clause+tail.
+  bool _applyFreeformCaptionEdit(String edited) {
+    final clause = freeformMatchupClause();
+    if (clause.isEmpty) return false;
+
+    final savedLead = freeformLead;
+    freeformLead = '';
+    final emptyFull = buildCaptionSentence();
+    freeformLead = savedLead;
+
+    final clauseLower = clause.toLowerCase();
+    final emptyLower = emptyFull.toLowerCase();
+    final emptyClauseIdx = emptyLower.indexOf(clauseLower);
+    if (emptyClauseIdx < 0) return false;
+
+    final expectedFromClause = emptyFull.substring(emptyClauseIdx);
+    final editedLower = edited.toLowerCase();
+    final editedClauseIdx = editedLower.indexOf(clauseLower);
+    if (editedClauseIdx < 0) return false;
+
+    String norm(String s) =>
+        s.replaceAll(RegExp(r'\s+'), ' ').trim().toLowerCase();
+    if (norm(edited.substring(editedClauseIdx)) != norm(expectedFromClause)) {
+      return false;
+    }
+
+    final emptyPrefix = emptyFull.substring(0, emptyClauseIdx);
+    final editedPrefix = edited.substring(0, editedClauseIdx);
+    if (emptyPrefix.trim().isEmpty) {
+      freeformLead = editedPrefix.trim();
+      return true;
+    }
+    if (editedPrefix.toLowerCase().startsWith(emptyPrefix.toLowerCase())) {
+      freeformLead = editedPrefix.substring(emptyPrefix.length).trim();
+      return true;
+    }
+    return false;
+  }
+
   /// Flushes caption-presentation listeners after silent typing (focus loss).
   void commitManualCaptionEdits() {
+    if (hasFreeformLead && !freeformFrozen) {
+      freeformLead = freeformLead.trim();
+    }
     notifyListeners();
   }
 
@@ -7388,6 +8364,7 @@ class CaptionV2Controller extends ChangeNotifier {
     selectedPlayer = null;
     selectedVerb = null;
     customVerbPhrase = '';
+    _turnFreeformOff(notify: false);
     celebrationType = null;
     verbModifierSelections.clear();
     rbi = 0;
@@ -7440,11 +8417,13 @@ class CaptionV2Controller extends ChangeNotifier {
     customVerbPhrase = '';
     lastCustomVerbPhrase = '';
     customVerbPinned = false;
+    _turnFreeformOff(notify: false);
     rbi = 0;
     selectedBase = null;
     preGame = false;
     postGame = false;
     manualCaptionOverride = null;
+    externalCaptionEdited = false;
     personality = originalPersonality;
     _basePersonalityNames
       ..clear()
@@ -7756,10 +8735,18 @@ class CaptionV2Controller extends ChangeNotifier {
   /// Caption text shown in the strip / used by Copy.
   String get displayedCaption {
     if (manualCaptionOverride != null) return manualCaptionOverride!;
-    // Team buttons ("All players" / the club name) count as a subject even
-    // though no individual athlete is selected.
-    if (!hasCaptionSubject) return originalCaption;
-    return buildCaptionSentence();
+    if (freeformMode) return buildCaptionSentence();
+    // File caption before an incomplete pin-only compose (player pin, no verb).
+    if (showsFileCaption) {
+      final path = currentPath;
+      final cached = path == null ? null : fileCaptionByPath[path];
+      if (cached != null && cached.trim().isNotEmpty) return cached;
+      return originalCaption;
+    }
+    if (hasCaptionSubject) return buildCaptionSentence();
+    // BLANK / BOILERPLATE → empty; UI shows the Player-chip template.
+    // Unclassified with no file text → empty.
+    return '';
   }
 
   Future<void> toggleVerbFavorite(String verb) async {
@@ -7769,6 +8756,28 @@ class CaptionV2Controller extends ChangeNotifier {
     if (!favorites.remove(verb)) favorites.add(verb);
     await prefs.saveFavoriteVerbs(favorites, sport: sport);
     await _loadVerbCatalog();
+    notifyListeners();
+  }
+
+  bool isQuickVerb(String key) => quickVerbKeys.contains(key);
+
+  /// Right-click on remote / Big Picture: add or remove a quick-use verb.
+  Future<void> toggleQuickVerb(String verb) async {
+    final key = verb.trim();
+    if (key.isEmpty) return;
+    final prefs = _prefs;
+    if (prefs == null) return;
+    final next = List<String>.from(quickVerbKeys);
+    if (next.remove(key)) {
+      // Removed.
+    } else {
+      next.insert(0, key);
+      if (next.length > quickVerbLimit) {
+        next.removeRange(quickVerbLimit, next.length);
+      }
+    }
+    quickVerbKeys = next;
+    await prefs.saveQuickVerbs(quickVerbKeys, sport: sport);
     notifyListeners();
   }
 
@@ -8270,12 +9279,17 @@ class CaptionV2Controller extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _clearManualCaptionUnlessFreeformFrozen() {
+    if (freeformFrozen) return;
+    manualCaptionOverride = null;
+  }
+
   void bumpInning(int delta) {
     final max = timingMaxInning;
     inning = (inning + delta).clamp(1, max);
     if (delta != 0) {
       timingHalf = null;
-      manualCaptionOverride = null;
+      _clearManualCaptionUnlessFreeformFrozen();
       preGame = false;
       postGame = false;
       mlbTimestampMatchedPath = null;
@@ -8292,7 +9306,7 @@ class CaptionV2Controller extends ChangeNotifier {
     }
     inning = next;
     timingHalf = null;
-    manualCaptionOverride = null;
+    _clearManualCaptionUnlessFreeformFrozen();
     preGame = false;
     postGame = false;
     mlbTimestampMatchedPath = null;
@@ -8310,7 +9324,7 @@ class CaptionV2Controller extends ChangeNotifier {
     }
     timingHalf = normalized;
     inning = normalized == '1H' ? 1 : 2;
-    manualCaptionOverride = null;
+    _clearManualCaptionUnlessFreeformFrozen();
     preGame = false;
     postGame = false;
     mlbTimestampMatchedPath = null;
@@ -8333,7 +9347,7 @@ class CaptionV2Controller extends ChangeNotifier {
       timingHalf = inning <= 2 ? '1H' : '2H';
       inning = timingHalf == '1H' ? 1 : 2;
     }
-    manualCaptionOverride = null;
+    _clearManualCaptionUnlessFreeformFrozen();
     preGame = false;
     postGame = false;
     mlbTimestampMatchedPath = null;
@@ -8367,7 +9381,7 @@ class CaptionV2Controller extends ChangeNotifier {
 
   void setPre(bool v) {
     preGame = v;
-    manualCaptionOverride = null;
+    _clearManualCaptionUnlessFreeformFrozen();
     if (v) {
       postGame = false;
       timingHalf = null;
@@ -8378,7 +9392,7 @@ class CaptionV2Controller extends ChangeNotifier {
 
   void setPost(bool v) {
     postGame = v;
-    manualCaptionOverride = null;
+    _clearManualCaptionUnlessFreeformFrozen();
     if (v) {
       preGame = false;
       timingHalf = null;
@@ -10472,6 +11486,10 @@ class CaptionV2Controller extends ChangeNotifier {
     currentIndex = index.clamp(0, imagePaths.length - 1);
     _clearCaptionSelection();
     _restoreRememberedClicks();
+    // Drop previous-frame IPTC before open-frame policy so we never treat
+    // another photo's Caption-Abstract as this frame's original caption.
+    _clearFrameBylineState();
+    _applyOpenFrameCaptionPolicy();
     syncBurstMemoryForCurrentFrame();
     // Each new photo opens on the Home players page (phone TOR tab).
     // Mobile drum selects in place; user swipes to Actions.
@@ -10486,9 +11504,6 @@ class CaptionV2Controller extends ChangeNotifier {
     mlbTimestampMatchedPath = null;
     mlbTimestampLoading = false;
     _mlbTimestampToken++;
-    // Drop previous-frame byline immediately so Use Existing IPTC never shows
-    // another photo's Creator while this file's metadata is still loading.
-    _clearFrameBylineState();
     _maybePlayBurstDetectionSound(previousBurstId);
     notifyListeners();
     _schedulePreviewWarmup();
@@ -12644,6 +13659,30 @@ class CaptionV2Controller extends ChangeNotifier {
       }
       await _resolveSerialBylines(path, raw);
       if (gen != _iptcLoadGen) return;
+
+      // Keep classify cache in sync with the frame IPTC we just read.
+      final frameCaption = _captionFromMetaMap(raw) ?? '';
+      if (frameCaption.isNotEmpty) {
+        fileCaptionByPath[path] = frameCaption;
+      }
+      final priorClass = captionClassByPath[path];
+      if (priorClass == null ||
+          (priorClass == CaptionFileClass.blank &&
+              frameCaption.trim().isNotEmpty)) {
+        await _classifyFolderCaptions(paths: [path]);
+        if (gen != _iptcLoadGen) return;
+      }
+      // Open-frame policy runs before IPTC load (meta is cleared on navigate),
+      // so refresh the EXTERNAL baseline once the real caption is known.
+      if (captionClassByPath[path] == CaptionFileClass.external &&
+          !externalCaptionEdited &&
+          manualCaptionOverride == null) {
+        final cached = (fileCaptionByPath[path] ?? frameCaption).trim();
+        if (cached.isNotEmpty) {
+          externalFileCaptionBaseline = cached;
+        }
+      }
+
       notifyListeners();
       if (mlbTimestampAvailable &&
           mlbTimestampEnabled &&
@@ -12699,41 +13738,29 @@ class CaptionV2Controller extends ChangeNotifier {
     bool advance = false,
     bool allowIncomplete = false,
   }) async {
-    final selected = orderedSelectedImagePaths;
     final path = currentPath;
-    final targets = selected.length >= 2
-        ? selected
-        : (path == null ? const <String>[] : <String>[path]);
+    // Always the open frame only. Multi-select batch writes must go through
+    // the UI confirm path (_saveInDirection) — never Remote Save › / ⌘S via
+    // this method, or one sticky ⌘A selection captions the whole shoot.
+    if (selectedImagePaths.isNotEmpty) {
+      setSelectedImagePaths(const []);
+    }
+    final targets = path == null ? const <String>[] : <String>[path];
     if (targets.isEmpty) {
       statusMessage = 'No image to save';
       notifyListeners();
       return false;
     }
-    // Single-frame path: clear a leftover 1-thumb highlight so it cannot
-    // stick and expand into an accidental multi-write later.
-    if (selected.length < 2 && selectedImagePaths.isNotEmpty) {
-      setSelectedImagePaths(const []);
-    }
     final keepFirebar = searchOpen;
     final result =
         await savePaths(targets, allowIncomplete: allowIncomplete);
-    if (selected.length >= 2) {
-      setSelectedImagePaths(result.failedPaths);
-    }
     if (result.anySucceeded) {
       if (cardIngestUnseen > 0) {
         cardIngestUnseen = 0;
         notifyListeners();
       }
-      if (advance) {
-        if (selected.length >= 2 && result.succeededPaths.isNotEmpty) {
-          advancePastHandledChain(
-            result.succeededPaths,
-            keepSearchOpen: keepFirebar,
-          );
-        } else if (path != null) {
-          goToFrameAfter(path, keepSearchOpen: keepFirebar);
-        }
+      if (advance && path != null) {
+        goToFrameAfter(path, keepSearchOpen: keepFirebar);
       }
     }
     return result.anySucceeded;
@@ -12749,7 +13776,9 @@ class CaptionV2Controller extends ChangeNotifier {
   ///
   /// Only IPTC By-line / XMP Creator count — never EXIF Artist.
   bool get hasMissingPhotographerForCaption {
-    if (!hasCaptionSubject) return false;
+    if (!hasCaptionSubject && !(freeformMode && hasFreeformUserContent)) {
+      return false;
+    }
     if (photographerName.trim().isNotEmpty) return false;
     return photographerNameFromMetadata(currentIptcMeta).isEmpty;
   }
@@ -12763,7 +13792,8 @@ class CaptionV2Controller extends ChangeNotifier {
   /// Inline save gates shown in the reserved warning slot (not snackbars).
   bool get hasInlineSaveWarning =>
       statusMessage == incompleteCaptionWarning ||
-      statusMessage == missingPhotographerWarning;
+      statusMessage == missingPhotographerWarning ||
+      statusMessage == freeformEmptyLeadHint;
 
   Future<CaptionSaveResult> savePaths(
     List<String> paths, {
@@ -12784,9 +13814,21 @@ class CaptionV2Controller extends ChangeNotifier {
       );
     }
 
+    // Freeform with empty lead: refuse write + advance.
+    if (freeformMode && !hasCaptionSubject && !hasFreeformUserContent) {
+      statusMessage = freeformEmptyLeadHint;
+      notifyListeners();
+      return CaptionSaveResult(
+        requestedPaths: targets,
+        succeededPaths: const [],
+      );
+    }
+
     final captionUnchanged = !hasCaptionSubject &&
+        !freeformMode &&
         (!hasVerbSelection || pinDefersCaptionUntilPlayer) &&
-        manualCaptionOverride == null;
+        manualCaptionOverride == null &&
+        !externalCaptionEdited;
     // Untouched frame (empty or existing caption, no selection, no dirty
     // metadata): do not write a caption — Save & Next / Prev still succeed so
     // navigation can continue. Incomplete player-without-verb is blocked below.
@@ -12834,7 +13876,8 @@ class CaptionV2Controller extends ChangeNotifier {
     }
 
     final manualCaption = manualCaptionOverride?.trim().isNotEmpty == true;
-    final generatedCaption = hasCaptionSubject;
+    final generatedCaption =
+        hasCaptionSubject || (freeformMode && hasFreeformUserContent);
     if (generatedCaption && selectedVerb != null) rememberCombo();
     // Snapshot buttons before async IPTC/write work, and before any later
     // frame advance clears the live selection.
@@ -12843,10 +13886,30 @@ class CaptionV2Controller extends ChangeNotifier {
     if (openPath != null && targets.contains(openPath)) {
       _rememberLeavingFrame(openPath);
     }
-    final shouldWriteCaption = !captionUnchanged;
+
+    // User cleared a FLO_SAVED frame and is saving empty.
+    final clearingSavedEmpty = openPath != null &&
+        currentCaptionClass == CaptionFileClass.floSaved &&
+        !hasCaptionSubject &&
+        !freeformMode &&
+        (manualCaptionOverride?.trim().isEmpty ?? true) &&
+        displayedCaption.trim().isEmpty &&
+        captionSelectionStarted;
+
+    final shouldWriteCaption = !captionUnchanged || clearingSavedEmpty;
     final shouldWriteValues = shouldWriteCaption || metadataDirty;
-    final values =
-        shouldWriteValues ? captionValues() : const <String, String>{};
+    final values = shouldWriteValues
+        ? (clearingSavedEmpty
+            ? <String, String>{
+                'IPTC:Caption-Abstract': '',
+                'Caption-Abstract': '',
+                'IPTC:Description': '',
+                'Description': '',
+                'XMP:Description': '',
+              }
+            : captionValues())
+        : const <String, String>{};
+
     if (!shouldWriteCaption && shouldWriteValues) {
       for (final key in const [
         'IPTC:Caption-Abstract',
@@ -12873,14 +13936,54 @@ class CaptionV2Controller extends ChangeNotifier {
     if (succeeded.isNotEmpty) {
       // Any successful write of a new/edited caption counts as captioned —
       // including multi-select apply — so thumbs show saved, not todo.
-      final wroteCaption =
-          shouldWriteCaption || generatedCaption || manualCaption;
-      if (shouldWriteValues) {
-        await markPathsSaved(succeeded, captioned: wroteCaption);
+      final wroteCaption = clearingSavedEmpty
+          ? false
+          : (shouldWriteCaption || generatedCaption || manualCaption);
+      if (clearingSavedEmpty) {
+        for (final pth in succeeded) {
+          captionedImages.remove(pth);
+          captionClassByPath[pth] = CaptionFileClass.blank;
+          floCaptionMetaByPath[pth] = const FloCaptionFileMeta();
+        }
+        unawaited(FloCaptionMark.clearSaved(succeeded));
+        await _persistSaved();
         for (final pth in succeeded) {
           await _syncFileSig(pth);
         }
         metadataDirty = false;
+        externalCaptionEdited = false;
+      } else if (shouldWriteValues) {
+        final written =
+            (values['IPTC:Caption-Abstract'] ?? displayedCaption).trim();
+        final hash = written.isEmpty
+            ? ''
+            : CaptionFileClassifiers.sha1Exact(written);
+        final mode = freeformMode
+            ? FloCaptionMark.modeFreeform
+            : FloCaptionMark.modeVerb;
+        await markPathsSaved(
+          succeeded,
+          captioned: wroteCaption,
+          captionHash: wroteCaption ? hash : null,
+          captionMode: wroteCaption ? mode : null,
+          captionLead: wroteCaption &&
+                  freeformMode &&
+                  !freeformFrozen
+              ? freeformLead
+              : (wroteCaption ? '' : null),
+          captionPeriod: wroteCaption &&
+                  freeformMode &&
+                  !freeformFrozen
+              ? freeformPeriodToken()
+              : (wroteCaption ? '' : null),
+          clearFreeformFields:
+              wroteCaption && (!freeformMode || freeformFrozen),
+        );
+        for (final pth in succeeded) {
+          await _syncFileSig(pth);
+        }
+        metadataDirty = false;
+        externalCaptionEdited = false;
       } else if (templateApplied.isNotEmpty) {
         // Apply-on-save wrote template fields on an otherwise untouched frame.
         await markPathsSaved(templateApplied, captioned: false);
@@ -13143,12 +14246,31 @@ class CaptionV2Controller extends ChangeNotifier {
     return saved;
   }
 
+  /// Save current frame, then step to the previous frame (remote ‹ Save).
+  Future<bool> saveAndPrevious() async {
+    final saved = await saveCurrent(advance: false);
+    if (saved) {
+      _clearCaptionSelection();
+      _restoreRememberedClicks();
+      prevFrame();
+      notifyListeners();
+    }
+    return saved;
+  }
+
   void _clearCaptionSelection() {
     selectedPlayers.clear();
     selectedPlayer = null;
     _clearTeamPlayersSubject();
     withTeammatesIsHome = null;
     playerSearchClearGeneration++;
+    // Freeform restore for Flo-saved frames is applied in
+    // [_applyOpenFrameCaptionPolicy] after navigation.
+    freeformMode = false;
+    freeformLead = '';
+    freeformFrozen = false;
+    externalCaptionEdited = false;
+    externalFileCaptionBaseline = null;
     // Pinned catalog verb always comes back on the next frame, even if the
     // user picked a different verb for the frame they just saved.
     if (pinnedVerb != null) {
@@ -13174,7 +14296,10 @@ class CaptionV2Controller extends ChangeNotifier {
     selectedBase = null;
     // Pinned player always comes back on the next frame, even if the user
     // picked a different player for the frame they just saved.
-    pinnedPlayer = _resolvePinnedPlayer();
+    // Only refresh the Player object when roster resolve succeeds — assigning
+    // null here used to drop the pin after save.
+    final resolvedPin = _resolvePinnedPlayer();
+    if (resolvedPin != null) pinnedPlayer = resolvedPin;
     if (pinnedPlayer != null) {
       selectedPlayers.add(pinnedPlayer!);
       selectedPlayer = pinnedPlayer!.player;
@@ -14688,6 +15813,8 @@ class CaptionV2Controller extends ChangeNotifier {
   void dispose() {
     _folderWatchGeneration++;
     _stopFolderWatch();
+    _sessionLoadNotifyTimer?.cancel();
+    _sessionLoadNotifyTimer = null;
     _jerseyOcrTimer?.cancel();
     _jerseyOcrTimer = null;
     _prefs?.captionFieldVisibilityRevision.removeListener(

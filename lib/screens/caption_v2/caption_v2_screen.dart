@@ -27,6 +27,8 @@ import '../../utils/oriented_image_bytes.dart';
 import '../../services/camera_serial_service.dart';
 import '../../services/crash_reporting_service.dart';
 import '../../widgets/bug_report_dialog.dart';
+import '../../widgets/flo_boot_splash.dart';
+import '../../widgets/flo_loading_rocket.dart';
 import '../../widgets/preferences_dialog.dart';
 import '../../widgets/older_roster_dialog.dart';
 import '../../widgets/unknown_serial_dialog.dart';
@@ -42,6 +44,7 @@ import 'layout/caption_v2_iptc_dialog.dart';
 import 'layout/caption_v2_photo_actions.dart';
 import 'layout/caption_v2_startup_screen.dart';
 import 'layout/desktop_drum_picker.dart';
+import 'layout/desktop_start_screen.dart';
 import 'layout/frame_review_route.dart';
 import 'layout/photo_column.dart';
 import 'layout/roster_column.dart';
@@ -49,12 +52,23 @@ import 'layout/roster_import_dialog.dart';
 import 'layout/verbs_column.dart';
 import 'player_code_key_handler.dart';
 import '../../services/mac_menu_bridge.dart';
+import '../../services/mac_spell_check_service.dart';
 import '../../services/preferences_service.dart';
+import '../../services/flofile_storage_service.dart';
+import '../../services/bluetooth_remote/bluetooth_remote_client.dart';
+import '../../services/bluetooth_remote/bluetooth_remote_host.dart';
+import '../../services/bluetooth_remote/remote_protocol.dart';
+import 'mobile/mobile_bluetooth_remote.dart';
 import 'mobile/mobile_caption_workspace.dart';
+import 'mobile/mobile_card_ingest_page.dart';
 import 'mobile/mobile_edit_photo.dart';
 import 'mobile/mobile_phone_frame.dart';
 import 'mobile/mobile_settings.dart';
+import 'mobile/mobile_start_screen.dart';
+import 'mobile/mobile_design.dart';
 import 'widgets/caption_strip.dart';
+import 'widgets/frame_status_dot.dart';
+import 'widgets/freeform_pill.dart';
 import 'widgets/ftp_active_dialog.dart';
 import 'widgets/ftp_history_dialog.dart';
 import 'widgets/mobile_photo_filmstrip.dart';
@@ -70,7 +84,19 @@ class CaptionV2Screen extends StatefulWidget {
   State<CaptionV2Screen> createState() => _CaptionV2ScreenState();
 }
 
-class _CaptionV2ScreenState extends State<CaptionV2Screen> {
+enum DesktopLayoutMode { captioning, bigPicture }
+
+enum _BigPictureBrowseScope { all, toCaption, captioned, toFtp, ftp }
+
+enum _BigPictureBrowseSort {
+  captureAscending,
+  captureDescending,
+  filenameAscending,
+  filenameDescending,
+}
+
+class _CaptionV2ScreenState extends State<CaptionV2Screen>
+    with WidgetsBindingObserver {
   final _controller = CaptionV2Controller();
   late final PhotoEditSession _photoEdit = PhotoEditSession(
     onReplaced: _controller.noteImageFileReplaced,
@@ -124,16 +150,49 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
   bool _captionIptcAutoPromptDone = false;
   bool _captionIptcDialogOpen = false;
   int _captionIptcPromptSessionGen = -1;
+  bool? _lastBluetoothHostSessionReady;
+  /// Phone hub → New Caption Session. Reset when leaving the session.
+  bool _mobileCaptionSetup = false;
+  /// Desktop hub → New Caption Session. Reset when leaving the session.
+  bool _desktopCaptionSetup = false;
+  bool _wasSessionReady = false;
+  bool _wasSessionLoading = false;
+  /// True while the session rocket was on-screen this load (not jersey gate).
+  bool _sessionHadRocket = false;
+  /// Hold the loading pane after load ends so the rocket can fly off.
+  bool _sessionRocketDeparting = false;
+  final ValueNotifier<DesktopLayoutMode> _desktopLayoutMode =
+      ValueNotifier(DesktopLayoutMode.captioning);
+  _BigPictureBrowseScope _bigPictureScope = _BigPictureBrowseScope.all;
+  _BigPictureBrowseSort _bigPictureSort = _BigPictureBrowseSort.captureAscending;
+  int _captionFocusRequest = 0;
+  bool? _lastRemoteConnected;
+  /// Enter Big Picture once the session is ready after a remote open.
+  bool _pendingBigPictureForRemote = false;
 
+  /// Phone start hub remote tile — auto-reconnect when a desktop was paired.
+  String? _hubRememberedPin;
+  String? _hubRememberedHostName;
+  bool _hubRemoteListening = false;
+  String _remoteTileStatus = 'Not connected';
+  bool _remoteTileLive = false;
+  bool _remoteTilePending = false;
+  /// Inherited widgets (MediaQuery) are unsafe until [didChangeDependencies].
+  bool _inheritedReady = false;
+  bool _loadedDesktopLayoutPreference = false;
   static const double _desktopBreakpoint = kCaptionV2MobileBreakpoint;
   static double get _gap => 6;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     CrashReportingService.updateSessionContext(screen: 'caption_v2');
     _pageController = PageController(initialPage: 0);
     _controller.addListener(_onController);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_maybeShowFreeformHint());
+    });
     _controller.onSaveTransmit = ({required bool transmit}) async {
       await _saveInDirection(next: true, transmit: transmit);
     };
@@ -174,12 +233,85 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
       if (mounted) setState(() {});
     });
     HardwareKeyboard.instance.addHandler(_handleHardwareKey);
+    // App-wide: mouse back / forward → save & previous / save & next.
+    // A widget Listener often misses these side buttons on macOS.
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_onGlobalPointerEvent);
     FocusManager.instance.addListener(_syncNativeJerseyShortcuts);
     _jerseyShortcutChannel.setMethodCallHandler(_handleNativeShortcut);
     _syncNativeJerseyShortcuts();
     _installMacMenuHandlers();
     _installIncomingFilesListener();
+    PreferencesService.getInstance().then((prefs) {
+      if (!mounted) return;
+      prefs.applicationModesRevision.addListener(_syncBluetoothRemoteHost);
+    });
+    BluetoothRemoteHost.instance.addListener(_onBluetoothRemoteHostChanged);
+    FloLaunchRoot.hubStarfield.addListener(_onHubStarfieldChanged);
     _controller.bootstrap();
+    _syncBluetoothRemoteHost();
+    // Prefetch remembered pair labels. BLE only starts when a PIN was saved
+    // before (or the user opens Remote) so first-run never prompts early.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(_loadHubRemoteLabels(startPresenceIfReady: true));
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!_isPhoneLayout) return;
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_onPhoneAppResumed());
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached ||
+        state == AppLifecycleState.hidden) {
+      // Keep an active pair; only pause scanning / reconnect attempts.
+      unawaited(_stopHubRemoteProbe());
+    }
+  }
+
+  Future<void> _onPhoneAppResumed() async {
+    if (!mounted || !_isPhoneLayout) return;
+    await _loadHubRemoteLabels(startPresenceIfReady: true);
+  }
+
+  void _onHubStarfieldChanged() {
+    if (!mounted) return;
+    if (!_isPhoneLayout || _mobileCaptionSetup) {
+      unawaited(_stopHubRemoteProbe());
+      return;
+    }
+    // Keep looking for a remembered desktop during cold-start rocket and after
+    // the hub takes over — connection is part of app loading, not only the hub.
+    if (FloLaunchRoot.hubStarfield.value || FloLoadingRocket.hasActive) {
+      unawaited(_ensurePhoneLooksForDesktop());
+    } else {
+      unawaited(_stopHubRemoteProbe());
+    }
+  }
+
+  /// Hub tile copy from prefs; optionally begin remembered-host presence.
+  Future<void> _loadHubRemoteLabels({bool startPresenceIfReady = false}) async {
+    if (!_isPhoneLayout) return;
+    final remembered =
+        await BluetoothRemoteClient.instance.loadRememberedPairing();
+    if (!mounted) return;
+    _hubRememberedPin = remembered.pin;
+    _hubRememberedHostName = remembered.hostName;
+    _updateRemoteTileStatus();
+    if (startPresenceIfReady) {
+      await _ensurePhoneLooksForDesktop();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _inheritedReady = true;
+    if (!_loadedDesktopLayoutPreference) {
+      _loadedDesktopLayoutPreference = true;
+      unawaited(_loadDesktopLayoutPreference());
+    }
   }
 
   void _installIncomingFilesListener() {
@@ -326,8 +458,83 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
     await Process.run('open', ['-R', path]);
   }
 
+  Future<void> _maybeShowFreeformHint() async {
+    if (!mounted) return;
+    try {
+      final prefs = await PreferencesService.getInstance();
+      if (await prefs.getFreeformPillHintSeen()) return;
+      await prefs.saveFreeformPillHintSeen(true);
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        const SnackBar(
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: 4),
+          content: Text('Anthem, fans, ceremony? Tap Freeform.'),
+        ),
+      );
+    } catch (_) {}
+  }
+
   void _onController() {
     if (!mounted) return;
+    final sessionReady = _controller.sessionReady;
+    final sessionLoading = _controller.sessionLoading;
+    if (sessionLoading && !_controller.awaitingJerseyColors) {
+      // Continuous boot rocket: leave the corner and cruise while we load.
+      if (!_sessionHadRocket) {
+        FloLoadingRocket.beginSessionCruise();
+      }
+      _sessionHadRocket = true;
+    }
+    if (_wasSessionLoading &&
+        !sessionLoading &&
+        _sessionHadRocket &&
+        !_sessionRocketDeparting) {
+      _sessionRocketDeparting = true;
+      if (FloLoadingRocket.hasActive) {
+        FloLoadingRocket.beginSessionLand(onDone: () {
+          if (!mounted) return;
+          setState(() {
+            _sessionRocketDeparting = false;
+            _sessionHadRocket = false;
+          });
+        });
+      }
+    }
+    if (!sessionLoading && !_sessionRocketDeparting) {
+      _sessionHadRocket = false;
+    }
+    _wasSessionLoading = sessionLoading;
+    if (_wasSessionReady && !sessionReady) {
+      _mobileCaptionSetup = false;
+      _desktopCaptionSetup = false;
+      _sessionRocketDeparting = false;
+      _sessionHadRocket = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          unawaited(_loadHubRemoteLabels(startPresenceIfReady: true));
+        }
+      });
+    }
+    if (!_wasSessionReady && sessionReady && !_phoneUi) {
+      // New session normally starts in captioning — unless the phone remote
+      // is already open, in which case Big Picture takes priority.
+      if (BluetoothRemoteHost.instance.isConnected ||
+          _pendingBigPictureForRemote) {
+        unawaited(_enterBigPictureForRemote());
+      } else {
+        _desktopLayoutMode.value = DesktopLayoutMode.captioning;
+      }
+    }
+    _wasSessionReady = sessionReady;
+    _flushPendingBigPictureForRemote();
+    final ready = sessionReady && !_controller.sessionLoading;
+    if (_lastBluetoothHostSessionReady != ready) {
+      _lastBluetoothHostSessionReady = ready;
+      _syncBluetoothRemoteHost();
+    }
     if (IncomingFilesService.hasPending &&
         _controller.sessionReady &&
         !_controller.sessionLoading) {
@@ -403,6 +610,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
     // "Apply to next N" stamps what they see, not a stale previous save.
     final live = _controller.hasCaptionSubject ||
         _controller.manualCaptionOverride != null ||
+        (_controller.freeformMode && _controller.hasFreeformUserContent) ||
         (_controller.hasVerbSelection &&
             !_controller.pinDefersCaptionUntilPlayer);
     final liveValues = live ? _controller.captionValues() : null;
@@ -446,6 +654,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
   Map<String, String>? _snapshotBurstCaptionValues() {
     final live = _controller.hasCaptionSubject ||
         _controller.manualCaptionOverride != null ||
+        (_controller.freeformMode && _controller.hasFreeformUserContent) ||
         (_controller.hasVerbSelection &&
             !_controller.pinDefersCaptionUntilPlayer);
     if (!live) return null;
@@ -544,10 +753,45 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
       ),
     );
     if (!mounted) return;
+    // Persist after load so remembered teams match what the session actually
+    // used (including last-teams fallback for assignment folders).
+    unawaited(_rememberRecentGameSession(result));
     await _confirmLoadedDuplicateJerseys(result);
     if (!mounted) return;
     // Ready for jersey codes without an extra click into the workspace.
     _rootFocus.requestFocus();
+  }
+
+  Future<void> _rememberRecentGameSession(CaptionV2StartupResult result) async {
+    try {
+      final prefs = await PreferencesService.getInstance();
+      final count =
+          await FloFileStorage.countImagesInFolder(result.folderPath);
+      final home = _controller.homeTeam.trim().isNotEmpty
+          ? _controller.homeTeam
+          : result.homeTeam;
+      final away = _controller.awayTeam.trim().isNotEmpty
+          ? _controller.awayTeam
+          : result.awayTeam;
+      await prefs.pushRecentGameSession(
+        folderPath: result.folderPath,
+        sport: _controller.sport.trim().isNotEmpty
+            ? _controller.sport
+            : result.sport,
+        homeTeam: home,
+        awayTeam: away,
+        photoCount: count,
+      );
+      if (home.trim().isNotEmpty || away.trim().isNotEmpty) {
+        await prefs.saveStartupLastTeams(
+          sport: _controller.sport.trim().isNotEmpty
+              ? _controller.sport
+              : result.sport,
+          homeTeam: home,
+          awayTeam: away,
+        );
+      }
+    } catch (_) {}
   }
 
   Future<void> _openCaptionIptcEditor({bool force = false}) async {
@@ -620,15 +864,28 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _jerseyBufferTimer?.cancel();
     _playerCodes.dispose();
     unawaited(_incomingFilesSub?.cancel());
     _incomingFilesSub = null;
     HardwareKeyboard.instance.removeHandler(_handleHardwareKey);
+    GestureBinding.instance.pointerRouter
+        .removeGlobalRoute(_onGlobalPointerEvent);
     FocusManager.instance.removeListener(_syncNativeJerseyShortcuts);
     _jerseyShortcutChannel.setMethodCallHandler(null);
     MacMenuBridge.clearSessionHandlers();
     unawaited(_setNativeJerseyShortcutsEnabled(true));
+    unawaited(PreferencesService.getInstance().then((prefs) {
+      prefs.applicationModesRevision.removeListener(_syncBluetoothRemoteHost);
+    }));
+    BluetoothRemoteHost.instance.removeListener(_onBluetoothRemoteHostChanged);
+    FloLaunchRoot.hubStarfield.removeListener(_onHubStarfieldChanged);
+    unawaited(_stopHubRemoteProbe());
+    unawaited(BluetoothRemoteClient.instance.shutdown());
+    _desktopLayoutMode.dispose();
+    unawaited(BluetoothRemoteHost.instance.stopListening());
+    unawaited(BluetoothRemoteHost.instance.detachController());
     _controller.onSaveTransmit = null;
     _controller.confirmRetransmit = null;
     _controller.confirmFtpDestination = null;
@@ -640,6 +897,279 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
     _rootFocus.dispose();
     _pageController?.dispose();
     super.dispose();
+  }
+
+  void _syncBluetoothRemoteHost() {
+    unawaited(_syncBluetoothRemoteHostAsync());
+  }
+
+  bool get _isPhoneLayout => _phoneUi;
+
+  bool get _hubShouldWatchDesktop {
+    // Hub only — caption sessions and first-run unpaired phones stay quiet.
+    if (!_isPhoneLayout || _mobileCaptionSetup || _controller.sessionReady) {
+      return false;
+    }
+    return (_hubRememberedPin ?? '').trim().length == 4;
+  }
+
+  /// Look for the remembered desktop while the phone app is foregrounded.
+  Future<void> _ensurePhoneLooksForDesktop() async {
+    if (!_hubShouldWatchDesktop) {
+      await _stopHubRemoteProbe();
+      return;
+    }
+
+    final client = BluetoothRemoteClient.instance;
+    final pin = (_hubRememberedPin ?? '').trim();
+    if (pin.length != 4) {
+      // First-run / unpaired: wait for the user to open Remote.
+      await _stopHubRemoteProbe();
+      _updateRemoteTileStatus();
+      return;
+    }
+
+    if (!_hubRemoteListening) {
+      _hubRemoteListening = true;
+      client.addListener(_onHubRemoteProbe);
+    }
+    client.startPresenceWatch();
+    _updateRemoteTileStatus();
+  }
+
+  void _onHubRemoteProbe() {
+    if (!mounted) return;
+    _updateRemoteTileStatus();
+  }
+
+  void _updateRemoteTileStatus() {
+    if (!mounted) return;
+    final client = BluetoothRemoteClient.instance;
+    final host = _recognizedHubHostLabel(client);
+
+    String status;
+    var live = false;
+    var pending = false;
+    if (client.isPairedLive) {
+      // Green live dot already means connected — keep the label to the name.
+      status = host;
+      live = true;
+    } else if (client.connecting || (client.connected && !client.authed)) {
+      status = client.connected ? host : 'Pairing…';
+      pending = true;
+    } else if (client.scanning || client.isPresenceWatchActive) {
+      status = host == 'Desktop' ? 'Looking for desktop…' : 'Looking…';
+      pending = true;
+    } else if ((_hubRememberedPin ?? '').trim().length == 4) {
+      status = 'Not connected';
+    } else {
+      status = 'Tap to pair';
+    }
+
+    if (status != _remoteTileStatus ||
+        live != _remoteTileLive ||
+        pending != _remoteTilePending) {
+      setState(() {
+        _remoteTileStatus = status;
+        _remoteTileLive = live;
+        _remoteTilePending = pending;
+      });
+    }
+  }
+
+  String _recognizedHubHostLabel(BluetoothRemoteClient client) {
+    final fromState = client.session.hostName.trim();
+    if (FlofileRemoteBle.isUsefulHostDisplayName(fromState)) {
+      return fromState;
+    }
+    final connected = (client.connectedName ?? '').trim();
+    if (FlofileRemoteBle.isUsefulHostDisplayName(connected)) {
+      return connected;
+    }
+    final remembered = (_hubRememberedHostName ?? '').trim();
+    if (FlofileRemoteBle.isUsefulHostDisplayName(remembered)) {
+      return remembered;
+    }
+    if (client.hosts.isNotEmpty) {
+      final match = client.findRememberedHost(
+        pin: (_hubRememberedPin ?? '').trim(),
+        hostName: _hubRememberedHostName,
+      );
+      final name = (match?.name ?? client.hosts.first.name).trim();
+      if (FlofileRemoteBle.isUsefulHostDisplayName(name)) return name;
+    }
+    return 'Desktop';
+  }
+
+  Future<void> _stopHubRemoteProbe() async {
+    final client = BluetoothRemoteClient.instance;
+    if (_hubRemoteListening) {
+      client.removeListener(_onHubRemoteProbe);
+      _hubRemoteListening = false;
+    }
+    // Keep an active pair alive when leaving the hub; only stop scanning /
+    // reconnect attempts.
+    client.stopPresenceWatch(stopScanning: true);
+  }
+
+  Future<void> _openRemoteFromHub() async {
+    // Stay paired — Remote page uses the same shared client.
+    if (!mounted) return;
+    await MobileBluetoothRemotePage.open(context);
+    if (mounted && !_mobileCaptionSetup) {
+      await _loadHubRemoteLabels(startPresenceIfReady: true);
+    }
+  }
+
+  Future<void> _syncBluetoothRemoteHostAsync() async {
+    final host = BluetoothRemoteHost.instance;
+    if (!host.isDesktopHostPlatform) return;
+    await host.attachController(_controller);
+    host.onRemoteCopy = _copySelection;
+    host.onRemotePaste = () async {
+      if (await _pasteSelection()) return null;
+      return 'No caption found on clipboard';
+    };
+    host.onRemotePasteLast = () async {
+      if (await _pastePreviousSelection()) return null;
+      return 'No previous caption available';
+    };
+    host.onRemoteFtp = _saveAndFtpCurrent;
+    host.onRemoteOpened = _onRemoteOpenedFromPhone;
+    final prefs = await PreferencesService.getInstance();
+    final enabled = await prefs.getBluetoothRemoteHostEnabled();
+    if (!mounted) return;
+    if (enabled) {
+      await host.ensurePinLoaded();
+      // Advertise as soon as FloFile opens so a remembered phone can pair
+      // immediately — even before a caption session is loaded.
+      if (!host.isListening) {
+        await host.startListening();
+      } else {
+        await host.attachController(_controller);
+      }
+    } else if (host.isListening) {
+      await host.stopListening();
+    }
+  }
+
+  DesktopLayoutMode get _desktopLayoutModeValue => _desktopLayoutMode.value;
+
+  bool get _desktopBigPicture =>
+      !_phoneUi && _desktopLayoutModeValue == DesktopLayoutMode.bigPicture;
+
+  Future<void> _loadDesktopLayoutPreference() async {
+    if (_phoneUi) return;
+    final prefs = await PreferencesService.getInstance();
+    final saved = await prefs.getDesktopCaptionLayoutMode();
+    if (!mounted) return;
+    _desktopLayoutMode.value =
+        saved == DesktopLayoutMode.bigPicture.name
+            ? DesktopLayoutMode.bigPicture
+            : DesktopLayoutMode.captioning;
+  }
+
+  Future<void> _setDesktopLayoutMode(
+    DesktopLayoutMode mode, {
+    bool persist = true,
+  }) async {
+    if (_phoneUi) return;
+    if (_desktopLayoutMode.value == mode) {
+      if (persist) {
+        final prefs = await PreferencesService.getInstance();
+        await prefs.saveDesktopCaptionLayoutMode(mode.name);
+      }
+      return;
+    }
+    // Big Picture Save/FTP follow selection — never carry a sticky select-all.
+    if (mode == DesktopLayoutMode.bigPicture) {
+      _controller.clearSelectedImagePaths();
+      unawaited(_controller.reclassifyAllFolderCaptions());
+    }
+    _desktopLayoutMode.value = mode;
+    if (persist) {
+      final prefs = await PreferencesService.getInstance();
+      await prefs.saveDesktopCaptionLayoutMode(mode.name);
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _toggleDesktopLayoutMode() {
+    final next = _desktopLayoutModeValue == DesktopLayoutMode.captioning
+        ? DesktopLayoutMode.bigPicture
+        : DesktopLayoutMode.captioning;
+    unawaited(_setDesktopLayoutMode(next));
+  }
+
+  void _onRemoteOpenedFromPhone() {
+    if (_phoneUi) return;
+    unawaited(_enterBigPictureForRemote());
+  }
+
+  Future<void> _enterBigPictureForRemote() async {
+    if (_phoneUi) return;
+    final prefs = await PreferencesService.getInstance();
+    if (!await prefs.getBigPictureOnRemoteConnect()) return;
+    if (!_controller.sessionReady) {
+      _pendingBigPictureForRemote = true;
+      return;
+    }
+    _pendingBigPictureForRemote = false;
+    await _setDesktopLayoutMode(DesktopLayoutMode.bigPicture);
+  }
+
+  void _flushPendingBigPictureForRemote() {
+    if (!_pendingBigPictureForRemote) return;
+    if (_phoneUi || !_controller.sessionReady) return;
+    _pendingBigPictureForRemote = false;
+    unawaited(_enterBigPictureForRemote());
+  }
+
+  void _onBluetoothRemoteHostChanged() {
+    final host = BluetoothRemoteHost.instance;
+    final connected = host.isConnected;
+    if (_lastRemoteConnected == connected) {
+      if (mounted) setState(() {});
+      return;
+    }
+    final previous = _lastRemoteConnected;
+    _lastRemoteConnected = connected;
+    if (mounted) setState(() {});
+    if (_phoneUi) return;
+    // previous == null is the first pair this launch — still enter Big Picture.
+    final becameConnected = connected && previous != true;
+    final becameDisconnected = !connected && previous == true;
+    if (!becameConnected && !becameDisconnected) return;
+    if (becameDisconnected) {
+      _pendingBigPictureForRemote = false;
+      unawaited(() async {
+        final prefs = await PreferencesService.getInstance();
+        if (!await prefs.getBigPictureOnRemoteConnect()) return;
+        await _setDesktopLayoutMode(DesktopLayoutMode.captioning);
+      }());
+      return;
+    }
+    unawaited(_enterBigPictureForRemote());
+  }
+
+  bool _handleBigPictureShortcut(KeyEvent event) {
+    if (_phoneUi || event is! KeyDownEvent) return false;
+    if (_controller.sessionLoading || !_controller.sessionReady) return false;
+    if (captionV2FocusIsEditable()) return false;
+    if (_burstPopoverOpen ||
+        _burstSaveDialogOpen ||
+        _captionIptcDialogOpen ||
+        _serialBylinesPromptOpen) {
+      return false;
+    }
+    final keys = HardwareKeyboard.instance;
+    if (keys.isMetaPressed || keys.isControlPressed || keys.isAltPressed ||
+        keys.isShiftPressed) {
+      return false;
+    }
+    if (event.logicalKey != LogicalKeyboardKey.keyB) return false;
+    _toggleDesktopLayoutMode();
+    return true;
   }
 
   Future<void> _setNativeJerseyShortcutsEnabled(bool enabled) async {
@@ -685,6 +1215,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
     // key is consumed (avoids macOS beeps when focus is mid-rebuild).
     if (_handleFirebarEscape(event)) return true;
     if (_searchFocus.hasFocus && _handleFirebarMenuKey(event)) return true;
+    if (_handleBigPictureShortcut(event)) return true;
     if (_handleJerseySideChoiceKey(event)) return true;
     if (_handlePlayerCodeKey(event)) return true;
 
@@ -1229,10 +1760,29 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
     );
   }
 
-  bool get _phoneUi =>
-      useIsMobile(context) ||
-      captionV2ForceMobilePreview.value ||
-      kCaptionV2MobileDefine;
+  /// Phone/mobile layout. Avoids MediaQuery.dependOn during [initState].
+  bool get _phoneUi {
+    if (kCaptionV2MobileDefine || captionV2ForceMobilePreview.value) {
+      return true;
+    }
+    if (!_inheritedReady || !mounted) {
+      // Safe read: no inherited dependency (legal before initState finishes).
+      final element =
+          context.getElementForInheritedWidgetOfExactType<MediaQuery>();
+      if (element != null) {
+        final width = (element.widget as MediaQuery).data.size.width;
+        return useCaptionV2MobileLayout(width);
+      }
+      return _phoneUiWithoutMediaQuery;
+    }
+    return useIsMobile(context);
+  }
+
+  /// Platform heuristic used only when MediaQuery is not in the tree yet.
+  bool get _phoneUiWithoutMediaQuery {
+    if (kIsWeb) return false;
+    return Platform.isIOS || Platform.isAndroid;
+  }
 
   /// Phone: no bottom toast for routine caption feedback (saved / pasted / copied).
   void _toastIfDesktop(String message) {
@@ -1258,23 +1808,26 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
     _toastIfDesktop('Caption copied');
   }
 
-  Future<void> _pasteSelection() async {
+  Future<bool> _pasteSelection() async {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     final payload = CaptionTransferPayload.decode(data?.text ?? '');
-    if (!mounted) return;
+    if (!mounted) return false;
     if (payload == null) {
       _toastIfDesktop('No caption found on clipboard');
-      return;
+      return false;
     }
     await _controller.applyTransferredCaption(payload);
-    if (!mounted) return;
+    if (!mounted) return true;
     _toastIfDesktop('Caption pasted');
+    return true;
   }
 
-  Future<void> _pastePreviousSelection() async {
+  Future<bool> _pastePreviousSelection() async {
     if (!await _controller.applyPreviousCaption()) {
       _toastIfDesktop('No previous caption available');
+      return false;
     }
+    return true;
   }
 
   Future<void> _applyCaptionHistoryEntry(CaptionHistoryEntry entry) async {
@@ -1365,6 +1918,35 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
   Future<void> _saveAndPrevious() async {
     _dismissBurstPopover();
     await _saveInDirection(next: false);
+  }
+
+  DateTime? _lastMouseSaveButtonAt;
+
+  /// Mouse back / forward → save & previous / save & next (global route).
+  void _onGlobalPointerEvent(PointerEvent event) {
+    if (event is! PointerDownEvent) return;
+    _handleMouseSaveButtons(event.buttons);
+  }
+
+  void _handleMouseSaveButtons(int buttons) {
+    final isBack = (buttons & kBackMouseButton) != 0;
+    final isForward = (buttons & kForwardMouseButton) != 0;
+    if (!isBack && !isForward) return;
+    if (!_controller.sessionReady || _controller.sessionLoading) return;
+    if (_phoneUi) return;
+    // Side buttons can re-fire quickly; ignore duplicates.
+    final now = DateTime.now();
+    final last = _lastMouseSaveButtonAt;
+    if (last != null &&
+        now.difference(last) < const Duration(milliseconds: 280)) {
+      return;
+    }
+    _lastMouseSaveButtonAt = now;
+    if (isBack) {
+      unawaited(_saveAndPrevious());
+    } else {
+      unawaited(_saveAndNext());
+    }
   }
 
   /// Write the current caption to [paths] (current + checked burst frames).
@@ -1503,6 +2085,22 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
     final selected = _controller.orderedSelectedImagePaths;
     // 2+ thumbs selected → write the same caption to every selected image.
     if (selected.length >= 2) {
+      final n = selected.length;
+      // Guard against accidental ⌘A / sticky select-all writing one caption
+      // across the whole shoot (emptied Needs caption on 82 identical saves).
+      final ok = await showAppConfirmDialog(
+        context: context,
+        title: 'Save $n images',
+        message: transmit
+            ? 'Write this caption to $n selected photos, then FTP.'
+            : 'Write this caption to $n selected photos.',
+        cancelLabel: 'Cancel',
+        confirmLabel: transmit ? 'Save & FTP' : 'Save',
+      );
+      if (ok != true || !mounted) {
+        restoreFirebarFocus();
+        return;
+      }
       final result = await _controller.savePaths(
         selected,
         allowIncomplete: forceIncomplete,
@@ -1949,12 +2547,81 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
     );
   }
 
+  Future<void> _editVerbs(CaptionV2Controller c) async {
+    await showDialog<void>(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.55),
+      builder: (context) => PreferencesDialog(
+        openVerbs: true,
+        onVerbCatalogChanged: (sport, bundle) {
+          if (sport == c.sport) c.showVerbBundle(bundle);
+        },
+        onVerbCatalogPersisted: (sport) async {
+          if (sport == c.sport) await c.commitVerbBundleFromDisk();
+        },
+      ),
+    );
+    await c.reloadVerbCatalog();
+  }
+
   void _toggleMobileLayoutPreview() {
     final next = !captionV2ForceMobilePreview.value;
     if (next && _photoEdit.editing) {
       _photoEdit.toggleEditing();
     }
     captionV2ForceMobilePreview.value = next;
+  }
+
+  Future<void> _openMobileIngestFromHub(BuildContext context) async {
+    final folder = _controller.sessionFolderPath;
+    if (folder == null || folder.isEmpty) {
+      final startSetup = await showAppConfirmDialog(
+        context: context,
+        title: 'Ingest needs a session',
+        message:
+            'Import copies locked photos into a game folder. Start a new caption session first, then ingest from the header.',
+        cancelLabel: 'Cancel',
+        confirmLabel: 'New Caption Session',
+      );
+      if (startSetup == true && mounted) {
+        setState(() => _mobileCaptionSetup = true);
+      }
+      return;
+    }
+    if (!context.mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => MobileCardIngestPage(controller: _controller),
+      ),
+    );
+  }
+
+  /// Reopen a FloFile game folder straight into captioning from the hub.
+  Future<void> _openGameFolderFromHub(String path) async {
+    final trimmed = path.trim();
+    if (trimmed.isEmpty) return;
+    final parsed =
+        FloFileStorage.parseGameFolderName(p.basename(trimmed));
+    final prefs = await PreferencesService.getInstance();
+    final sport = await prefs.getCurrentSport();
+    var home = parsed.homeTeam?.trim() ?? '';
+    var away = parsed.awayTeam?.trim() ?? '';
+    if (home.isEmpty && away.isEmpty) {
+      final last = await prefs.getStartupLastTeams(sport: sport);
+      home = last.key?.trim() ?? '';
+      away = last.value?.trim() ?? '';
+    }
+    if (!mounted) return;
+    await _onStartupComplete(
+      CaptionV2StartupResult(
+        sport: sport,
+        folderPath: trimmed,
+        homeTeam: home,
+        awayTeam: away,
+        singleTeamMode: home.isNotEmpty && away.isEmpty,
+        homeWearsDark: defaultHomeWearsDark(sport),
+      ),
+    );
   }
 
   Widget _withChrome(
@@ -1973,6 +2640,9 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
             controller: _controller,
             onResetSession: _controller.resetToStartup,
             onToggleMobileLayout: _toggleMobileLayoutPreview,
+            desktopLayoutMode: _desktopLayoutMode,
+            onDesktopLayoutModeChanged: (mode) =>
+                unawaited(_setDesktopLayoutMode(mode)),
           )
         else if (!mobile && !sessionActive)
           _TopChrome(
@@ -2044,68 +2714,256 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
 
   @override
   Widget build(BuildContext context) {
+    // Survive hot reload (new fields reset) and mark context safe for MediaQuery.
+    _inheritedReady = true;
     final t = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
     final c = _controller;
 
-    if (c.sessionLoading) {
+    if (c.sessionLoading || _sessionRocketDeparting) {
+      final landing = _sessionRocketDeparting;
       final startupChrome = !c.sessionReady;
+      final showJersey =
+          c.sessionLoading && !landing && c.awaitingJerseyColors;
+      // Continuous launch rocket paints under the hub — keep this pane clear
+      // through the moon-land finale so "Let's go!" doesn't sit on an opaque
+      // ground that hides the guy on the moon.
+      final sharedRocket = FloLoadingRocket.hasActive;
+      final clearBg =
+          sharedRocket || FloLaunchRoot.hubStarfield.value || landing;
       return Scaffold(
-        backgroundColor: startupChrome ? FfTokens.nocturneBg : t.bg,
+        backgroundColor: clearBg
+            ? Colors.transparent
+            : (startupChrome ? FfTokens.nocturneBg : t.bg),
         body: ValueListenableBuilder<bool>(
           valueListenable: captionV2ForceMobilePreview,
           builder: (context, forceMobile, _) {
             final phone = forceMobile ||
                 MediaQuery.sizeOf(context).width < kCaptionV2MobileBreakpoint;
             final loading = _withChrome(
-              c.awaitingJerseyColors
+              showJersey
                   ? _JerseyColorGate(controller: c, tokens: t)
                   : _SessionLoadingPane(
                       tokens: t,
                       label: c.sessionLoadingLabel ?? 'Loading…',
-                      onStop: (c.sessionLoadingLabel ?? '')
-                              .startsWith('Text recognition')
-                          ? c.stopJerseyOcrPrescan
-                          : null,
+                      progress: c.sessionLoadProgress,
+                      depart: landing,
+                      useSharedRocket: sharedRocket,
+                      onDeparted: () {
+                        if (!mounted) return;
+                        setState(() {
+                          _sessionRocketDeparting = false;
+                          _sessionHadRocket = false;
+                        });
+                      },
+                      onStop: landing
+                          ? null
+                          : ((c.sessionLoadingLabel ?? '')
+                                  .startsWith('Text recognition')
+                              ? c.stopJerseyOcrPrescan
+                              : null),
                     ),
               title: c.sessionReady ? 'Loading folder' : 'New session',
               sessionChrome: startupChrome,
               // Phone New Session owns its header (avatar menu).
               mobile: startupChrome && phone,
             );
-            return startupChrome
-                ? ColoredBox(color: FfTokens.nocturneBg, child: loading)
-                : _onGround(t, loading);
+            // Stay clear for the land beat even after sessionReady flips true.
+            if (startupChrome || landing || clearBg) {
+              return ColoredBox(
+                color: clearBg ? Colors.transparent : FfTokens.nocturneBg,
+                child: loading,
+              );
+            }
+            return _onGround(t, loading);
           },
         ),
       );
     }
 
     if (!c.sessionReady) {
-      return Scaffold(
-        backgroundColor: FfTokens.nocturneBg,
-        body: ColoredBox(
-          color: FfTokens.nocturneBg,
-          child: ValueListenableBuilder<bool>(
-            valueListenable: captionV2ForceMobilePreview,
-            builder: (context, forceMobile, _) {
-              final phone = forceMobile ||
-                  MediaQuery.sizeOf(context).width < kCaptionV2MobileBreakpoint;
-              return _withChrome(
-                CaptionV2StartupScreen(onComplete: _onStartupComplete),
-                title: 'New session',
-                sessionChrome: true,
-                // Phone layout builds its own New session header.
-                mobile: phone,
-              );
-            },
-          ),
-        ),
+      return ValueListenableBuilder<bool>(
+        valueListenable: FloLaunchRoot.hubStarfield,
+        builder: (context, overStarfield, _) {
+          return Scaffold(
+            backgroundColor: Colors.transparent,
+            body: ValueListenableBuilder<bool>(
+              valueListenable: captionV2ForceMobilePreview,
+              builder: (context, forceMobile, _) {
+                final phone = forceMobile ||
+                    MediaQuery.sizeOf(context).width <
+                        kCaptionV2MobileBreakpoint;
+                final phoneHub = phone && !_mobileCaptionSetup;
+                final desktopHub = !phone && !_desktopCaptionSetup;
+                final clearBg = overStarfield && (phoneHub || desktopHub);
+                Widget body;
+                if (phoneHub) {
+                  Widget hub = MobileStartScreen(
+                    remoteStatus: _remoteTileStatus,
+                    remoteLive: _remoteTileLive,
+                    remotePending: _remoteTilePending,
+                    onNewCaptionSession: () {
+                      unawaited(_stopHubRemoteProbe());
+                      setState(() => _mobileCaptionSetup = true);
+                    },
+                    onRemoteControl: () {
+                      unawaited(_openRemoteFromHub());
+                    },
+                    onIngest: () {
+                      unawaited(_openMobileIngestFromHub(context));
+                    },
+                    onOpenGameFolder: (path) {
+                      unawaited(_openGameFolderFromHub(path));
+                    },
+                    onOpenSettings: () {
+                      unawaited(
+                        MobileSettingsPage.open(
+                          context,
+                          controller: c,
+                          onToggleMobileLayout: _toggleMobileLayoutPreview,
+                        ),
+                      );
+                    },
+                  );
+                  if (forceMobile) {
+                    hub = MobilePhoneFrame(
+                      background: clearBg
+                          ? Colors.transparent
+                          : FfTokens.nocturneBg,
+                      child: hub,
+                    );
+                  }
+                  body = _withChrome(
+                    hub,
+                    title: 'FloFile',
+                    sessionChrome: true,
+                    mobile: true,
+                  );
+                } else if (desktopHub) {
+                  body = _withChrome(
+                    DesktopStartScreen(
+                      onNewSession: () {
+                        setState(() => _desktopCaptionSetup = true);
+                      },
+                      onOpenSession: (result) {
+                        unawaited(_onStartupComplete(result));
+                      },
+                    ),
+                    title: 'FloFile',
+                    sessionChrome: true,
+                    // Own header over the starfield — skip opaque title bar.
+                    mobile: true,
+                  );
+                } else {
+                  Widget setup = CaptionV2StartupScreen(
+                    onComplete: _onStartupComplete,
+                  );
+                  if (phone && _mobileCaptionSetup) {
+                    setup = Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        ColoredBox(
+                          color: MobileDesign.bg,
+                          child: SafeArea(
+                            bottom: false,
+                            child: SizedBox(
+                              height: 40,
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: TextButton.icon(
+                                  onPressed: () {
+                                    setState(() {
+                                      _mobileCaptionSetup = false;
+                                    });
+                                    unawaited(
+                                      _loadHubRemoteLabels(
+                                        startPresenceIfReady: true,
+                                      ),
+                                    );
+                                  },
+                                  icon: const Icon(
+                                    PhosphorIconsRegular.caretLeft,
+                                    size: 18,
+                                    color: MobileDesign.text,
+                                  ),
+                                  label: const Text(
+                                    'Start',
+                                    style: TextStyle(
+                                      fontFamily: MobileDesign.font,
+                                      fontWeight: FontWeight.w600,
+                                      color: MobileDesign.text,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        Expanded(child: setup),
+                      ],
+                    );
+                  } else if (!phone && _desktopCaptionSetup) {
+                    setup = Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        ColoredBox(
+                          color: FfTokens.sessionBg,
+                          child: SizedBox(
+                            height: 40,
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: Padding(
+                                padding: const EdgeInsets.only(left: 12),
+                                child: TextButton.icon(
+                                  onPressed: () {
+                                    setState(
+                                      () => _desktopCaptionSetup = false,
+                                    );
+                                  },
+                                  icon: const Icon(
+                                    PhosphorIconsRegular.caretLeft,
+                                    size: 18,
+                                    color: FfTokens.sessionTx,
+                                  ),
+                                  label: const Text(
+                                    'Past games',
+                                    style: TextStyle(
+                                      fontFamily: FfTokens.fontFamily,
+                                      fontWeight: FontWeight.w600,
+                                      color: FfTokens.sessionTx,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        Expanded(child: setup),
+                      ],
+                    );
+                  }
+                  body = _withChrome(
+                    setup,
+                    title: 'New session',
+                    sessionChrome: true,
+                    // Phone layout builds its own New session header.
+                    mobile: phone,
+                  );
+                }
+                return ColoredBox(
+                  color:
+                      clearBg ? Colors.transparent : FfTokens.nocturneBg,
+                  child: body,
+                );
+              },
+            ),
+          );
+        },
       );
     }
 
     return Shortcuts(
-      shortcuts: buildCaptionV2Shortcuts(),
-      child: Actions(
+        shortcuts: buildCaptionV2Shortcuts(),
+        child: Actions(
         actions: <Type, Action<Intent>>{
           OpenSearchIntent: CallbackAction<OpenSearchIntent>(
             onInvoke: (_) {
@@ -2283,6 +3141,58 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
     FfTokens t,
     double workspaceWidth,
   ) {
+    if (_desktopBigPicture) {
+      return _BigPictureWorkspace(
+        controller: c,
+        tokens: t,
+        editSession: _photoEdit,
+        scope: _bigPictureScope,
+        sort: _bigPictureSort,
+        onScopeChanged: (scope) {
+          // Drop sticky select-all so FTP doesn't keep showing "82".
+          c.clearSelectedImagePaths();
+          unawaited(c.reclassifyAllFolderCaptions());
+          setState(() => _bigPictureScope = scope);
+        },
+        onSortChanged: (sort) => setState(() => _bigPictureSort = sort),
+        onPrevious: c.currentIndex > 0
+            ? () {
+                c.clearSelectedImagePaths();
+                c.prevFrame(keepSearchOpen: c.searchOpen);
+              }
+            : null,
+        onNext: c.currentIndex + 1 < c.imagePaths.length
+            ? () {
+                c.clearSelectedImagePaths();
+                c.nextFrame(keepSearchOpen: c.searchOpen);
+              }
+            : null,
+        onSavePrevious: _saveAndPrevious,
+        onSaveNext: _saveAndNext,
+        onFtp: c.ftpModeEnabled
+            ? () => unawaited(_saveAndFtpCurrent())
+            : null,
+        ftpLabel: c.ftpMobileButtonLabel,
+        onCopy: () => unawaited(_copySelection()),
+        onPaste: () => unawaited(_pasteSelection()),
+        onPasteLast: () => unawaited(_pastePreviousSelection()),
+        onClear: c.resetCurrentCaption,
+        captionHistory: List<CaptionHistoryEntry>.from(c.captionHistory),
+        onCaptionHistorySelect: (entry) =>
+            unawaited(_applyCaptionHistoryEntry(entry)),
+        onBrowsePrevious: () {
+          c.clearSelectedImagePaths();
+          c.prevFrame(keepSearchOpen: c.searchOpen);
+        },
+        onBrowseNext: () {
+          c.clearSelectedImagePaths();
+          c.nextFrame(keepSearchOpen: c.searchOpen);
+        },
+        onEditCaptionStyle: () => unawaited(_openCaptionStyleEditor(c)),
+        onEditRosters: () => unawaited(_editRosters()),
+        onEditVerbs: () => unawaited(_editVerbs(c)),
+      );
+    }
     const pad = 4.0;
     const bottomPad = 2.0;
     final inner = math.max(0.0, workspaceWidth - pad * 2 - _gap);
@@ -2499,34 +3409,37 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
     bool inningStepperOnly = false,
   }) {
     final height = _captionBoxHeight;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        KeyedSubtree(
-          key: _captionMeasureKey,
-          child: height == null
-              ? _buildCaptionStrip(c, inningStepperOnly: inningStepperOnly)
-              : SizedBox(
-                  height: height,
-                  child: _buildCaptionStrip(
-                    c,
-                    inningStepperOnly: inningStepperOnly,
-                    fillHeight: true,
-                  ),
-                ),
-        ),
-        _CaptionResizeHandle(
-          onDrag: (delta) {
-            final measured = _captionMeasureKey.currentContext?.size?.height ??
-                _captionBoxHeight ??
-                160;
-            setState(() {
-              _captionBoxHeight = (measured + delta).clamp(120.0, 640.0);
-            });
-          },
-          onReset: () => setState(() => _captionBoxHeight = null),
-        ),
-      ],
+    // Grip used to sit in a 14px row under the box; that height now lives
+    // inside the box so nothing below the caption shifts.
+    const absorbedGrip = 14.0;
+    final grip = _CaptionResizeHandle(
+      onDrag: (delta) {
+        final measured = _captionMeasureKey.currentContext?.size?.height ??
+            ((_captionBoxHeight ?? 160) + absorbedGrip);
+        setState(() {
+          _captionBoxHeight =
+              (measured + delta - absorbedGrip).clamp(120.0, 640.0);
+        });
+      },
+      onReset: () => setState(() => _captionBoxHeight = null),
+    );
+    return KeyedSubtree(
+      key: _captionMeasureKey,
+      child: height == null
+          ? _buildCaptionStrip(
+              c,
+              inningStepperOnly: inningStepperOnly,
+              resizeGrip: grip,
+            )
+          : SizedBox(
+              height: height + absorbedGrip,
+              child: _buildCaptionStrip(
+                c,
+                inningStepperOnly: inningStepperOnly,
+                fillHeight: true,
+                resizeGrip: grip,
+              ),
+            ),
     );
   }
 
@@ -2534,6 +3447,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
     CaptionV2Controller c, {
     bool inningStepperOnly = false,
     bool fillHeight = false,
+    Widget? resizeGrip,
     bool compact = false,
     bool captionExpanded = false,
     ValueChanged<bool>? onCaptionExpandedChanged,
@@ -2543,19 +3457,77 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
     final isBaseball = c.sport.toLowerCase() == 'baseball';
     final hasLiveCaption = c.manualCaptionOverride != null ||
         c.hasCaptionSubject ||
+        c.freeformMode ||
+        c.showsFileCaption ||
         (c.hasVerbSelection && !c.pinDefersCaptionUntilPlayer) ||
         c.originalCaption.trim().isNotEmpty;
     final captionText = c.displayedCaption;
     final multiWriteCount = c.orderedSelectedImagePaths.length;
+    String subjectName = '';
+    if (c.selectedPlayers.isNotEmpty) {
+      subjectName = [
+        for (final row in c.selectedPlayers)
+          if (row.player.fullName.trim().isNotEmpty)
+            (() {
+              final name = row.player.fullName.trim();
+              final jersey = (row.player.jerseyNumber ?? '').trim();
+              return jersey.isEmpty ? name : '$name #$jersey';
+            })(),
+      ].join('; ');
+    }
+    void toggleFreeform() {
+      final result =
+          c.freeformMode ? c.turnFreeformOff() : c.turnFreeformOn();
+      if (!mounted) return;
+      if (!result.hadUserContent && !result.wasExternal) return;
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 5),
+          content: Row(
+            children: [
+              const Expanded(child: Text('Switched to Freeform · Undo')),
+              TextButton(
+                onPressed: () {
+                  messenger.hideCurrentSnackBar();
+                  c.restoreCaptionUndoSnapshot(result.undo);
+                },
+                child: const Text('Undo'),
+              ),
+              if (result.wasExternal)
+                TextButton(
+                  onPressed: () {
+                    messenger.hideCurrentSnackBar();
+                    unawaited(c.treatCurrentCaptionAsTemplate());
+                  },
+                  child: const Text('Treat as template'),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
     return CaptionStrip(
       leading: '',
       chips: const [],
       trailing: '',
       fillHeight: fillHeight,
+      resizeGrip: resizeGrip,
       compact: compact,
       captionExpanded: captionExpanded,
       onCaptionExpandedChanged: onCaptionExpandedChanged,
       onClear: onClear,
+      freeformOn: c.freeformMode,
+      subjectName: subjectName,
+      fileCaptionLabel: c.fileCaptionLabel,
+      onRevertFileCaption: c.revertToFileCaption,
+      onFreeformToggle: toggleFreeform,
+      headerActions: FreeformPill(
+        on: c.freeformMode,
+        onTap: toggleFreeform,
+      ),
       fullCaption: captionText,
       multiWriteCount: multiWriteCount,
       highlightPhrases: c.firebarInsertedHighlights,
@@ -2563,11 +3535,14 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen> {
       pinnedVerbPhrase: c.pinnedVerbDefinition?.label,
       provenanceSpans: c.captionProvenanceSpans,
       unmatchedTip: c.captionUnmatchedTip,
-      captionHint: hasLiveCaption
-          ? 'Caption will appear here as you add players and a verb.'
-          : 'No caption embedded in image.',
+      captionHint: c.freeformMode && !c.hasFreeformLead
+          ? "Type what's happening…"
+          : c.showsPlayerTemplateEmpty || hasLiveCaption
+              ? 'Caption will appear here as you add players and a verb.'
+              : 'No caption embedded in image.',
       onCaptionChanged: (value) => c.setManualCaption(value, notify: false),
       onCaptionEditingComplete: c.commitManualCaptionEdits,
+      captionFocusRequest: _captionFocusRequest,
       personality: c.personality,
       onPersonalityChanged: c.showPersonalityField ? c.setPersonality : null,
       headline: compact
@@ -2868,6 +3843,7 @@ class _CaptionResizeHandle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Narrow centred hit target so the caption's last line stays clickable.
     return MouseRegion(
       cursor: SystemMouseCursors.resizeUpDown,
       child: GestureDetector(
@@ -2877,15 +3853,18 @@ class _CaptionResizeHandle extends StatelessWidget {
         child: Tooltip(
           message: 'Drag to resize the caption. Double-click to reset.',
           waitDuration: const Duration(milliseconds: 400),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 2),
+          child: const SizedBox(
+            width: 44,
+            height: 16,
             child: Center(
-              child: Container(
-                width: 56,
-                height: 3,
-                decoration: BoxDecoration(
-                  color: FfTokens.sessionLn2,
-                  borderRadius: BorderRadius.circular(2),
+              child: SizedBox(
+                width: 36,
+                height: 4,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Color(0xFF353C43),
+                    borderRadius: BorderRadius.all(Radius.circular(2)),
+                  ),
                 ),
               ),
             ),
@@ -2946,11 +3925,15 @@ class _UnifiedTitleBar extends StatelessWidget {
   const _UnifiedTitleBar({
     required this.controller,
     required this.onResetSession,
+    required this.desktopLayoutMode,
+    required this.onDesktopLayoutModeChanged,
     this.onToggleMobileLayout,
   });
 
   final CaptionV2Controller controller;
   final VoidCallback onResetSession;
+  final ValueNotifier<DesktopLayoutMode> desktopLayoutMode;
+  final ValueChanged<DesktopLayoutMode> onDesktopLayoutModeChanged;
   final VoidCallback? onToggleMobileLayout;
 
   static const _windowChannel = MethodChannel('window_control');
@@ -3038,6 +4021,13 @@ class _UnifiedTitleBar extends StatelessWidget {
                         child: const SizedBox.expand(),
                       ),
                     ),
+                    const _TitleRemoteReadyButton(),
+                    const SizedBox(width: 12),
+                    _TitleDesktopLayoutToggle(
+                      modeListenable: desktopLayoutMode,
+                      onChanged: onDesktopLayoutModeChanged,
+                    ),
+                    const SizedBox(width: 12),
                     if (AdminService.isActuallyAdminSync()) ...[
                       _TitleAdminToggle(adminOn: adminOn),
                       if (adminOn) ...[
@@ -3282,6 +4272,8 @@ class _TopChrome extends StatelessWidget {
                   ),
                 ),
               ),
+              const _TitleRemoteReadyButton(),
+              const SizedBox(width: 12),
               if (AdminService.isActuallyAdminSync()) ...[
                 _TitleAdminToggle(adminOn: adminOn),
                 if (adminOn) ...[
@@ -3576,6 +4568,120 @@ class _TitleGameInfoButton extends StatelessWidget {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Single desktop title-bar control for the phone remote.
+class _TitleRemoteReadyButton extends StatefulWidget {
+  const _TitleRemoteReadyButton();
+
+  @override
+  State<_TitleRemoteReadyButton> createState() => _TitleRemoteReadyButtonState();
+}
+
+class _TitleRemoteReadyButtonState extends State<_TitleRemoteReadyButton> {
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    BluetoothRemoteHost.instance.addListener(_onHost);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(_ensureLookingForPhone());
+    });
+  }
+
+  @override
+  void dispose() {
+    BluetoothRemoteHost.instance.removeListener(_onHost);
+    super.dispose();
+  }
+
+  void _onHost() {
+    if (mounted) setState(() {});
+  }
+
+  /// Turns remote on and starts advertising so the phone can find this Mac.
+  Future<void> _ensureLookingForPhone() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final prefs = await PreferencesService.getInstance();
+      await prefs.saveBluetoothRemoteHostEnabled(true);
+      final host = BluetoothRemoteHost.instance;
+      await host.ensurePinLoaded();
+      // Stay listening if already up — don't bounce an active / ready host.
+      if (host.isConnected || host.isListening) return;
+      await host.startListening();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (kIsWeb ||
+        !(defaultTargetPlatform == TargetPlatform.macOS ||
+            defaultTargetPlatform == TargetPlatform.windows ||
+            defaultTargetPlatform == TargetPlatform.linux)) {
+      return const SizedBox.shrink();
+    }
+    final host = BluetoothRemoteHost.instance;
+    final connected = host.isConnected;
+    final ready = host.isListening || connected;
+    final deviceName = host.connectedDeviceLabel?.trim();
+    final label =
+        connected ? 'Remote - Connected' : 'Remote - Not connected';
+    final tooltip = connected
+        ? (deviceName != null && deviceName.isNotEmpty
+            ? '$deviceName is connected'
+            : 'Phone remote is connected')
+        : 'Looking for your phone…';
+    final fg = ready || _busy ? FfTokens.nocturneAc : FfTokens.nocturneT2;
+    return Tooltip(
+      message: tooltip,
+      waitDuration: const Duration(milliseconds: 350),
+      child: _TitleHoverChip(
+        height: 22,
+        padding: const EdgeInsets.symmetric(horizontal: 7),
+        onTap: () {
+          if (!_busy) unawaited(_ensureLookingForPhone());
+        },
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (connected) ...[
+              Container(
+                width: 7,
+                height: 7,
+                decoration: const BoxDecoration(
+                  color: FfTokens.sessionOk,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 6),
+            ],
+            Icon(
+              PhosphorIconsRegular.bluetooth,
+              size: 12,
+              color: _busy ? FfTokens.nocturneT3 : fg,
+            ),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                height: 1,
+                color: _busy ? FfTokens.nocturneT3 : fg,
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -4582,6 +5688,1447 @@ class _MobileThumbsOverlayState extends State<_MobileThumbsOverlay> {
   }
 }
 
+
+class _TitleDesktopLayoutToggle extends StatelessWidget {
+  const _TitleDesktopLayoutToggle({
+    required this.modeListenable,
+    required this.onChanged,
+  });
+
+  final ValueListenable<DesktopLayoutMode> modeListenable;
+  final ValueChanged<DesktopLayoutMode> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<DesktopLayoutMode>(
+      valueListenable: modeListenable,
+      builder: (context, mode, _) {
+        Widget segment({
+          required String label,
+          required IconData icon,
+          required DesktopLayoutMode value,
+        }) {
+          final selected = mode == value;
+          return Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: selected ? null : () => onChanged(value),
+              borderRadius: BorderRadius.circular(6),
+              hoverColor: Colors.transparent,
+              child: Container(
+                height: 26,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: selected
+                      ? FfTokens.nocturneAccentSoft
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(6),
+                  border: selected
+                      ? Border.all(color: FfTokens.nocturneAccentEdge)
+                      : null,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      icon,
+                      size: 14,
+                      color: selected
+                          ? FfTokens.nocturneTx
+                          : FfTokens.nocturneT2,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontFamily: FfTokens.fontFamily,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: selected
+                            ? FfTokens.nocturneTx
+                            : FfTokens.nocturneT2,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
+
+        return Container(
+          height: 30,
+          padding: const EdgeInsets.all(2),
+          decoration: BoxDecoration(
+            color: FfTokens.nocturneEl,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: FfTokens.nocturneLn),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              segment(
+                label: 'Captioning',
+                icon: PhosphorIconsRegular.squaresFour,
+                value: DesktopLayoutMode.captioning,
+              ),
+              segment(
+                label: 'Big Picture',
+                icon: PhosphorIconsRegular.frameCorners,
+                value: DesktopLayoutMode.bigPicture,
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _BigPictureWorkspace extends StatefulWidget {
+  const _BigPictureWorkspace({
+    required this.controller,
+    required this.tokens,
+    required this.editSession,
+    required this.scope,
+    required this.sort,
+    required this.onScopeChanged,
+    required this.onSortChanged,
+    required this.onSavePrevious,
+    required this.onSaveNext,
+    required this.onCopy,
+    required this.onPaste,
+    required this.onPasteLast,
+    required this.onClear,
+    required this.onBrowsePrevious,
+    required this.onBrowseNext,
+    this.captionHistory = const [],
+    this.onCaptionHistorySelect,
+    this.onEditCaptionStyle,
+    this.onEditRosters,
+    this.onEditVerbs,
+    this.onFtp,
+    this.ftpLabel = 'FTP',
+    this.onPrevious,
+    this.onNext,
+  });
+
+  final CaptionV2Controller controller;
+  final FfTokens tokens;
+  final PhotoEditSession editSession;
+  final _BigPictureBrowseScope scope;
+  final _BigPictureBrowseSort sort;
+  final ValueChanged<_BigPictureBrowseScope> onScopeChanged;
+  final ValueChanged<_BigPictureBrowseSort> onSortChanged;
+  final VoidCallback? onPrevious;
+  final VoidCallback? onNext;
+  final VoidCallback onSavePrevious;
+  final VoidCallback onSaveNext;
+  final VoidCallback? onFtp;
+  final String ftpLabel;
+  final VoidCallback onCopy;
+  final VoidCallback onPaste;
+  final VoidCallback onPasteLast;
+  final VoidCallback onClear;
+  final List<CaptionHistoryEntry> captionHistory;
+  final ValueChanged<CaptionHistoryEntry>? onCaptionHistorySelect;
+  final VoidCallback onBrowsePrevious;
+  final VoidCallback onBrowseNext;
+  final VoidCallback? onEditCaptionStyle;
+  final VoidCallback? onEditRosters;
+  final VoidCallback? onEditVerbs;
+
+  @override
+  State<_BigPictureWorkspace> createState() => _BigPictureWorkspaceState();
+}
+
+class _BigPictureWorkspaceState extends State<_BigPictureWorkspace> {
+  /// Caption / remote panel as a fraction of the row (picture gets the rest).
+  /// Starts at 45%; can only shrink down to 35% (picture 55% → 65%).
+  static const _captionFracDefault = 0.45;
+  static const _captionFracMin = 0.35;
+  static const _captionFracMax = 0.45;
+  static const _resizeHandleW = 22.0;
+
+  final ScrollController _thumbScroll = ScrollController();
+  final ValueNotifier<JerseyOcrSuggestion?> _ocrHover =
+      ValueNotifier<JerseyOcrSuggestion?>(null);
+  String _scrollSignature = '';
+  bool _canScrollThumbsBack = false;
+  bool _canScrollThumbsForward = false;
+  double? _captionFrac;
+
+  /// Stepping backward onto a filtered-out frame keeps it visible until the
+  /// selection moves on (same as the captioning photo column).
+  String? _filterHoldPath;
+  int? _trackedIndex;
+  bool _repairScheduled = false;
+
+  CaptionV2Controller get c => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _thumbScroll.addListener(_syncThumbScrollArrows);
+  }
+
+  @override
+  void dispose() {
+    _thumbScroll.removeListener(_syncThumbScrollArrows);
+    _thumbScroll.dispose();
+    _ocrHover.dispose();
+    super.dispose();
+  }
+
+  void _syncThumbScrollArrows() {
+    if (!_thumbScroll.hasClients) return;
+    final pos = _thumbScroll.position;
+    final back = pos.pixels > 1;
+    final forward = pos.pixels < pos.maxScrollExtent - 1;
+    if (back == _canScrollThumbsBack && forward == _canScrollThumbsForward) {
+      return;
+    }
+    setState(() {
+      _canScrollThumbsBack = back;
+      _canScrollThumbsForward = forward;
+    });
+  }
+
+  void _scrollThumbs(double direction) {
+    if (!_thumbScroll.hasClients) return;
+    final pos = _thumbScroll.position;
+    final step = math.min(300.0, pos.viewportDimension * 0.8);
+    final target =
+        (pos.pixels + direction * step).clamp(0.0, pos.maxScrollExtent);
+    unawaited(
+      _thumbScroll.animateTo(
+        target,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+      ),
+    );
+  }
+
+  bool _matchesScope(String path) {
+    switch (widget.scope) {
+      case _BigPictureBrowseScope.all:
+        return true;
+      case _BigPictureBrowseScope.toCaption:
+        return !c.isFloCaptioned(path);
+      case _BigPictureBrowseScope.captioned:
+        return c.isFloCaptioned(path);
+      case _BigPictureBrowseScope.toFtp:
+        return !c.sentImages.contains(path);
+      case _BigPictureBrowseScope.ftp:
+        return c.sentImages.contains(path);
+    }
+  }
+
+  int _comparePaths(String a, String b) {
+    final filenameComparison =
+        p.basename(a).toLowerCase().compareTo(p.basename(b).toLowerCase());
+    switch (widget.sort) {
+      case _BigPictureBrowseSort.filenameAscending:
+        return filenameComparison;
+      case _BigPictureBrowseSort.filenameDescending:
+        return -filenameComparison;
+      case _BigPictureBrowseSort.captureAscending:
+      case _BigPictureBrowseSort.captureDescending:
+        final aCapture = c.captureByPath[a];
+        final bCapture = c.captureByPath[b];
+        if (aCapture == null && bCapture == null) return filenameComparison;
+        if (aCapture == null) return 1;
+        if (bCapture == null) return -1;
+        final comparison = aCapture.compareTo(bCapture);
+        if (comparison == 0) return filenameComparison;
+        return widget.sort == _BigPictureBrowseSort.captureAscending
+            ? comparison
+            : -comparison;
+    }
+  }
+
+  void _updateFilterHold() {
+    final index = c.currentIndex;
+    final current = c.currentPath;
+    final previousIndex = _trackedIndex;
+    _trackedIndex = index;
+    if (current == null || widget.scope == _BigPictureBrowseScope.all) {
+      _filterHoldPath = null;
+      return;
+    }
+    if (_filterHoldPath != null && _filterHoldPath != current) {
+      _filterHoldPath = null;
+    }
+    final wentBack = previousIndex != null && index < previousIndex;
+    if (wentBack && !_matchesScope(current)) {
+      _filterHoldPath = current;
+    } else if (_matchesScope(current)) {
+      _filterHoldPath = null;
+    }
+  }
+
+  List<String> get _visiblePaths {
+    _updateFilterHold();
+    final paths = c.imagePaths.where((path) {
+      if (path == _filterHoldPath) return true;
+      return _matchesScope(path);
+    }).toList();
+    paths.sort(_comparePaths);
+    return paths;
+  }
+
+  void _repairSelectionIfHidden() {
+    final current = c.currentPath;
+    final visible = _visiblePaths;
+    if (current == null || visible.isEmpty || visible.contains(current)) {
+      return;
+    }
+    final oldIndex = c.currentIndex;
+    for (var i = oldIndex + 1; i < c.imagePaths.length; i++) {
+      final path = c.imagePaths[i];
+      if (!visible.contains(path)) continue;
+      c.goToIndex(i);
+      return;
+    }
+    for (var i = oldIndex - 1; i >= 0; i--) {
+      final path = c.imagePaths[i];
+      if (!visible.contains(path)) continue;
+      c.goToIndex(i);
+      return;
+    }
+  }
+
+  void _scheduleRepairIfNeeded(List<String> visible) {
+    final current = c.currentPath;
+    if (_repairScheduled ||
+        current == null ||
+        visible.isEmpty ||
+        visible.contains(current)) {
+      return;
+    }
+    _repairScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _repairScheduled = false;
+      if (!mounted) return;
+      _repairSelectionIfHidden();
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _BigPictureWorkspace oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.scope != widget.scope) {
+      _filterHoldPath = null;
+      _scrollSignature = '';
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (_thumbScroll.hasClients) _thumbScroll.jumpTo(0);
+        _repairSelectionIfHidden();
+      });
+    }
+  }
+
+  String get _emptyFilterLabel {
+    switch (widget.scope) {
+      case _BigPictureBrowseScope.all:
+        return 'No photos';
+      case _BigPictureBrowseScope.toCaption:
+        return 'Nothing needs a caption';
+      case _BigPictureBrowseScope.captioned:
+        return 'No captioned photos';
+      case _BigPictureBrowseScope.toFtp:
+        return 'Nothing needs FTP';
+      case _BigPictureBrowseScope.ftp:
+        return 'No sent photos';
+    }
+  }
+
+  String _shotInfo() {
+    final meta = c.currentIptcMeta;
+    String metaValue(List<String> keys) {
+      for (final key in keys) {
+        final value = meta[key]?.trim();
+        if (value != null && value.isNotEmpty) return value;
+      }
+      return '';
+    }
+
+    final parts = <String>[];
+    final capture = c.captureByPath[c.currentPath];
+    if (capture != null) {
+      final hour = capture.hour % 12 == 0 ? 12 : capture.hour % 12;
+      final minute = capture.minute.toString().padLeft(2, '0');
+      final second = capture.second.toString().padLeft(2, '0');
+      final suffix = capture.hour >= 12 ? 'PM' : 'AM';
+      parts.add('$hour:$minute:$second $suffix');
+    }
+    final iso = metaValue(const ['ISO']);
+    final shutter = metaValue(const ['ShutterSpeed', 'ExposureTime']);
+    final fNumberRaw = metaValue(const ['FNumber']);
+    final focalRaw =
+        metaValue(const ['FocalLength']).replaceAll(RegExp(r'm+$'), '').trim();
+    final fNumber = double.tryParse(fNumberRaw);
+    final focal = double.tryParse(focalRaw);
+    if (iso.isNotEmpty) parts.add('ISO $iso');
+    if (shutter.isNotEmpty) parts.add(shutter);
+    if (fNumber != null) parts.add('f/${fNumber.toStringAsFixed(1)}');
+    if (focalRaw.isNotEmpty) {
+      parts.add(focal == null ? '${focalRaw}mm' : '${focal.toInt()}mm');
+    }
+    return parts.join(' · ');
+  }
+
+  void _keepCurrentThumbVisible(List<String> paths) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _syncThumbScrollArrows();
+    });
+    if (!_thumbScroll.hasClients) return;
+    final current = c.currentPath;
+    if (current == null) return;
+    final index = paths.indexOf(current);
+    if (index < 0) return;
+    final signature =
+        '${current}:${index}:${paths.length}:${widget.scope}:${widget.sort}';
+    if (_scrollSignature == signature) return;
+    _scrollSignature = signature;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_thumbScroll.hasClients) return;
+      var offset = 0.0;
+      for (var i = 0; i < index; i++) {
+        offset += _isVertical(paths[i]) ? 70.0 : 136.0;
+      }
+      final itemWidth = _isVertical(paths[index]) ? 62.0 : 128.0;
+      final target = (offset -
+              (_thumbScroll.position.viewportDimension - itemWidth) / 2)
+          .clamp(0.0, _thumbScroll.position.maxScrollExtent);
+      unawaited(
+        _thumbScroll
+            .animateTo(
+              target,
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+            )
+            .whenComplete(_syncThumbScrollArrows),
+      );
+    });
+  }
+
+  bool _isVertical(String path) {
+    final aspect = widget.editSession.imageAspectFor(path);
+    if (aspect == null) return false;
+    return aspect < 1;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final path = c.currentPath;
+    final paths = _visiblePaths;
+    _scheduleRepairIfNeeded(paths);
+    _keepCurrentThumbVisible(paths);
+    final current = path == null ? -1 : c.imagePaths.indexOf(path);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final usable =
+            math.max(0.0, constraints.maxWidth - _resizeHandleW);
+        final captionFrac = (_captionFrac ?? _captionFracDefault)
+            .clamp(_captionFracMin, _captionFracMax);
+        final remoteW = usable * captionFrac;
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: Column(
+                children: [
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(48, 14, 24, 12),
+                      decoration: const BoxDecoration(
+                        color: Color(0xFF0B0D0F),
+                      ),
+                  child: Stack(
+                    children: [
+                      Positioned.fill(
+                        child: path == null
+                            ? const Center(
+                                child: Icon(
+                                  PhosphorIconsRegular.image,
+                                  size: 52,
+                                  color: FfTokens.nocturneT3,
+                                ),
+                              )
+                            : ClipRRect(
+                                borderRadius: BorderRadius.circular(3),
+                                child: PhotoLoupePreview(
+                                  key: ValueKey(
+                                    'big-picture-$path-${c.imageContentStamp(path)}',
+                                  ),
+                                  path: path,
+                                  version: c.imageContentStamp(path),
+                                  tokens: widget.tokens,
+                                  controller: c,
+                                  editSession: widget.editSession,
+                                  ocrHover: _ocrHover,
+                                  onOpenZoom: () =>
+                                      showCaptionV2Zoom(context, path),
+                                  onSecondaryTapDown: (details) =>
+                                      showCaptionV2PhotoMenu(
+                                    context: context,
+                                    controller: c,
+                                    imagePath: path,
+                                    position: details.globalPosition,
+                                  ),
+                                ),
+                              ),
+                      ),
+                      if (_shotInfo().isNotEmpty)
+                        Positioned(
+                          left: 0,
+                          top: 0,
+                          child: _BigPicturePill(
+                            icon: PhosphorIconsRegular.clock,
+                            label: _shotInfo(),
+                            mutedIcon: true,
+                          ),
+                        ),
+                      Positioned(
+                        right: 0,
+                        top: 0,
+                        child: _BigPicturePill(
+                          label: current >= 0
+                              ? '${current + 1} / ${c.imagePaths.length}'
+                              : '0 / 0',
+                        ),
+                      ),
+                      if (widget.onPrevious != null)
+                        Positioned(
+                          left: 0,
+                          top: 0,
+                          bottom: 0,
+                          child: Center(
+                            child: _BigPictureNavButton(
+                              icon: PhosphorIconsRegular.caretLeft,
+                              onTap: widget.onPrevious!,
+                            ),
+                          ),
+                        ),
+                      if (widget.onNext != null)
+                        Positioned(
+                          right: 0,
+                          top: 0,
+                          bottom: 0,
+                          child: Center(
+                            child: _BigPictureNavButton(
+                              icon: PhosphorIconsRegular.caretRight,
+                              onTap: widget.onNext!,
+                            ),
+                          ),
+                        ),
+                      if (path != null)
+                        Positioned(
+                          right: 0,
+                          bottom: 0,
+                          child: Row(
+                            children: [
+                              _BigPictureActionButton(
+                                icon: PhosphorIconsRegular.tag,
+                                label: 'IPTC',
+                                onTap: () => showCaptionV2MetadataEditor(
+                                  context,
+                                  c,
+                                  path,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              _BigPictureActionButton(
+                                icon: PhosphorIconsRegular.slidersHorizontal,
+                                label: 'Edit',
+                                onTap: widget.editSession.toggleEditing,
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              Container(
+                decoration: const BoxDecoration(
+                  color: FfTokens.nocturneBg,
+                  border: Border(top: BorderSide(color: FfTokens.nocturneLn)),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _BigPictureFilterBar(
+                      scope: widget.scope,
+                      sort: widget.sort,
+                      onScopeChanged: widget.onScopeChanged,
+                      onSortChanged: widget.onSortChanged,
+                    ),
+                    SizedBox(
+                      height: 118,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        child: paths.isEmpty
+                            ? Center(
+                                child: TextButton(
+                                  onPressed: () => widget.onScopeChanged(
+                                    _BigPictureBrowseScope.all,
+                                  ),
+                                  child: Text(
+                                    widget.scope == _BigPictureBrowseScope.all
+                                        ? _emptyFilterLabel
+                                        : '$_emptyFilterLabel — show all',
+                                    style: const TextStyle(
+                                      fontFamily: FfTokens.fontFamily,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      color: FfTokens.nocturneT2,
+                                    ),
+                                  ),
+                                ),
+                              )
+                            : Row(
+                                children: [
+                                  _BigPictureStripArrow(
+                                    icon: PhosphorIconsRegular.caretLeft,
+                                    enabled: _canScrollThumbsBack,
+                                    onTap: () => _scrollThumbs(-1),
+                                  ),
+                                  Expanded(
+                                    child: ShaderMask(
+                                      shaderCallback: (rect) {
+                                        return const LinearGradient(
+                                          begin: Alignment.centerLeft,
+                                          end: Alignment.centerRight,
+                                          colors: [
+                                            Colors.transparent,
+                                            Colors.white,
+                                            Colors.white,
+                                            Colors.transparent,
+                                          ],
+                                          stops: [0, 0.04, 0.96, 1],
+                                        ).createShader(rect);
+                                      },
+                                      blendMode: BlendMode.dstIn,
+                                      child: ListView.separated(
+                                        controller: _thumbScroll,
+                                        scrollDirection: Axis.horizontal,
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 16,
+                                          horizontal: 4,
+                                        ),
+                                        itemCount: paths.length,
+                                        separatorBuilder: (_, __) =>
+                                            const SizedBox(width: 8),
+                                        itemBuilder: (context, index) {
+                                          final itemPath = paths[index];
+                                          final vertical =
+                                              _isVertical(itemPath);
+                                          final selected = itemPath == path;
+                                          final absoluteIndex =
+                                              c.imagePaths.indexOf(itemPath);
+                                          return _BigPictureThumb(
+                                            path: itemPath,
+                                            controller: c,
+                                            vertical: vertical,
+                                            selected: selected,
+                                            onTap: () => c.goToIndex(
+                                              absoluteIndex >= 0
+                                                  ? absoluteIndex
+                                                  : index,
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                    ),
+                                  ),
+                                  _BigPictureStripArrow(
+                                    icon: PhosphorIconsRegular.caretRight,
+                                    enabled: _canScrollThumbsForward,
+                                    onTap: () => _scrollThumbs(1),
+                                  ),
+                                ],
+                              ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+            _WorkspaceResizeHandle(
+              onDrag: (delta) {
+                if (usable <= 0) return;
+                final next = ((remoteW - delta) / usable)
+                    .clamp(_captionFracMin, _captionFracMax);
+                setState(() => _captionFrac = next);
+              },
+              onReset: () => setState(() => _captionFrac = null),
+            ),
+            SizedBox(
+              width: remoteW,
+              child: DecoratedBox(
+                decoration: const BoxDecoration(
+                  // Near-black behind the grey Big Picture remote cards.
+                  color: Color(0xFF0B0E10),
+                ),
+                child: ScrollConfiguration(
+                  behavior: const MobileDragScrollBehavior(),
+                  child: MobileBluetoothRemotePage(
+                    localController: c,
+                    onEditCaptionStyle: widget.onEditCaptionStyle,
+                    onEditRosters: widget.onEditRosters,
+                    onEditVerbs: widget.onEditVerbs,
+                    onCopy: widget.onCopy,
+                    onPaste: widget.onPaste,
+                    onPasteLast: widget.onPasteLast,
+                    onRefresh: widget.onClear,
+                    captionHistory: widget.captionHistory,
+                    onCaptionHistorySelect: widget.onCaptionHistorySelect,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _BigPictureFilterBar extends StatelessWidget {
+  const _BigPictureFilterBar({
+    required this.scope,
+    required this.sort,
+    required this.onScopeChanged,
+    required this.onSortChanged,
+  });
+
+  final _BigPictureBrowseScope scope;
+  final _BigPictureBrowseSort sort;
+  final ValueChanged<_BigPictureBrowseScope> onScopeChanged;
+  final ValueChanged<_BigPictureBrowseSort> onSortChanged;
+
+  static const _scopes = <(_BigPictureBrowseScope, String)>[
+    (_BigPictureBrowseScope.all, 'All'),
+    (_BigPictureBrowseScope.toCaption, 'Needs caption'),
+    (_BigPictureBrowseScope.captioned, 'Captioned'),
+    (_BigPictureBrowseScope.toFtp, 'Needs FTP'),
+    (_BigPictureBrowseScope.ftp, 'Sent'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 40,
+      padding: const EdgeInsets.fromLTRB(14, 0, 12, 0),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: FfTokens.nocturneLn)),
+      ),
+      child: Row(
+        children: [
+          const Text(
+            'FILTER',
+            style: TextStyle(
+              fontFamily: FfTokens.fontFamily,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.2,
+              color: FfTokens.nocturneT3,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final item in _scopes) ...[
+                    _BigPictureFilterChip(
+                      label: item.$2,
+                      selected: scope == item.$1,
+                      onTap: () => onScopeChanged(item.$1),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          _BigPictureMenuButton<_BigPictureBrowseSort>(
+            icon: PhosphorIconsRegular.sortAscending,
+            tooltip: 'Sort',
+            value: sort,
+            onSelected: onSortChanged,
+            items: const [
+              (_BigPictureBrowseSort.captureAscending, 'Capture ↑'),
+              (_BigPictureBrowseSort.captureDescending, 'Capture ↓'),
+              (_BigPictureBrowseSort.filenameAscending, 'Filename A-Z'),
+              (_BigPictureBrowseSort.filenameDescending, 'Filename Z-A'),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BigPictureFilterChip extends StatelessWidget {
+  const _BigPictureFilterChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+          color: selected ? FfTokens.nocturneAccentSoft : FfTokens.nocturneEl,
+          borderRadius: BorderRadius.circular(8),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(8),
+            child: Container(
+              height: 28,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: selected
+                      ? FfTokens.nocturneAccentEdge
+                      : FfTokens.nocturneLn,
+                ),
+              ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontFamily: FfTokens.fontFamily,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: selected ? FfTokens.nocturneTx : FfTokens.nocturneT2,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BigPictureStripArrow extends StatelessWidget {
+  const _BigPictureStripArrow({
+    required this.icon,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 2),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: enabled ? onTap : null,
+          borderRadius: BorderRadius.circular(8),
+          child: SizedBox(
+            width: 30,
+            height: 54,
+            child: Icon(
+              icon,
+              size: 18,
+              color: enabled ? FfTokens.nocturneTx : FfTokens.nocturneT3,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BigPictureMenuButton<T> extends StatelessWidget {
+  const _BigPictureMenuButton({
+    required this.icon,
+    required this.tooltip,
+    required this.value,
+    required this.onSelected,
+    required this.items,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final T value;
+  final ValueChanged<T> onSelected;
+  final List<(T, String)> items;
+
+  @override
+  Widget build(BuildContext context) {
+    return MenuAnchor(
+      menuChildren: [
+        for (final item in items)
+          MenuItemButton(
+            onPressed: () => onSelected(item.$1),
+            child: Text(item.$2),
+          ),
+      ],
+      builder: (context, controller, _) => Tooltip(
+        message: tooltip,
+        waitDuration: const Duration(milliseconds: 350),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: () =>
+                controller.isOpen ? controller.close() : controller.open(),
+            borderRadius: BorderRadius.circular(7),
+            child: Container(
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(
+                color: FfTokens.nocturneEl,
+                borderRadius: BorderRadius.circular(7),
+                border: Border.all(color: FfTokens.nocturneLn),
+              ),
+              child: Icon(icon, size: 14, color: FfTokens.nocturneT2),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BigPicturePill extends StatelessWidget {
+  const _BigPicturePill({this.icon, required this.label, this.mutedIcon = false});
+
+  final IconData? icon;
+  final String label;
+  final bool mutedIcon;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(13),
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+        child: Container(
+          height: 26,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: const Color(0xB8101315),
+            borderRadius: BorderRadius.circular(13),
+            border: Border.all(color: const Color(0x1AE8EEF4)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) ...[
+                Icon(
+                  icon,
+                  size: 13,
+                  color: mutedIcon ? FfTokens.nocturneT2 : FfTokens.nocturneTx,
+                ),
+                const SizedBox(width: 6),
+              ],
+              Text(
+                label,
+                style: const TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: FfTokens.nocturneTx,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BigPictureNavButton extends StatelessWidget {
+  const _BigPictureNavButton({required this.icon, required this.onTap});
+
+  final IconData icon;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(22),
+        child: Ink(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: const Color(0xB3181D22),
+            shape: BoxShape.circle,
+            border: Border.all(color: const Color(0x1AE8EEF4)),
+          ),
+          child: Icon(icon, size: 18, color: FfTokens.nocturneT2),
+        ),
+      ),
+    );
+  }
+}
+
+class _BigPictureActionButton extends StatelessWidget {
+  const _BigPictureActionButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(7),
+        child: Ink(
+          height: 28,
+          padding: const EdgeInsets.symmetric(horizontal: 11),
+          decoration: BoxDecoration(
+            color: const Color(0xC7181D22),
+            borderRadius: BorderRadius.circular(7),
+            border: Border.all(color: const Color(0x1AE8EEF4)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 14, color: FfTokens.nocturneT2),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: const TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: FfTokens.nocturneTx,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BigPictureToolsRow extends StatelessWidget {
+  const _BigPictureToolsRow({
+    required this.onCopy,
+    required this.onPaste,
+    required this.onPasteLast,
+    required this.onClear,
+  });
+
+  final VoidCallback onCopy;
+  final VoidCallback onPaste;
+  final VoidCallback onPasteLast;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget tool({
+      required IconData icon,
+      required String label,
+      required VoidCallback onTap,
+      Color iconColor = const Color(0xFF5A8EAB),
+    }) {
+      return Expanded(
+        child: Tooltip(
+          message: label,
+          child: Material(
+            color: FfTokens.nocturneSf,
+            borderRadius: BorderRadius.circular(9),
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(9),
+              child: Container(
+                height: 34,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(color: const Color(0x12E8EEF4)),
+                ),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(icon, size: 14, color: iconColor),
+                    const SizedBox(height: 2),
+                    Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontFamily: FfTokens.fontFamily,
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w600,
+                        color: FfTokens.nocturneT2,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      children: [
+        tool(
+          icon: PhosphorIconsRegular.copy,
+          label: 'Copy',
+          onTap: onCopy,
+        ),
+        const SizedBox(width: 5),
+        tool(
+          icon: PhosphorIconsRegular.clipboardText,
+          label: 'Paste',
+          onTap: onPaste,
+        ),
+        const SizedBox(width: 5),
+        tool(
+          icon: PhosphorIconsRegular.arrowBendDownLeft,
+          label: 'Paste last',
+          onTap: onPasteLast,
+        ),
+        const SizedBox(width: 5),
+        tool(
+          icon: PhosphorIconsRegular.eraser,
+          label: 'Clear',
+          iconColor: FfTokens.nocturneT2,
+          onTap: onClear,
+        ),
+      ],
+    );
+  }
+}
+
+class _BigPictureDockRow extends StatelessWidget {
+  const _BigPictureDockRow({
+    required this.onSavePrevious,
+    required this.onSaveNext,
+    required this.onBrowsePrevious,
+    required this.onBrowseNext,
+    this.onFtp,
+    this.ftpLabel = 'FTP',
+  });
+
+  final VoidCallback onSavePrevious;
+  final VoidCallback onSaveNext;
+  final VoidCallback onBrowsePrevious;
+  final VoidCallback onBrowseNext;
+  final VoidCallback? onFtp;
+  final String ftpLabel;
+
+  static const _primary = LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: [Color(0xFF243848), Color(0xFF15242E), Color(0xFF0E181F)],
+    stops: [0.0, 0.6, 1.0],
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final showFtp = onFtp != null;
+    Widget chip({
+      required String label,
+      required VoidCallback onTap,
+      bool primary = false,
+    }) {
+      return Expanded(
+        child: Material(
+          color: primary ? null : FfTokens.nocturneSf,
+          borderRadius: BorderRadius.circular(12),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(12),
+            child: Ink(
+              height: 44,
+              decoration: BoxDecoration(
+                gradient: primary ? _primary : null,
+                color: primary ? null : FfTokens.nocturneSf,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: primary
+                      ? const Color(0xFF4A7A96)
+                      : FfTokens.nocturneLn,
+                ),
+              ),
+              child: Center(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontFamily: FfTokens.fontFamily,
+                    fontSize: primary ? 15 : 14,
+                    fontWeight: FontWeight.w700,
+                    color: primary ? FfTokens.nocturneTx : FfTokens.nocturneT2,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    Widget square({
+      required IconData icon,
+      required VoidCallback onTap,
+      required String tooltip,
+    }) {
+      return Tooltip(
+        message: tooltip,
+        child: Material(
+          color: FfTokens.nocturneSf,
+          borderRadius: BorderRadius.circular(12),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(12),
+            child: SizedBox(
+              width: 44,
+              height: 44,
+              child: Icon(icon, size: 18, color: FfTokens.nocturneT2),
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (showFtp) {
+      return Row(
+        children: [
+          chip(label: '‹ Save', onTap: onSavePrevious),
+          const SizedBox(width: 6),
+          chip(label: ftpLabel, onTap: onFtp!, primary: true),
+          const SizedBox(width: 6),
+          chip(label: 'Save ›', onTap: onSaveNext),
+        ],
+      );
+    }
+
+    return Row(
+      children: [
+        square(
+          icon: PhosphorIconsRegular.caretLeft,
+          onTap: onBrowsePrevious,
+          tooltip: 'Previous frame',
+        ),
+        const SizedBox(width: 6),
+        chip(label: 'Save ›', onTap: onSaveNext, primary: true),
+        const SizedBox(width: 6),
+        square(
+          icon: PhosphorIconsRegular.caretRight,
+          onTap: onBrowseNext,
+          tooltip: 'Next frame',
+        ),
+      ],
+    );
+  }
+}
+
+class _BigPicturePeriodRow extends StatelessWidget {
+  const _BigPicturePeriodRow({required this.controller});
+
+  final CaptionV2Controller controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final entries = <Widget>[
+      _periodChip(
+        label: 'Pre',
+        selected: controller.preGame,
+        onTap: () => controller.setPre(true),
+      ),
+    ];
+    if (controller.supportsTimingHalves) {
+      entries.addAll([
+        _periodChip(
+          label: '1',
+          selected: !controller.preGame && !controller.postGame && controller.inning == 1,
+          onTap: () => controller.setInning(1),
+        ),
+        _periodChip(
+          label: '2',
+          selected: !controller.preGame && !controller.postGame && controller.inning == 2,
+          onTap: () => controller.setInning(2),
+        ),
+      ]);
+    } else {
+      for (var i = 1; i <= controller.timingRegulationCount.clamp(1, 4); i++) {
+        entries.add(
+          _periodChip(
+            label: '$i',
+            selected: !controller.preGame && !controller.postGame && controller.inning == i,
+            onTap: () => controller.setInning(i),
+          ),
+        );
+      }
+      entries.add(
+        _periodChip(
+          label: controller.sport.toLowerCase() == 'soccer' ? 'ET' : 'OT',
+          selected: !controller.preGame &&
+              !controller.postGame &&
+              controller.inning > controller.timingRegulationCount,
+          onTap: () => controller.setInning(controller.timingRegulationCount + 1),
+        ),
+      );
+    }
+    entries.add(
+      _periodChip(
+        label: 'Post',
+        selected: controller.postGame,
+        onTap: () => controller.setPost(true),
+      ),
+    );
+    return Container(
+      height: 32,
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: FfTokens.nocturneSf,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: FfTokens.nocturneLn),
+      ),
+      child: Row(children: entries.expand((w) => [Expanded(child: w)]).toList()),
+    );
+  }
+
+  Widget _periodChip({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 1),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(6),
+          child: Container(
+            height: 28,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: selected ? FfTokens.nocturneAccentSoft : Colors.transparent,
+              borderRadius: BorderRadius.circular(6),
+              border: selected ? Border.all(color: FfTokens.nocturneAccentEdge) : null,
+            ),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: selected ? FfTokens.nocturneTx : FfTokens.nocturneT2,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BigPictureThumb extends StatelessWidget {
+  const _BigPictureThumb({
+    required this.path,
+    required this.controller,
+    required this.vertical,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String path;
+  final CaptionV2Controller controller;
+  final bool vertical;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final width = vertical ? 62.0 : 128.0;
+    final state = controller.frameStateFor(path);
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(6),
+        child: Container(
+          width: width,
+          height: 86,
+          decoration: BoxDecoration(
+            color: const Color(0xFF0B0D0F),
+            borderRadius: BorderRadius.circular(6),
+            border: selected
+                ? Border.all(color: FfTokens.nocturneAc, width: 2)
+                : Border.all(color: FfTokens.nocturneLn),
+            boxShadow: selected
+                ? const [
+                    BoxShadow(
+                      color: Color(0x595A8EAB),
+                      blurRadius: 14,
+                    ),
+                  ]
+                : null,
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(5),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                OrientedFilePreview(
+                  path: path,
+                  version: controller.imageContentStamp(path),
+                  fit: BoxFit.cover,
+                  // Stay in the thumb LRU (≤400). 420 was spilling into the
+                  // preview cache and fighting main-frame warm.
+                  cacheWidth: OrientedImageBytes.thumbMaxWidth,
+                  filterQuality: FilterQuality.medium,
+                ),
+                Positioned(
+                  right: 5,
+                  top: 5,
+                  child: Container(
+                    width: 16,
+                    height: 16,
+                    alignment: Alignment.center,
+                    decoration: const BoxDecoration(
+                      color: FfTokens.thumbStatusChrome,
+                      shape: BoxShape.circle,
+                    ),
+                    child: FrameStatusDot(state: state, size: 9),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _MobileBody extends StatefulWidget {
   const _MobileBody({
     required this.controller,
@@ -4975,69 +7522,138 @@ class _MobileTab extends StatelessWidget {
 
 /// Full-session gate while rosters, folder scan, saved/uploaded marks, and
 /// preview EXIF finish — so the photo card never flashes empty chrome.
-class _SessionLoadingPane extends StatelessWidget {
+class _SessionLoadingPane extends StatefulWidget {
   const _SessionLoadingPane({
     required this.tokens,
     required this.label,
+    this.progress,
+    this.depart = false,
+    this.useSharedRocket = false,
+    this.onDeparted,
     this.onStop,
   });
 
   final FfTokens tokens;
   final String label;
+  final double? progress;
+  final bool depart;
+  /// True when [FloLaunchRoot]'s continuous rocket owns the animation.
+  final bool useSharedRocket;
+  final VoidCallback? onDeparted;
   final VoidCallback? onStop;
 
   @override
+  State<_SessionLoadingPane> createState() => _SessionLoadingPaneState();
+}
+
+class _SessionLoadingPaneState extends State<_SessionLoadingPane> {
+  bool _cheer = false;
+  Timer? _cheerTimer;
+
+  @override
+  void didUpdateWidget(covariant _SessionLoadingPane oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.depart && !oldWidget.depart) {
+      _cheerTimer?.cancel();
+      _cheer = false;
+      _cheerTimer = Timer(FloLoadingRocket.landCheerDelay, () {
+        if (!mounted) return;
+        setState(() => _cheer = true);
+      });
+    } else if (!widget.depart && oldWidget.depart) {
+      _cheerTimer?.cancel();
+      if (_cheer) setState(() => _cheer = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _cheerTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 360),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                width: 32,
-                height: 32,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2.5,
-                  color: tokens.accent,
-                ),
+    final tokens = widget.tokens;
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (!widget.useSharedRocket)
+          FloLoadingRocket(
+            claimActive: false,
+            cruiseOnly: true,
+            progress: widget.progress,
+            depart: widget.depart,
+            onDeparted: widget.onDeparted,
+          ),
+        Align(
+          alignment: Alignment.bottomCenter,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(24, 0, 24, 32 + bottomPad),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 360),
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 280),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                child: _cheer
+                    ? Text(
+                        key: const ValueKey('cheer'),
+                        'Let\'s go!',
+                        textAlign: TextAlign.center,
+                        style: tokens.labelStyle.copyWith(
+                          fontSize: 28,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.4,
+                          color: tokens.text,
+                        ),
+                      )
+                    : AnimatedOpacity(
+                        key: const ValueKey('status'),
+                        opacity: widget.depart ? 0 : 1,
+                        duration: const Duration(milliseconds: 280),
+                        curve: Curves.easeOutCubic,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'Preparing session',
+                              textAlign: TextAlign.center,
+                              style: tokens.labelStyle.copyWith(
+                                fontSize: tokens.textSizeBody,
+                                color: tokens.text,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              widget.label,
+                              textAlign: TextAlign.center,
+                              style: tokens.secondaryLabelStyle.copyWith(
+                                color: tokens.textSecondary,
+                              ),
+                            ),
+                            if (widget.onStop != null) ...[
+                              const SizedBox(height: 16),
+                              TextButton(
+                                onPressed: widget.onStop,
+                                child: Text(
+                                  'Stop',
+                                  style: tokens.metaStyle.copyWith(
+                                    color: tokens.text,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
               ),
-              const SizedBox(height: 20),
-              Text(
-                'Preparing session',
-                textAlign: TextAlign.center,
-                style: tokens.labelStyle.copyWith(
-                  fontSize: tokens.textSizeBody,
-                  color: tokens.text,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                label,
-                textAlign: TextAlign.center,
-                style: tokens.secondaryLabelStyle.copyWith(
-                  color: tokens.textSecondary,
-                ),
-              ),
-              if (onStop != null) ...[
-                const SizedBox(height: 16),
-                TextButton(
-                  onPressed: onStop,
-                  child: Text(
-                    'Stop',
-                    style: tokens.metaStyle.copyWith(
-                      color: tokens.text,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
-            ],
+            ),
           ),
         ),
-      ),
+      ],
     );
   }
 }

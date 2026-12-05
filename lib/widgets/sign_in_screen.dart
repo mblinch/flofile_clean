@@ -4,6 +4,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 
 import '../services/auth_service.dart';
 import '../theme/ff_tokens.dart';
+import 'flo_boot_splash.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
 /// Full-screen sign-in gate: Google → Firebase Auth.
@@ -23,6 +24,15 @@ class _SignInScreenState extends State<SignInScreen> {
   bool _busy = false;
   String? _error;
   bool _googleHovered = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Interactive gate — fade the boot rocket so sign-in is reachable.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      FloLaunchRoot.dismissHero();
+    });
+  }
 
   Future<void> _run(Future<void> Function() action) async {
     if (_busy) return;

@@ -70,6 +70,10 @@
 	<!-- Safety net if any path still requests the Photos library APIs. -->
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Flo File reads photos you choose from Files or a connected USB/SD card so they can be captioned and sent.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Flo File uses Bluetooth so your phone can act as a remote for captioning on a nearby desktop.</string>
+	<key>NSBluetoothPeripheralUsageDescription</key>
+	<string>Flo File uses Bluetooth so your phone can act as a remote for captioning on a nearby desktop.</string>
 	<!-- AirDrop / Open in Flo File -->
 	<key>CFBundleDocumentTypes</key>
 	<array>

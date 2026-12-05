@@ -115,6 +115,8 @@ class PreferencesService {
   static const String _keyFavoriteVerbs = 'favorite_verbs';
   static const String _keyFavoriteVerbsBaseball =
       'favorite_verbs_baseball'; // Sport-specific favorites
+  /// Ordered quick-use verb keys for the remote / Big Picture strip (max 12).
+  static const String _keyQuickVerbs = 'quick_verbs';
   static const String _keyFavoritePlayers = 'favorite_players';
   static const String _keyFavoritePlayersBaseball =
       'favorite_players_baseball'; // Sport-specific player favorites
@@ -237,6 +239,7 @@ class PreferencesService {
   static const String _keyHasLaunchedBefore = 'has_launched_before';
   /// When true, saving may prompt to apply captions across rapid (≤1s) sequences.
   static const String _keyBurstDetectionEnabled = 'burst_detection_enabled';
+  static const String _keyFreeformPillHintSeen = 'freeform_pill_hint_seen';
   /// Admin-only: load rosters from Tank01 RapidAPI instead of Firestore/live APIs
   /// for sports Tank01 supports (baseball, basketball, hockey, wnba). Soccer stays ESPN.
   ///
@@ -251,6 +254,33 @@ class PreferencesService {
   static const String _keyJerseyOcrEnabled = 'jersey_ocr_enabled';
   /// When false, caption V2 hides FTP buttons/shortcuts for the session.
   static const String _keyFtpModeEnabled = 'ftp_mode_enabled';
+  /// Desktop advertises a BLE GATT host so a phone remote can drive captioning.
+  static const String _keyBluetoothRemoteHostEnabled =
+      'bluetooth_remote_host_enabled';
+  /// Stable 4-digit PIN for desktop BLE host advertising / auth.
+  static const String _keyBluetoothRemotePairingPin =
+      'bluetooth_remote_pairing_pin';
+  /// Phone: last successful remote PIN (auto-reconnect).
+  static const String _keyBluetoothRemoteRememberedPin =
+      'bluetooth_remote_remembered_pin';
+  /// Phone: last successful host advertise name (optional match hint).
+  static const String _keyBluetoothRemoteActionsView =
+      'bluetoothRemoteActionsView';
+  /// Remote / Big Picture caption box height (px).
+  static const String _keyBluetoothRemoteCaptionHeight =
+      'bluetooth_remote_caption_height';
+  static const double bluetoothRemoteCaptionHeightDefault = 168;
+  static const double bluetoothRemoteCaptionHeightMin = 110;
+  static const double bluetoothRemoteCaptionHeightMax = 320;
+
+  static const String _keyBluetoothRemoteRememberedHostName =
+      'bluetooth_remote_remembered_host_name';
+  /// Desktop caption layout mode chosen in the last session title bar.
+  static const String _keyDesktopCaptionLayoutMode =
+      'desktop_caption_layout_mode';
+  /// Auto-switch the desktop session into Big Picture while the phone remote is connected.
+  static const String _keyBigPictureOnRemoteConnect =
+      'big_picture_on_remote_connect';
   /// When true (default), FTP uploads use the profile rename template.
   static const String _keyFileRenamingEnabled = 'file_renaming_enabled';
   static const String _keyFtpCompleteSoundPath = 'ftp_complete_sound_path';
@@ -263,6 +293,8 @@ class PreferencesService {
   /// Beta default on: send crash / error reports (Sentry). Never includes captions or paths.
   static const String _keySendCrashReports = 'send_crash_reports';
   static const String _keyAutoAdvanceTabs = 'auto_advance_tabs';
+  /// JSON list of recent desktop game sessions (folder + matchup) for the hub.
+  static const String _keyRecentGameSessions = 'caption_v2_recent_game_sessions';
   /// JSON list of recent `{away,home}` matchups per sport (startup screen).
   static const String _keyRecentMatchupsPrefix = 'startup_recent_matchups_';
   /// Last home/away team picks on the V2 startup screen (per sport).
@@ -478,6 +510,17 @@ class PreferencesService {
     _afterLocalPreferencesChanged();
   }
 
+  /// One-time Freeform pill tooltip ("Anthem, fans, ceremony?").
+  Future<bool> getFreeformPillHintSeen() async {
+    final prefs = await _getPrefs();
+    return prefs.getBool(_keyFreeformPillHintSeen) ?? false;
+  }
+
+  Future<void> saveFreeformPillHintSeen([bool seen = true]) async {
+    final prefs = await _getPrefs();
+    await prefs.setBool(_keyFreeformPillHintSeen, seen);
+  }
+
   Future<bool> getUseTank01MlbRosters() async {
     final prefs = await _getPrefs();
     return prefs.getBool(_keyUseTank01MlbRosters) ?? false;
@@ -536,6 +579,136 @@ class PreferencesService {
     _afterLocalPreferencesChanged();
   }
 
+  /// When true, desktop listens for a Bluetooth phone remote.
+  /// Defaults on so FloFile looks for a phone as soon as it launches.
+  Future<bool> getBluetoothRemoteHostEnabled() async {
+    final prefs = await _getPrefs();
+    return prefs.getBool(_keyBluetoothRemoteHostEnabled) ?? true;
+  }
+
+  Future<void> saveBluetoothRemoteHostEnabled(bool enabled) async {
+    final prefs = await _getPrefs();
+    await prefs.setBool(_keyBluetoothRemoteHostEnabled, enabled);
+    applicationModesRevision.value = applicationModesRevision.value + 1;
+    _afterLocalPreferencesChanged();
+  }
+
+  Future<String> getDesktopCaptionLayoutMode() async {
+    final prefs = await _getPrefs();
+    return prefs.getString(_keyDesktopCaptionLayoutMode)?.trim().isNotEmpty == true
+        ? prefs.getString(_keyDesktopCaptionLayoutMode)!.trim()
+        : 'captioning';
+  }
+
+  Future<void> saveDesktopCaptionLayoutMode(String mode) async {
+    final prefs = await _getPrefs();
+    await prefs.setString(_keyDesktopCaptionLayoutMode, mode.trim());
+    applicationModesRevision.value = applicationModesRevision.value + 1;
+    _afterLocalPreferencesChanged();
+  }
+
+  Future<bool> getBigPictureOnRemoteConnect() async {
+    final prefs = await _getPrefs();
+    // Default on — opening Remote on the phone should flip the Mac to Big Picture.
+    return prefs.getBool(_keyBigPictureOnRemoteConnect) ?? true;
+  }
+
+  Future<void> saveBigPictureOnRemoteConnect(bool enabled) async {
+    final prefs = await _getPrefs();
+    await prefs.setBool(_keyBigPictureOnRemoteConnect, enabled);
+    applicationModesRevision.value = applicationModesRevision.value + 1;
+    _afterLocalPreferencesChanged();
+  }
+
+  /// Desktop: stable pairing PIN (does not rotate each listen session).
+  Future<String?> getBluetoothRemotePairingPin() async {
+    final prefs = await _getPrefs();
+    final pin = prefs.getString(_keyBluetoothRemotePairingPin)?.trim();
+    if (pin == null || pin.length != 4 || int.tryParse(pin) == null) {
+      return null;
+    }
+    return pin;
+  }
+
+  Future<void> saveBluetoothRemotePairingPin(String pin) async {
+    final prefs = await _getPrefs();
+    await prefs.setString(_keyBluetoothRemotePairingPin, pin.trim());
+  }
+
+  Future<void> clearBluetoothRemotePairingPin() async {
+    final prefs = await _getPrefs();
+    await prefs.remove(_keyBluetoothRemotePairingPin);
+  }
+
+  /// Phone: remembered desktop pairing after first successful connect.
+  Future<String?> getBluetoothRemoteRememberedPin() async {
+    final prefs = await _getPrefs();
+    final pin = prefs.getString(_keyBluetoothRemoteRememberedPin)?.trim();
+    if (pin == null || pin.length != 4 || int.tryParse(pin) == null) {
+      return null;
+    }
+    return pin;
+  }
+
+  Future<String?> getBluetoothRemoteRememberedHostName() async {
+    final prefs = await _getPrefs();
+    final name = prefs.getString(_keyBluetoothRemoteRememberedHostName)?.trim();
+    if (name == null || name.isEmpty) return null;
+    return name;
+  }
+
+  Future<void> saveBluetoothRemoteRememberedPairing({
+    required String pin,
+    String? hostName,
+  }) async {
+    final prefs = await _getPrefs();
+    await prefs.setString(_keyBluetoothRemoteRememberedPin, pin.trim());
+    final name = hostName?.trim();
+    if (name != null && name.isNotEmpty) {
+      await prefs.setString(_keyBluetoothRemoteRememberedHostName, name);
+    }
+  }
+
+  Future<void> clearBluetoothRemoteRememberedPairing() async {
+    final prefs = await _getPrefs();
+    await prefs.remove(_keyBluetoothRemoteRememberedPin);
+    await prefs.remove(_keyBluetoothRemoteRememberedHostName);
+  }
+
+  /// Phone remote: `list` (default) or `wheel` for the Actions section.
+  Future<String> getBluetoothRemoteActionsView() async {
+    final prefs = await _getPrefs();
+    final view = prefs.getString(_keyBluetoothRemoteActionsView)?.trim().toLowerCase();
+    return view == 'wheel' ? 'wheel' : 'list';
+  }
+
+  Future<void> saveBluetoothRemoteActionsView(String view) async {
+    final prefs = await _getPrefs();
+    await prefs.setString(
+      _keyBluetoothRemoteActionsView,
+      view.trim().toLowerCase() == 'wheel' ? 'wheel' : 'list',
+    );
+  }
+
+  Future<double> getBluetoothRemoteCaptionHeight() async {
+    final prefs = await _getPrefs();
+    final raw = prefs.getDouble(_keyBluetoothRemoteCaptionHeight);
+    return (raw ?? bluetoothRemoteCaptionHeightDefault).clamp(
+      bluetoothRemoteCaptionHeightMin,
+      bluetoothRemoteCaptionHeightMax,
+    );
+  }
+
+  Future<void> saveBluetoothRemoteCaptionHeight(double height) async {
+    final prefs = await _getPrefs();
+    final clamped = height.clamp(
+      bluetoothRemoteCaptionHeightMin,
+      bluetoothRemoteCaptionHeightMax,
+    );
+    await prefs.setDouble(_keyBluetoothRemoteCaptionHeight, clamped);
+    _afterLocalPreferencesChanged();
+  }
+
   /// When true (default), FTP uploads apply the profile’s rename template.
   Future<bool> getFileRenamingEnabled() async {
     final prefs = await _getPrefs();
@@ -590,8 +763,7 @@ class PreferencesService {
     if (path == null || path.isEmpty) return null;
     final file = File(path);
     if (!file.existsSync()) {
-      await prefs.remove(_keyFtpCompleteSoundPath);
-      return null;
+      return path;
     }
     final dir = await _ftpChimeDirectory();
     if (!p.isWithin(dir.path, file.absolute.path)) {
@@ -1250,6 +1422,43 @@ class PreferencesService {
     final prefs = await _getPrefs();
     final key = _getSportSpecificKey(sport);
     await prefs.setString(key, json.encode(verbs.toList()));
+    _afterLocalPreferencesChanged();
+  }
+
+  String _getQuickVerbsKey(String sport) =>
+      '${_keyQuickVerbs}_${sport.toLowerCase()}';
+
+  /// Ordered quick-use verb keys for [sport] (newest first, max 12).
+  Future<List<String>> getQuickVerbs({String sport = 'baseball'}) async {
+    final prefs = await _getPrefs();
+    final raw = prefs.getString(_getQuickVerbsKey(sport));
+    if (raw == null || raw.isEmpty) return const [];
+    try {
+      final list = json.decode(raw);
+      if (list is! List) return const [];
+      return [
+        for (final item in list)
+          if (item.toString().trim().isNotEmpty) item.toString().trim(),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> saveQuickVerbs(
+    List<String> keys, {
+    String sport = 'baseball',
+  }) async {
+    final prefs = await _getPrefs();
+    final cleaned = <String>[];
+    final seen = <String>{};
+    for (final key in keys) {
+      final trimmed = key.trim();
+      if (trimmed.isEmpty || !seen.add(trimmed)) continue;
+      cleaned.add(trimmed);
+      if (cleaned.length >= 12) break;
+    }
+    await prefs.setString(_getQuickVerbsKey(sport), json.encode(cleaned));
     _afterLocalPreferencesChanged();
   }
 
@@ -2997,6 +3206,9 @@ class PreferencesService {
       'burstDetectionEnabled': await getBurstDetectionEnabled(),
       'serialNumberBylines': await getSerialNumberBylines(),
       'ftpModeEnabled': await getFtpModeEnabled(),
+      'bluetoothRemoteHostEnabled': await getBluetoothRemoteHostEnabled(),
+      'desktopCaptionLayoutMode': await getDesktopCaptionLayoutMode(),
+      'bigPictureOnRemoteConnect': await getBigPictureOnRemoteConnect(),
       'fileRenamingEnabled': await getFileRenamingEnabled(),
       'renameInitials': await getRenameInitials(),
       'photographerName': await getPhotographerName(),
@@ -3268,6 +3480,10 @@ class PreferencesService {
     }
     if (preferences.containsKey('ftpModeEnabled')) {
       await saveFtpModeEnabled(preferences['ftpModeEnabled'] as bool);
+    }
+    if (preferences.containsKey('bluetoothRemoteHostEnabled')) {
+      await saveBluetoothRemoteHostEnabled(
+          preferences['bluetoothRemoteHostEnabled'] as bool);
     }
     if (preferences.containsKey('fileRenamingEnabled')) {
       await saveFileRenamingEnabled(
@@ -3957,6 +4173,146 @@ class PreferencesService {
       return MapEntry(home, away);
     }
     return getLastCaptionPreviewTeams(sport: s);
+  }
+
+  /// Recent caption sessions for the desktop past-games hub (newest first).
+  Future<List<CaptionRecentGameSession>> getRecentGameSessions({
+    int limit = 24,
+  }) async {
+    final prefs = await _getPrefs();
+    final raw = prefs.getString(_keyRecentGameSessions);
+    var sessions = <CaptionRecentGameSession>[];
+    if (raw != null) {
+      if (raw.isNotEmpty) {
+        try {
+          sessions = _decodeRecentGameSessions(json.decode(raw));
+        } catch (_) {
+          sessions = const [];
+        }
+      }
+    } else {
+      // First run only: seed from the last images folder so existing users
+      // see at least one row. An explicit empty list means "cleared".
+      final last = prefs.getString('last_images_folder')?.trim() ?? '';
+      if (last.isNotEmpty && await Directory(last).exists()) {
+        final sport = (await getCurrentSport()).trim();
+        final sportKey = sport.isEmpty ? 'hockey' : sport;
+        final teams = await getStartupLastTeams(sport: sportKey);
+        sessions = [
+          CaptionRecentGameSession(
+            folderPath: last,
+            sport: sportKey,
+            homeTeam: teams.key?.trim() ?? '',
+            awayTeam: teams.value?.trim() ?? '',
+            openedAt: DateTime.now(),
+          ),
+        ];
+        await _writeRecentGameSessions(sessions);
+      } else {
+        await prefs.setString(_keyRecentGameSessions, '[]');
+      }
+    }
+    if (limit > 0 && sessions.length > limit) {
+      return sessions.sublist(0, limit);
+    }
+    return sessions;
+  }
+
+  List<CaptionRecentGameSession> _decodeRecentGameSessions(Object? raw) {
+    if (raw is! List) return const [];
+    final out = <CaptionRecentGameSession>[];
+    for (final item in raw) {
+      if (item is! Map) continue;
+      final path = item['path']?.toString().trim() ?? '';
+      if (path.isEmpty) continue;
+      final sport = item['sport']?.toString().trim() ?? '';
+      final home = item['home']?.toString().trim() ?? '';
+      final away = item['away']?.toString().trim() ?? '';
+      final openedMs = item['openedAt'];
+      DateTime openedAt;
+      if (openedMs is int) {
+        openedAt = DateTime.fromMillisecondsSinceEpoch(openedMs);
+      } else if (openedMs is num) {
+        openedAt = DateTime.fromMillisecondsSinceEpoch(openedMs.toInt());
+      } else {
+        openedAt = DateTime.tryParse(item['openedAt']?.toString() ?? '') ??
+            DateTime.fromMillisecondsSinceEpoch(0);
+      }
+      final photoRaw = item['photoCount'];
+      final photoCount = photoRaw is int
+          ? photoRaw
+          : photoRaw is num
+              ? photoRaw.toInt()
+              : int.tryParse(photoRaw?.toString() ?? '');
+      out.add(
+        CaptionRecentGameSession(
+          folderPath: path,
+          sport: sport.isEmpty ? 'hockey' : sport,
+          homeTeam: home,
+          awayTeam: away,
+          openedAt: openedAt,
+          photoCount: photoCount,
+        ),
+      );
+      if (out.length >= 40) break;
+    }
+    return out;
+  }
+
+  Future<void> _writeRecentGameSessions(
+    List<CaptionRecentGameSession> sessions,
+  ) async {
+    final prefs = await _getPrefs();
+    // Always persist (including `[]`) so we don't re-seed from last_images_folder.
+    await prefs.setString(
+      _keyRecentGameSessions,
+      json.encode([
+        for (final s in sessions.take(24)) s.toJson(),
+      ]),
+    );
+  }
+
+  /// Remembers a finished Go Time / hub reopen so desktop can resume it.
+  Future<void> pushRecentGameSession({
+    required String folderPath,
+    required String sport,
+    required String homeTeam,
+    required String awayTeam,
+    int? photoCount,
+  }) async {
+    final path = folderPath.trim();
+    if (path.isEmpty) return;
+    final existing = await getRecentGameSessions(limit: 40);
+    final next = <CaptionRecentGameSession>[
+      CaptionRecentGameSession(
+        folderPath: path,
+        sport: sport.trim().isEmpty ? 'hockey' : sport.trim(),
+        homeTeam: homeTeam.trim(),
+        awayTeam: awayTeam.trim(),
+        openedAt: DateTime.now(),
+        photoCount: photoCount,
+      ),
+      ...existing.where(
+        (s) => p.normalize(s.folderPath) != p.normalize(path),
+      ),
+    ];
+    if (next.length > 24) next.removeRange(24, next.length);
+    await _writeRecentGameSessions(next);
+    await (await _getPrefs()).setString('last_images_folder', path);
+    _afterLocalPreferencesChanged();
+  }
+
+  Future<void> removeRecentGameSession(String folderPath) async {
+    final path = p.normalize(folderPath.trim());
+    if (path.isEmpty) return;
+    final existing = await getRecentGameSessions(limit: 40);
+    final next = [
+      for (final s in existing)
+        if (p.normalize(s.folderPath) != path) s,
+    ];
+    if (next.length == existing.length) return;
+    await _writeRecentGameSessions(next);
+    _afterLocalPreferencesChanged();
   }
 
   Future<List<MapEntry<String, String>>> getRecentMatchups({
@@ -4806,4 +5162,32 @@ class CaptionStyleLibraryEntry {
       ),
     );
   }
+}
+
+/// One remembered caption session for the desktop past-games hub.
+class CaptionRecentGameSession {
+  const CaptionRecentGameSession({
+    required this.folderPath,
+    required this.sport,
+    required this.homeTeam,
+    required this.awayTeam,
+    required this.openedAt,
+    this.photoCount,
+  });
+
+  final String folderPath;
+  final String sport;
+  final String homeTeam;
+  final String awayTeam;
+  final DateTime openedAt;
+  final int? photoCount;
+
+  Map<String, dynamic> toJson() => {
+        'path': folderPath,
+        'sport': sport,
+        'home': homeTeam,
+        'away': awayTeam,
+        'openedAt': openedAt.millisecondsSinceEpoch,
+        if (photoCount != null) 'photoCount': photoCount,
+      };
 }

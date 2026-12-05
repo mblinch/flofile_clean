@@ -1,0 +1,127 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Remote – actions: list or wheel</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+<style>
+:root{--bg:#101315;--p:#181D22;--chip:#1E242A;--hv:#2A3035;--tx:#E8EEF4;--t2:#959AA0;--t3:#6A6E73;--ac:#4A7A96;--acb:#5A8EAB;--acs:#20313C;--warm:#E8763A;--ok:#7FD6A0}
+*{box-sizing:border-box;margin:0;padding:0} body{background:#0A0C0E;color:var(--tx);font-family:Inter,system-ui,sans-serif;padding:36px}
+button{font:inherit;color:inherit;background:none;border:0}
+h1{font-size:13px;letter-spacing:.14em;color:var(--t3);margin-bottom:6px} p.s{color:var(--t2);font-size:14.5px;margin-bottom:24px;max-width:1500px}
+.row{display:flex;gap:28px;align-items:flex-start} .col{width:390px} .cap{margin-bottom:12px} .cap .k{font-size:11px;font-weight:700;letter-spacing:.14em;color:var(--warm)} .cap b{display:block;font-size:17px;margin:4px 0 3px} .cap span{font-size:13px;color:var(--t2);line-height:18px;display:block;min-height:54px}
+.phone{width:390px;height:844px;border-radius:48px;background:#000;padding:10px;box-shadow:0 0 0 2px #333}
+.scr{position:relative;width:100%;height:100%;border-radius:40px;background:var(--bg);overflow:hidden;display:flex;flex-direction:column;padding-top:44px}
+.hd{display:flex;align-items:center;gap:10px;padding:6px 14px 8px} .hd>i{font-size:18px;color:var(--t2)} .hd div{flex:1} .hd b{font-size:15px;display:block} .hd span{font-size:11px;color:var(--t2);display:flex;align-items:center;gap:5px} .dot{width:7px;height:7px;border-radius:4px;background:var(--ok)} .hd em{font-style:normal;font-size:12px;font-weight:600;color:var(--t2);background:var(--chip);border-radius:8px;padding:5px 9px}
+.ros{padding:0 12px} .th{display:flex;align-items:center;gap:7px;margin:4px 0 5px} .th b{font-size:11px;letter-spacing:.08em} .th span{font-size:10px;font-weight:600;letter-spacing:.1em;color:var(--t3)} .th i{flex:1;height:1px;background:rgba(232,238,244,.08)}
+.rg{display:grid;grid-template-columns:repeat(8,1fr);gap:4px} .pl{height:40px;border-radius:7px;background:var(--chip);display:grid;place-items:center;font-size:17px;font-weight:700;font-style:normal} .pl i{font-style:normal;text-shadow:0 0 6px rgba(74,122,150,.35)} .pl.on{background:var(--acs);box-shadow:inset 0 0 0 1.5px var(--ac)}
+.act{flex:1;min-height:0;padding:8px 12px 0;display:flex;flex-direction:column;gap:7px}
+.tabs{display:flex;gap:5px;overflow:hidden;-webkit-mask-image:linear-gradient(90deg,#000 88%,transparent)} .tb{flex:none;height:28px;padding:0 11px;border-radius:14px;background:var(--p);box-shadow:inset 0 0 0 1px rgba(232,238,244,.08);font-size:12px;font-weight:600;color:var(--t2)} .tb.on{background:var(--acs);color:var(--tx);box-shadow:inset 0 0 0 1px var(--ac)}
+.vg{display:grid;grid-template-columns:repeat(4,1fr);gap:5px} .vb{height:44px;border-radius:9px;background:var(--chip);font-size:12px;font-weight:600;line-height:14px;padding:0 4px} .vb.on{background:var(--acs);color:var(--warm);box-shadow:inset 0 0 0 1.5px var(--ac)}
+.ah{display:flex;align-items:center;gap:8px} .ah span{font-size:10px;font-weight:600;letter-spacing:.12em;color:var(--t3)} .ah i{flex:1;height:1px;background:rgba(232,238,244,.08)} .all{height:28px;padding:0 10px;border-radius:14px;background:var(--p);box-shadow:inset 0 0 0 1px rgba(232,238,244,.12);font-size:12px;font-weight:600;color:var(--acb);display:flex;align-items:center;gap:5px}
+.per{display:flex;align-items:center;gap:2px;margin:6px 12px 0;padding:3px;border-radius:10px;background:var(--p)} .per span{font-size:9.5px;font-weight:600;letter-spacing:.12em;color:var(--t3);padding:0 8px} .per button{flex:1;height:30px;border-radius:7px;font-size:13px;color:var(--t2)} .per .on{background:var(--hv);color:var(--tx);box-shadow:inset 0 0 0 1px rgba(232,238,244,.2)}
+.dock{display:flex;gap:6px;padding:8px 12px 26px;border-top:1px solid rgba(232,238,244,.06);margin-top:8px} .dock button{height:50px;border-radius:12px;background:var(--chip);font-size:15px;font-weight:600;color:var(--t2)} .sq{width:58px;font-size:18px!important} .cl{width:80px} .sv{flex:1;color:#fff!important;background:linear-gradient(#243848,#15242E 60%,#0E181F)!important;box-shadow:inset 0 0 0 1px #4A7A96;font-size:16px!important}
+.dim{position:absolute;inset:0;background:rgba(0,0,0,.5)} .sheet{position:absolute;left:0;right:0;bottom:0;height:560px;background:#1A1F24;border-radius:22px 22px 0 0;padding:8px 14px 0;display:flex;flex-direction:column;gap:10px;box-shadow:0 -10px 40px rgba(0,0,0,.5)}
+.grab{width:38px;height:5px;border-radius:3px;background:#3A4248;margin:0 auto} .sh{display:flex;align-items:center} .sh b{flex:1;font-size:16px} .x{width:30px;height:30px;border-radius:15px;background:var(--hv);display:grid;place-items:center;color:var(--t2)}
+.sf{height:38px;border-radius:10px;background:#262D35;display:flex;align-items:center;gap:8px;padding:0 12px;color:var(--t3);font-size:14px} .sl{display:flex;flex-direction:column;gap:10px;overflow:hidden}
+.sg span{font-size:10px;font-weight:600;letter-spacing:.12em;color:var(--t3);display:block;margin-bottom:5px} .chips{display:flex;flex-wrap:wrap;gap:5px} .ch{height:30px;padding:0 11px;border-radius:15px;background:var(--chip);font-size:12.5px;font-weight:600} .ch.on{background:var(--acs);color:var(--warm);box-shadow:inset 0 0 0 1.5px var(--ac)}
+.sw{display:flex;align-items:center;justify-content:space-between} .sw b{font-size:11px;letter-spacing:.12em;color:var(--tx)} .sa{font-size:11.5px;font-weight:600;color:var(--t3);display:flex;align-items:center;gap:3px}
+.pager{overflow:hidden;margin-right:-12px} .track{display:flex;gap:8px;transform:translateX(-334px)}
+.pg3{flex:none;width:326px;display:grid;grid-template-columns:repeat(3,1fr);grid-auto-rows:46px;gap:5px} .pg3 .vb{height:46px;font-size:13px}
+.dots{display:flex;justify-content:center;gap:6px;margin-top:2px} .dt{width:6px;height:6px;border-radius:3px;background:#3A4248} .dt.on{width:16px;background:var(--acb)}
+.notes{margin-top:26px;max-width:1700px;display:grid;grid-template-columns:repeat(4,1fr);gap:28px;font-size:13.5px;line-height:20px;color:var(--t2)} .notes b{color:var(--tx)}
+
+.ros2{padding:0 12px}
+.tsw{position:relative;display:flex;padding:3px;border-radius:11px;background:var(--p);margin-bottom:7px}
+.tsw button{position:relative;z-index:1;flex:1;height:30px;border-radius:8px;display:flex;align-items:center;justify-content:center;gap:6px;color:var(--t2)}
+.tsw button b{font-size:13px;letter-spacing:.06em}.tsw button span{font-size:11px;font-weight:600}
+.tsw button.on{color:var(--tx)}
+.tsw em{font-style:normal;font-size:10px;font-weight:700;color:#0E181F;background:var(--acb);border-radius:8px;padding:1px 6px;margin-left:2px}
+.tsw .ind{position:absolute;top:3px;left:3px;width:calc(50% - 3px);height:30px;border-radius:8px;background:var(--acs);box-shadow:inset 0 0 0 1px var(--ac)}
+.tsw .ind.r{left:50%}
+.rp{overflow:hidden;margin-right:-12px}
+.rtrack{display:flex;gap:10px}.rtrack.sh{transform:translateX(-356px)}
+.rpg{flex:none;width:346px;display:grid;grid-template-columns:repeat(7,1fr);gap:4px;align-content:start;height:180px}
+.pl2{height:42px;border-radius:8px;background:var(--chip);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;font-style:normal}
+.pl2 s{text-decoration:none;font-size:6.6px;font-weight:600;letter-spacing:.02em;color:var(--t2);max-width:44px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.pl2 i{font-style:normal;font-size:18px;font-weight:700;line-height:1;text-shadow:0 0 6px rgba(74,122,150,.35)}
+.pl2.on{background:var(--acs);box-shadow:inset 0 0 0 1.5px var(--ac)}
+.dots2{display:flex;justify-content:center;gap:6px;margin:4px 0 0}.dots2 i{width:6px;height:6px;border-radius:3px;background:#3A4248}.dots2 i.on{width:16px;background:var(--acb)}
+.act2{flex:1;min-height:0;padding:6px 12px 0;display:flex;flex-direction:column;gap:6px}
+.vall{display:grid;grid-template-columns:repeat(4,1fr);gap:3px}
+.vb2{height:30px;border-radius:8px;background:var(--chip);font-size:11px;font-weight:600;line-height:12px;padding:0 3px}
+.vb2{position:relative}
+.pl2{position:relative}
+.pn{position:absolute;right:2px;top:2px;text-decoration:none;color:#E8C547;line-height:1;left:auto!important}
+.pl2 .pn i,.vb2 .pn i{font-size:9px!important;text-shadow:none;font-weight:normal}
+.pl2.pin s{max-width:34px}
+.pn i{filter:drop-shadow(0 0 3px rgba(232,197,71,.55))}
+.pl2.pin,.vb2.pin{box-shadow:inset 0 0 0 1.5px rgba(232,197,71,.75)}
+.pl2.pin.on,.vb2.pin.on{box-shadow:inset 0 0 0 1.5px rgba(232,197,71,.85)}
+.tpin{font-size:10px;color:#E8C547;margin-left:3px}
+.vb2 .pn{font-size:10px;right:4px;top:3px}
+.vb2 u{position:absolute;left:4.5px;top:4px;text-decoration:none;font-size:8.5px;font-weight:800;color:var(--acb);line-height:1}
+.vb2.first{box-shadow:inset 2px 0 0 rgba(90,142,171,.55);padding:0 3px 0 11px}
+.vb2.on{background:var(--acs);color:var(--warm);box-shadow:inset 0 0 0 1.5px var(--ac)}
+.tools{display:flex;gap:5px;padding:6px 12px 0}
+.tools button{flex:1;height:34px;border-radius:9px;background:var(--p);box-shadow:inset 0 0 0 1px rgba(232,238,244,.07);font-size:11.5px;font-weight:600;color:var(--t2);display:flex;align-items:center;justify-content:center;gap:5px}
+.tools button i{font-size:14px;color:var(--acb)}
+.tools .clr i{color:var(--t2)}
+.notes2{margin-top:24px;max-width:820px;font-size:13.5px;line-height:20px;color:var(--t2);display:flex;flex-direction:column;gap:8px}.notes2 b{color:var(--tx)}
+
+.wl{display:flex;flex-direction:column;gap:0}
+.wr{display:flex;align-items:flex-start;gap:8px;border-bottom:1px solid rgba(232,238,244,.05);padding:2.5px 0}
+.wr>b{flex:none;width:12px;font-size:10px;font-weight:800;color:var(--acb);padding-top:5px}
+.wr>div{display:flex;flex-wrap:wrap;align-items:center}
+.wf{display:flex;flex-wrap:wrap;align-items:center;row-gap:1px;line-height:1}
+.grp{display:inline-flex;align-items:center;white-space:nowrap}
+.lt{font-size:9px;font-weight:800;color:#0E181F;background:var(--acb);border-radius:3px;padding:2px 3px;margin:0 3px 0 4px}
+.wd{position:relative;font-size:13px;font-weight:500;color:var(--tx);padding:5px 3px;border-radius:7px;line-height:15px;white-space:nowrap}
+.wd.on{background:var(--acs);color:var(--warm);box-shadow:inset 0 0 0 1.5px var(--ac)}
+.wd.pin{box-shadow:inset 0 0 0 1.5px rgba(232,197,71,.8)}
+.sep{font-style:normal;color:var(--t3);font-size:12px;padding:0 1px}
+.pn2{position:absolute;right:-3px;top:-4px;text-decoration:none;color:#E8C547;font-size:9px;line-height:1}
+.pills{display:flex;flex-wrap:wrap;gap:3.5px}
+.pi{position:relative;height:25px;padding:0 8px;border-radius:13px;background:var(--chip);font-size:11px;font-weight:600;white-space:nowrap}
+.pi.fl{padding-left:18px}.pi s{position:absolute;left:7px;top:50%;transform:translateY(-50%);text-decoration:none;font-size:9px;font-weight:800;color:var(--acb)}
+.pi.on{background:var(--acs);color:var(--warm);box-shadow:inset 0 0 0 1.5px var(--ac)}
+.pi.pin{box-shadow:inset 0 0 0 1.5px rgba(232,197,71,.8)}
+.whl{display:flex;gap:6px;height:244px}
+.drum{position:relative;flex:1;border-radius:14px;background:var(--p);overflow:hidden;display:flex;flex-direction:column;justify-content:center;align-items:center;-webkit-mask-image:linear-gradient(transparent,#000 22%,#000 78%,transparent)}
+.it{height:30px;display:flex;align-items:center;font-weight:600;color:var(--t2);white-space:nowrap}
+.it.d4{font-size:12px;opacity:.35}.it.d3{font-size:13px;opacity:.5}.it.d2{font-size:14.5px;opacity:.7}.it.d1{font-size:16px;opacity:.85}
+.it.c{font-size:21px;color:var(--warm);opacity:1;height:44px}
+.pn3{font-size:12px;color:#E8C547;margin-left:6px}
+.band{position:absolute;left:10px;right:10px;top:50%;height:44px;margin-top:-22px;border-radius:10px;box-shadow:inset 0 0 0 1.5px var(--ac);background:rgba(32,49,60,.35);pointer-events:none}
+.az{width:20px;display:flex;flex-direction:column;justify-content:space-between;align-items:center;padding:6px 0;border-radius:10px;background:var(--p)}
+.az b{font-size:9.5px;font-weight:700;color:var(--t3)}.az b.on{color:#0E181F;background:var(--acb);border-radius:4px;padding:0 3px}
+.qk{display:flex;align-items:center;gap:5px;margin-top:6px;overflow:hidden}.qk span{font-size:9px;font-weight:700;letter-spacing:.12em;color:var(--t3);margin-right:2px}
+.qk button{height:28px;padding:0 10px;border-radius:14px;background:var(--chip);font-size:11.5px;font-weight:600;white-space:nowrap}
+.cols{display:flex;gap:24px}
+.vt{display:flex;padding:2px;border-radius:8px;background:var(--p);box-shadow:inset 0 0 0 1px rgba(232,238,244,.08);margin-left:6px}
+.vt button{height:22px;padding:0 8px;border-radius:6px;font-size:10.5px;font-weight:600;color:var(--t2);display:flex;align-items:center;gap:4px}
+.vt button i{font-size:12px;line-height:1;display:block}
+.vt button.on{background:var(--acs);color:var(--tx);box-shadow:inset 0 0 0 1px var(--ac)}
+.ah{min-height:26px}
+</style></head><body>
+<h1>REMOTE · ACTIONS: LIST OR WHEEL, YOUR CHOICE</h1><p class="s">A small List / Wheel switch sits right in the Actions heading. Flip it any time; the remote remembers your choice. Selection, pins and everything else carry over.</p>
+<div class="row">
+ <div class="col"><div class="cap"><span class="k">LIST</span><b>Word list</b><span>All actions A–Z as tappable words, teal letter where each letter starts. One tap to any action.</span></div><div class="phone"><div class="scr">
+ <div class="hd"><i class="ph ph-caret-left"></i><div><b>Remote</b><span><i class="dot"></i>Mark's Mac Studio</span></div><em>1 / 82</em><i class="ph ph-dots-three"></i></div>
+ <div class="ros2"><div class="tsw"><button class="on"><b>TOR</b><span>Home</span></button><button class=""><b>FLA</b><span>Away</span></button><i class="ind "></i></div><div class="rp"><div class="rtrack "><div class="rpg"><b class="pl2"><s>BLANKENBURG</s><i>3</i></b><b class="pl2 on"><s>SISSONS</s><i>15</i></b><b class="pl2"><s>MACEWEN</s><i>19</i></b><b class="pl2"><s>PAUL</s><i>20</i></b><b class="pl2"><s>MCCABE</s><i>22</i></b><b class="pl2"><s>DUHAIME</s><i>24</i></b><b class="pl2"><s>RATY</s><i>26</i></b><b class="pl2"><s>STECHER</s><i>28</i></b><b class="pl2 pin"><u class="pn"><i class="ph-fill ph-push-pin"></i></u><s>MATTHEWS</s><i>34</i></b><b class="pl2"><s>MERMIS</s><i>36</i></b><b class="pl2"><s>STOLARZ</s><i>41</i></b><b class="pl2"><s>RADDYSH</s><i>43</i></b><b class="pl2"><s>RIELLY</s><i>44</i></b><b class="pl2"><s>COWAN</s><i>53</i></b><b class="pl2"><s>BOBROVSKY</s><i>72</i></b><b class="pl2"><s>BLUEGER</s><i>73</i></b><b class="pl2"><s>JOSHUA</s><i>81</i></b><b class="pl2"><s>MARCHENKO</s><i>86</i></b><b class="pl2"><s>NYLANDER</s><i>88</i></b><b class="pl2"><s>BRISSON</s><i>90</i></b><b class="pl2"><s>TAVARES</s><i>91</i></b><b class="pl2"><s>MCKENNA</s><i>92</i></b><b class="pl2"><s>EKMAN-LARSSON</s><i>95</i></b><b class="pl2"><s>ROSLOVIC</s><i>96</i></b></div><div class="rpg"><b class="pl2"><s>JONES</s><i>3</i></b><b class="pl2"><s>EKBLAD</s><i>5</i></b><b class="pl2"><s>GUDAS</s><i>6</i></b><b class="pl2"><s>KULIKOV</s><i>7</i></b><b class="pl2"><s>TKACHUK</s><i>8</i></b><b class="pl2"><s>BENNETT</s><i>9</i></b><b class="pl2"><s>REINHART</s><i>13</i></b><b class="pl2"><s>IMAMA</s><i>14</i></b><b class="pl2"><s>LUNDELL</s><i>15</i></b><b class="pl2"><s>BARKOV</s><i>16</i></b><b class="pl2"><s>TKACHUK</s><i>19</i></b><b class="pl2"><s>ELLER</s><i>20</i></b><b class="pl2"><s>HATHAWAY</s><i>21</i></b><b class="pl2"><s>VERHAEGHE</s><i>23</i></b><b class="pl2"><s>MARKSTROM</s><i>25</i></b><b class="pl2"><s>BALINSKIS</s><i>26</i></b><b class="pl2"><s>LUOSTARINEN</s><i>27</i></b><b class="pl2"><s>BLACK</s><i>31</i></b><b class="pl2"><s>DEVINE</s><i>38</i></b><b class="pl2"><s>SCHMID</s><i>40</i></b><b class="pl2"><s>FORSLING</s><i>42</i></b><b class="pl2"><s>MARCHAND</s><i>63</i></b><b class="pl2"><s>MIKKOLA</s><i>77</i></b><b class="pl2"><s>SCHWINDT</s><i>79</i></b><b class="pl2"><s>VILMANIS</s><i>95</i></b></div></div></div><div class="dots2"><i class="on"></i><i class=""></i></div></div>
+ <div class="act2"><div class="ah"><span>ACTIONS</span><i></i><div class="vt"><button class="on"><i class="ph ph-list-dashes"></i>List</button><button class=""><i class="ph ph-circle-half-tilt"></i>Wheel</button></div></div><div class="wf"><span class="grp"><b class="lt">A</b><button class="wd">Arrivals</button></span><i class="sep">·</i><span class="grp"><b class="lt">B</b><button class="wd">Battles</button></span><i class="sep">·</i><button class="wd">Bench</button><i class="sep">·</i><button class="wd">Blocks</button><i class="sep">·</i><span class="grp"><b class="lt">C</b><button class="wd">Celebrates a Goal</button></span><i class="sep">·</i><button class="wd">Checks</button><i class="sep">·</i><button class="wd">Clears</button><i class="sep">·</i><button class="wd">Comes Off the Ice</button><i class="sep">·</i><span class="grp"><b class="lt">D</b><button class="wd">Defends</button></span><i class="sep">·</i><button class="wd">Dejection</button><i class="sep">·</i><span class="grp"><b class="lt">F</b><button class="wd">Faceoff</button></span><i class="sep">·</i><button class="wd">Fights</button><i class="sep">·</i><span class="grp"><b class="lt">G</b><button class="wd">Goes to the Net</button></span><i class="sep">·</i><button class="wd">Guards the Net</button><i class="sep">·</i><span class="grp"><b class="lt">H</b><button class="wd">Hallway</button></span><i class="sep">·</i><button class="wd">Handles the Puck</button><i class="sep">·</i><button class="wd">Hops the Boards</button><i class="sep">·</i><span class="grp"><b class="lt">L</b><button class="wd">Locker Room</button></span><i class="sep">·</i><button class="wd">Looks On</button><i class="sep">·</i><span class="grp"><b class="lt">N</b><button class="wd">National Anthem</button></span><i class="sep">·</i><span class="grp"><b class="lt">P</b><button class="wd">Passes</button></span><i class="sep">·</i><button class="wd">Player Introductions</button><i class="sep">·</i><button class="wd">Player Intros</button><i class="sep">·</i><button class="wd">Post Game Loss</button><i class="sep">·</i><button class="wd">Post Game Win</button><i class="sep">·</i><span class="grp"><b class="lt">S</b><button class="wd">Saves</button></span><i class="sep">·</i><button class="wd">Scores</button><i class="sep">·</i><button class="wd">Shoots</button><i class="sep">·</i><button class="wd on pin">Skates<u class=pn2><i class='ph-fill ph-push-pin'></i></u></button><i class="sep">·</i><button class="wd">Speaks</button><i class="sep">·</i><button class="wd">Stands in Net</button><i class="sep">·</i><button class="wd">Stretching</button><i class="sep">·</i><span class="grp"><b class="lt">T</b><button class="wd">Takes the Ice</button></span><i class="sep">·</i><button class="wd">Three Stars</button><i class="sep">·</i><span class="grp"><b class="lt">W</b><button class="wd">Walks to the Ice</button></span><i class="sep">·</i><button class="wd">Warm Ups</button></div></div>
+ <div class="per"><span>PERIOD</span><button>Pre</button><button class="on">1</button><button>2</button><button>3</button><button>OT</button><button>Post</button></div>
+ <div class="tools"><button><i class="ph ph-copy"></i>Copy</button><button><i class="ph ph-clipboard-text"></i>Paste</button><button><i class="ph ph-arrow-bend-down-left"></i>Paste last</button><button class="clr"><i class="ph ph-eraser"></i>Clear</button></div>
+ <div class="dock"><button class="sq"><i class="ph ph-caret-left"></i></button><button class="sv">Save ›</button><button class="sq"><i class="ph ph-caret-right"></i></button></div>
+</div></div></div>
+ <div class="col"><div class="cap"><span class="k">WHEEL</span><b>Same remote, wheel on</b><span>Flick to spin, A–Z strip to jump, Recent row for one-tap repeats. Whatever lands in the band is picked.</span></div><div class="phone"><div class="scr">
+ <div class="hd"><i class="ph ph-caret-left"></i><div><b>Remote</b><span><i class="dot"></i>Mark's Mac Studio</span></div><em>1 / 82</em><i class="ph ph-dots-three"></i></div>
+ <div class="ros2"><div class="tsw"><button class="on"><b>TOR</b><span>Home</span></button><button class=""><b>FLA</b><span>Away</span></button><i class="ind "></i></div><div class="rp"><div class="rtrack "><div class="rpg"><b class="pl2"><s>BLANKENBURG</s><i>3</i></b><b class="pl2 on"><s>SISSONS</s><i>15</i></b><b class="pl2"><s>MACEWEN</s><i>19</i></b><b class="pl2"><s>PAUL</s><i>20</i></b><b class="pl2"><s>MCCABE</s><i>22</i></b><b class="pl2"><s>DUHAIME</s><i>24</i></b><b class="pl2"><s>RATY</s><i>26</i></b><b class="pl2"><s>STECHER</s><i>28</i></b><b class="pl2 pin"><u class="pn"><i class="ph-fill ph-push-pin"></i></u><s>MATTHEWS</s><i>34</i></b><b class="pl2"><s>MERMIS</s><i>36</i></b><b class="pl2"><s>STOLARZ</s><i>41</i></b><b class="pl2"><s>RADDYSH</s><i>43</i></b><b class="pl2"><s>RIELLY</s><i>44</i></b><b class="pl2"><s>COWAN</s><i>53</i></b><b class="pl2"><s>BOBROVSKY</s><i>72</i></b><b class="pl2"><s>BLUEGER</s><i>73</i></b><b class="pl2"><s>JOSHUA</s><i>81</i></b><b class="pl2"><s>MARCHENKO</s><i>86</i></b><b class="pl2"><s>NYLANDER</s><i>88</i></b><b class="pl2"><s>BRISSON</s><i>90</i></b><b class="pl2"><s>TAVARES</s><i>91</i></b><b class="pl2"><s>MCKENNA</s><i>92</i></b><b class="pl2"><s>EKMAN-LARSSON</s><i>95</i></b><b class="pl2"><s>ROSLOVIC</s><i>96</i></b></div><div class="rpg"><b class="pl2"><s>JONES</s><i>3</i></b><b class="pl2"><s>EKBLAD</s><i>5</i></b><b class="pl2"><s>GUDAS</s><i>6</i></b><b class="pl2"><s>KULIKOV</s><i>7</i></b><b class="pl2"><s>TKACHUK</s><i>8</i></b><b class="pl2"><s>BENNETT</s><i>9</i></b><b class="pl2"><s>REINHART</s><i>13</i></b><b class="pl2"><s>IMAMA</s><i>14</i></b><b class="pl2"><s>LUNDELL</s><i>15</i></b><b class="pl2"><s>BARKOV</s><i>16</i></b><b class="pl2"><s>TKACHUK</s><i>19</i></b><b class="pl2"><s>ELLER</s><i>20</i></b><b class="pl2"><s>HATHAWAY</s><i>21</i></b><b class="pl2"><s>VERHAEGHE</s><i>23</i></b><b class="pl2"><s>MARKSTROM</s><i>25</i></b><b class="pl2"><s>BALINSKIS</s><i>26</i></b><b class="pl2"><s>LUOSTARINEN</s><i>27</i></b><b class="pl2"><s>BLACK</s><i>31</i></b><b class="pl2"><s>DEVINE</s><i>38</i></b><b class="pl2"><s>SCHMID</s><i>40</i></b><b class="pl2"><s>FORSLING</s><i>42</i></b><b class="pl2"><s>MARCHAND</s><i>63</i></b><b class="pl2"><s>MIKKOLA</s><i>77</i></b><b class="pl2"><s>SCHWINDT</s><i>79</i></b><b class="pl2"><s>VILMANIS</s><i>95</i></b></div></div></div><div class="dots2"><i class="on"></i><i class=""></i></div></div>
+ <div class="act2"><div class="ah"><span>ACTIONS</span><i></i><div class="vt"><button class=""><i class="ph ph-list-dashes"></i>List</button><button class="on"><i class="ph ph-circle-half-tilt"></i>Wheel</button></div></div><div class="whl"><div class="drum"><div class="it d4">Post Game Win</div><div class="it d3">Saves</div><div class="it d2">Scores</div><div class="it d1">Shoots</div><div class="it d0 c">Skates <i class='ph-fill ph-push-pin pn3'></i></div><div class="it d1">Speaks</div><div class="it d2">Stands in Net</div><div class="it d3">Stretching</div><div class="it d4">Takes the Ice</div><i class="band"></i></div><div class="az"><b class="">A</b><b class="">B</b><b class="">C</b><b class="">D</b><b class="">F</b><b class="">G</b><b class="">H</b><b class="">L</b><b class="">N</b><b class="">P</b><b class="on">S</b><b class="">T</b><b class="">W</b></div></div><div class="qk"><span>RECENT</span><button>Shoots</button><button>Scores</button><button>Celebrates a Goal</button><button>Saves</button></div></div>
+ <div class="per"><span>PERIOD</span><button>Pre</button><button class="on">1</button><button>2</button><button>3</button><button>OT</button><button>Post</button></div>
+ <div class="tools"><button><i class="ph ph-copy"></i>Copy</button><button><i class="ph ph-clipboard-text"></i>Paste</button><button><i class="ph ph-arrow-bend-down-left"></i>Paste last</button><button class="clr"><i class="ph ph-eraser"></i>Clear</button></div>
+ <div class="dock"><button class="sq"><i class="ph ph-caret-left"></i></button><button class="sv">Save ›</button><button class="sq"><i class="ph ph-caret-right"></i></button></div>
+</div></div></div>
+</div>
+<div class="notes2">
+ <span><b>The switch:</b> List | Wheel, top-right of the Actions section, 22px tall. Tap to flip; the choice is saved on the phone and used next time.</span>
+ <span><b>Same everywhere:</b> both views share the selected action and the pinned action (gold pin). In the wheel, the selected action is the one in the band; spinning to an action selects it.</span>
+ <span><b>Wheel extras:</b> A–Z strip on the right (tap or drag a letter to jump there), and a RECENT row under the wheel with your last 4 actions as one-tap chips.</span>
+</div></body></html>

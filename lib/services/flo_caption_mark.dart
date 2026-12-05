@@ -3,16 +3,25 @@ import 'dart:io';
 
 import '../utils/exiftool_helper.dart';
 
-/// Remembers that FloFile already wrote a caption, stored in the image itself.
+/// FloFile caption provenance stored in the JPG (XMP-flofile:*).
 ///
-/// The mark is an XMP tag (`XMP-flofile:CaptionSaved`). It travels with the
-/// file, so reopening the folder on this Mac or another still knows Flo saved
-/// that caption. It is not a keyword and it is not a separate database.
+/// Travels with the file — not a sidecar. Used to tell Flo-saved captions
+/// from Photo Mechanic / template boilerplate on reopen.
 class FloCaptionMark {
   FloCaptionMark._();
 
   static const value = '1';
   static const tag = 'XMP-flofile:CaptionSaved';
+  static const hashTag = 'XMP-flofile:CaptionHash';
+  static const modeTag = 'XMP-flofile:CaptionMode';
+  static const leadTag = 'XMP-flofile:CaptionLead';
+  static const periodTag = 'XMP-flofile:CaptionPeriod';
+
+  static const modeFreeform = 'freeform';
+  static const modeVerb = 'verb';
+
+  /// Bump when the ExifTool config schema changes so the temp file rewrites.
+  static const _configVersion = '2';
 
   static const protectedFieldKeys = {
     'Caption',
@@ -48,6 +57,10 @@ class FloCaptionMark {
     NAMESPACE => { 'flofile' => 'http://ns.flofilecaptions.com/flofile/1.0/' },
     WRITABLE => 'string',
     CaptionSaved => { },
+    CaptionHash => { },
+    CaptionMode => { },
+    CaptionLead => { },
+    CaptionPeriod => { },
 );
 
 1;
@@ -57,7 +70,8 @@ class FloCaptionMark {
 
   static Future<String> _configPath() async {
     final file = File(
-      '${Directory.systemTemp.path}${Platform.pathSeparator}flofile_exiftool.config',
+      '${Directory.systemTemp.path}${Platform.pathSeparator}'
+      'flofile_exiftool_v$_configVersion.config',
     );
     if (!await file.exists() || await file.length() == 0) {
       await file.writeAsString(_config);
@@ -65,27 +79,58 @@ class FloCaptionMark {
     return file.path;
   }
 
-  /// Writes the mark onto each path. Failures are ignored so a caption save
-  /// is not rolled back when the marker cannot be written.
-  static Future<void> markSaved(Iterable<String> paths) async {
+  /// Writes CaptionSaved=1 plus optional hash/mode/lead/period.
+  static Future<void> markSaved(
+    Iterable<String> paths, {
+    String? captionHash,
+    String? captionMode,
+    String? captionLead,
+    String? captionPeriod,
+    bool clearFreeformFields = false,
+  }) async {
     final files = paths.where((path) => path.trim().isNotEmpty).toList();
     if (files.isEmpty) return;
     try {
       final config = await _configPath();
       for (final path in files) {
-        await ExiftoolHelper.run([
+        final args = <String>[
           '-config',
           config,
           '-$tag=$value',
-          '-overwrite_original',
-          '-P',
-          path,
-        ]);
+        ];
+        if (captionHash != null) {
+          args.add(
+            captionHash.isEmpty ? '-$hashTag=' : '-$hashTag=$captionHash',
+          );
+        }
+        if (captionMode != null) {
+          args.add(
+            captionMode.isEmpty ? '-$modeTag=' : '-$modeTag=$captionMode',
+          );
+        }
+        if (clearFreeformFields) {
+          args.addAll(['-$leadTag=', '-$periodTag=']);
+        } else {
+          if (captionLead != null) {
+            args.add(
+              captionLead.isEmpty ? '-$leadTag=' : '-$leadTag=$captionLead',
+            );
+          }
+          if (captionPeriod != null) {
+            args.add(
+              captionPeriod.isEmpty
+                  ? '-$periodTag='
+                  : '-$periodTag=$captionPeriod',
+            );
+          }
+        }
+        args.addAll(['-overwrite_original', '-P', path]);
+        await ExiftoolHelper.run(args);
       }
     } catch (_) {}
   }
 
-  /// Removes the caption-saved mark so a wiped file is not treated as captioned.
+  /// Removes all Flo caption marks so a wiped file is not treated as captioned.
   static Future<void> clearSaved(Iterable<String> paths) async {
     final files = paths.where((path) => path.trim().isNotEmpty).toList();
     if (files.isEmpty) return;
@@ -96,6 +141,10 @@ class FloCaptionMark {
           '-config',
           config,
           '-$tag=',
+          '-$hashTag=',
+          '-$modeTag=',
+          '-$leadTag=',
+          '-$periodTag=',
           '-overwrite_original',
           path,
         ]);
@@ -110,9 +159,20 @@ class FloCaptionMark {
 
   /// Paths whose file already carries a FloFile caption-saved mark.
   static Future<Set<String>> savedPaths(Iterable<String> paths) async {
+    final meta = await readMeta(paths);
+    return {
+      for (final e in meta.entries)
+        if (e.value.saved) e.key,
+    };
+  }
+
+  /// Batch-read Flo XMP caption fields for [paths].
+  static Future<Map<String, FloCaptionFileMeta>> readMeta(
+    Iterable<String> paths,
+  ) async {
     final files = paths.where((path) => path.trim().isNotEmpty).toList();
     if (files.isEmpty) return const {};
-    final found = <String>{};
+    final found = <String, FloCaptionFileMeta>{};
     try {
       final config = await _configPath();
       const chunk = 40;
@@ -124,6 +184,10 @@ class FloCaptionMark {
           config,
           '-j',
           '-$tag',
+          '-$hashTag',
+          '-$modeTag',
+          '-$leadTag',
+          '-$periodTag',
           ...slice,
         ]);
         if (!proc.isSuccess || proc.stdoutText.trim().isEmpty) continue;
@@ -132,12 +196,34 @@ class FloCaptionMark {
         for (final item in decoded) {
           if (item is! Map) continue;
           final source = item['SourceFile']?.toString();
-          final mark = item['CaptionSaved']?.toString().trim();
-          if (source == null || source.isEmpty || mark != value) continue;
-          found.add(source);
+          if (source == null || source.isEmpty) continue;
+          found[source] = FloCaptionFileMeta(
+            saved: item['CaptionSaved']?.toString().trim() == value,
+            hash: item['CaptionHash']?.toString().trim() ?? '',
+            mode: item['CaptionMode']?.toString().trim() ?? '',
+            lead: item['CaptionLead']?.toString() ?? '',
+            period: item['CaptionPeriod']?.toString().trim() ?? '',
+          );
         }
       }
     } catch (_) {}
     return found;
   }
+}
+
+/// Flo XMP caption fields read from one JPG.
+class FloCaptionFileMeta {
+  const FloCaptionFileMeta({
+    this.saved = false,
+    this.hash = '',
+    this.mode = '',
+    this.lead = '',
+    this.period = '',
+  });
+
+  final bool saved;
+  final String hash;
+  final String mode;
+  final String lead;
+  final String period;
 }

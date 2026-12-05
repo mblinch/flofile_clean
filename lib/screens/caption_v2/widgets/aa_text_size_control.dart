@@ -17,6 +17,9 @@ class AaTextSizeControl extends StatelessWidget {
     required this.onLarger,
     this.onFit,
     this.height = 26,
+    this.fillColor,
+    this.segmentWidth,
+    this.radius,
   });
 
   final bool canSmaller;
@@ -30,25 +33,36 @@ class AaTextSizeControl extends StatelessWidget {
   /// Total outer height (padding included). Match the search bar beside it.
   final double height;
 
+  /// Optional chip fill (defaults to nocturneSunken).
+  final Color? fillColor;
+
+  /// Optional fixed width for each A button (defaults from [height]).
+  final double? segmentWidth;
+
+  /// Optional outer corner radius (defaults from [height]).
+  final double? radius;
+
   static const double _pad = 1;
 
   @override
   Widget build(BuildContext context) {
     final buttonSize = height - _pad * 2;
     // Compact hit targets — keep readable, cut unused side padding.
-    final buttonWidth = (buttonSize - 4).clamp(16.0, 20.0);
+    final buttonWidth =
+        segmentWidth ?? (buttonSize - 4).clamp(16.0, 20.0);
     final dividerInset = (buttonSize * 0.22).clamp(2.0, 4.0);
     final smallA = height <= 24 ? 8.0 : 9.0;
     final bigA = height <= 24 ? 12.0 : 13.0;
     final fitLabel = height <= 24 ? 10.5 : 11.5;
     final showFit = onFit != null;
     final fitWidth = showFit ? (buttonWidth + 10).clamp(26.0, 30.0) : 0.0;
+    final corner = radius ?? (height >= 30 ? 6.0 : 5.0);
     return SizedBox(
       height: height,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: FfTokens.nocturneSunken,
-          borderRadius: BorderRadius.circular(height >= 30 ? 6 : 5),
+          color: fillColor ?? FfTokens.nocturneSunken,
+          borderRadius: BorderRadius.circular(corner),
         ),
         child: Padding(
           padding: const EdgeInsets.all(_pad),

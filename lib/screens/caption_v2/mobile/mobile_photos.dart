@@ -616,6 +616,7 @@ class _MobilePhotosPageState extends State<MobilePhotosPage> {
                                       current: path == c.currentPath &&
                                           !_selecting,
                                       captioned: _isCaptioned(path),
+                                      onFile: c.isOnFile(path),
                                       fromCard: c.isFromCard(path),
                                       sent: _isSent(path),
                                       uploadProgress:
@@ -1174,6 +1175,7 @@ class _SlideMountTile extends StatelessWidget {
     required this.selected,
     required this.current,
     required this.captioned,
+    this.onFile = false,
     required this.fromCard,
     required this.sent,
     required this.uploadProgress,
@@ -1189,6 +1191,7 @@ class _SlideMountTile extends StatelessWidget {
   final bool selected;
   final bool current;
   final bool captioned;
+  final bool onFile;
   final bool fromCard;
   final bool sent;
   final double? uploadProgress;
@@ -1215,6 +1218,11 @@ class _SlideMountTile extends StatelessWidget {
     } else if (captioned) {
       statusWord = 'CAPTIONED';
       statusColor = MobileDesign.captionedWord;
+    } else if (onFile) {
+      statusWord = 'ON FILE';
+      statusColor = const Color(0xFF959AA0);
+      // Plain grey mount — no tint.
+      mountBg = MobileDesign.input;
     } else if (fromCard) {
       statusWord = 'NEW';
       statusColor = MobileDesign.newWord;

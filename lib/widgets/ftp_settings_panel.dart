@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../services/camera_serial_service.dart';
@@ -14,6 +15,7 @@ import 'app_compact_checkbox.dart';
 import 'app_styled_dialogs.dart';
 import 'camera_serial_dialog.dart';
 import 'number_sequence_dialog.dart';
+import 'preferences_shared.dart';
 
 /// Standalone FTP Server Settings panel. Can be shown in a dialog or embedded
 /// (e.g. in Preferences > FTP).
@@ -45,12 +47,14 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
   late PreferencesService _prefs;
   Map<String, Map<String, dynamic>> _profiles = {};
   String? _currentProfile;
+  String? _defaultProfile;
   bool _creatingNew = false;
   bool _passiveMode = true;
   bool _testing = false;
   String? _statusMessage;
   bool _statusError = false;
   bool _statusNeutral = true;
+  bool _showPassword = false;
 
   final _nameController = TextEditingController();
   final _hostController = TextEditingController();
@@ -58,12 +62,13 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
   final _passwordController = TextEditingController();
   final _portController = TextEditingController(text: '21');
   final _remotePathController = TextEditingController();
-  final _renameController = TextEditingController();
+  final _renameController = _RenameTemplateController();
   final _initialsController = TextEditingController();
   final _duplicateFolderController = TextEditingController();
   final _renameFocus = FocusNode();
   bool _serialBylines = false;
   String _dateFormat = FtpRenameDateFormats.defaultFormat;
+  String _timeFormat = FtpRenameTimeFormats.defaultFormat;
 
   String get _newProfileLabel {
     final typed = _nameController.text.trim();
@@ -111,10 +116,13 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
 
   void _onRenameChanged() {
     if (!mounted) return;
-    final from =
+    final dateFrom =
         FtpRenameDateFormats.formatInTemplate(_renameController.text);
+    final timeFrom =
+        FtpRenameTimeFormats.formatInTemplate(_renameController.text);
     setState(() {
-      if (from != null) _dateFormat = from;
+      if (dateFrom != null) _dateFormat = dateFrom;
+      if (timeFrom != null) _timeFormat = timeFrom;
     });
   }
 
@@ -128,8 +136,12 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
     if (!mounted) return;
     setState(() {
       _profiles = Map.from(profiles);
-      _currentProfile = current != null && profiles.containsKey(current)
+      _defaultProfile = current != null && profiles.containsKey(current)
           ? current
+          : null;
+      _currentProfile = _defaultProfile != null &&
+              profiles.containsKey(_defaultProfile)
+          ? _defaultProfile
           : (profiles.isNotEmpty ? profiles.keys.first : null);
       _creatingNew = _currentProfile == null;
       _serialBylines = serialOn;
@@ -151,6 +163,8 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
     _renameController.text = p?['renameAs']?.toString() ?? '';
     _dateFormat = FtpRenameDateFormats.formatInTemplate(_renameController.text) ??
         FtpRenameDateFormats.defaultFormat;
+    _timeFormat = FtpRenameTimeFormats.formatInTemplate(_renameController.text) ??
+        FtpRenameTimeFormats.defaultFormat;
     _duplicateFolderController.text = p?['duplicateFolder']?.toString() ?? '';
     _passiveMode = p?['passiveMode'] as bool? ?? true;
     _savedFields = _fieldSnapshot();
@@ -158,7 +172,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
     if (test is bool) {
       _statusNeutral = false;
       _statusError = !test;
-      _statusMessage = test ? 'Connected' : 'Didn’t connect';
+      _statusMessage = _savedStatusTextForProfile(p!);
     } else {
       _statusNeutral = true;
       _statusError = false;
@@ -176,6 +190,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
     'passive': '1',
     'rename': '',
     'duplicate': '',
+    'initials': '',
   };
 
   Map<String, String> _fieldSnapshot() => {
@@ -188,6 +203,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
         'passive': _passiveMode ? '1' : '0',
         'rename': _renameController.text.trim(),
         'duplicate': _duplicateFolderController.text.trim(),
+        'initials': _initialsController.text.trim(),
       };
 
   bool get hasUnsavedChanges {
@@ -202,7 +218,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
 
   Future<void> _persist() async {
     await _prefs.saveFtpProfiles(_profiles);
-    await _prefs.saveCurrentFtpProfile(_currentProfile);
+    await _prefs.saveCurrentFtpProfile(_defaultProfile);
     widget.onProfilesChanged?.call();
   }
 
@@ -286,7 +302,6 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
       _currentProfile = name;
       _applyProfile(name);
     });
-    _persist();
   }
 
   Future<void> _startNewProfile() async {
@@ -370,6 +385,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
       _profiles = next;
       _currentProfile = name;
       _creatingNew = false;
+      _defaultProfile ??= name;
       _statusNeutral = false;
       _statusError = false;
       _statusMessage = 'Saved “$name".';
@@ -395,6 +411,9 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
     if (ok != true || !mounted) return;
     setState(() {
       _profiles.remove(name);
+      if (_defaultProfile == name) {
+        _defaultProfile = _profiles.isEmpty ? null : _profiles.keys.first;
+      }
       _currentProfile = _profiles.isEmpty ? null : _profiles.keys.first;
       _creatingNew = _currentProfile == null;
       _applyProfile(_currentProfile);
@@ -454,8 +473,10 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
           name: {
             ..._profiles[name]!,
             'lastTestOk': result.success,
+            'lastTestAt': DateTime.now().millisecondsSinceEpoch,
           },
         };
+        _statusMessage = _savedStatusTextForProfile(_profiles[name]!);
       }
     });
     if (name != null) await _persist();
@@ -501,12 +522,22 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
   void _insertRenameToken(String token) {
     final brace = token == FtpRenameTokens.date
         ? FtpRenameDateFormats.brace(_dateFormat)
-        : FtpRenameTokens.brace(token);
-    // Always append — a selected range would replace the whole pattern.
-    final next = '${_renameController.text}$brace';
+        : token == FtpRenameTokens.time
+            ? FtpRenameTimeFormats.brace(_timeFormat)
+            : FtpRenameTokens.brace(token);
+    final value = _renameController.value;
+    final selection = value.selection;
+    final start = selection.isValid ? selection.start : value.text.length;
+    final end = selection.isValid ? selection.end : value.text.length;
+    final next = value.text.replaceRange(
+      start.clamp(0, value.text.length),
+      end.clamp(0, value.text.length),
+      brace,
+    );
+    final offset = start.clamp(0, value.text.length) + brace.length;
     _renameController.value = TextEditingValue(
       text: next,
-      selection: TextSelection.collapsed(offset: next.length),
+      selection: TextSelection.collapsed(offset: offset),
     );
     _renameFocus.requestFocus();
   }
@@ -525,6 +556,148 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
       }
     });
   }
+
+  void _cycleTimeFormat() {
+    final next = FtpRenameTimeFormats.next(_timeFormat);
+    final text = _renameController.text;
+    setState(() {
+      _timeFormat = next;
+      if (FtpRenameTimeFormats.hasTimeToken(text)) {
+        final updated = FtpRenameTimeFormats.applyFormat(text, next);
+        _renameController.value = TextEditingValue(
+          text: updated,
+          selection: TextSelection.collapsed(offset: updated.length),
+        );
+      }
+    });
+  }
+
+  Future<void> _makeDefault() async {
+    final name = _creatingNew ? null : _currentProfile;
+    if (name == null || !_profiles.containsKey(name)) return;
+    setState(() {
+      _defaultProfile = name;
+      _statusNeutral = false;
+      _statusError = false;
+      _statusMessage = 'Default profile set to "$name".';
+    });
+    await _persist();
+  }
+
+  bool get _renameHasInitials =>
+      FtpRenameTemplate.hasInitialsToken(_renameController.text);
+
+  String? get _renameRequirementMessage {
+    if (!_renameHasSequence) return 'Required · add {n} to the pattern';
+    if (!_renameHasInitials) return 'Required · add {initials} to the pattern';
+    return null;
+  }
+
+  bool _isDefaultProfile(String? name) =>
+      name != null && !_creatingNew && _defaultProfile == name;
+
+  String? _savedStatusTextForProfile(Map<String, dynamic> profile) {
+    final ok = profile['lastTestOk'];
+    final rawAt = profile['lastTestAt'];
+    if (ok is! bool) return null;
+    if (!ok) {
+      return 'Didn’t connect';
+    }
+    final at = _coerceDateTime(rawAt);
+    if (at == null) return 'Connected';
+    return 'Connected · ${_lastTestedLabel(at)}';
+  }
+
+  DateTime? _coerceDateTime(dynamic raw) {
+    if (raw is int && raw > 0) {
+      return DateTime.fromMillisecondsSinceEpoch(raw);
+    }
+    if (raw is String && raw.trim().isNotEmpty) {
+      final millis = int.tryParse(raw.trim());
+      if (millis != null && millis > 0) {
+        return DateTime.fromMillisecondsSinceEpoch(millis);
+      }
+      return DateTime.tryParse(raw.trim());
+    }
+    return null;
+  }
+
+  String _lastTestedLabel(DateTime at) {
+    final now = DateTime.now();
+    final time = DateFormat('h:mm a').format(at);
+    final sameDay =
+        now.year == at.year && now.month == at.month && now.day == at.day;
+    if (sameDay) return 'tested today $time';
+    return 'tested ${DateFormat('MMM d').format(at)} $time';
+  }
+
+  ({Color color, String title, String? detail}) _footerStatus() {
+    if (_testing) {
+      return (
+        color: FfTokens.sessionT3,
+        title: 'Connecting…',
+        detail: null,
+      );
+    }
+    final profile = !_creatingNew && _currentProfile != null
+        ? _profiles[_currentProfile]
+        : null;
+    final savedAt = profile == null ? null : _coerceDateTime(profile['lastTestAt']);
+    if (_statusNeutral || _statusMessage == null || _statusMessage!.isEmpty) {
+      if (profile == null || profile['lastTestOk'] is! bool) {
+        return (
+          color: FfTokens.sessionT3,
+          title: 'Not tested yet',
+          detail: null,
+        );
+      }
+    }
+    if (_statusError) {
+      final message = _statusMessage ?? 'Didn’t connect';
+      if (message.startsWith('Didn’t connect')) {
+        final detail = message == 'Didn’t connect' ? null : message;
+        return (
+          color: FfTokens.danger,
+          title: 'Didn’t connect',
+          detail: detail,
+        );
+      }
+      return (
+        color: FfTokens.danger,
+        title: 'Didn’t connect',
+        detail: message,
+      );
+    }
+    if (_statusMessage != null && _statusMessage!.startsWith('Saved')) {
+      return (
+        color: FfTokens.sessionOk,
+        title: 'Saved',
+        detail: _statusMessage,
+      );
+    }
+    if (_statusMessage != null && _statusMessage!.startsWith('Default profile set')) {
+      return (
+        color: FfTokens.sessionOk,
+        title: 'Default set',
+        detail: _statusMessage,
+      );
+    }
+    if (savedAt != null) {
+      return (
+        color: FfTokens.sessionOk,
+        title: 'Connected',
+        detail: _lastTestedLabel(savedAt),
+      );
+    }
+    return (
+      color: FfTokens.sessionOk,
+      title: 'Connected',
+      detail: null,
+    );
+  }
+
+  String get _sequenceDigitsLabel =>
+      '${NumberSequenceService.instance.digitsOrDefault} digits';
 
   String get _renamePreview {
     final seq = NumberSequenceService.instance;
@@ -1075,6 +1248,558 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
     );
   }
 
+  Widget _buildDesktopHeader() {
+    return PreferencesPageHeader(
+      title: 'FTP profiles',
+      description: 'Where your photos go when you send.',
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: const [
+          PhosphorIcon(
+            PhosphorIconsRegular.lockSimple,
+            size: 13,
+            color: FfTokens.sessionT3,
+          ),
+          SizedBox(width: 6),
+          Padding(
+            padding: EdgeInsets.only(bottom: 1),
+            child: Text(
+              'Saved on this Mac only. Never synced to your account.',
+              style: TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 11.5,
+                color: FfTokens.sessionT3,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDesktopPane() {
+    final names = _profiles.keys.toList();
+    final showMakeDefault = !_creatingNew &&
+        _currentProfile != null &&
+        !_isDefaultProfile(_currentProfile);
+    return PreferencesCard(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            width: 200,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 12, 8, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+                    child: Text(
+                      'PROFILES',
+                      style: TextStyle(
+                        fontFamily: FfTokens.fontFamily,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 1.4,
+                        color: FfTokens.sessionT3,
+                      ),
+                    ),
+                  ),
+                  if (_creatingNew)
+                    _ProfileRow(
+                      name: _newProfileLabel,
+                      selected: true,
+                      status: null,
+                      isDefault: false,
+                      onTap: () {},
+                    ),
+                  for (final name in names)
+                    _ProfileRow(
+                      name: name,
+                      selected: !_creatingNew && name == _currentProfile,
+                      status: _profileStatus(name),
+                      isDefault: _isDefaultProfile(name),
+                      onTap: () => _selectProfile(name),
+                    ),
+                  const SizedBox(height: 4),
+                  _AddProfileButton(onTap: _startNewProfile),
+                  const Spacer(),
+                  Container(
+                    margin: const EdgeInsets.only(top: 8),
+                    padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
+                    decoration: const BoxDecoration(
+                      border: Border(
+                        top: BorderSide(color: FfTokens.sessionLn),
+                      ),
+                    ),
+                    child: const Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _LegendRow(color: FfTokens.sessionOk, label: 'Last test connected'),
+                        SizedBox(height: 5),
+                        _LegendRow(color: FfTokens.danger, label: 'Last test failed'),
+                        SizedBox(height: 5),
+                        _LegendRow(color: FfTokens.sessionT3, label: 'Not tested'),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const VerticalDivider(width: 1, color: FfTokens.sessionLn),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: InkWell(
+                          onTap: () {},
+                          child: Row(
+                            children: [
+                              Flexible(
+                                child: TextField(
+                                  controller: _nameController,
+                                  autofocus: _creatingNew,
+                                  onChanged: (_) => setState(() {}),
+                                  style: const TextStyle(
+                                    fontFamily: FfTokens.fontFamily,
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w700,
+                                    color: FfTokens.sessionTx,
+                                  ),
+                                  decoration: const InputDecoration(
+                                    isDense: true,
+                                    border: InputBorder.none,
+                                    contentPadding: EdgeInsets.zero,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              const PhosphorIcon(
+                                PhosphorIconsRegular.pencilSimple,
+                                size: 13,
+                                color: FfTokens.sessionT3,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (showMakeDefault) ...[
+                        PreferencesTextLink(
+                          label: 'Make default',
+                          icon: PhosphorIconsRegular.star,
+                          onPressed: _makeDefault,
+                        ),
+                        const SizedBox(width: 14),
+                      ],
+                      PreferencesTextLink(
+                        label: 'Duplicate',
+                        icon: PhosphorIconsRegular.copy,
+                        enabled: !_creatingNew,
+                        onPressed: _creatingNew ? null : _duplicateProfile,
+                      ),
+                      const SizedBox(width: 14),
+                      PreferencesTextLink(
+                        label: 'Delete',
+                        icon: PhosphorIconsRegular.trash,
+                        enabled: !_creatingNew && !_testing,
+                        onPressed:
+                            (!_creatingNew && !_testing) ? _delete : null,
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _DesktopGroup(
+                          label: 'Connection',
+                          child: Column(
+                            children: [
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                    child: _DesktopField(
+                                      label: 'Host',
+                                      controller: _hostController,
+                                      required: true,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  SizedBox(
+                                    width: 84,
+                                    child: _DesktopField(
+                                      label: 'Port',
+                                      controller: _portController,
+                                      keyboardType: TextInputType.number,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  SizedBox(
+                                    width: 170,
+                                    child: _DesktopToggleField(
+                                      label: 'Passive mode',
+                                      value: _passiveMode,
+                                      onChanged: (v) =>
+                                          setState(() => _passiveMode = v),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                    child: _DesktopField(
+                                      label: 'Username',
+                                      controller: _usernameController,
+                                      required: true,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: _DesktopField(
+                                      label: 'Password',
+                                      controller: _passwordController,
+                                      required: true,
+                                      obscureText: !_showPassword,
+                                      trailingIcon: _showPassword
+                                          ? PhosphorIconsRegular.eyeSlash
+                                          : PhosphorIconsRegular.eye,
+                                      onTrailingTap: () => setState(
+                                        () => _showPassword = !_showPassword,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: _DesktopField(
+                                      label: 'Remote path',
+                                      controller: _remotePathController,
+                                      optional: true,
+                                      hintText: '/',
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        _DesktopGroup(
+                          label: 'After upload',
+                          child: Column(
+                            children: [
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                    child: _DesktopField(
+                                      label: 'Copy file to',
+                                      controller: _duplicateFolderController,
+                                      optional: true,
+                                      mono: true,
+                                      leadingIcon:
+                                          PhosphorIconsRegular.folderSimple,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 18),
+                                    child: PreferencesButton(
+                                      label: 'Browse…',
+                                      height: 32,
+                                      onPressed: _browseDuplicateFolder,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                    child: _DesktopField(
+                                      label: 'Rename uploaded file',
+                                      labelNote: 'Needs {n} and {initials}',
+                                      controller: _renameController,
+                                      mono: true,
+                                      focusNode: _renameFocus,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  SizedBox(
+                                    width: 120,
+                                    child: _DesktopDropdownField(
+                                      label: 'Sequence digits',
+                                      value: _sequenceDigitsLabel,
+                                      onTap: () => unawaited(
+                                        _configureRenameSequence(),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  SizedBox(
+                                    width: 110,
+                                    child: _DesktopField(
+                                      label: 'Your initials',
+                                      controller: _initialsController,
+                                      mono: true,
+                                      labelAction: _serialBylines
+                                          ? PreferencesTextLink(
+                                              label: 'Cameras',
+                                              onPressed: () => unawaited(
+                                                _openCameraSerials(),
+                                              ),
+                                            )
+                                          : null,
+                                      labelTooltip:
+                                          'Used for {initials}. Leave blank to use the first letter of every name in Creator.',
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              Wrap(
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                spacing: 5,
+                                runSpacing: 5,
+                                children: [
+                                  const Padding(
+                                    padding: EdgeInsets.only(right: 3),
+                                    child: Text(
+                                      'Insert',
+                                      style: TextStyle(
+                                        fontFamily: FfTokens.fontFamily,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: FfTokens.sessionT3,
+                                      ),
+                                    ),
+                                  ),
+                                  _InsertTokenChip(
+                                    label: '{n}',
+                                    selected: _renameHasSequence,
+                                    requiredToken: true,
+                                    onTap: () => _insertRenameToken(
+                                      FtpRenameTokens.n,
+                                    ),
+                                  ),
+                                  _InsertTokenChip(
+                                    label: '{initials}',
+                                    selected: _renameHasInitials,
+                                    requiredToken: true,
+                                    onTap: () => _insertRenameToken(
+                                      FtpRenameTokens.initials,
+                                    ),
+                                  ),
+                                  _InsertFormatChip(
+                                    label: '{date}',
+                                    sample: _dateFormat,
+                                    selected: FtpRenameDateFormats.hasDateToken(
+                                      _renameController.text,
+                                    ),
+                                    onTap: () => _insertRenameToken(
+                                      FtpRenameTokens.date,
+                                    ),
+                                    onFormatTap: _cycleDateFormat,
+                                  ),
+                                  _InsertFormatChip(
+                                    label: '{time}',
+                                    sample: _timeFormat,
+                                    selected: FtpRenameTimeFormats.hasTimeToken(
+                                      _renameController.text,
+                                    ),
+                                    onTap: () => _insertRenameToken(
+                                      FtpRenameTokens.time,
+                                    ),
+                                    onFormatTap: _cycleTimeFormat,
+                                  ),
+                                  for (final token in const [
+                                    FtpRenameTokens.away,
+                                    FtpRenameTokens.home,
+                                    FtpRenameTokens.original,
+                                    FtpRenameTokens.photographer,
+                                  ])
+                                    _InsertTokenChip(
+                                      label: FtpRenameTokens.brace(token),
+                                      selected: _renameController.text.contains(
+                                        FtpRenameTokens.brace(token),
+                                      ),
+                                      onTap: () => _insertRenameToken(token),
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              Builder(
+                                builder: (context) {
+                                  final requirement = _renameRequirementMessage;
+                                  if (requirement != null) {
+                                    return Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: Text(
+                                        requirement,
+                                        style: const TextStyle(
+                                          fontFamily: FfTokens.fontFamily,
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: FfTokens.danger,
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                  return Row(
+                                    children: [
+                                      const Text(
+                                        'Next file',
+                                        style: TextStyle(
+                                          fontFamily: FfTokens.fontFamily,
+                                          fontSize: 12,
+                                          color: FfTokens.sessionT2,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          _renamePreview,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontFamily: 'JetBrains Mono',
+                                            fontSize: 12.5,
+                                            color: FfTokens.sessionTx,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        '· sequence at ${FtpRenameTemplate.formatSequence(NumberSequenceService.instance.nextOrDefault, width: NumberSequenceService.instance.digitsOrDefault)}',
+                                        style: const TextStyle(
+                                          fontFamily: FfTokens.fontFamily,
+                                          fontSize: 12,
+                                          color: FfTokens.sessionT3,
+                                        ),
+                                      ),
+                                    ],
+                                  );
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                _buildDesktopFooter(),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDesktopFooter() {
+    final status = _footerStatus();
+    return Container(
+      height: 56,
+      padding: const EdgeInsets.fromLTRB(20, 0, 16, 0),
+      decoration: const BoxDecoration(
+        border: Border(top: BorderSide(color: FfTokens.sessionLn)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Row(
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: status.color,
+                    shape: BoxShape.circle,
+                    boxShadow: [
+                      BoxShadow(
+                        color: status.color.withValues(alpha: 0.15),
+                        blurRadius: 0,
+                        spreadRadius: 3,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: RichText(
+                    text: TextSpan(
+                      style: const TextStyle(
+                        fontFamily: FfTokens.fontFamily,
+                        fontSize: 12.5,
+                        color: FfTokens.sessionT2,
+                      ),
+                      children: [
+                        TextSpan(
+                          text: status.title,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: status.color == FfTokens.sessionT3
+                                ? FfTokens.sessionT3
+                                : FfTokens.sessionTx,
+                          ),
+                        ),
+                        if (status.detail != null && status.detail!.isNotEmpty)
+                          TextSpan(text: ' · ${status.detail}'),
+                      ],
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (!widget.embedded && _creatingNew) ...[
+            PreferencesButton(
+              label: 'Cancel',
+              outline: true,
+              height: 34,
+              onPressed: () async {
+                if (!await confirmLeave()) return;
+                widget.onClose?.call();
+              },
+            ),
+            const SizedBox(width: 8),
+          ],
+          PreferencesButton(
+            label: _testing ? 'Testing…' : 'Test',
+            icon: PhosphorIconsRegular.plugsConnected,
+            height: 34,
+            onPressed: _testing ? null : _testConnection,
+          ),
+          const SizedBox(width: 8),
+          PreferencesButton(
+            label: 'Save',
+            primary: true,
+            height: 34,
+            onPressed: _testing ? null : _save,
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildMobileProfilePicker() {
     final names = _profiles.keys.toList();
     return SizedBox(
@@ -1117,6 +1842,19 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final phone = constraints.maxWidth < 640;
+        if (!phone) {
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(28, 22, 28, 24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildDesktopHeader(),
+                const SizedBox(height: 16),
+                Expanded(child: _buildDesktopPane()),
+              ],
+            ),
+          );
+        }
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -1273,6 +2011,470 @@ class _MobileProfileChip extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _LegendRow extends StatelessWidget {
+  const _LegendRow({required this.color, required this.label});
+
+  final Color color;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Container(
+          width: 6,
+          height: 6,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 7),
+        Text(
+          label,
+          style: const TextStyle(
+            fontFamily: FfTokens.fontFamily,
+            fontSize: 11,
+            color: FfTokens.sessionT3,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _DesktopGroup extends StatelessWidget {
+  const _DesktopGroup({required this.label, required this.child});
+
+  final String label;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Text(
+              label.toUpperCase(),
+              style: const TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 10.5,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 1.4,
+                color: FfTokens.sessionT3,
+              ),
+            ),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Divider(height: 1, thickness: 1, color: FfTokens.sessionLn),
+            ),
+          ],
+        ),
+        const SizedBox(height: 9),
+        child,
+      ],
+    );
+  }
+}
+
+class _DesktopField extends StatelessWidget {
+  const _DesktopField({
+    required this.label,
+    required this.controller,
+    this.required = false,
+    this.optional = false,
+    this.hintText,
+    this.keyboardType,
+    this.obscureText = false,
+    this.mono = false,
+    this.leadingIcon,
+    this.trailingIcon,
+    this.onTrailingTap,
+    this.labelNote,
+    this.labelAction,
+    this.labelTooltip,
+    this.focusNode,
+  });
+
+  final String label;
+  final TextEditingController controller;
+  final bool required;
+  final bool optional;
+  final String? hintText;
+  final TextInputType? keyboardType;
+  final bool obscureText;
+  final bool mono;
+  final IconData? leadingIcon;
+  final IconData? trailingIcon;
+  final VoidCallback? onTrailingTap;
+  final String? labelNote;
+  final Widget? labelAction;
+  final String? labelTooltip;
+  final FocusNode? focusNode;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = TextStyle(
+      fontFamily: mono ? 'JetBrains Mono' : FfTokens.fontFamily,
+      fontSize: mono ? 12.5 : 13,
+      fontWeight: FontWeight.w500,
+      color: FfTokens.sessionTx,
+    );
+    final hint = TextStyle(
+      fontFamily: mono ? 'JetBrains Mono' : FfTokens.fontFamily,
+      fontSize: mono ? 12.5 : 13,
+      color: FfTokens.sessionT3,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: 18,
+          child: Row(
+            children: [
+              Text(
+                label,
+                style: const TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: FfTokens.sessionT2,
+                ),
+              ),
+              if (required)
+                const Text(
+                  ' *',
+                  style: TextStyle(
+                    fontFamily: FfTokens.fontFamily,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: FfTokens.danger,
+                  ),
+                ),
+              if (labelTooltip != null) ...[
+                const SizedBox(width: 4),
+                Tooltip(
+                  message: labelTooltip!,
+                  child: const PhosphorIcon(
+                    PhosphorIconsRegular.info,
+                    size: 12,
+                    color: FfTokens.sessionT3,
+                  ),
+                ),
+              ],
+              const Spacer(),
+              if (labelAction != null) labelAction!,
+              if (labelNote != null)
+                Text(
+                  labelNote!,
+                  style: const TextStyle(
+                    fontFamily: FfTokens.fontFamily,
+                    fontSize: 11,
+                    color: FfTokens.sessionT3,
+                  ),
+                ),
+              if (optional)
+                const Text(
+                  'Optional',
+                  style: TextStyle(
+                    fontFamily: FfTokens.fontFamily,
+                    fontSize: 11,
+                    color: FfTokens.sessionT3,
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 4),
+        AppDialogFfStyle(
+          enabled: true,
+          child: AppDialogControlShell(
+            height: 32,
+            child: Row(
+              children: [
+                if (leadingIcon != null) ...[
+                  PhosphorIcon(
+                    leadingIcon!,
+                    size: 14,
+                    color: FfTokens.sessionT3,
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                Expanded(
+                  child: TextField(
+                    controller: controller,
+                    focusNode: focusNode,
+                    keyboardType: keyboardType,
+                    obscureText: obscureText,
+                    style: style,
+                    decoration: appDialogBareFieldDecoration(hintText: hintText)
+                        .copyWith(hintStyle: hint),
+                  ),
+                ),
+                if (trailingIcon != null) ...[
+                  const SizedBox(width: 8),
+                  InkWell(
+                    onTap: onTrailingTap,
+                    borderRadius: BorderRadius.circular(6),
+                    child: Padding(
+                      padding: const EdgeInsets.all(2),
+                      child: PhosphorIcon(
+                        trailingIcon!,
+                        size: 14,
+                        color: FfTokens.sessionT3,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _DesktopDropdownField extends StatelessWidget {
+  const _DesktopDropdownField({
+    required this.label,
+    required this.value,
+    this.onTap,
+  });
+
+  final String label;
+  final String value;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: 18,
+          child: Text(
+            label,
+            style: TextStyle(
+              fontFamily: FfTokens.fontFamily,
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: FfTokens.sessionT2,
+            ),
+          ),
+        ),
+        const SizedBox(height: 4),
+        AppDialogFfStyle(
+          enabled: true,
+          child: AppDialogControlShell(
+            height: 32,
+            onTap: onTap,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    value,
+                    style: const TextStyle(
+                      fontFamily: FfTokens.fontFamily,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: FfTokens.sessionTx,
+                    ),
+                  ),
+                ),
+                const PhosphorIcon(
+                  PhosphorIconsBold.caretDown,
+                  size: 11,
+                  color: FfTokens.sessionT3,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _DesktopToggleField extends StatelessWidget {
+  const _DesktopToggleField({
+    required this.label,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String label;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 18),
+        const SizedBox(height: 4),
+        AppDialogFfStyle(
+          enabled: true,
+          child: AppDialogControlShell(
+            height: 32,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    label,
+                    style: const TextStyle(
+                      fontFamily: FfTokens.fontFamily,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: FfTokens.sessionTx,
+                    ),
+                  ),
+                ),
+                PreferencesToggle(value: value, onChanged: onChanged),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _InsertTokenChip extends StatelessWidget {
+  const _InsertTokenChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.requiredToken = false,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final bool requiredToken;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(6),
+      child: Container(
+        height: 24,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        decoration: BoxDecoration(
+          color: selected ? FfTokens.nocturneAccentSoft : FfTokens.nocturneSf,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(
+            color: selected ? FfTokens.nocturneAccentEdge : FfTokens.sessionLn,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                fontFamily: 'JetBrains Mono',
+                fontSize: 11.5,
+                color: selected ? const Color(0xFFCFE2EE) : FfTokens.sessionT2,
+              ),
+            ),
+            if (requiredToken) ...[
+              const SizedBox(width: 5),
+              const Text(
+                'req',
+                style: TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: 9,
+                  fontWeight: FontWeight.w700,
+                  color: FfTokens.sessionWarn,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _InsertFormatChip extends StatelessWidget {
+  const _InsertFormatChip({
+    required this.label,
+    required this.sample,
+    required this.selected,
+    required this.onTap,
+    required this.onFormatTap,
+  });
+
+  final String label;
+  final String sample;
+  final bool selected;
+  final VoidCallback onTap;
+  final VoidCallback onFormatTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 24,
+      decoration: BoxDecoration(
+        color: selected ? FfTokens.nocturneAccentSoft : FfTokens.nocturneSf,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(
+          color: selected ? FfTokens.nocturneAccentEdge : FfTokens.sessionLn,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(6),
+            child: Padding(
+              padding: const EdgeInsets.only(left: 8, right: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontFamily: 'JetBrains Mono',
+                      fontSize: 11.5,
+                      color:
+                          selected ? const Color(0xFFCFE2EE) : FfTokens.sessionT2,
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    sample,
+                    style: const TextStyle(
+                      fontFamily: FfTokens.fontFamily,
+                      fontSize: 10.5,
+                      color: FfTokens.sessionT3,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          InkWell(
+            onTap: onFormatTap,
+            borderRadius: BorderRadius.circular(6),
+            child: const Padding(
+              padding: EdgeInsets.fromLTRB(2, 0, 7, 0),
+              child: PhosphorIcon(
+                PhosphorIconsBold.caretDown,
+                size: 10,
+                color: FfTokens.sessionT3,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -2093,5 +3295,42 @@ class _SessionBtnState extends State<_SessionBtn> {
         ),
       ),
     );
+  }
+}
+
+class _RenameTemplateController extends TextEditingController {
+  static final RegExp _tokenRe = RegExp(r'\{[^{}]+\}');
+
+  @override
+  TextSpan buildTextSpan({
+    required BuildContext context,
+    TextStyle? style,
+    required bool withComposing,
+  }) {
+    final baseStyle = style ??
+        const TextStyle(
+          fontFamily: 'JetBrains Mono',
+          fontSize: 12.5,
+          color: FfTokens.sessionTx,
+        );
+    final tokenStyle = baseStyle.copyWith(color: const Color(0xFF9FC3D8));
+    final children = <InlineSpan>[];
+    var index = 0;
+    for (final match in _tokenRe.allMatches(text)) {
+      if (match.start > index) {
+        children.add(TextSpan(text: text.substring(index, match.start)));
+      }
+      children.add(
+        TextSpan(
+          text: text.substring(match.start, match.end),
+          style: tokenStyle,
+        ),
+      );
+      index = match.end;
+    }
+    if (index < text.length) {
+      children.add(TextSpan(text: text.substring(index)));
+    }
+    return TextSpan(style: baseStyle, children: children);
   }
 }

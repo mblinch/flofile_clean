@@ -46,6 +46,10 @@ post_install do |installer|
       # Apple Silicon simulators are arm64-only; avoid bogus x86_64 compiles.
       config.build_settings['ONLY_ACTIVE_ARCH'] = 'YES'
       config.build_settings['EXCLUDED_ARCHS[sdk=iphonesimulator*]'] = 'i386 x86_64'
+      config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] ||= [
+        '$(inherited)',
+        'PERMISSION_BLUETOOTH=1',
+      ]
     end
   end
 end

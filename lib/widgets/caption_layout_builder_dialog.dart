@@ -27,6 +27,7 @@ import '../theme/ff_tokens.dart';
 import 'app_styled_dialogs.dart';
 import 'space_token_text.dart';
 import 'ff_dropdown.dart';
+import 'preferences_shared.dart';
 import 'structure_formula_field.dart';
 import 'structure_iptc_source_dialog.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
@@ -170,6 +171,10 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
 
   /// Embedded on New session (not Admin): hide prefs footer, USA/intl, sport.
   bool get _isSessionStartupEmbed => widget.embedded && !widget.adminMode;
+  bool get _isPreferencesEmbed =>
+      widget.embedded &&
+      !widget.adminMode &&
+      widget.onSessionStructureChipTap == null;
 
   /// Sample city / date / venue for preview only (matches sample sentence in renderer).
   /// Photographer is resolved from the signed-in user at build time via
@@ -8487,6 +8492,377 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
     );
   }
 
+  Widget _buildPreferencesHeader() {
+    return PreferencesPageHeader(
+      title: 'Caption',
+      description:
+          'How your caption is put together, and how players read in it.',
+      trailing: Wrap(
+        alignment: WrapAlignment.end,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          SizedBox(width: 220, height: 34, child: _buildCaptionStyleDropdown()),
+          PreferencesTextLink(
+            label: 'Duplicate',
+            onPressed: _duplicateCaptionStyle,
+          ),
+          PreferencesTextLink(
+            label: 'Delete',
+            enabled: _selectedSavedStyleId != null,
+            onPressed:
+                _selectedSavedStyleId == null ? null : _deleteSelectedCaptionStyle,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPreferencesPreviewCard({
+    required String sampleCaption,
+    required CreditSampleAgency sampleAgency,
+  }) {
+    final nodes = StructureFormula.parse(
+      _structureFormulaString,
+      sport: _sessionSport,
+    );
+    final spans = <InlineSpan>[];
+    String? pendingGlue;
+    var slot = 0;
+    var monthOcc = 0;
+    var dayOcc = 0;
+    var yearOcc = 0;
+    var weekdayOcc = 0;
+
+    void flushGlue() {
+      final g = pendingGlue;
+      pendingGlue = null;
+      if (g != null && g.isNotEmpty) {
+        spans.add(
+          TextSpan(
+            text: g,
+            style: TextStyle(
+              color: _t.textSecondary,
+              fontWeight: FontWeight.w400,
+            ),
+          ),
+        );
+      }
+    }
+
+    for (final node in nodes) {
+      switch (node) {
+        case StructureLiteralNode(:final text):
+          if (_holdsEmptyStructureGeoGlue && _isStructureGeoGlue(text)) {
+            pendingGlue = text;
+          } else {
+            flushGlue();
+            spans.add(
+              TextSpan(
+                text: text,
+                style: TextStyle(
+                  color: _t.textSecondary,
+                  fontWeight: FontWeight.w400,
+                ),
+              ),
+            );
+          }
+        case StructureVariableNode(:final key):
+          slot++;
+          var dateOcc = 0;
+          if (StructureFormulaKeys.isMonth(key)) {
+            dateOcc = monthOcc++;
+          } else if (key == StructureFormulaKeys.day ||
+              key == StructureFormulaKeys.dlDay) {
+            dateOcc = dayOcc++;
+          } else if (key == StructureFormulaKeys.year) {
+            dateOcc = yearOcc++;
+          } else if (StructureFormulaKeys.isWeekday(key)) {
+            dateOcc = weekdayOcc++;
+          }
+          final value = _structureFormulaValue(
+            key,
+            sampleCaption: sampleCaption,
+            sampleAgency: sampleAgency,
+            occurrenceIndex: dateOcc,
+          );
+          if (value.isEmpty) continue;
+          flushGlue();
+          spans.add(
+            TextSpan(
+              text: value,
+              style: TextStyle(
+                color: _t.text,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          );
+      }
+    }
+    flushGlue();
+
+    return PreferencesSection(
+      label: 'Preview',
+      child: PreferencesCard(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 16),
+          child: Text.rich(
+            TextSpan(
+              style: TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 15.5,
+                height: 24 / 15.5,
+              ),
+              children: spans,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPreferencesStructureLegend() {
+    Widget swatch({
+      required Color border,
+      Color fill = Colors.transparent,
+    }) {
+      return Container(
+        width: 14,
+        height: 10,
+        decoration: BoxDecoration(
+          color: fill,
+          borderRadius: BorderRadius.circular(3),
+          border: Border.all(color: border),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+      child: Wrap(
+        spacing: 16,
+        runSpacing: 6,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              swatch(border: const Color(0xB35A8EAB)),
+              const SizedBox(width: 7),
+              Text(
+                'Field',
+                style: TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: 11.5,
+                  color: _t.textTertiary,
+                ),
+              ),
+            ],
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              swatch(
+                border: const Color(0xB3E8763A),
+                fill: const Color(0x12E8763A),
+              ),
+              const SizedBox(width: 7),
+              Text(
+                'Your caption',
+                style: TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: 11.5,
+                  color: _t.textTertiary,
+                ),
+              ),
+            ],
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'at',
+                style: TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: 12,
+                  color: _t.textSecondary,
+                ),
+              ),
+              const SizedBox(width: 7),
+              Text(
+                'Typed text',
+                style: TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: 11.5,
+                  color: _t.textTertiary,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPreferencesStructureSection() {
+    return PreferencesSection(
+      label: 'Structure',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Spacer(),
+              PreferencesTextLink(
+                label: 'Insert field',
+                icon: PhosphorIconsBold.plus,
+                onPressed: () {
+                  setState(() {
+                    _structureInsertPaletteOpen = !_structureInsertPaletteOpen;
+                  });
+                  _structureFormulaFieldKey.currentState?.keepFocus();
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          PreferencesCard(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _nocturneStructureFormulaField(),
+                  if (_structureInsertPaletteOpen) ...[
+                    const SizedBox(height: 10),
+                    _nocturneStructureAddPalette(forceInline: true),
+                  ],
+                  const SizedBox(height: 10),
+                  Divider(height: 1, thickness: 1, color: _t.divider),
+                  _buildPreferencesStructureLegend(),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPreferencesPlayerOutputRow({
+    required IconData icon,
+    required String label,
+    required List<(String, VoidCallback, bool)> options,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      child: Row(
+        children: [
+          PreferencesIconTile(icon: icon),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                color: _t.text,
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 186,
+            child: _nocturneTwoOptionSwitch(options: options, expand: true),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPreferencesPlayerOutputSection() {
+    final specs = _playerOutputToggleSpecs(compact: false)
+        .where(
+          (spec) => const {
+            'Team',
+            'Number',
+            'Position',
+            'Spelling',
+            'Accents',
+          }.contains(spec.$1),
+        )
+        .toList();
+    final icons = <String, IconData>{
+      'Team': PhosphorIconsRegular.usersThree,
+      'Number': PhosphorIconsRegular.hash,
+      'Position': PhosphorIconsRegular.crosshair,
+      'Spelling': PhosphorIconsRegular.textAa,
+      'Accents': PhosphorIconsRegular.textT,
+    };
+
+    return SizedBox(
+      width: 390,
+      child: PreferencesSection(
+        label: 'Player output',
+        child: PreferencesRowsCard(
+          rows: [
+            for (final spec in specs)
+              _buildPreferencesPlayerOutputRow(
+                icon: icons[spec.$1] ?? PhosphorIconsRegular.slidersHorizontal,
+                label: spec.$1,
+                options: spec.$2,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPreferencesEmbeddedEditor({
+    required String sampleCaption,
+    required CreditSampleAgency sampleAgency,
+  }) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(28, 22, 28, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildPreferencesHeader(),
+          const SizedBox(height: 18),
+          _buildPreferencesPreviewCard(
+            sampleCaption: sampleCaption,
+            sampleAgency: sampleAgency,
+          ),
+          const SizedBox(height: 18),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final stack = constraints.maxWidth < 980;
+              if (stack) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _buildPreferencesStructureSection(),
+                    const SizedBox(height: 16),
+                    _buildPreferencesPlayerOutputSection(),
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: _buildPreferencesStructureSection()),
+                  const SizedBox(width: 16),
+                  _buildPreferencesPlayerOutputSection(),
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
   bool get _nbaeNoteApplies => GettyNoteVariant.applies(
         enabled: _gettyNoteIsNbae,
         wire: _selectedWire,
@@ -10742,6 +11118,12 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
               height: 22,
               child: CircularProgressIndicator(strokeWidth: 2),
             ),
+          );
+        }
+        if (_isPreferencesEmbed) {
+          return _buildPreferencesEmbeddedEditor(
+            sampleCaption: sampleCaption,
+            sampleAgency: previewAgency,
           );
         }
         return _buildNocturneStructureEditor(

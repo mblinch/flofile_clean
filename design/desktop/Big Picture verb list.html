@@ -1,0 +1,73 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Big Picture – verb list polish</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+<style>
+:root{--bg:#0B0E10;--p:#181D22;--chip:#242B32;--tx:#E8EEF4;--t2:#959AA0;--t3:#6A6E73;--acb:#5A8EAB;--acs:#20313C;--ace:#3A6076;--hair:rgba(255,255,255,.07)}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0A0C0E;color:var(--tx);font-family:Inter,system-ui,sans-serif;padding:32px}
+h1{font-size:13px;letter-spacing:.14em;color:var(--t3);margin-bottom:6px}
+p.s{color:var(--t2);font-size:14.5px;margin-bottom:22px;line-height:21px;max-width:1100px}
+.row{display:flex;gap:40px;align-items:flex-start}
+.k{font-size:11px;font-weight:700;letter-spacing:.14em;color:var(--acb);margin-bottom:10px}
+.panel{width:560px;background:var(--bg);border-radius:14px;padding:12px}
+.card{background:var(--p);border:1px solid var(--hair);border-radius:14px;overflow:hidden}
+.tabs{display:flex;align-items:center;gap:2px;height:36px;padding:0 6px;border-bottom:1px solid var(--hair);background:rgba(255,255,255,.03)}
+.tab{flex:1;height:26px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:13.5px;font-weight:700;letter-spacing:.08em;color:var(--t2);position:relative}
+.tab i{position:absolute;right:10px;top:50%;transform:translateY(-50%);font-size:14px;color:var(--t3)}
+.tab.on{color:var(--tx);background:var(--acs);box-shadow:inset 0 0 0 1px var(--ace)}
+.body{padding:10px;background:#0F1316}
+.top{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+.fav{height:30px;padding:0 11px;border-radius:9px;background:var(--chip);display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:#C9D0D6;flex:none}
+.fav i{font-size:14px;color:var(--t2)}
+.rec{flex:1;min-width:0;height:30px;border-radius:9px;background:rgba(90,142,171,.08);border:1px solid rgba(90,142,171,.18);display:flex;align-items:center;gap:2px;padding:0 4px 0 9px;overflow:hidden;white-space:nowrap}
+.rec>i{font-size:14px;color:var(--acb);margin-right:4px;flex:none}
+.rec span{font-size:13px;font-weight:500;color:#D4DCE2;padding:3px 7px;border-radius:6px}
+.rec b{color:#3E464D;font-weight:700}
+.list{border-radius:10px;overflow:hidden}
+.r{display:flex;align-items:flex-start;min-height:38px;padding:5px 8px 5px 0}
+.r.alt{background:var(--rowalt)}
+.r .L{width:34px;flex:none;text-align:center;font-size:17px;font-weight:800;color:#fff;line-height:28px;text-shadow:0 0 8px rgba(255,255,255,.45),0 0 2px rgba(255,255,255,.6)}
+.ws{display:flex;flex-wrap:wrap;align-items:center;row-gap:2px}
+.w{font-size:14.5px;font-weight:500;color:#DDE3E8;padding:4px 8px;border-radius:7px;line-height:20px;position:relative}
+.w:hover{background:rgba(255,255,255,.05)}
+.grp{display:inline-flex;align-items:center;white-space:nowrap}
+.d{color:#3E464D;font-weight:700;font-size:12px;padding:0 1px}
+.w.sel{background:var(--acs);box-shadow:inset 0 0 0 1px var(--acb);color:#CFE7F3}
+.w.pin{box-shadow:inset 0 0 0 1px var(--ace)}
+.w .pn{position:absolute;top:-5px;right:-5px;width:15px;height:15px;border-radius:50%;background:#5A8EAB;color:#0C1A22;font-size:9px;display:grid;place-items:center;box-shadow:0 0 0 2px #0F1316}
+.cust{display:flex;align-items:center;gap:8px;margin-top:10px;padding:0 2px}
+.cust .lb{font-size:10.5px;font-weight:700;letter-spacing:.14em;color:var(--t3)}
+.cust .w{border:1px dashed rgba(90,142,171,.45);color:var(--acb);font-weight:600;display:flex;align-items:center;gap:5px}
+.notes{width:330px;font-size:13.5px;line-height:20px;color:var(--t2)}
+.notes b{color:var(--tx);display:block;margin:14px 0 3px}.notes b:first-child{margin-top:0}
+</style></head><body>
+<h1>FLOFILE BIG PICTURE · VERB LIST</h1>
+<p class="s">Option A with a darker background behind the list.</p>
+<div class="row">
+<div><div class="k">ALTERNATING ROWS · DARKER</div><div class="panel" id="p1"></div></div>
+
+<div class="notes">
+<b>Darker background</b>The list area under the tabs is darker (#0F1316), so the words and the alternating row shading stand out more.
+<b>Alternating rows</b>Every other row gets a faint lighter shade instead of divider lines.
+<b>Letters</b>Your white glowing letters, kept as they are, in a fixed column so every row's words line up.
+<b>Words</b>Soft hover/press highlight. Selected is teal-filled. Pinned has the teal pin badge.
+<b>Recent</b>A slim teal-tinted bar with a clock icon, next to Faves.
+<b>Custom</b>A dashed "+ Custom verb" button at the end.
+</div></div>
+<script>
+const rows={A:['Arrivals'],B:['Battles','Bench','Blocks'],C:['Celebrates a Goal','Checks','Clears','Comes Off the Ice'],D:['Defends','Dejection'],F:['Faceoff','Fights'],G:['Goes to the Net','Guards the Net'],H:['Hallway','Handles the Puck','Hops the Boards'],L:['Locker Room','Looks On'],N:['National Anthem'],P:['Passes','Player Introductions','Player Intros','Post Game Loss','Post Game Win'],S:['Saves','Scores','Shoots','Skates','Speaks','Stands in Net','Stretching'],T:['Takes the Ice','Three Stars'],W:['Walks to the Ice','Warm Ups']};
+const tints=['rgba(90,142,171,.11)','rgba(130,110,200,.10)','rgba(70,170,150,.10)','rgba(170,120,180,.09)','rgba(100,140,210,.11)'];
+function build(id,mode){
+ let i=0,html='';
+ for(const [L,ws] of Object.entries(rows)){
+  const bg=mode=='alt'?(i%2?'rgba(255,255,255,.04)':'transparent'):tints[i%tints.length];
+  html+=`<div class="r" style="background:${bg}"><div class="L">${L}</div><div class="ws">${ws.map((w,j)=>{
+    const c=w=='Player Introductions'?'sel':(w=='Celebrates a Goal'?'pin':'');
+    const pn=w=='Celebrates a Goal'?'<span class="pn"><i class="ph-fill ph-push-pin"></i></span>':'';
+    return `<span class="grp"><span class="w ${c}">${w}${pn}</span>${j<ws.length-1?'<span class="d">·</span>':''}</span>`}).join('')}</div></div>`;i++;}
+ document.getElementById(id).innerHTML=`<div class="card"><div class="tabs"><div class="tab">TOR<i class="ph ph-pencil-simple"></i></div><div class="tab on">VERBS<i class="ph ph-pencil-simple"></i></div><div class="tab">FLA<i class="ph ph-pencil-simple"></i></div></div>
+ <div class="body"><div class="top"><div class="fav"><i class="ph ph-star"></i>Faves</div><div class="rec"><i class="ph ph-clock-counter-clockwise"></i><span>Player Introductions</span><b>·</b><span>National Anthem</span><b>·</b><span>Player Intros</span><b>·</b><span>Takes the Ice</span></div></div>
+ <div class="list">${html}</div><div class="cust"><span class="lb">CUSTOM</span><span class="w"><i class="ph-bold ph-plus"></i>Custom verb</span></div></div></div>`;
+}
+build('p1','alt');
+</script></body></html>

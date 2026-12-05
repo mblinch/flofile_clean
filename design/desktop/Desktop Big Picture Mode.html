@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>FloFile – Big Picture mode</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+<style>
+:root{--bg:#101315;--p:#181D22;--chip:#1E242A;--hv:#2A3035;--in:#262D35;--tx:#E8EEF4;--t2:#959AA0;--t3:#6A6E73;--ac:#4A7A96;--acb:#5A8EAB;--acs:#20313C;--ace:#3A6076;--gold:#E8C547;--ok:#7FD6A0;--warm:#E8763A;--ln:rgba(232,238,244,.07)}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0A0C0E;font-family:Inter,system-ui,sans-serif;color:var(--tx);padding:40px 40px 48px;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+.cap{margin-bottom:18px}.cap .k{font-size:11px;font-weight:700;letter-spacing:.14em;color:var(--warm);text-transform:uppercase}.cap b{display:block;font-size:20px;margin:6px 0 4px}.cap span.d{font-size:13.5px;color:var(--t2)}
+.win{width:1440px;height:900px;border-radius:12px;overflow:hidden;background:var(--bg);box-shadow:0 0 0 1px rgba(255,255,255,.08),0 30px 80px rgba(0,0,0,.6);display:flex;flex-direction:column}
+/* title bar */
+.tb{height:46px;flex:none;display:flex;align-items:center;gap:10px;padding:0 14px;background:#121619;border-bottom:1px solid var(--ln)}
+.tl{display:flex;gap:8px;margin-right:8px}.tl i{width:12px;height:12px;border-radius:50%;background:#3A3F44;display:block}
+.mt{display:flex;align-items:flex-end;gap:7px;line-height:1}.mt span{display:flex;flex-direction:column;gap:2px}.mt small{font-size:8px;letter-spacing:.12em;color:var(--t3);font-weight:600}.mt b{font-size:15px;letter-spacing:.04em}.mt em{font-style:normal;color:var(--t3);font-size:13px;padding-bottom:1px}
+.vs{width:1px;height:22px;background:var(--ln);margin:0 4px}
+.tbb{height:28px;padding:0 10px;border-radius:7px;box-shadow:inset 0 0 0 1px rgba(232,238,244,.12);font-size:12.5px;font-weight:600;display:flex;align-items:center;gap:6px;color:var(--tx)}
+.tbb i{font-size:14px}
+.sp{flex:1}
+.rr{font-size:12.5px;font-weight:600;color:var(--acb);display:flex;align-items:center;gap:6px}
+.rr .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 6px rgba(127,214,160,.6)}
+.seg{display:flex;padding:2px;border-radius:8px;background:var(--p);box-shadow:inset 0 0 0 1px var(--ln)}
+.seg button{height:26px;padding:0 10px;border-radius:6px;font-size:12px;font-weight:600;color:var(--t2);display:flex;align-items:center;gap:6px}
+.seg button i{font-size:15px}
+.seg button.on{background:var(--acs);color:var(--tx);box-shadow:inset 0 0 0 1px var(--ac)}
+.av{width:28px;height:28px;border-radius:50%;background:var(--acs);box-shadow:inset 0 0 0 1px var(--ac);font-size:10.5px;font-weight:700;display:grid;place-items:center}
+/* stage */
+.stage{flex:1;min-height:0;position:relative;background:#0B0D0F;display:flex;align-items:center;justify-content:center;padding:14px 70px 12px}
+.stage img{max-width:100%;max-height:100%;display:block;border-radius:3px;box-shadow:0 10px 40px rgba(0,0,0,.5)}
+.ov{position:absolute;font-size:12px;font-weight:500;color:rgba(232,238,244,.75);display:flex;align-items:center;gap:8px}
+.ov.tl2{top:14px;left:16px}.ov.tr{top:12px;right:16px}
+.pill{height:26px;padding:0 10px;border-radius:13px;background:rgba(16,19,21,.72);backdrop-filter:blur(6px);box-shadow:inset 0 0 0 1px rgba(232,238,244,.1);display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--tx)}
+.pill i{font-size:13px;color:var(--t2)}
+.pill.g{color:var(--t2)}
+.nav{position:absolute;top:50%;transform:translateY(-50%);width:44px;height:44px;border-radius:50%;background:rgba(24,29,34,.7);box-shadow:inset 0 0 0 1px rgba(232,238,244,.1);display:grid;place-items:center;font-size:18px;color:var(--t2)}
+.nav.l{left:14px}.nav.r{right:14px}
+.ov.bl{bottom:16px;left:16px}
+.ov.br{bottom:14px;right:16px}
+.ib{height:28px;padding:0 11px;border-radius:7px;background:rgba(24,29,34,.78);box-shadow:inset 0 0 0 1px rgba(232,238,244,.12);font-size:12px;font-weight:600;display:flex;align-items:center;gap:6px;color:var(--tx)}
+.ib i{font-size:14px;color:var(--t2)}
+/* caption band */
+.cb{flex:none;background:var(--p);border-top:1px solid var(--ln);display:flex;gap:18px;padding:14px 18px 14px 22px;align-items:stretch}
+.cl{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px}
+.ch{display:flex;align-items:center;gap:10px;font-size:10.5px;font-weight:700;letter-spacing:.12em;color:var(--t3)}
+.ch .pn{color:var(--t3)}.ch .pv{letter-spacing:0;font-size:12.5px;font-weight:600;color:var(--tx)}
+.ch .src{margin-left:auto;letter-spacing:0;font-size:11.5px;font-weight:600;color:var(--acb);display:flex;align-items:center;gap:5px}
+.ch .src i{font-size:13px}
+.ct{font-size:19px;line-height:28px;font-weight:500;color:var(--tx)}
+.ct u{text-decoration:none;border-bottom:1px solid rgba(111,163,194,.55)}
+.ct .v{color:var(--warm);border-bottom:1px solid rgba(232,118,58,.6)}
+.cr{flex:none;width:250px;display:flex;flex-direction:column;gap:8px;justify-content:space-between}
+.per{display:flex;gap:2px;padding:2px;border-radius:8px;background:var(--chip);box-shadow:inset 0 0 0 1px var(--ln)}
+.per button{flex:1;height:28px;border-radius:6px;font-size:12.5px;font-weight:600;color:var(--t2)}
+.per button.on{background:var(--acs);color:var(--tx);box-shadow:inset 0 0 0 1px var(--ac)}
+.acts{display:flex;gap:6px}
+.sec{width:44px;height:44px;border-radius:10px;background:var(--chip);box-shadow:inset 0 0 0 1px var(--ln);display:grid;place-items:center;font-size:17px;color:var(--t2)}
+.prim{flex:1;height:44px;border-radius:10px;background:linear-gradient(180deg,#243848,#15242E 60%,#0E181F);box-shadow:inset 0 0 0 1px #4A7A96;font-size:15px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:9px}
+.kbd{font-size:11px;font-weight:600;color:var(--t2);padding:2px 6px;border-radius:5px;box-shadow:inset 0 0 0 1px rgba(232,238,244,.18)}
+/* thumbs */
+.fs{flex:none;height:118px;background:var(--bg);border-top:1px solid var(--ln);display:flex;align-items:center;gap:10px;padding:0 14px}
+.fsl{flex:none;width:92px;display:flex;flex-direction:column;gap:4px;font-size:11px;color:var(--t3);font-weight:600}
+.fsl b{font-size:18px;color:var(--tx);font-weight:700;letter-spacing:-.01em}
+.fsl span{display:flex;align-items:center;gap:4px}
+.strip{flex:1;min-width:0;display:flex;gap:8px;overflow:hidden;align-items:center;padding:6px 4px;-webkit-mask-image:linear-gradient(90deg,#000 92%,transparent)}
+.th{flex:none;height:86px;width:128px;border-radius:6px;overflow:hidden;position:relative;box-shadow:inset 0 0 0 1px var(--ln);background:#0B0D0F}
+.th.v{width:62px}
+.th img{width:100%;height:100%;object-fit:cover;display:block;opacity:.82}
+.th.on{box-shadow:0 0 0 2px var(--acb),0 0 14px rgba(90,142,171,.35)}
+.th.on img{opacity:1}
+.th .n{position:absolute;left:5px;bottom:4px;font-size:9.5px;font-weight:700;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.9)}
+.th .s{position:absolute;right:5px;top:5px;width:14px;height:14px;border-radius:50%;display:grid;place-items:center;font-size:9px}
+.th .s.ok{background:rgba(127,214,160,.9);color:#0B1A12}
+.th .s.cap{background:rgba(111,163,194,.9);color:#081118}
+.th .s.new{width:8px;height:8px;background:var(--gold);right:6px;top:6px}
+.fsr{flex:none;display:flex;flex-direction:column;gap:6px}
+.fsr button{width:30px;height:30px;border-radius:7px;background:var(--chip);box-shadow:inset 0 0 0 1px var(--ln);display:grid;place-items:center;color:var(--t2);font-size:14px}
+/* notes */
+.notes{width:1440px;margin-top:26px;display:grid;grid-template-columns:repeat(3,1fr);gap:28px;font-size:13.5px;line-height:20px;color:var(--t2)}
+.notes b{color:var(--tx)}
+.notes .lbl{display:block;font-size:11px;font-weight:700;letter-spacing:.14em;color:var(--t3);text-transform:uppercase;margin-bottom:8px}
+.notes p{margin-bottom:9px}
+</style></head><body>
+<div class="cap"><span class="k">New desktop mode</span><b>Big Picture: photo, caption, thumbs</b><span class="d">For working off the phone remote, or just checking frames. Rosters and verbs are hidden; the picture gets the window.</span></div>
+<div class="win">
+ <div class="tb">
+  <div class="tl"><i></i><i></i><i></i></div>
+  <div class="mt"><span><small>AWAY</small><b>FLA</b></span><em>@</em><span><small>HOME</small><b>TOR</b></span></div>
+  <button class="tbb"><i class="ph ph-magnifying-glass"></i>Game info</button>
+  <div class="vs"></div>
+  <span class="sp"></span>
+  <span class="rr"><span class="dot"></span><i class="ph-bold ph-bluetooth"></i>Remote connected · iPhone</span>
+  <div class="vs"></div>
+  <div class="seg"><button><i class="ph ph-squares-four"></i>Captioning</button><button class="on"><i class="ph ph-frame-corners"></i>Big Picture</button></div>
+  <span class="kbd">B</span>
+  <div class="vs"></div>
+  <div class="av">MB</div>
+ </div>
+
+ <div class="stage">
+  <img src="bp-photo.jpg" alt="">
+  <div class="ov tl2"><span class="pill g"><i class="ph ph-clock"></i>6:29:47 PM&nbsp;·&nbsp;ISO 5000&nbsp;·&nbsp;1/4000&nbsp;·&nbsp;f/2.5&nbsp;·&nbsp;20mm</span></div>
+  <div class="ov tr"><span class="pill">1 / 82</span></div>
+  <button class="nav l"><i class="ph ph-caret-left"></i></button>
+  <button class="nav r"><i class="ph ph-caret-right"></i></button>
+  <div class="ov br"><button class="ib"><i class="ph ph-tag"></i>IPTC</button><button class="ib"><i class="ph ph-sliders-horizontal"></i>Edit</button></div>
+ </div>
+
+ <div class="cb">
+  <div class="cl">
+   <div class="ch">CAPTION<span class="pn">·</span><span class="pv">Colton Sissons</span><span class="src"><i class="ph-bold ph-bluetooth"></i>Set from phone · just now</span></div>
+   <div class="ct">TORONTO, CANADA - <u>DECEMBER 3</u>: <u>Colton Sissons #15</u> of the <u>Toronto Maple Leafs</u> <span class="v">walks to the ice</span> before the first period against the <u>Florida Panthers</u> at <u>Scotiabank Arena</u> on December 3, 2026 in <u>Toronto</u>, Canada. (Photo by Mark Blinch/NHLI via Getty Images)</div>
+  </div>
+  <div class="cr">
+   <div class="per"><button>Pre</button><button class="on">1</button><button>2</button><button>3</button><button>OT</button><button>Post</button></div>
+   <div class="acts"><button class="sec"><i class="ph ph-caret-left"></i></button><button class="prim">Save<span class="kbd">⌘ ↵</span><i class="ph-bold ph-caret-right"></i></button></div>
+  </div>
+ </div>
+
+ <div class="fs">
+  <div class="fsl"><b>82</b><span>frames</span><span style="color:var(--ok)"><i class="ph-fill ph-check-circle"></i>2 sent</span></div>
+  <div class="strip" id="strip"></div>
+  <div class="fsr"><button><i class="ph ph-sort-ascending"></i></button><button><i class="ph ph-funnel"></i></button></div>
+ </div>
+</div>
+
+<div class="notes">
+ <div><span class="lbl">Layout</span>
+  <p><b>Photo</b> gets everything between the title bar and the caption, roughly twice the size it is in the normal view (it scales with the window, and goes bigger still in full screen). Shot info and 1 / 82 float on top; IPTC and Edit sit bottom-right on the photo.</p>
+  <p><b>Caption</b> runs full width under the photo at 19px, so you can read the whole thing at arm's length. Period and Save stay on the right.</p></div>
+ <div><span class="lbl">Thumbs</span>
+  <p><b>One row along the bottom,</b> 86px tall, with the current frame ringed in teal and kept centred as you move. Verticals stay vertical. Dots: gold = new, blue = captioned, green = sent.</p>
+  <p>Sort and filter are the two small buttons on the right; same options as the grid in the normal view.</p></div>
+ <div><span class="lbl">Switching</span>
+  <p><b>Captioning | Big Picture</b> toggle in the title bar, or press <b>B</b>. Your frame, caption and selection carry across.</p>
+  <p><b>With the phone remote,</b> it's a natural fit: the phone picks players and verbs, the Mac just shows the frame and the caption. "Set from phone · just now" confirms each tap landed. Optional: switch to Big Picture automatically when a remote connects.</p></div>
+</div>
+<script>
+const T=[1,2,3,4,5,6,1,3,2,4,1,2,3,4,5];
+const st=['cap','ok','ok','cap','new','new','new','new','new','new','new','new','new','new','new'];
+const times=['6:29:47','6:29:51','6:29:51','6:29:52','6:42:09','6:43:39','6:44:02','6:44:05','6:51:20','6:51:21','6:52:40','6:53:11','6:55:02','6:55:04','6:57:30'];
+document.getElementById('strip').innerHTML=T.map((t,i)=>`<div class="th${t===6?' v':''}${i===0?' on':''}"><img src="bp-t${t}.jpg"><span class="n">${times[i]}</span><span class="s ${st[i]}">${st[i]==='ok'?'<i class="ph-bold ph-check"></i>':st[i]==='cap'?'<i class="ph-bold ph-text-aa"></i>':''}</span></div>`).join('');
+</script>
+</body></html>

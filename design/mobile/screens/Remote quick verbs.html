@@ -1,0 +1,55 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Quick verbs – compact</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+<style>
+:root{--p:#181D22;--tx:#E8EEF4;--t2:#959AA0;--t3:#6A6E73;--acb:#5A8EAB;--acs:#20313C;--ace:#3A6076;--hair:rgba(255,255,255,.07)}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0A0C0E;color:var(--tx);font-family:Inter,system-ui,sans-serif;padding:32px}
+h1{font-size:13px;letter-spacing:.14em;color:var(--t3);margin-bottom:6px}
+p.s{color:var(--t2);font-size:14.5px;margin-bottom:22px;line-height:21px;max-width:1200px}
+.row{display:flex;gap:36px;align-items:flex-start}
+.k{font-size:11px;font-weight:700;letter-spacing:.14em;color:var(--acb);margin-bottom:10px}
+.card{width:600px;background:#14181C;border:1px solid var(--hair);border-radius:16px;overflow:hidden}
+.tabs{display:flex;align-items:center;gap:2px;height:40px;padding:0 6px;border-bottom:1px solid var(--hair)}
+.tab{flex:1;height:30px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;letter-spacing:.08em;color:var(--t2)}
+.tab.on{background:var(--acs);box-shadow:inset 0 0 0 1px var(--ace);color:#CFE7F3}
+.q{display:flex;justify-content:center;padding:7px 10px;border-bottom:1px solid var(--hair);background:rgba(90,142,171,.06)}
+.q .L{width:38px;flex:none;display:grid;place-items:center;height:28px;color:#7FB4CF;font-size:15px;text-shadow:0 0 8px rgba(127,180,207,.5)}
+.ws{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;row-gap:0}
+.q .ws>.st{color:#7FB4CF;font-size:14px;text-shadow:0 0 8px rgba(127,180,207,.5);margin-right:4px;display:grid;place-items:center;height:28px}
+.g{display:inline-flex;align-items:center;white-space:nowrap}
+.w{font-size:14.5px;font-weight:500;color:#DDE3E8;padding:4px 7px;border-radius:7px;line-height:20px;position:relative}
+.d{color:#3E464D;font-weight:700;font-size:12px}
+.w.sel{background:var(--acs);box-shadow:inset 0 0 0 1px var(--acb);color:#CFE7F3}
+.w.pin{box-shadow:inset 0 0 0 1px var(--ace)}
+.pn{position:absolute;top:-5px;right:-5px;width:14px;height:14px;border-radius:50%;background:#5A8EAB;color:#0C1A22;font-size:8.5px;display:grid;place-items:center;box-shadow:0 0 0 2px #182027}
+.add{font-size:13px;font-weight:600;color:var(--acb);padding:4px 8px;border-radius:7px;border:1px dashed rgba(90,142,171,.45);display:flex;align-items:center;gap:4px;margin-left:4px}
+.list{padding:10px;display:grid;grid-template-columns:1fr 1fr;gap:6px;opacity:.55}
+.li{height:34px;border-radius:9px;background:#1B2026;display:flex;align-items:center;gap:14px;padding:0 10px;font-size:14px;color:#C9D0D6}
+.li b{color:#fff;text-shadow:0 0 8px rgba(255,255,255,.45)}
+.cmp{display:flex;gap:10px;align-items:center;margin:16px 0 0;font-size:12.5px;color:var(--t2)}
+.notes{width:330px;font-size:13.5px;line-height:20px;color:var(--t2)}
+.notes b{color:var(--tx);display:block;margin:14px 0 3px}.notes b:first-child{margin-top:0}
+</style></head><body>
+<h1>FLOFILE REMOTE · QUICK VERBS</h1>
+<p class="s">Your 10 quick verbs as one compact line of words at the top, styled like the A–Z rows below it, centred, with a teal ★ in front. No boxes, no cut-off names. Two lines instead of two rows of tall boxes.</p>
+<div class="row">
+<div><div class="k">ALL 10 SET</div><div class="card" id="c1"></div>
+<div class="k" style="margin-top:26px">6 SET · ROOM FOR 4 MORE</div><div class="card" id="c2"></div></div>
+<div class="notes">
+<b>Always centred</b>The quick verbs are always centred in the strip, line by line, however many there are. They use the same words and dots as the A–Z rows, in a slightly teal-tinted strip so you can tell it's your quick list. Full names, never "Goes to the …".
+<b>Height</b>All 10 fit in about two lines (≈ 64 px), roughly half the height of the two rows of boxes.
+<b>Adding</b>When fewer than 10 are set, a small dashed "+ Add" sits at the end of the line. Tapping it opens your existing quick-verb picker. Once all 10 are set it disappears.
+<b>Selected and pinned</b>Teal fill when selected. Teal pin badge when pinned, same as everywhere else.
+</div></div>
+<script>
+const all=['Goes to the Net','Guards the Net','Skates','Shoots','Celebrates a Goal','Arrivals','Battles','Bench','Blocks','Checks'];
+function card(list,add){
+ const ws=list.map((w,i)=>{const c=w=='Celebrates a Goal'?'sel':(w=='Skates'?'pin':'');const pn=w=='Skates'?'<span class="pn"><i class="ph-fill ph-push-pin"></i></span>':'';
+  return `<span class="g"><span class="w ${c}">${w}${pn}</span>${i<list.length-1?'<span class="d">·</span>':''}</span>`}).join('')+(add?'<span class="add"><i class="ph-bold ph-plus"></i>Add</span>':'');
+ return `<div class="tabs"><div class="tab">TOR</div><div class="tab on"><i class="ph ph-lightning"></i></div><div class="tab">FLA</div></div>
+ <div class="q"><div class="ws"><span class="st"><i class="ph-fill ph-star"></i></span>${ws}</div></div>
+ <div class="list"><div class="li"><b>A</b>Arrivals</div><div class="li"><b>N</b>National Anthem</div><div class="li"><b>B</b>Battles · Bench · Blocks</div><div class="li"><b>P</b>Passes …</div></div>`;}
+document.getElementById('c1').innerHTML=card(all,false);
+document.getElementById('c2').innerHTML=card(all.slice(0,6),true);
+</script></body></html>

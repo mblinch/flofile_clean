@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
 import 'package:phosphor_icons/phosphor_icons.dart';
 
@@ -11,18 +12,22 @@ import '../../../caption_style/getty_note_variant.dart';
 import '../../../photo_edit/photo_edit_session.dart';
 import '../../../services/admin_service.dart';
 import '../../../services/mlb_api_service.dart';
+import '../../../services/preferences_service.dart';
 import '../../../services/share_session_photos.dart';
 import '../../../theme/ff_tokens.dart';
 import '../../../utils/oriented_image_bytes.dart';
 import '../../../widgets/app_styled_dialogs.dart';
 import '../../../widgets/oriented_file_preview.dart';
+import '../caption_v2_flag.dart';
 import '../data/caption_history.dart';
 import '../data/caption_v2_controller.dart';
 import '../data/effective_verb_catalog.dart';
 import '../data/staff_line.dart';
 import '../widgets/frame_status_dot.dart';
+import '../widgets/freeform_pill.dart';
 import '../widgets/ftp_history_dialog.dart';
 import '../widgets/mobile_photo_filmstrip.dart';
+import 'mobile_bluetooth_remote.dart';
 import 'mobile_card_ingest_page.dart';
 import 'mobile_design.dart';
 import 'mobile_ftp_sheet.dart';
@@ -86,7 +91,7 @@ class MobileCaptionWorkspace extends StatelessWidget {
       animation: Listenable.merge([controller, editSession]),
       builder: (context, _) {
         return ColoredBox(
-          color: MobileDesign.bg,
+          color: MobileDesign.panel,
           child: _MobileLayoutBody(
             controller: controller,
             editSession: editSession,
@@ -258,7 +263,7 @@ class _MobileLayoutBodyState extends State<_MobileLayoutBody> {
         if (c.imagePaths.isNotEmpty)
           DecoratedBox(
             decoration: const BoxDecoration(
-              color: MobileDesign.bg,
+              color: MobileDesign.panel,
               border: Border(top: BorderSide(color: MobileDesign.line)),
             ),
             child: Padding(
@@ -309,10 +314,11 @@ class MobileCaptionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Header sits on bg so the FTP idle pill (panel fill) reads as a real chip.
+    // Status bar stays bg so the notch blends; header row is panel like desktop.
     return MobileSafeHeader(
       height: MobileDesign.dockH,
-      background: MobileDesign.bg,
+      background: MobileDesign.panel,
+      statusBarBackground: MobileDesign.bg,
       topInsetSlack: 4,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 0, 6, 0),
@@ -389,6 +395,46 @@ class MobileCaptionHeader extends StatelessWidget {
               ),
             ],
             const SizedBox(width: 6),
+            Tooltip(
+              message: 'Control desktop captioning over Bluetooth',
+              child: Material(
+                color: MobileDesign.accentSoft,
+                borderRadius: BorderRadius.circular(8),
+                child: InkWell(
+                  onTap: () => MobileBluetoothRemotePage.open(context),
+                  borderRadius: BorderRadius.circular(8),
+                  child: Container(
+                    height: MobileDesign.dockH,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: MobileDesign.accentEdge),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          PhosphorIconsRegular.bluetooth,
+                          size: 16,
+                          color: MobileDesign.accentBright,
+                        ),
+                        SizedBox(width: 5),
+                        Text(
+                          'Remote',
+                          style: TextStyle(
+                            fontFamily: MobileDesign.font,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: MobileDesign.accentBright,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
             _GearMenu(
               onSettings: onSettings,
               onNewSession: onNewSession,
@@ -454,8 +500,8 @@ class _IngestPill extends StatelessWidget {
       label = '$unseen new';
       onTap = onViewNew;
     } else {
-      // Idle: same quiet panel fill as the FTP pill — no border / accentSoft.
-      fill = MobileDesign.panel;
+      // Idle: chip fill on panel header — no border / accentSoft.
+      fill = MobileDesign.chip;
       border = null;
       iconColor = MobileDesign.accentBright;
       labelColor = MobileDesign.text;
@@ -674,7 +720,7 @@ class _FtpStatusPillState extends State<_FtpStatusPill>
 
     switch (kind) {
       case _FtpPillKind.sending:
-        fill = MobileDesign.panel;
+        fill = MobileDesign.chip;
         border = MobileDesign.accentEdge;
         contentColor = MobileDesign.text;
         leading = AnimatedBuilder(
@@ -801,7 +847,7 @@ class _FtpStatusPillState extends State<_FtpStatusPill>
           ),
         );
       case _FtpPillKind.idle:
-        fill = MobileDesign.panel;
+        fill = MobileDesign.chip;
         border = null;
         contentColor = MobileDesign.textMuted;
         leading = const Icon(
@@ -933,6 +979,14 @@ class _GearMenu extends StatelessWidget {
         side: const BorderSide(color: MobileDesign.line2),
       ),
       onSelected: (value) async {
+        if (value == 'remote') {
+          await MobileBluetoothRemotePage.open(context);
+          return;
+        }
+        if (value == 'exit_phone') {
+          captionV2ForceMobilePreview.value = false;
+          return;
+        }
         if (value == 'new') {
           if (onNewSession == null) return;
           final ok = await showAppConfirmDialog(
@@ -954,6 +1008,27 @@ class _GearMenu extends StatelessWidget {
         }
       },
       itemBuilder: (context) => [
+        PopupMenuItem<String>(
+          value: 'remote',
+          child: Text(
+            'Bluetooth Remote',
+            style: MobileDesign.textStyle(
+              size: 14,
+              weight: FontWeight.w500,
+            ),
+          ),
+        ),
+        if (captionV2ForceMobilePreview.value)
+          PopupMenuItem<String>(
+            value: 'exit_phone',
+            child: Text(
+              'Exit phone layout',
+              style: MobileDesign.textStyle(
+                size: 14,
+                weight: FontWeight.w500,
+              ),
+            ),
+          ),
         if (onNewSession != null)
           PopupMenuItem<String>(
             value: 'new',
@@ -1045,6 +1120,28 @@ class _MobilePhotoCaptionSectionState extends State<MobilePhotoCaptionSection> {
   void initState() {
     super.initState();
     _resolveAspect();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_maybeShowFreeformHint());
+    });
+  }
+
+  Future<void> _maybeShowFreeformHint() async {
+    if (!mounted) return;
+    try {
+      final prefs = await PreferencesService.getInstance();
+      if (await prefs.getFreeformPillHintSeen()) return;
+      await prefs.saveFreeformPillHintSeen(true);
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        const SnackBar(
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: 4),
+          content: Text('Anthem, fans, ceremony? Tap Freeform.'),
+        ),
+      );
+    } catch (_) {}
   }
 
   @override
@@ -1100,6 +1197,38 @@ class _MobilePhotoCaptionSectionState extends State<MobilePhotoCaptionSection> {
     return _twelveHourTime(value);
   }
 
+  void _showFreeformSnack(FreeformToggleResult result) {
+    if (!result.hadUserContent && !result.wasExternal) return;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 5),
+        content: Row(
+          children: [
+            const Expanded(child: Text('Switched to Freeform · Undo')),
+            TextButton(
+              onPressed: () {
+                messenger.hideCurrentSnackBar();
+                c.restoreCaptionUndoSnapshot(result.undo);
+              },
+              child: const Text('Undo'),
+            ),
+            if (result.wasExternal)
+              TextButton(
+                onPressed: () {
+                  messenger.hideCurrentSnackBar();
+                  unawaited(c.treatCurrentCaptionAsTemplate());
+                },
+                child: const Text('Treat as template'),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final aspect = (_aspect ?? 1.5).clamp(0.35, 3.0);
@@ -1137,6 +1266,12 @@ class _MobilePhotoCaptionSectionState extends State<MobilePhotoCaptionSection> {
             _PhotoInfoBar(
               fileName: fileName,
               timeLabel: timeLabel,
+              statusWord: c.isOnFile(c.currentPath ?? '')
+                  ? 'ON FILE'
+                  : (c.currentPath != null &&
+                          c.captionedImages.contains(c.currentPath)
+                      ? 'CAPTIONED'
+                      : null),
               onViewIptc: widget.onViewIptc,
               onEdit: widget.onEdit,
             ),
@@ -1148,6 +1283,7 @@ class _MobilePhotoCaptionSectionState extends State<MobilePhotoCaptionSection> {
                 hidePersonality: widget.hidePersonality,
                 expanded: widget.captionExpanded,
                 onToggleExpand: widget.onToggleCaptionExpand,
+                onFreeformSnack: _showFreeformSnack,
               ),
             ),
           ],
@@ -1164,10 +1300,12 @@ class _PhotoInfoBar extends StatelessWidget {
     required this.timeLabel,
     required this.onViewIptc,
     required this.onEdit,
+    this.statusWord,
   });
 
   final String fileName;
   final String timeLabel;
+  final String? statusWord;
   final VoidCallback onViewIptc;
   final VoidCallback onEdit;
 
@@ -1177,7 +1315,7 @@ class _PhotoInfoBar extends StatelessWidget {
     required VoidCallback onTap,
   }) {
     return Material(
-      color: MobileDesign.panel,
+      color: MobileDesign.chip,
       child: InkWell(
         onTap: onTap,
         hoverColor: MobileDesign.hover,
@@ -1214,7 +1352,7 @@ class _PhotoInfoBar extends StatelessWidget {
       decoration: const BoxDecoration(
         color: Color(0xFF0B0E10),
         border: Border(
-          top: BorderSide(color: Color(0x0FE8EEF4)), // .06
+          top: BorderSide(color: MobileDesign.line),
         ),
       ),
       child: SizedBox(
@@ -1237,6 +1375,20 @@ class _PhotoInfoBar extends StatelessWidget {
                   ),
                 ),
               ),
+              if (statusWord != null) ...[
+                const SizedBox(width: 8),
+                Text(
+                  statusWord!,
+                  style: MobileDesign.textStyle(
+                    size: 9,
+                    weight: FontWeight.w700,
+                    color: statusWord == 'ON FILE'
+                        ? const Color(0xFF959AA0)
+                        : MobileDesign.captionedWord,
+                    letterSpacing: 0.54,
+                  ),
+                ),
+              ],
               if (timeLabel.isNotEmpty) ...[
                 const SizedBox(width: 8),
                 const DecoratedBox(
@@ -1562,6 +1714,7 @@ class MobileCaptionContent extends StatelessWidget {
     this.hidePersonality = false,
     this.expanded = false,
     this.onToggleExpand,
+    this.onFreeformSnack,
   });
 
   final CaptionV2Controller controller;
@@ -1569,47 +1722,82 @@ class MobileCaptionContent extends StatelessWidget {
   final bool hidePersonality;
   final bool expanded;
   final VoidCallback? onToggleExpand;
+  final void Function(FreeformToggleResult result)? onFreeformSnack;
 
   @override
   Widget build(BuildContext context) {
     final showPersonality =
         controller.showPersonalityField && !hidePersonality;
     final personality = _personalityLabel(controller);
+    final subject = _subjectNameLine(controller);
+    final fileLabel = controller.fileCaptionLabel;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (showPersonality) ...[
-          SizedBox(
-            height: 26,
-            child: Row(
-              children: [
-                Text(
-                  'PERSONALITY',
+        SizedBox(
+          height: 26,
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  controller.freeformMode
+                      ? 'Freeform'
+                      : (subject.isEmpty ? '—' : subject),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: MobileDesign.textStyle(
-                    size: 10,
+                    size: 12,
                     weight: FontWeight.w600,
-                    color: MobileDesign.textMuted,
-                  ).copyWith(letterSpacing: 0.6),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    personality.isEmpty ? '—' : personality,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: MobileDesign.textStyle(
-                      size: 12,
-                      weight: FontWeight.w600,
-                      color: MobileDesign.text,
-                    ),
+                    color: controller.freeformMode
+                        ? MobileDesign.textSecondary
+                        : MobileDesign.text,
                   ),
                 ),
-              ],
+              ),
+              FreeformPill(
+                on: controller.freeformMode,
+                mobile: true,
+                onTap: () {
+                  final result = controller.freeformMode
+                      ? controller.turnFreeformOff()
+                      : controller.turnFreeformOn();
+                  onFreeformSnack?.call(result);
+                },
+              ),
+            ],
+          ),
+        ),
+        if (showPersonality && personality.isNotEmpty) ...[
+          const SizedBox(height: 2),
+          Text(
+            personality,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: MobileDesign.textStyle(
+              size: 11,
+              weight: FontWeight.w500,
+              color: MobileDesign.textMuted,
             ),
           ),
-          const SizedBox(height: 4),
         ],
+        if (fileLabel != null) ...[
+          const SizedBox(height: 2),
+          GestureDetector(
+            onTap: fileLabel.startsWith('Edited')
+                ? controller.revertToFileCaption
+                : null,
+            child: Text(
+              fileLabel,
+              style: MobileDesign.textStyle(
+                size: 10,
+                weight: FontWeight.w600,
+                color: MobileDesign.textMuted,
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 4),
         _MobileCaptionText(
           controller: controller,
           maxLines: maxLines,
@@ -1619,6 +1807,20 @@ class MobileCaptionContent extends StatelessWidget {
       ],
     );
   }
+}
+
+String _subjectNameLine(CaptionV2Controller c) {
+  if (c.selectedPlayers.isNotEmpty) {
+    final parts = <String>[];
+    for (final row in c.selectedPlayers) {
+      final name = row.player.fullName.trim();
+      if (name.isEmpty) continue;
+      final jersey = (row.player.jerseyNumber ?? '').trim();
+      parts.add(jersey.isEmpty ? name : '$name #$jersey');
+    }
+    if (parts.isNotEmpty) return parts.join('; ');
+  }
+  return _personalityLabel(c);
 }
 
 class _MobileCaptionText extends StatelessWidget {
@@ -1637,6 +1839,63 @@ class _MobileCaptionText extends StatelessWidget {
   static const _styleSize = 12.0;
   static const _styleHeight = 15 / 12;
   static const _playerSlot = '\uFFF0';
+
+  Widget _freeformCaptionPreview() {
+    final c = controller;
+    final primary = MobileDesign.textStyle(
+      size: _styleSize,
+      height: _styleHeight,
+      color: MobileDesign.text,
+    );
+    final secondary = MobileDesign.textStyle(
+      size: _styleSize,
+      height: _styleHeight,
+      color: MobileDesign.textSecondary,
+    );
+    final muted = MobileDesign.textStyle(
+      size: _styleSize,
+      height: _styleHeight,
+      color: MobileDesign.textMuted,
+    );
+
+    if (c.freeformFrozen) {
+      return Text(c.displayedCaption, style: primary);
+    }
+
+    final full = c.displayedCaption;
+    final clause = c.freeformMatchupClause();
+    final lead = c.freeformLead.trim();
+    final children = <InlineSpan>[];
+
+    if (lead.isEmpty) {
+      children.add(TextSpan(text: "Type what's happening…", style: muted));
+      if (clause.isNotEmpty) {
+        children.add(TextSpan(text: ' $clause', style: secondary));
+      }
+    } else {
+      final body = c.buildCaptionBody();
+      final idx = full.indexOf(body);
+      if (idx > 0) {
+        children.add(TextSpan(text: full.substring(0, idx), style: secondary));
+      }
+      final clauseIdx = body.toLowerCase().indexOf(clause.toLowerCase());
+      if (clause.isNotEmpty && clauseIdx > 0) {
+        children.add(
+          TextSpan(text: body.substring(0, clauseIdx).trimRight(), style: primary),
+        );
+        children.add(TextSpan(text: ' ${body.substring(clauseIdx)}', style: secondary));
+      } else {
+        children.add(TextSpan(text: body, style: primary));
+      }
+      if (idx >= 0 && idx + body.length < full.length) {
+        children.add(
+          TextSpan(text: full.substring(idx + body.length), style: secondary),
+        );
+      }
+    }
+
+    return Text.rich(TextSpan(children: children));
+  }
 
   /// Greyed caption template with a "Player" chip where the user part goes.
   Widget? _emptyTemplatePreview() {
@@ -1705,7 +1964,24 @@ class _MobileCaptionText extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final caption = controller.displayedCaption.trim();
-    // Fresh photo / no subject yet — greyed template with Player chip.
+
+    if (controller.freeformMode && !controller.hasCaptionSubject) {
+      return _freeformCaptionPreview();
+    }
+
+    // EXTERNAL / FLO_SAVED file caption (no player subject).
+    if (controller.showsFileCaption) {
+      return Text(
+        caption.isEmpty ? '—' : caption,
+        style: MobileDesign.textStyle(
+          size: _styleSize,
+          height: _styleHeight,
+          color: MobileDesign.text,
+        ),
+      );
+    }
+
+    // Fresh photo / blank / boilerplate — greyed template with Player chip.
     if (!controller.hasCaptionSubject) {
       return _emptyTemplatePreview() ??
           Text(
@@ -1957,30 +2233,49 @@ class MobilePeriodRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final reg = controller.timingRegulationCount;
-    final otLabel = controller.sport.toLowerCase() == 'soccer'
-        ? 'ET'
-        : (controller.sport.toLowerCase() == 'baseball' ? 'X' : 'OT');
+    final otLabel = controller.timingExtraLabel;
+    final showHalves =
+        controller.supportsTimingHalves && !controller.timingByQuarter;
     final chips = <_PeriodChip>[
       _PeriodChip(
         label: 'Pre',
         selected: controller.preGame,
         onTap: () => controller.setPre(!controller.preGame),
       ),
-      for (var i = 1; i <= reg; i++)
+      if (showHalves) ...[
         _PeriodChip(
-          label: '$i',
+          label: '1H',
           selected: !controller.preGame &&
               !controller.postGame &&
-              controller.inning == i,
-          onTap: () {
-            controller.activateInning();
-            controller.setInning(i);
-          },
+              controller.timingHalf == '1H',
+          onTap: () => controller.setTimingHalf('1H'),
         ),
+        _PeriodChip(
+          label: '2H',
+          selected: !controller.preGame &&
+              !controller.postGame &&
+              controller.timingHalf == '2H',
+          onTap: () => controller.setTimingHalf('2H'),
+        ),
+      ] else ...[
+        for (var i = 1; i <= reg; i++)
+          _PeriodChip(
+            label: '$i',
+            selected: !controller.preGame &&
+                !controller.postGame &&
+                controller.timingHalf == null &&
+                controller.inning == i,
+            onTap: () {
+              controller.activateInning();
+              controller.setInning(i);
+            },
+          ),
+      ],
       _PeriodChip(
         label: otLabel,
         selected: !controller.preGame &&
             !controller.postGame &&
+            controller.timingHalf == null &&
             controller.inning > reg,
         onTap: () {
           controller.activateInning();
@@ -1996,25 +2291,108 @@ class MobilePeriodRow extends StatelessWidget {
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: Text(
-              'PERIOD',
-              style: MobileDesign.textStyle(
-                size: 10,
-                weight: FontWeight.w600,
-                letterSpacing: 0.12 * 10,
-                color: MobileDesign.textMuted,
+          Row(
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Text(
+                  controller.timingTrackLabel.toUpperCase(),
+                  style: MobileDesign.textStyle(
+                    size: 10,
+                    weight: FontWeight.w600,
+                    letterSpacing: 0.12 * 10,
+                    color: MobileDesign.textMuted,
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.all(2),
+                  decoration: BoxDecoration(
+                    color: MobileDesign.chip,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(
+                    children: [
+                      for (final chip in chips)
+                        Expanded(
+                          child: _PeriodChipButton(chip: chip),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (controller.supportsTimingHalves) ...[
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerRight,
+              child: _MobileHalfQuarterToggle(
+                quarterMode: controller.timingByQuarter,
+                onChanged: controller.setTimingByQuarter,
               ),
             ),
-          ),
-          for (final chip in chips)
-            Expanded(
-              child: _PeriodChipButton(chip: chip),
-            ),
+          ],
         ],
+      ),
+    );
+  }
+}
+
+class _MobileHalfQuarterToggle extends StatelessWidget {
+  const _MobileHalfQuarterToggle({
+    required this.quarterMode,
+    required this.onChanged,
+  });
+
+  final bool quarterMode;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 28,
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: MobileDesign.chip,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: MobileDesign.line2),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _segment('Half', !quarterMode, () => onChanged(false)),
+          _segment('Quarter', quarterMode, () => onChanged(true)),
+        ],
+      ),
+    );
+  }
+
+  Widget _segment(String label, bool selected, VoidCallback onTap) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 120),
+        height: 24,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: selected ? MobileDesign.hover : Colors.transparent,
+          borderRadius: BorderRadius.circular(6),
+          border: selected ? Border.all(color: MobileDesign.line2) : null,
+        ),
+        child: Text(
+          label,
+          style: MobileDesign.textStyle(
+            size: 12,
+            weight: selected ? FontWeight.w600 : FontWeight.w500,
+            color: selected ? MobileDesign.text : MobileDesign.textSecondary,
+          ),
+        ),
       ),
     );
   }
@@ -2154,7 +2532,7 @@ class _MobileSwipeBodyState extends State<MobileSwipeBody> {
                 child: Container(
                   padding: const EdgeInsets.all(2),
                   decoration: BoxDecoration(
-                    color: MobileDesign.panel,
+                    color: MobileDesign.chip,
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Row(
@@ -2240,7 +2618,7 @@ class _SegmentTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: selected ? MobileDesign.chip : Colors.transparent,
+      color: selected ? MobileDesign.hover : Colors.transparent,
       borderRadius: BorderRadius.circular(8),
       child: InkWell(
         onTap: onTap,
@@ -2349,7 +2727,7 @@ class _TabSettingsButton extends StatelessWidget {
         width: 38,
         height: 38,
         decoration: BoxDecoration(
-          color: MobileDesign.panel,
+          color: MobileDesign.chip,
           borderRadius: BorderRadius.circular(10),
         ),
         child: Icon(
@@ -2538,7 +2916,7 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
       final on = selected == unit;
       return Expanded(
         child: Material(
-          color: on ? MobileDesign.accentSoft : MobileDesign.panel,
+          color: on ? MobileDesign.accentSoft : MobileDesign.chip,
           borderRadius: BorderRadius.circular(8),
           child: InkWell(
             onTap: () => _setUnit(unit),
@@ -2991,7 +3369,9 @@ class MobileActionsPane extends StatelessWidget {
     return _MobileFiveColVerbsPanel(
       verbs: verbs,
       selectedKey: selected,
+      pinnedKey: controller.pinnedVerb,
       onSelect: _toggleVerb,
+      onTogglePin: controller.toggleVerbPin,
       onNeedsMoreRoom: onNeedsMoreRoom,
       columns: columns,
       scrollWhenTight: scrollWhenTight,
@@ -3004,7 +3384,9 @@ class _MobileFiveColVerbsPanel extends StatelessWidget {
   const _MobileFiveColVerbsPanel({
     required this.verbs,
     required this.selectedKey,
+    required this.pinnedKey,
     required this.onSelect,
+    required this.onTogglePin,
     this.onNeedsMoreRoom,
     this.columns = 5,
     this.scrollWhenTight = false,
@@ -3012,21 +3394,29 @@ class _MobileFiveColVerbsPanel extends StatelessWidget {
 
   final List<EffectiveVerb> verbs;
   final String? selectedKey;
+  final String? pinnedKey;
   final ValueChanged<EffectiveVerb> onSelect;
+  final ValueChanged<String> onTogglePin;
   final VoidCallback? onNeedsMoreRoom;
   final int columns;
   final bool scrollWhenTight;
 
   Widget _tile(EffectiveVerb verb, double height) {
     final on = selectedKey == verb.key;
+    final pinned = pinnedKey == verb.key;
     return SizedBox(
       height: height,
       child: _MobileQuickTap(
         onTap: () => onSelect(verb),
+        onLongPress: () => onTogglePin(verb.key),
         color: on ? MobileDesign.accentSoft : MobileDesign.chip,
         pressedColor: on ? MobileDesign.accentSoft : MobileDesign.hover,
         borderRadius: BorderRadius.circular(MobileDesign.playerRadius),
-        border: on ? Border.all(color: MobileDesign.accentEdge) : null,
+        border: Border.all(
+          color: on
+              ? MobileDesign.accentEdge
+              : (pinned ? MobileDesign.accentBright : Colors.transparent),
+        ),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 6),
           child: Align(
@@ -3037,7 +3427,7 @@ class _MobileFiveColVerbsPanel extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: MobileDesign.textStyle(
                 size: height < 32 ? 11 : 12,
-                weight: on ? FontWeight.w700 : FontWeight.w600,
+                weight: (on || pinned) ? FontWeight.w700 : FontWeight.w600,
                 height: 1.15,
                 color: MobileDesign.text,
               ),
@@ -3117,11 +3507,13 @@ class _MobileQuickTap extends StatefulWidget {
     required this.pressedColor,
     required this.borderRadius,
     required this.child,
+    this.onLongPress,
     this.border,
     this.bottomBorder = false,
   });
 
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
   final Color color;
   final Color pressedColor;
   final BorderRadius borderRadius;
@@ -3135,22 +3527,46 @@ class _MobileQuickTap extends StatefulWidget {
 
 class _MobileQuickTapState extends State<_MobileQuickTap> {
   static const _slop = 14.0;
+  static const _longPressDelay = Duration(milliseconds: 450);
 
   int? _pointer;
   Offset? _down;
   bool _pressed = false;
   bool _armed = false;
+  Timer? _longPressTimer;
+  bool _longPressFired = false;
 
   void _setPressed(bool value) {
     if (_pressed == value) return;
     setState(() => _pressed = value);
   }
 
+  void _startLongPressTimer() {
+    _longPressTimer?.cancel();
+    if (widget.onLongPress == null) return;
+    _longPressFired = false;
+    _longPressTimer = Timer(_longPressDelay, () {
+      if (!_armed) return;
+      _longPressFired = true;
+      HapticFeedback.mediumImpact();
+      widget.onLongPress?.call();
+      _clearPointer();
+    });
+  }
+
   void _clearPointer() {
+    _longPressTimer?.cancel();
+    _longPressTimer = null;
     _pointer = null;
     _down = null;
     _armed = false;
     _setPressed(false);
+  }
+
+  @override
+  void dispose() {
+    _longPressTimer?.cancel();
+    super.dispose();
   }
 
   @override
@@ -3162,6 +3578,7 @@ class _MobileQuickTapState extends State<_MobileQuickTap> {
         _pointer = event.pointer;
         _down = event.position;
         _armed = true;
+        _startLongPressTimer();
         _setPressed(true);
       },
       onPointerMove: (event) {
@@ -3173,7 +3590,7 @@ class _MobileQuickTapState extends State<_MobileQuickTap> {
       },
       onPointerUp: (event) {
         if (event.pointer != _pointer) return;
-        final fire = _armed;
+        final fire = _armed && !_longPressFired;
         _clearPointer();
         if (fire) widget.onTap();
       },
@@ -3428,6 +3845,7 @@ class MobileDockBar extends StatelessWidget {
   Widget build(BuildContext context) {
     return DecoratedBox(
       decoration: const BoxDecoration(
+        color: MobileDesign.panel,
         border: Border(top: BorderSide(color: MobileDesign.line)),
       ),
       child: Padding(

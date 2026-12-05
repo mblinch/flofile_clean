@@ -56,13 +56,27 @@ Future<void> main() async {
 
   // Paint the branded splash before Firebase, auth, and crash reporting.
   // Those awaits used to leave the native window on its white launch frame.
-  runApp(const FloBootSplashApp());
+  // FloLaunchRoot keeps one continuous rocket instance, then fades it after
+  // MyApp's first frames (avoids remounting the hero mid-flight).
+  // Hold through lift-off + a real starfield cruise before the hub can depart.
+  runApp(const FloLaunchRoot());
+  final splashStarted = DateTime.now();
 
+  FloLaunchRoot.setStatus('Loading services…');
   await _initFirebaseIfConfigured();
+  FloLaunchRoot.setStatus('Checking account…');
   await AuthService.instance.initialize();
   _tuneMobileImageCache();
   // Sentry covers macOS + Windows (Crashlytics does not support Flutter Windows).
+  FloLaunchRoot.setStatus('Starting crash reporting…');
   await CrashReportingService.init();
+  FloLaunchRoot.setStatus('Opening FloFile…');
+
+  const minSplash = Duration(milliseconds: 5000);
+  final splashElapsed = DateTime.now().difference(splashStarted);
+  if (splashElapsed < minSplash) {
+    await Future<void>.delayed(minSplash - splashElapsed);
+  }
 
   // Suppress debug output in console
   debugPrint = (String? message, {int? wrapWidth}) {
@@ -124,11 +138,11 @@ Future<void> main() async {
   if (executablePath.contains('/Volumes/')) {
     print(
         'WARNING: App is running from a mounted volume. Please copy to Applications first.');
-    runApp(const DmgWarningApp());
+    FloLaunchRoot.present(const DmgWarningApp());
     return;
   }
 
-  runApp(const MyApp());
+  FloLaunchRoot.present(const MyApp());
 }
 
 /// Cap Flutter's decoded [ImageCache] on phones so UI bitmaps don't stack on
@@ -279,6 +293,9 @@ class _MyAppState extends State<MyApp> {
           title: 'Flo File',
           navigatorKey: appNavigatorKey,
           debugShowCheckedModeBanner: false,
+          // Transparent so FloLaunchRoot's continuous starfield can show
+          // through the mobile hub after the rocket departs.
+          color: Colors.transparent,
           builder: (context, child) => ClickHandCursor(
             child: child ?? const SizedBox.shrink(),
           ),

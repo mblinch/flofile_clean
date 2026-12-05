@@ -17,6 +17,7 @@ class FfDropdownButton<T> extends StatelessWidget {
     this.icon,
     this.menuColor,
     this.padding = const EdgeInsets.symmetric(horizontal: 10),
+    this.selectedItemBuilder,
   });
 
   final T? value;
@@ -28,11 +29,13 @@ class FfDropdownButton<T> extends StatelessWidget {
   final Widget? icon;
   final Color? menuColor;
   final EdgeInsetsGeometry padding;
+  /// Closed-state labels for each [items] entry (Flutter DropdownButton API).
+  final DropdownButtonBuilder? selectedItemBuilder;
 
   @override
   Widget build(BuildContext context) {
     final selected = _match(value);
-    final label = selected?.child ?? hint ?? const SizedBox.shrink();
+    final label = _closedLabel(context, selected);
     final base = (style ?? DefaultTextStyle.of(context).style).copyWith(
       fontFamily: style?.fontFamily ?? FfTokens.fontFamily,
     );
@@ -71,6 +74,18 @@ class FfDropdownButton<T> extends StatelessWidget {
       if (item.value == current) return item;
     }
     return null;
+  }
+
+  Widget _closedLabel(BuildContext context, DropdownMenuItem<T>? selected) {
+    final builder = selectedItemBuilder;
+    if (builder != null) {
+      final widgets = builder(context);
+      final index = items.indexWhere((item) => item.value == value);
+      if (index >= 0 && index < widgets.length) {
+        return widgets[index];
+      }
+    }
+    return selected?.child ?? hint ?? const SizedBox.shrink();
   }
 
   Future<void> _open(BuildContext context) async {

@@ -1,0 +1,67 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Big Picture – pinned options</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+<style>
+:root{--bg:#0B0E10;--p:#181D22;--chip:#242B32;--tx:#E8EEF4;--t2:#959AA0;--t3:#6A6E73;--acb:#5A8EAB;--acs:#20313C;--ace:#3A6076;--hair:rgba(255,255,255,.07);--lb:#0F1316}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0A0C0E;color:var(--tx);font-family:Inter,system-ui,sans-serif;padding:32px}
+h1{font-size:13px;letter-spacing:.14em;color:var(--t3);margin-bottom:6px}
+p.s{color:var(--t2);font-size:14.5px;margin-bottom:24px;line-height:21px;max-width:1150px}
+.grid{display:grid;grid-template-columns:repeat(3,520px);gap:34px}
+.k{font-size:11px;font-weight:700;letter-spacing:.14em;color:var(--acb);margin-bottom:4px}
+.t{font-size:16px;font-weight:700;margin-bottom:6px}
+.d{font-size:13px;line-height:19px;color:var(--t2);margin-bottom:12px;min-height:57px}
+.sub{font-size:10.5px;font-weight:700;letter-spacing:.12em;color:var(--t3);margin:12px 0 6px}
+.card{background:var(--p);border:1px solid var(--hair);border-radius:14px;overflow:hidden}
+.tabs{display:flex;align-items:center;gap:2px;height:36px;padding:0 6px;border-bottom:1px solid var(--hair);background:rgba(255,255,255,.03)}
+.tab{flex:1;height:26px;border-radius:7px;display:flex;align-items:center;justify-content:center;gap:6px;font-size:13.5px;font-weight:700;letter-spacing:.08em;color:var(--t2);position:relative}
+.tab>i.ed{position:absolute;right:10px;top:50%;transform:translateY(-50%);font-size:14px;color:var(--t3)}
+.tab.on{color:var(--tx);background:var(--acs);box-shadow:inset 0 0 0 1px var(--ace)}
+.tab .tp{font-size:11px;color:#7FB4CF}
+.body{padding:10px;background:var(--lb)}
+.top{display:flex;gap:8px;align-items:center}
+.fav{height:30px;padding:0 11px;border-radius:9px;background:var(--chip);display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:#C9D0D6;flex:none}
+.fav i{font-size:14px;color:var(--t2)}
+.rec{flex:1;min-width:0;height:30px;border-radius:9px;background:rgba(90,142,171,.08);border:1px solid rgba(90,142,171,.18);display:flex;align-items:center;gap:2px;padding:0 4px 0 9px;overflow:hidden;white-space:nowrap}
+.rec>i{font-size:14px;color:var(--acb);margin-right:4px;flex:none}
+.rec span{font-size:13px;font-weight:500;color:#D4DCE2;padding:3px 6px}
+.rec b{color:#3E464D}
+.pin{height:30px;padding:0 6px 0 9px;border-radius:9px;background:var(--acs);box-shadow:inset 0 0 0 1px var(--acb);display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:#CFE7F3;flex:none;white-space:nowrap}
+.pin>i:first-child{font-size:13px;color:#7FB4CF}
+.pin .x{width:18px;height:18px;border-radius:5px;display:grid;place-items:center;color:#7FB4CF;font-size:11px;background:rgba(255,255,255,.06)}
+.r{display:flex;align-items:flex-start;min-height:38px;padding:5px 8px 5px 0;margin-top:6px}
+.L{width:34px;flex:none;text-align:center;font-size:17px;font-weight:800;color:#fff;line-height:28px;text-shadow:0 0 8px rgba(255,255,255,.45),0 0 2px rgba(255,255,255,.6)}
+.w{font-size:14.5px;font-weight:500;color:#DDE3E8;padding:4px 8px;border-radius:7px;line-height:20px}
+.dt{color:#3E464D;font-weight:700;font-size:12px}
+.pg{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin-top:8px}
+.pt{height:58px;border-radius:10px;background:#242B32;display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative}
+.pt s{text-decoration:none;font-size:9.5px;font-weight:700;letter-spacing:.04em;color:var(--t2)}
+.pt b{font-size:22px;font-weight:800;line-height:26px}
+.pt.pinp{box-shadow:inset 0 0 0 1px var(--ace)}
+.pn{position:absolute;top:-5px;right:-4px;width:15px;height:15px;border-radius:50%;background:#5A8EAB;color:#0C1A22;font-size:9px;display:grid;place-items:center;box-shadow:0 0 0 2px var(--lb)}
+.strip{display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;border-bottom:1px solid var(--hair);background:rgba(90,142,171,.06)}
+.strip .lbl{font-size:10px;font-weight:700;letter-spacing:.14em;color:var(--t3)}
+.sp{height:24px;padding:0 5px 0 8px;border-radius:7px;background:var(--acs);box-shadow:inset 0 0 0 1px var(--ace);display:flex;align-items:center;gap:5px;font-size:12.5px;font-weight:600;color:#CFE7F3;white-space:nowrap}
+.sp>i:first-child{font-size:12px;color:#7FB4CF}
+.sp .x{font-size:10px;color:#7FB4CF;opacity:.8;padding:2px}
+.sp em{font-style:normal;color:#7FB4CF;font-weight:700}
+.also{display:flex;gap:6px;margin-top:8px}
+.ch{flex:1;height:30px;border-radius:9px;background:#242B32;display:flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:600}
+.rec2{font-size:13px;color:var(--t2);line-height:19px;margin-top:22px;max-width:1150px}
+.rec2 b{color:var(--tx)}
+
+.pins{display:flex;gap:2px;height:30px;padding:0 6px;border-bottom:1px solid var(--hair);background:rgba(90,142,171,.05)}
+.pc{flex:1;display:flex;align-items:center;justify-content:center;min-width:0}
+.pc .sp{max-width:100%}
+.pc .sp span.n{overflow:hidden;text-overflow:ellipsis}
+.pc .none{font-size:11.5px;color:#3E464D;font-weight:600}
+.col{width:560px}
+</style></head><body><h1>FLOFILE BIG PICTURE · PINNED UNDER EACH TAB</h1>
+<p class="s">Each pin sits right under its own tab: the home player under TOR, the verb under VERBS, the away player under FLA. The tabs keep the same height as the Period row; the pins get a slim row of their own that lines up with the tabs.</p>
+<div style="display:flex;gap:40px;align-items:flex-start">
+<div class="col"><div class="k">VERBS PAGE · HOME PLAYER + VERB PINNED</div><div class="card"><div class="tabs"><div class="tab ">TOR<i class="ph ph-pencil-simple ed"></i></div><div class="tab on">VERBS<i class="ph ph-pencil-simple ed"></i></div><div class="tab ">FLA<i class="ph ph-pencil-simple ed"></i></div></div><div class="pins"><div class="pc"><div class="sp"><i class="ph-fill ph-push-pin"></i><em>34</em><span class="n">Matthews</span><span class="x"><i class="ph-bold ph-x"></i></span></div></div><div class="pc"><div class="sp"><i class="ph-fill ph-push-pin"></i><span class="n">Skates</span><span class="x"><i class="ph-bold ph-x"></i></span></div></div><div class="pc"></div></div><div class="body"><div class="top"><div class="fav"><i class="ph ph-star"></i>Faves</div><div class="rec"><i class="ph ph-clock-counter-clockwise"></i><span>Player Introductions</span><b>·</b><span>National Anthem</span><b>·</b><span>Hallway</span></div></div><div class="r"><div class="L">A</div><span class="w">Arrivals</span></div></div></div>
+<div class="sub" style="margin-top:22px">TOR PAGE · SAME PINS</div><div class="card"><div class="tabs"><div class="tab on">TOR<i class="ph ph-pencil-simple ed"></i></div><div class="tab ">VERBS<i class="ph ph-pencil-simple ed"></i></div><div class="tab ">FLA<i class="ph ph-pencil-simple ed"></i></div></div><div class="pins"><div class="pc"><div class="sp"><i class="ph-fill ph-push-pin"></i><em>34</em><span class="n">Matthews</span><span class="x"><i class="ph-bold ph-x"></i></span></div></div><div class="pc"><div class="sp"><i class="ph-fill ph-push-pin"></i><span class="n">Skates</span><span class="x"><i class="ph-bold ph-x"></i></span></div></div><div class="pc"></div></div><div class="body"><div class="pg"><div class="pt"><s>RATY</s><b>26</b></div><div class="pt"><s>STECHER</s><b>28</b></div><div class="pt pinp"><s>MATTHEWS</s><b>34</b><span class="pn"><i class="ph-fill ph-push-pin"></i></span></div><div class="pt"><s>MERMIS</s><b>36</b></div><div class="pt"><s>STOLARZ</s><b>41</b></div><div class="pt"><s>RADDYSH</s><b>43</b></div></div></div></div></div>
+<div class="col"><div class="k">AWAY PLAYER PINNED</div><div class="card"><div class="tabs"><div class="tab ">TOR<i class="ph ph-pencil-simple ed"></i></div><div class="tab on">VERBS<i class="ph ph-pencil-simple ed"></i></div><div class="tab ">FLA<i class="ph ph-pencil-simple ed"></i></div></div><div class="pins"><div class="pc"></div><div class="pc"></div><div class="pc"><div class="sp"><i class="ph-fill ph-push-pin"></i><em>13</em><span class="n">Reinhart</span><span class="x"><i class="ph-bold ph-x"></i></span></div></div></div><div class="body"><div class="top"><div class="fav"><i class="ph ph-star"></i>Faves</div><div class="rec"><i class="ph ph-clock-counter-clockwise"></i><span>Player Introductions</span><b>·</b><span>National Anthem</span><b>·</b><span>Hallway</span></div></div><div class="r"><div class="L">A</div><span class="w">Arrivals</span></div></div></div>
+<div class="sub" style="margin-top:22px">NOTHING PINNED · ROW HIDES</div><div class="card"><div class="tabs"><div class="tab ">TOR<i class="ph ph-pencil-simple ed"></i></div><div class="tab on">VERBS<i class="ph ph-pencil-simple ed"></i></div><div class="tab ">FLA<i class="ph ph-pencil-simple ed"></i></div></div><div class="body"><div class="top"><div class="fav"><i class="ph ph-star"></i>Faves</div><div class="rec"><i class="ph ph-clock-counter-clockwise"></i><span>Player Introductions</span><b>·</b><span>National Anthem</span><b>·</b><span>Hallway</span></div></div><div class="r"><div class="L">A</div><span class="w">Arrivals</span></div></div></div>
+<div class="d" style="margin-top:18px">The pin row only appears when something is pinned. Each pin shows on every page, under its own tab, so you can always see what's locked in. Tap the × to unpin; tapping the pin itself jumps to that tab.</div></div>
+</div></body></html>

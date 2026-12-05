@@ -109,14 +109,19 @@ class MobileSafeHeader extends StatelessWidget {
     required this.child,
     this.height = 30,
     this.background,
+    this.statusBarBackground,
     this.topInsetSlack = 0,
   });
 
   final Widget child;
   final double height;
 
-  /// When set, paints behind the status bar / island as well as the header row.
+  /// When set, paints the header row (and the status bar unless
+  /// [statusBarBackground] is set separately).
   final Color? background;
+
+  /// Notch / status-bar strip only. Defaults to [background] when null.
+  final Color? statusBarBackground;
 
   /// Pull the header row closer to the island (subtracted from view padding).
   final double topInsetSlack;
@@ -133,11 +138,15 @@ class MobileSafeHeader extends StatelessWidget {
     if (background == null) {
       return SafeArea(bottom: false, child: row);
     }
+    final statusColor = statusBarBackground ?? background!;
+    final headerRow = statusBarBackground == null
+        ? row
+        : ColoredBox(color: background!, child: row);
     return ColoredBox(
-      color: background!,
+      color: statusColor,
       child: Padding(
         padding: EdgeInsets.only(top: top),
-        child: row,
+        child: headerRow,
       ),
     );
   }

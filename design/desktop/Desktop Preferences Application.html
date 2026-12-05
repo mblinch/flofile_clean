@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Desktop Preferences – Application</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+<style>
+:root{--bg:#101315;--p:#181D22;--c:#1E242A;--hv:#2A3035;--in:#262D35;--tx:#E8EEF4;--t2:#959AA0;--t3:#6A6E73;--ln:rgba(232,238,244,.12);--ln2:rgba(232,238,244,.18);--ac:#4A7A96;--acb:#5A8EAB;--acs:#20313C;--ace:#3A6076;--gold:#E8C547;--ok:#7FD6A0;--danger:#F07167}
+*{box-sizing:border-box;margin:0}
+body{background:#07090A;font-family:Inter,system-ui,sans-serif;color:var(--tx);padding:40px;-webkit-font-smoothing:antialiased;font-feature-settings:"tnum"}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+.wrap{display:flex;gap:40px;align-items:flex-start;justify-content:center}
+.win{width:1100px;border-radius:14px;background:var(--bg);box-shadow:0 0 0 1px var(--ln),0 40px 80px rgba(0,0,0,.6);overflow:hidden}
+.wt{height:52px;display:flex;align-items:center;justify-content:space-between;padding:0 18px 0 22px;border-bottom:1px solid var(--ln)}
+.wt span{font-size:11px;font-weight:600;letter-spacing:.14em;color:var(--t3)}
+.wt button{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:var(--t2);font-size:16px}
+.body{display:flex}
+.side{width:210px;flex:none;background:var(--bg);padding:14px 10px;display:flex;flex-direction:column;gap:2px;border-right:1px solid var(--ln)}
+.side button{height:36px;border-radius:8px;display:flex;align-items:center;gap:10px;padding:0 12px;font-size:13.5px;font-weight:500;color:var(--t2);text-align:left}
+.side button i{font-size:17px}
+.side button.on{background:var(--c);color:var(--tx);box-shadow:inset 2px 0 0 var(--ac)}
+.side button.on i{color:var(--acb)}
+.main{flex:1;background:var(--p);padding:26px 32px 32px;display:flex;flex-direction:column;gap:26px}
+.pghd b{font-size:20px;font-weight:700;letter-spacing:-.01em;display:block}
+.pghd span{font-size:12.5px;color:var(--t2)}
+.sec{display:flex;flex-direction:column;gap:8px}
+.lbl{font-size:10.5px;font-weight:600;letter-spacing:.13em;text-transform:uppercase;color:var(--t3);padding-left:2px;display:flex;align-items:center;gap:8px}
+.card{border-radius:12px;background:var(--c);box-shadow:inset 0 0 0 1px rgba(232,238,244,.06)}
+.row{display:flex;align-items:center;gap:14px;padding:12px 16px;min-height:60px;border-top:1px solid rgba(232,238,244,.07)}
+.row:first-child{border-top:0}
+.ic{width:32px;height:32px;border-radius:8px;background:var(--p);display:grid;place-items:center;font-size:16px;color:var(--t2);flex:none}
+.row.on .ic{color:var(--acb)}
+.tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.tx b{font-size:13.5px;font-weight:600}
+.tx span{font-size:12px;color:var(--t2);line-height:16px}
+.ctl{display:flex;align-items:center;gap:10px;flex:none}
+.tg{width:38px;height:22px;border-radius:11px;background:var(--hv);position:relative;flex:none;box-shadow:inset 0 0 0 1px rgba(232,238,244,.08)}
+.tg::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:8px;background:#B9C0C6;transition:.15s}
+.tg.on{background:var(--ac);box-shadow:none}.tg.on::after{left:19px;background:#fff}
+.btn{height:30px;padding:0 12px;border-radius:8px;background:var(--hv);font-size:12.5px;font-weight:600;display:flex;align-items:center;gap:6px}
+.btn i{font-size:14px;color:var(--t2)}
+.btn.dim{opacity:.45}
+.sel{height:32px;min-width:170px;padding:0 10px 0 12px;border-radius:8px;background:var(--in);display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:13px;font-weight:500}
+.sel i{font-size:12px;color:var(--t2)}
+.fld{height:32px;padding:0 12px;border-radius:8px;background:var(--in);display:flex;align-items:center;font-size:13px;font-weight:500;gap:6px}
+.fld s{text-decoration:none;color:var(--t3);font-size:12px}
+.fld.empty{color:var(--t3);width:280px}
+.badge{height:18px;padding:0 7px;border-radius:9px;background:rgba(232,197,71,.14);color:var(--gold);font-size:10px;font-weight:700;letter-spacing:.04em;display:inline-flex;align-items:center;text-transform:none}
+/* bluetooth */
+.bt{padding:16px;display:flex;flex-direction:column;gap:14px}
+.bth{display:flex;align-items:center;gap:14px}
+.pin{display:flex;gap:6px;margin-left:auto}
+.pin span{width:38px;height:46px;border-radius:9px;background:var(--p);box-shadow:inset 0 0 0 1px var(--ln2);display:grid;place-items:center;font-size:22px;font-weight:700;letter-spacing:.02em}
+.btf{display:flex;align-items:center;gap:10px;padding-top:12px;border-top:1px solid rgba(232,238,244,.07)}
+.status{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--t2);flex:1}
+.status i.d{width:8px;height:8px;border-radius:4px;background:var(--gold);box-shadow:0 0 0 3px rgba(232,197,71,.15)}
+.status b{color:var(--tx);font-weight:600}
+.status a{color:var(--acb);font-weight:600;text-decoration:none;margin-left:4px}
+.btn.pri{background:linear-gradient(180deg,#243848,#15242E 60%,#0E181F);box-shadow:inset 0 0 0 1px rgba(74,122,150,.95);color:#fff}
+.btn.pri i{color:#9FC3D8}
+.notes{width:330px;padding-top:6px;display:flex;flex-direction:column;gap:9px;font-size:12px;line-height:17px;color:var(--t2)}
+.notes b{color:var(--tx);font-weight:600}
+.notes .l{font-size:10px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--t3);margin-top:6px}
+</style></head><body>
+<div class="wrap">
+<div class="win">
+ <div class="wt"><span>PREFERENCES</span><button><i class="ph ph-x"></i></button></div>
+ <div class="body">
+  <div class="side">
+   <button><i class="ph ph-user-circle"></i>Account</button>
+   <button class="on"><i class="ph ph-sliders-horizontal"></i>Application</button>
+   <button><i class="ph ph-speaker-high"></i>Sounds</button>
+   <button><i class="ph ph-cloud-arrow-up"></i>FTP</button>
+   <button><i class="ph ph-list-bullets"></i>Verbs</button>
+   <button><i class="ph ph-text-aa"></i>Caption</button>
+  </div>
+  <div class="main">
+   <div class="pghd"><b>Application</b><span>How FloFile behaves while you caption, save and send.</span></div>
+
+   <div class="sec"><span class="lbl">Defaults</span><div class="card">
+    <div class="row"><span class="ic"><i class="ph ph-hockey"></i></span><span class="tx"><b>Default sport</b><span>Selected when you start a new session.</span></span><span class="ctl"><span class="sel">Hockey<i class="ph-bold ph-caret-down"></i></span></span></div>
+    <div class="row"><span class="ic"><i class="ph ph-image"></i></span><span class="tx"><b>Save quality</b><span>JPEG quality for edited photos (crop, straighten, grade). Caption-only saves keep the original file.</span></span><span class="ctl"><span class="sel">High<i class="ph-bold ph-caret-down"></i></span></span></div>
+    <div class="row on"><span class="ic"><i class="ph ph-warning-circle"></i></span><span class="tx"><b>Resolution warning</b><span>Warn when the longest side is under this many pixels.</span></span><span class="ctl"><span class="fld">3000 <s>px</s></span><span class="tg on"></span></span></div>
+   </div></div>
+
+   <div class="sec"><span class="lbl">Workflow</span><div class="card">
+    <div class="row on"><span class="ic"><i class="ph ph-cloud-arrow-up"></i></span><span class="tx"><b>FTP mode</b><span>Show FTP controls and send after saving.</span></span><span class="ctl"><span class="tg on"></span></span></div>
+    <div class="row on"><span class="ic"><i class="ph ph-textbox"></i></span><span class="tx"><b>File renaming</b><span>Rename files on save using your pattern.</span></span><span class="ctl"><button class="btn"><i class="ph ph-pencil-simple"></i>Edit pattern</button><span class="tg on"></span></span></div>
+    <div class="row"><span class="ic"><i class="ph ph-stack"></i></span><span class="tx"><b>Burst detection</b><span>Group frames shot in a burst so one caption covers them.</span></span><span class="ctl"><span class="tg"></span></span></div>
+    <div class="row"><span class="ic"><i class="ph ph-scan"></i></span><span class="tx"><b>Text recognition</b><span>Read jersey numbers from the photo to suggest players.</span></span><span class="ctl"><span class="tg"></span></span></div>
+    <div class="row"><span class="ic"><i class="ph ph-camera"></i></span><span class="tx"><b>Serial number bylines</b><span>Pick the byline from the camera's serial number.</span></span><span class="ctl"><button class="btn dim"><i class="ph ph-pencil-simple"></i>Edit list</button><span class="tg"></span></span></div>
+    <div class="row on"><span class="ic"><i class="ph ph-lightning"></i></span><span class="tx"><b>Firebar</b><span>Type-to-caption bar (⌘K).</span></span><span class="ctl"><span class="tg on"></span></span></div>
+   </div></div>
+
+   <div class="sec"><span class="lbl">Caption fields</span><div class="card">
+    <div class="row on"><span class="ic"><i class="ph ph-user"></i></span><span class="tx"><b>Personality</b><span>Shown in a column beside the main caption.</span></span><span class="ctl"><span class="tg on"></span></span></div>
+    <div class="row"><span class="ic"><i class="ph ph-tag"></i></span><span class="tx"><b>Keywords</b><span>Shown after Personality. Caption structure is edited under Caption.</span></span><span class="ctl"><span class="tg"></span></span></div>
+   </div></div>
+
+   <div class="sec"><span class="lbl">Bluetooth remote</span><div class="card">
+    <div class="row on"><span class="ic"><i class="ph ph-bluetooth"></i></span><span class="tx"><b>Accept Bluetooth remote</b><span>Let your phone drive this Mac's FloFile.</span></span><span class="ctl"><span class="tg on"></span></span></div>
+    <div class="bt" style="border-top:1px solid rgba(232,238,244,.07)">
+     <div class="bth"><span class="tx"><b>Pairing PIN</b><span>Enter this once on the phone; it reconnects automatically after that.</span></span><span class="pin"><span>3</span><span>7</span><span>1</span><span>6</span></span></div>
+     <div class="btf"><span class="status"><i class="d"></i><b>Already broadcasting.</b> FloFile is visible to phones from an earlier start.<a>Restart</a></span><button class="btn"><i class="ph ph-arrows-clockwise"></i>New PIN</button><button class="btn pri"><i class="ph ph-link"></i>Pair phone</button></div>
+    </div>
+   </div></div>
+
+   <div class="sec"><span class="lbl">Integrations</span><div class="card">
+    <div class="row"><span class="ic"><i class="ph ph-app-window"></i></span><span class="tx"><b>Photoshop</b><span>Used for “Open in Photoshop”.</span></span><span class="ctl"><span class="fld empty">Not set</span><button class="btn">Browse…</button></span></div>
+   </div></div>
+
+   <div class="sec"><span class="lbl">Admin <span class="badge">Admin only</span></span><div class="card">
+    <div class="row"><span class="ic"><i class="ph ph-baseball"></i></span><span class="tx"><b>MLB inning timezone</b><span>EXIF time is read as local time in this zone, then matched to MLB play-by-play.</span></span><span class="ctl"><span class="sel">America/New_York<i class="ph-bold ph-caret-down"></i></span></span></div>
+   </div></div>
+
+   <div class="sec"><span class="lbl">Privacy &amp; support</span><div class="card">
+    <div class="row on"><span class="ic"><i class="ph ph-bug"></i></span><span class="tx"><b>Send crash reports</b><span>Anonymous crash details help fix bugs faster.</span></span><span class="ctl"><span class="tg on"></span></span></div>
+    <div class="row"><span class="ic"><i class="ph ph-chat-circle-text"></i></span><span class="tx"><b>Report a problem</b><span>Send logs and a note to support.</span></span><span class="ctl"><button class="btn">Report…</button></span></div>
+   </div></div>
+  </div>
+ </div>
+</div>
+<div class="notes">
+ <span class="l">What changed</span>
+ <span><b>One row style everywhere.</b> Icon, name, one-line description, controls on the right. Rows are 60px (were about 110px), so the whole page fits in far less scrolling.</span>
+ <span><b>One toggle.</b> 38×22, teal when on, quiet grey when off. No heavy white ring on the off state, and no separate On/Off text.</span>
+ <span><b>Grouped by what you're doing:</b> Defaults (sport, save quality, resolution) first, since you set those once and they affect every session. Then Workflow modes, Caption fields, Bluetooth remote, Integrations, Admin, and Privacy &amp; support last.</span>
+ <span><b>Edit buttons</b> sit next to their toggle and dim when the mode is off.</span>
+ <span><b>Bluetooth:</b> the PIN is shown as four big digits. The raw “Advertising has already started.” error becomes a gold status line in plain words with a Restart link. Pair phone is the primary button; New PIN is secondary.</span>
+ <span><b>Resolution warning:</b> the number field and toggle sit together; “0 to disable” goes away because the toggle does that.</span>
+ <span><b>Admin-only</b> settings get their own section with the gold badge on the heading.</span>
+ <span style="color:var(--t3)">Descriptions are short rewrites of what's in the app today; a few (burst, text recognition, serial bylines) are my best reading of what the mode does. Check they're right.</span>
+</div>
+</div>
+</body></html>

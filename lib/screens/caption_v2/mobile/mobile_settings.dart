@@ -10,6 +10,7 @@ import '../../../widgets/bug_report_dialog.dart';
 import '../../../widgets/preferences_dialog.dart';
 import '../caption_v2_flag.dart';
 import '../data/caption_v2_controller.dart';
+import 'mobile_bluetooth_remote.dart';
 import 'mobile_design.dart';
 import 'mobile_phone_frame.dart';
 
@@ -308,6 +309,12 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
                       );
                     },
                   ),
+                ]),
+                const SizedBox(height: 18),
+                _section('REMOTE', [
+                  _link('Bluetooth Remote', 'Open', () {
+                    MobileBluetoothRemotePage.open(context);
+                  }),
                 ]),
                 const SizedBox(height: 18),
                 _section('MODES', [

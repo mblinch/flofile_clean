@@ -1,0 +1,103 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>FloFile – running photographer</title>
+<style>
+body{margin:0;background:#0A0C0E;color:#E8EEF4;font-family:-apple-system,BlinkMacSystemFont,Inter,sans-serif;padding:40px}
+h1{font-size:13px;letter-spacing:.14em;color:#6A6E73;margin:0 0 6px;text-transform:uppercase}
+p.s{color:#959AA0;margin:0 0 26px;font-size:15px;max-width:900px}
+.row{display:flex;gap:28px;align-items:flex-end;flex-wrap:wrap}
+.card{background:#101315;border-radius:14px;padding:20px;display:flex;flex-direction:column;gap:12px;align-items:center}
+.card.l{background:#F2F4F6}
+.lab{font-size:12px;color:#6A6E73;letter-spacing:.06em;text-transform:uppercase}
+.btn{display:flex;align-items:center;justify-content:center;gap:10px;color:#fff;font-weight:700;font-size:15px;border-radius:12px;
+background:linear-gradient(#243848,#15242E 45%,#0E181F);box-shadow:inset 0 0 0 1px rgba(74,122,150,.95),0 0 18px rgba(74,122,150,.35)}
+.btn kbd{font:600 11px inherit;color:rgba(255,255,255,.7);padding:2px 6px;border-radius:5px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.25)}
+.btn.desk{height:36px;padding:0 16px;font-size:13.5px;border-radius:8px}
+.btn.phone{height:52px;width:340px}
+</style></head><body>
+<h1>FloFile · running photographer</h1>
+<p class="s">Same caped hero (no hat), now sprinting down the field with a 70-200 in hand. Loops forever. Shown big, then inside the Go time button on desktop and phone, in white (matches the button text) and in the rocket blue.</p>
+<div class="row">
+ <div class="card"><canvas id="big" width="260" height="260" data-col="blue"></canvas><span class="lab">Rocket blue</span></div>
+ <div class="card"><canvas id="big2" width="260" height="260" data-col="white"></canvas><span class="lab">White</span></div>
+ <div class="card l"><canvas id="big3" width="260" height="260" data-col="blue"></canvas><span class="lab">On light</span></div>
+</div>
+<div class="row" style="margin-top:28px">
+ <div class="card"><div class="btn desk"><canvas class="ic" width="26" height="26" data-col="white"></canvas>Go time<kbd>⌘↵</kbd></div><span class="lab">Desktop · white</span></div>
+ <div class="card"><div class="btn desk"><canvas class="ic" width="26" height="26" data-col="blue"></canvas>Go time<kbd>⌘↵</kbd></div><span class="lab">Desktop · blue</span></div>
+ <div class="card"><div class="btn phone"><canvas class="ic" width="34" height="34" data-col="white"></canvas>Go time</div><span class="lab">Phone · white</span></div>
+</div>
+<script>
+// ---- Run cycle, all in a 100x100 box, hip origin at (46,58). Portable math for a Flutter CustomPainter. ----
+const COLS={blue:{near:'#0A86F5',far:'#066AD0',edge:null},white:{near:'#FFFFFF',far:'#C9D6E0',edge:null}};
+const D=Math.PI/180;
+function limb(ctx,x,y,a1,l1,a2,l2,w){ // angles from straight-down, + = forward(right)
+  const kx=x+Math.sin(a1)*l1, ky=y+Math.cos(a1)*l1;
+  const ex=kx+Math.sin(a2)*l2, ey=ky+Math.cos(a2)*l2;
+  ctx.lineWidth=w;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(kx,ky);ctx.lineTo(ex,ey);ctx.stroke();
+  return [kx,ky,ex,ey];
+}
+function leg(ctx,hx,hy,th,w){
+  // th: cycle angle. Thigh swings from 28deg back to 62deg forward; knee folds hard during recovery.
+  const thigh=(17+45*Math.sin(th))*D;
+  const bend=(14+100*Math.pow(Math.max(0,Math.cos(th+0.55)),1.6))*D;
+  const [kx,ky,fx,fy]=limb(ctx,hx,hy,thigh,17,thigh-bend,17,w);
+  const fa=thigh-bend+95*D; ctx.lineWidth=w*0.85;ctx.beginPath();ctx.moveTo(fx,fy);ctx.lineTo(fx+Math.sin(fa)*6,fy+Math.cos(fa)*6);ctx.stroke();
+}
+function draw(ctx,S,t,col){
+  const c=COLS[col]; const p=(t*1.5)%1, th=p*2*Math.PI;
+  ctx.save();ctx.clearRect(0,0,S,S);ctx.scale(S/100,S/100);
+  const bob=-3.2*Math.abs(Math.sin(th));                 // lowest at contact, highest in flight
+  const hx=40, hy=58+bob;
+  const lean=22*D;
+  const sx=hx+Math.sin(lean)*24, sy=hy-Math.cos(lean)*24;
+  ctx.lineCap='round';ctx.lineJoin='round';
+  const paint=(fn,far)=>{
+    if(c.edge){ctx.strokeStyle=c.edge;ctx.fillStyle=c.edge;fn(1.6);}
+    ctx.strokeStyle=far?c.far:c.near;ctx.fillStyle=far?c.far:c.near;fn(0);
+  };
+  // cape
+  paint(e=>{
+    const w1=Math.sin(t*15)*3, w2=Math.sin(t*15+1.4)*4;
+    ctx.beginPath();ctx.moveTo(sx-1,sy);
+    ctx.bezierCurveTo(sx-12,sy-1+w1*.4, sx-22,sy-3+w1, sx-33,sy-1+w1);
+    ctx.lineTo(sx-28,sy+6+w2*.6); ctx.lineTo(sx-36,sy+11+w2);
+    ctx.bezierCurveTo(sx-24,sy+14+w2*.5, sx-12,sy+15, sx-3,sy+11);
+    ctx.closePath(); if(e){ctx.lineWidth=e*2;ctx.stroke();} ctx.fill();
+  },true);
+  // far leg, far pumping arm (opposite to far leg => in phase with near leg)
+  paint(e=>leg(ctx,hx,hy,th+Math.PI,6.6+e),true);
+  // far (left) arm carries a small 70-200, low and forward, swinging a little
+  const sw=14*Math.sin(th)*D;
+  paint(e=>{
+    const [ex,ey,wx,wy]=limb(ctx,sx,sy+2,-2*D+sw,11.5,55*D+sw,10,5+e);
+    ctx.save();ctx.translate(wx,wy);ctx.rotate(16*D+sw*0.8);
+    if(!e){
+      const BLK='#16191C', WHT='#F3F2EE';
+      ctx.lineWidth=0.7; ctx.strokeStyle='rgba(20,24,28,.45)';
+      // white barrel + hood (one shape), faint edge so it reads on light backgrounds
+      ctx.beginPath();ctx.moveTo(-3,-2.8);ctx.lineTo(8,-2.8);ctx.lineTo(8,-3.4);ctx.lineTo(12.5,-4.4);ctx.lineTo(12.5,4.4);ctx.lineTo(8,3.4);ctx.lineTo(8,2.8);ctx.lineTo(-3,2.8);ctx.closePath();
+      ctx.fillStyle=WHT;ctx.fill();ctx.stroke();
+      ctx.fillStyle=BLK;
+      ctx.fillRect(-9.5,-3.9,6.5,7.8);       // black camera body
+      ctx.lineWidth=0.6;ctx.strokeStyle='rgba(235,242,248,.2)';ctx.strokeRect(-9.5,-3.9,6.5,7.8);
+      ctx.fillRect(-3.2,-3.1,3.6,6.2);       // black rubber zoom ring (next to the body)
+      ctx.fillRect(3.6,-3.1,1.4,6.2);        // one black focus ring
+    }
+    ctx.restore();
+  },true);
+  // torso
+  paint(e=>{ctx.lineWidth=12.5+e;ctx.beginPath();ctx.moveTo(hx,hy-1);ctx.lineTo(sx,sy+3);ctx.stroke();},false);
+  // head + cap (brim forward)
+  paint(e=>{const hdx=sx+4.5, hdy=sy-9;ctx.beginPath();ctx.arc(hdx,hdy,6.6+e/2,0,7);ctx.fill();
+    },false);
+  // near leg
+  paint(e=>leg(ctx,hx,hy,th,7.2+e),false);
+  // near (right) arm pumps, opposite to the near leg, elbow bent forward
+  paint(e=>{const a=(10-48*Math.sin(th))*D; limb(ctx,sx,sy+2,a,11.5,a+95*D,10,5.4+e);},false);
+  ctx.restore();
+}
+const cvs=[...document.querySelectorAll('canvas')];
+const MAN=new URLSearchParams(location.search).has('manual');
+function loop(now){const t=now/1000;for(const c of cvs){const dpr=devicePixelRatio||1;if(!c._s){c._s=c.width;c.style.width=c._s+'px';c.style.height=c._s+'px';c.width=c._s*dpr;c.height=c._s*dpr;} draw(c.getContext('2d'),c._s*dpr,t,c.dataset.col);} if(!MAN)requestAnimationFrame(loop)}
+window.drawAt=t=>loop(t*1000);
+if(!MAN)requestAnimationFrame(loop);
+</script></body></html>
