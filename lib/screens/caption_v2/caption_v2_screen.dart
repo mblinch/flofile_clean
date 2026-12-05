@@ -216,11 +216,14 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       required String remoteDir,
     }) async {
       if (!mounted) return false;
-      final folder = remoteDir.trim().isEmpty ? '/' : remoteDir.trim();
+      final folder = remoteDir.trim();
+      final destination = folder.isEmpty || folder == '/'
+          ? host
+          : '$host\n$folder';
       final ok = await showAppConfirmDialog(
         context: context,
         title: 'Confirm FTP',
-        message: 'Send to “$profileName”?\n\n$host\n$folder',
+        message: 'Send to “$profileName”?\n\n$destination',
         cancelLabel: 'Cancel',
         confirmLabel: 'FTP',
       );
@@ -3213,77 +3216,81 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     }
     final photoWidth =
         (_photoWidth ?? defaultPhotoWidth).clamp(minPhotoWidth, maxPhotoWidth);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(pad, 0, pad, bottomPad),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SizedBox(
-            width: photoWidth,
-            child: Stack(
-              children: [
-                PhotoColumn(
-                  key: const ValueKey('photo-column-preview-60'),
-                  controller: c,
-                  editSession: _photoEdit,
-                  focused: c.columnFocus == 3,
-                  onSavePrevious: _saveAndPrevious,
-                  onSaveNext: _saveAndNext,
-                  onEditMissing: () =>
-                      unawaited(_openCaptionIptcEditor(force: true)),
-                ),
-              ],
+    // Near-black ground behind grey cards — same as Big Picture / remote.
+    return ColoredBox(
+      color: FfTokens.nocturneDeep,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(pad, 0, pad, bottomPad),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              width: photoWidth,
+              child: Stack(
+                children: [
+                  PhotoColumn(
+                    key: const ValueKey('photo-column-preview-60'),
+                    controller: c,
+                    editSession: _photoEdit,
+                    focused: c.columnFocus == 3,
+                    onSavePrevious: _saveAndPrevious,
+                    onSaveNext: _saveAndNext,
+                    onEditMissing: () =>
+                        unawaited(_openCaptionIptcEditor(force: true)),
+                  ),
+                ],
+              ),
             ),
-          ),
-          _WorkspaceResizeHandle(
-            onDrag: (delta) => setState(() {
-              _photoWidth =
-                  (photoWidth + delta).clamp(minPhotoWidth, maxPhotoWidth);
-            }),
-            onReset: () => setState(() => _photoWidth = null),
-          ),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    _resizableCaption(c),
-                    if (_playerCodes.buffer.isNotEmpty ||
-                        _playerCodes.errorMessage != null)
-                      Positioned(
-                        right: 8,
-                        bottom: 18,
-                        child: _PlayerCodeBox(
-                          code: _playerCodes.buffer,
-                          error: _playerCodes.errorMessage,
+            _WorkspaceResizeHandle(
+              onDrag: (delta) => setState(() {
+                _photoWidth =
+                    (photoWidth + delta).clamp(minPhotoWidth, maxPhotoWidth);
+              }),
+              onReset: () => setState(() => _photoWidth = null),
+            ),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      _resizableCaption(c),
+                      if (_playerCodes.buffer.isNotEmpty ||
+                          _playerCodes.errorMessage != null)
+                        Positioned(
+                          right: 8,
+                          bottom: 18,
+                          child: _PlayerCodeBox(
+                            code: _playerCodes.buffer,
+                            error: _playerCodes.errorMessage,
+                          ),
                         ),
+                    ],
+                  ),
+                  if (c.hasInlineSaveWarning)
+                    _IncompleteCaptionWarning(
+                      tokens: t,
+                      message: c.statusMessage ??
+                          CaptionV2Controller.incompleteCaptionWarning,
+                      onSaveAnyway: () => unawaited(
+                        _saveInDirection(next: true, allowIncomplete: true),
                       ),
-                  ],
-                ),
-                if (c.hasInlineSaveWarning)
-                  _IncompleteCaptionWarning(
-                    tokens: t,
-                    message: c.statusMessage ??
-                        CaptionV2Controller.incompleteCaptionWarning,
-                    onSaveAnyway: () => unawaited(
-                      _saveInDirection(next: true, allowIncomplete: true),
+                    ),
+                  _buildSearchBlock(c),
+                  const SizedBox(height: 6),
+                  Expanded(
+                    child: _DesktopBody(
+                      controller: c,
+                      gap: _gap,
+                      onEditRosters: _editRosters,
                     ),
                   ),
-                _buildSearchBlock(c),
-                const SizedBox(height: 6),
-                Expanded(
-                  child: _DesktopBody(
-                    controller: c,
-                    gap: _gap,
-                    onEditRosters: _editRosters,
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -3527,6 +3534,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       headerActions: FreeformPill(
         on: c.freeformMode,
         onTap: toggleFreeform,
+        height: 22,
       ),
       fullCaption: captionText,
       multiWriteCount: multiWriteCount,
@@ -5843,12 +5851,8 @@ class _BigPictureWorkspace extends StatefulWidget {
 }
 
 class _BigPictureWorkspaceState extends State<_BigPictureWorkspace> {
-  /// Caption / remote panel as a fraction of the row (picture gets the rest).
-  /// Starts at 45%; can only shrink down to 35% (picture 55% → 65%).
-  static const _captionFracDefault = 0.45;
-  static const _captionFracMin = 0.35;
-  static const _captionFracMax = 0.45;
-  static const _resizeHandleW = 22.0;
+  /// Fixed remote panel width as a fraction of the row (picture gets the rest).
+  static const _remoteFrac = 0.45;
 
   final ScrollController _thumbScroll = ScrollController();
   final ValueNotifier<JerseyOcrSuggestion?> _ocrHover =
@@ -5856,7 +5860,6 @@ class _BigPictureWorkspaceState extends State<_BigPictureWorkspace> {
   String _scrollSignature = '';
   bool _canScrollThumbsBack = false;
   bool _canScrollThumbsForward = false;
-  double? _captionFrac;
 
   /// Stepping backward onto a filtered-out frame keeps it visible until the
   /// selection moves on (same as the captioning photo column).
@@ -6128,11 +6131,7 @@ class _BigPictureWorkspaceState extends State<_BigPictureWorkspace> {
     final current = path == null ? -1 : c.imagePaths.indexOf(path);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final usable =
-            math.max(0.0, constraints.maxWidth - _resizeHandleW);
-        final captionFrac = (_captionFrac ?? _captionFracDefault)
-            .clamp(_captionFracMin, _captionFracMax);
-        final remoteW = usable * captionFrac;
+        final remoteW = constraints.maxWidth * _remoteFrac;
         return Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -6143,7 +6142,7 @@ class _BigPictureWorkspaceState extends State<_BigPictureWorkspace> {
                     child: Container(
                       padding: const EdgeInsets.fromLTRB(48, 14, 24, 12),
                       decoration: const BoxDecoration(
-                        color: Color(0xFF0B0D0F),
+                        color: FfTokens.nocturneStage,
                       ),
                   child: Stack(
                     children: [
@@ -6358,21 +6357,12 @@ class _BigPictureWorkspaceState extends State<_BigPictureWorkspace> {
             ],
           ),
         ),
-            _WorkspaceResizeHandle(
-              onDrag: (delta) {
-                if (usable <= 0) return;
-                final next = ((remoteW - delta) / usable)
-                    .clamp(_captionFracMin, _captionFracMax);
-                setState(() => _captionFrac = next);
-              },
-              onReset: () => setState(() => _captionFrac = null),
-            ),
             SizedBox(
               width: remoteW,
               child: DecoratedBox(
                 decoration: const BoxDecoration(
                   // Near-black behind the grey Big Picture remote cards.
-                  color: Color(0xFF0B0E10),
+                  color: FfTokens.nocturneDeep,
                 ),
                 child: ScrollConfiguration(
                   behavior: const MobileDragScrollBehavior(),
@@ -7078,7 +7068,7 @@ class _BigPictureThumb extends StatelessWidget {
           width: width,
           height: 86,
           decoration: BoxDecoration(
-            color: const Color(0xFF0B0D0F),
+            color: FfTokens.nocturneStage,
             borderRadius: BorderRadius.circular(6),
             border: selected
                 ? Border.all(color: FfTokens.nocturneAc, width: 2)

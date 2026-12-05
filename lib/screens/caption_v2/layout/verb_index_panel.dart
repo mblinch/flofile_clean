@@ -23,8 +23,9 @@ const _kDimVerb = Color(0xFF454C52);
 const _kDimLetter = Color(0xFF2F363C);
 const _kFilterDim = Color(0xFF5A6168);
 const _kDot = Color(0xFF3A4148);
-/// Inter-verb separator circle diameter.
-const _kSepDotSize = 5.0;
+/// Inter-verb separator star size.
+const _kSepDotSize = 7.0;
+const _kSepStarInk = Color(0xFF5A6570);
 const _kMatch = Color(0xFFE8763A);
 const _kPill = Color(0xFF2F363C);
 const _kSelectedFill = Color(0xFF20313C);
@@ -37,10 +38,10 @@ const _kDivider = Color(0x0FE8EEF4); // ~.06
 const _kHoverWash = Color(0x0FE8EEF4); // rgba(232,238,244,.06)
 const _kHomeRow = 'asdfjkl';
 
-/// Shared letter/icon column + gap for History and letter rows.
-/// Header Fix: grid 28px / 14px, list inset 10, row left pad 6.
+/// Shared letter/icon column + gap for Quick verbs and letter rows.
+/// Header Fix: grid 28px / 2px, list inset 10, row left pad 6.
 const _kLetterColW = 28.0;
-const _kLetterColGap = 14.0;
+const _kLetterColGap = 2.0;
 const _kListSidePad = 10.0;
 const _kRowSidePad = 6.0;
 /// Match player-lane header height ([_RosterTopBar.barHeight] = 36).
@@ -172,12 +173,20 @@ double historyFontToFit({
   required TextScaler textScaler,
   double minFs = 11,
   int maxLines = 3,
+  double? gap,
 }) {
   if (verbs.isEmpty || wrapWidth < 1) return preferredFs;
   final steps = math.max(0, ((preferredFs - minFs) * 10).round());
   for (var i = 0; i <= steps; i++) {
     final fs = preferredFs - i / 10.0;
-    final dens = VerbIndexDensityMetrics.from(fs);
+    final base = VerbIndexDensityMetrics.from(fs);
+    final dens = gap == null
+        ? base
+        : VerbIndexDensityMetrics(
+            lineHeight: base.lineHeight,
+            pad: base.pad,
+            gap: gap,
+          );
     if (estimateVerbWrapLines(
           verbs: verbs,
           fontSize: fs,
@@ -245,7 +254,7 @@ class _UndoSnap {
   final bool hadSelected;
 }
 
-/// Scrollable Verb Index body (History + letter / category rows).
+/// Scrollable Verb Index body (Quick verbs + letter / category rows).
 class VerbIndexPanel extends StatefulWidget {
   const VerbIndexPanel({
     super.key,
@@ -883,11 +892,15 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
       verbLabel: verb.label,
       isFavorite: verb.isFavorite,
       isPinned: c.isVerbPinned(verb.key),
+      isQuick: c.isQuickVerb(verb.key),
     );
     if (!mounted || action == null) return;
     switch (action) {
       case 'favorite':
         await widget.onToggleFavorite(verb.key);
+        break;
+      case 'quick':
+        await c.toggleQuickVerb(verb.key);
         break;
       case 'pin':
         c.toggleVerbPin(verb.key);
@@ -896,6 +909,24 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
         await showCaptionV2VerbEditor(context, c, verb.key);
         break;
     }
+  }
+
+  Future<void> _openQuickVerbPicker() async {
+    final verbs = List<EffectiveVerb>.from(_allVerbs(applyHideOthers: false))
+      ..sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()));
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return _QuickVerbPickerDialog(
+          verbs: verbs,
+          isQuick: c.isQuickVerb,
+          canAddMore: () =>
+              c.quickVerbKeys.length < CaptionV2Controller.quickVerbLimit,
+          onToggle: (key) => c.toggleQuickVerb(key),
+        );
+      },
+    );
+    if (mounted) setState(() {});
   }
 
   Future<void> _pick(EffectiveVerb verb, {Offset? origin}) async {
@@ -1111,19 +1142,17 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
     return favs.toList(growable: false);
   }
 
-  List<EffectiveVerb> _historyVerbs() {
-    if (!c.verbIndexShowHistory) return const [];
-    final limit = c.verbIndexHistoryLimit.clamp(
-      1,
-      CaptionV2Controller.verbIndexHistoryLimitMax,
-    );
+  List<EffectiveVerb> _quickVerbs() {
     final out = <EffectiveVerb>[];
-    for (final key in c.verbIndexHistory) {
+    for (final key in c.quickVerbKeys) {
       final verb = c.verbDefinition(key);
       if (verb == null) continue;
       out.add(verb);
-      if (out.length >= limit) break;
+      if (out.length >= CaptionV2Controller.quickVerbLimit) break;
     }
+    out.sort(
+      (a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()),
+    );
     return out;
   }
 
@@ -1182,9 +1211,9 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
         return KeyEventResult.handled;
       }
       if (!searching) {
-        final hist = _historyVerbs();
-        if (hist.isNotEmpty) {
-          unawaited(_pick(hist.first));
+        final quick = _quickVerbs();
+        if (quick.isNotEmpty) {
+          unawaited(_pick(quick.first));
           return KeyEventResult.handled;
         }
       } else if (_matchKeys.isEmpty) {
@@ -1369,16 +1398,17 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
                                       2,
                                     ),
                                     children: [
-                                      if (!searching &&
-                                          c.verbIndexShowHistory)
-                                        _HistoryBlock(
-                                          verbs: _historyVerbs(),
+                                      if (!searching)
+                                        _QuickVerbsBlock(
+                                          verbs: _quickVerbs(),
                                           dens: dens,
                                           fs: fs,
                                           selectedKey: c.selectedVerb,
                                           pinnedKey: c.pinnedVerb,
                                           focusKey: _focusKey,
                                           dotsTick: _dotsTick,
+                                          onEdit: () =>
+                                              unawaited(_openQuickVerbPicker()),
                                           onPick: _pick,
                                           onContextMenu:
                                               _showVerbContextMenu,
@@ -2459,8 +2489,8 @@ class _IconHitState extends State<_IconHit> {
   }
 }
 
-class _HistoryBlock extends StatelessWidget {
-  const _HistoryBlock({
+class _QuickVerbsBlock extends StatelessWidget {
+  const _QuickVerbsBlock({
     required this.verbs,
     required this.dens,
     required this.fs,
@@ -2468,6 +2498,7 @@ class _HistoryBlock extends StatelessWidget {
     required this.pinnedKey,
     required this.focusKey,
     required this.dotsTick,
+    required this.onEdit,
     required this.onPick,
     required this.onContextMenu,
     required this.onToggleFavorite,
@@ -2481,10 +2512,13 @@ class _HistoryBlock extends StatelessWidget {
   final String? pinnedKey;
   final String? focusKey;
   final int dotsTick;
+  final VoidCallback onEdit;
   final Future<void> Function(EffectiveVerb verb, {Offset? origin}) onPick;
   final void Function(EffectiveVerb verb, Offset globalPosition) onContextMenu;
   final ValueChanged<EffectiveVerb> onToggleFavorite;
   final ValueChanged<EffectiveVerb> onTogglePin;
+
+  static const _editW = 22.0;
 
   @override
   Widget build(BuildContext context) {
@@ -2510,76 +2544,66 @@ class _HistoryBlock extends StatelessWidget {
             ),
           ],
         ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 2),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(7),
           child: Padding(
-            padding: const EdgeInsets.only(left: _kRowSidePad),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final wrapW = math.max(
-                  1.0,
-                  constraints.maxWidth - _kLetterColW - _kLetterColGap,
-                );
-                final histFs = verbs.isEmpty
-                    ? preferredFs
-                    : historyFontToFit(
-                        verbs: verbs,
-                        preferredFs: preferredFs,
-                        wrapWidth: wrapW,
-                        textScaler: scaler,
-                      );
-                final histDens = VerbIndexDensityMetrics.from(histFs);
-                final lines = verbs.isEmpty
-                    ? 1
-                    : estimateVerbWrapLines(
-                        verbs: verbs,
-                        fontSize: histFs,
-                        dens: histDens,
-                        wrapWidth: wrapW,
-                        textScaler: scaler,
-                      ).clamp(1, 3);
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SizedBox(
-                      width: _kLetterColW,
-                      height: histDens.lineHeight,
-                      child: Center(
-                        child: PhosphorIcon(
-                          PhosphorIconsRegular.clockCounterClockwise,
-                          size: histFs >= 14 ? 15 : 13,
-                          color: FfTokens.accentHover,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: _kLetterColGap),
-                    Expanded(
-                      child: verbs.isEmpty
-                          ? SizedBox(
-                              height: histDens.lineHeight,
-                              child: const Align(
-                                alignment: Alignment.centerLeft,
-                                child: Text(
-                                  '—',
-                                  style: TextStyle(
-                                    fontFamily: FfTokens.fontFamily,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w400,
-                                    color: FfTokens.nocturneT3,
-                                    height: 1,
-                                    decoration: TextDecoration.none,
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Padding(
+              padding: const EdgeInsets.only(left: _kRowSidePad),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final wrapW = math.max(
+                    1.0,
+                    constraints.maxWidth - _editW,
+                  );
+                  // Tighter than the A–Z rows (gap 20) so faves sit denser.
+                  const faveGap = 10.0;
+                  final histFs = verbs.isEmpty
+                      ? preferredFs
+                      : historyFontToFit(
+                          verbs: verbs,
+                          preferredFs: preferredFs,
+                          wrapWidth: wrapW,
+                          textScaler: scaler,
+                          gap: faveGap,
+                        );
+                  final histBase = VerbIndexDensityMetrics.from(histFs);
+                  final histDens = VerbIndexDensityMetrics(
+                    lineHeight: histBase.lineHeight,
+                    pad: histBase.pad,
+                    gap: faveGap,
+                  );
+                  // Size to the Wrap itself — a guessed line count was short
+                  // and let chips paint over the A–Z list under the teal strip.
+                  return Stack(
+                    clipBehavior: Clip.hardEdge,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(right: _editW),
+                        child: verbs.isEmpty
+                            ? SizedBox(
+                                height: histDens.lineHeight,
+                                child: const Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    '—',
+                                    style: TextStyle(
+                                      fontFamily: FfTokens.fontFamily,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w400,
+                                      color: FfTokens.nocturneT3,
+                                      height: 1,
+                                      decoration: TextDecoration.none,
+                                    ),
                                   ),
                                 ),
-                              ),
-                            )
-                          : SizedBox(
-                              height: histDens.lineHeight * lines,
-                              child: _DottedVerbWrap(
+                              )
+                            : _DottedVerbWrap(
                                 verbs: verbs,
                                 dens: histDens,
                                 fs: histFs,
                                 color: FfTokens.nocturneT2,
-                                newestFirst: true,
+                                newestFirst: false,
                                 selectedKey: selectedKey,
                                 pinnedKey: pinnedKey,
                                 focusKey: focusKey,
@@ -2589,11 +2613,35 @@ class _HistoryBlock extends StatelessWidget {
                                 onToggleFavorite: onToggleFavorite,
                                 onTogglePin: onTogglePin,
                               ),
+                      ),
+                      Positioned(
+                        top: 0,
+                        right: 2,
+                        child: Tooltip(
+                          message: 'Edit quick verbs',
+                          waitDuration: const Duration(milliseconds: 400),
+                          child: Material(
+                            color: Colors.transparent,
+                            child: InkWell(
+                              onTap: onEdit,
+                              borderRadius: BorderRadius.circular(7),
+                              child: const SizedBox(
+                                width: 22,
+                                height: 22,
+                                child: Icon(
+                                  PhosphorIconsBold.pencilSimple,
+                                  size: 13,
+                                  color: FfTokens.accentHover,
+                                ),
+                              ),
                             ),
-                    ),
-                  ],
-                );
-              },
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
             ),
           ),
         ),
@@ -2647,9 +2695,22 @@ class _DottedVerbWrapState extends State<_DottedVerbWrap> {
 
   GlobalKey _keyFor(String id) => _keys.putIfAbsent(id, GlobalKey.new);
 
+  Set<String> _seedStarts() => widget.verbs.isEmpty
+      ? const <String>{}
+      : <String>{widget.verbs.first.key};
+
+  bool _showSepAt(int i, {required bool forceSep}) {
+    if (i <= 0) return false;
+    if (forceSep) return true;
+    // No leading dot on a wrapped line (trailing is automatic — the next
+    // line's first verb has no sep either).
+    return !_lineStarts.contains(widget.verbs[i].key);
+  }
+
   @override
   void initState() {
     super.initState();
+    _lineStarts = _seedStarts();
     if (!widget.singleLine) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
     }
@@ -2664,6 +2725,7 @@ class _DottedVerbWrapState extends State<_DottedVerbWrap> {
         oldWidget.dens.lineHeight != widget.dens.lineHeight ||
         oldWidget.fs != widget.fs ||
         oldWidget.verbs.length != widget.verbs.length) {
+      _lineStarts = _seedStarts();
       WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
     }
   }
@@ -2684,6 +2746,7 @@ class _DottedVerbWrapState extends State<_DottedVerbWrap> {
       }
       prevTop = top;
     }
+    if (starts.isEmpty) starts.addAll(_seedStarts());
     if (starts.length != _lineStarts.length ||
         !starts.containsAll(_lineStarts) ||
         !_lineStarts.containsAll(starts)) {
@@ -2706,9 +2769,7 @@ class _DottedVerbWrapState extends State<_DottedVerbWrap> {
           selected: widget.verbs[i].key == widget.selectedKey,
           pinned: widget.verbs[i].key == widget.pinnedKey,
           focused: widget.verbs[i].key == widget.focusKey,
-          showSep: forceSep
-              ? i > 0
-              : !_lineStarts.contains(widget.verbs[i].key),
+          showSep: _showSepAt(i, forceSep: forceSep),
           gap: widget.dens.gap,
           sepDotLeft: widget.dens.sepDotLeft,
           onTap: () => widget.onPick(widget.verbs[i]),
@@ -2816,13 +2877,19 @@ class _LetterRowState extends State<_LetterRow> {
   final _wrapKey = GlobalKey();
   Set<String> _lineStarts = {};
 
+  Set<String> _seedStarts() => widget.verbs.isEmpty
+      ? const <String>{}
+      : <String>{widget.verbs.first.key};
+
   @override
   void didUpdateWidget(covariant _LetterRow oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.dotsTick != widget.dotsTick ||
         oldWidget.dens.gap != widget.dens.gap ||
         oldWidget.dens.lineHeight != widget.dens.lineHeight ||
-        oldWidget.fs != widget.fs) {
+        oldWidget.fs != widget.fs ||
+        oldWidget.verbs.length != widget.verbs.length) {
+      _lineStarts = _seedStarts();
       WidgetsBinding.instance.addPostFrameCallback((_) => _measureDots());
     }
   }
@@ -2830,6 +2897,7 @@ class _LetterRowState extends State<_LetterRow> {
   @override
   void initState() {
     super.initState();
+    _lineStarts = _seedStarts();
     WidgetsBinding.instance.addPostFrameCallback((_) => _measureDots());
   }
 
@@ -2849,6 +2917,7 @@ class _LetterRowState extends State<_LetterRow> {
       }
       prevTop = top;
     }
+    if (starts.isEmpty) starts.addAll(_seedStarts());
     if (starts.length != _lineStarts.length ||
         !starts.containsAll(_lineStarts) ||
         !_lineStarts.containsAll(starts)) {
@@ -3011,7 +3080,8 @@ class _LetterRowState extends State<_LetterRow> {
       pinned: verb.key == widget.pinnedKey,
       focused: verb.key == widget.focusKey,
       score: widget.scores[verb.key],
-      showSep: !_lineStarts.contains(verb.key),
+      // No leading dot on a wrapped line (i==0 / line-starts stay bare).
+      showSep: i > 0 && !_lineStarts.contains(verb.key),
       gap: widget.dens.gap,
       sepDotLeft: widget.dens.sepDotLeft,
       homeCode: widget.codes[verb.key],
@@ -3169,16 +3239,18 @@ class _VerbChipState extends State<_VerbChip> {
             children: [
               if (widget.showSep)
                 Positioned(
-                  // Center separator circle on mid-x-height of the verb glyphs.
+                  // Vertically center star in the chip row (optical nudge up).
                   left: widget.sepDotLeft,
-                  top: (widget.lh / 2) - (_kSepDotSize / 2) + 1,
-                  child: const SizedBox(
-                    width: _kSepDotSize,
-                    height: _kSepDotSize,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: _kDot,
-                        shape: BoxShape.circle,
+                  top: 0,
+                  bottom: 0,
+                  width: _kSepDotSize,
+                  child: Center(
+                    child: Transform.translate(
+                      offset: const Offset(0, -0.5),
+                      child: const PhosphorIcon(
+                        PhosphorIconsFill.star,
+                        size: _kSepDotSize,
+                        color: _kSepStarInk,
                       ),
                     ),
                   ),
@@ -3488,7 +3560,7 @@ class _ShortcutsCard extends StatelessWidget {
       ('F', 'All · Faves'),
       ('↑ ↓ ← →', 'Move'),
       ('Tab', 'Next match'),
-      ('↵', 'Pick · first history when empty'),
+      ('↵', 'Pick · first quick verb when empty'),
       ('⇧ ↵', 'Add / remove favorite'),
       ('⌘-click', 'Pin / unpin verb'),
       ('⌘ 1–9', 'Pick favorite'),
@@ -3581,6 +3653,7 @@ Future<String?> _showVerbIndexContextMenu({
   required String verbLabel,
   required bool isFavorite,
   required bool isPinned,
+  required bool isQuick,
 }) {
   final overlayState = Overlay.of(context);
   final overlayBox = overlayState.context.findRenderObject() as RenderBox?;
@@ -3675,6 +3748,15 @@ Future<String?> _showVerbIndexContextMenu({
                               : 'Add to Favorites',
                           shortcut: '⇧↵',
                           onTap: () => close('favorite'),
+                        ),
+                        _VerbIndexMenuItem(
+                          icon: isQuick
+                              ? PhosphorIconsFill.star
+                              : PhosphorIconsRegular.star,
+                          label: isQuick
+                              ? 'Remove from Quick verbs'
+                              : 'Add to Quick verbs',
+                          onTap: () => close('quick'),
                         ),
                         _VerbIndexMenuItem(
                           icon: isPinned
@@ -3826,6 +3908,110 @@ class _VerbIndexMenuItemState extends State<_VerbIndexMenuItem> {
               ],
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _QuickVerbPickerDialog extends StatefulWidget {
+  const _QuickVerbPickerDialog({
+    required this.verbs,
+    required this.isQuick,
+    required this.canAddMore,
+    required this.onToggle,
+  });
+
+  final List<EffectiveVerb> verbs;
+  final bool Function(String key) isQuick;
+  final bool Function() canAddMore;
+  final Future<void> Function(String key) onToggle;
+
+  @override
+  State<_QuickVerbPickerDialog> createState() => _QuickVerbPickerDialogState();
+}
+
+class _QuickVerbPickerDialogState extends State<_QuickVerbPickerDialog> {
+  static const _starInk = Color(0xFF7FB4CF);
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: FfTokens.nocturneSf,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: const BorderSide(color: FfTokens.nocturneLn),
+      ),
+      titlePadding: const EdgeInsets.fromLTRB(16, 14, 8, 0),
+      contentPadding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+      title: Row(
+        children: [
+          const PhosphorIcon(
+            PhosphorIconsFill.star,
+            size: 16,
+            color: _starInk,
+          ),
+          const SizedBox(width: 8),
+          const Expanded(
+            child: Text(
+              'Quick verbs',
+              style: TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: FfTokens.nocturneTx,
+                decoration: TextDecoration.none,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text(
+              'Done',
+              style: TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontWeight: FontWeight.w600,
+                color: FfTokens.accentHover,
+              ),
+            ),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 340,
+        height: 420,
+        child: ListView.builder(
+          itemCount: widget.verbs.length,
+          itemBuilder: (context, i) {
+            final v = widget.verbs[i];
+            final on = widget.isQuick(v.key);
+            final lockedOut = !on && !widget.canAddMore();
+            return ListTile(
+              dense: true,
+              enabled: on || !lockedOut,
+              onTap: lockedOut
+                  ? null
+                  : () async {
+                      await widget.onToggle(v.key);
+                      if (mounted) setState(() {});
+                    },
+              leading: PhosphorIcon(
+                on ? PhosphorIconsFill.star : PhosphorIconsRegular.star,
+                size: 16,
+                color: on ? _starInk : FfTokens.nocturneT3,
+              ),
+              title: Text(
+                v.label,
+                style: TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w500,
+                  color: lockedOut ? FfTokens.nocturneT3 : FfTokens.nocturneTx,
+                  decoration: TextDecoration.none,
+                ),
+              ),
+            );
+          },
         ),
       ),
     );

@@ -9,8 +9,7 @@ import '../../../theme/ff_tokens.dart';
 import '../data/caption_v2_controller.dart';
 import '../widgets/custom_name_entry.dart';
 import '../widgets/pinned_player_bar.dart';
-import '../widgets/roster_coach_footer.dart';
-import '../widgets/team_players_button.dart';
+import '../widgets/roster_also_row.dart';
 import '../widgets/player_row.dart';
 import '../widgets/quiet_filter_field.dart';
 import 'caption_v2_verb_editor.dart';
@@ -403,17 +402,10 @@ class _RosterColumnState extends State<RosterColumn> {
                 ),
               ),
             ),
-            RosterCoachFooter(
+            RosterAlsoRow(
               controller: c,
               isHome: widget.isHome,
-              tokens: t,
             ),
-            TeamPlayersButton(
-                controller: c,
-                isHome: widget.isHome,
-                tokens: t,
-                compactTop: c.staffForSide(isHome: widget.isHome).isNotEmpty,
-              ),
           ],
         ),
       ),
@@ -1314,12 +1306,13 @@ class CaptionV2ColumnCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
     final outlined = accentOutline || focused;
+    // Near-black like Big Picture roster card — chips (#242B32) pop harder.
     return Container(
       decoration: BoxDecoration(
-        color: t.surface,
+        color: const Color(0xFF0C0F12),
         borderRadius: BorderRadius.circular(FfTokens.radiusCard),
         border: Border.all(
-          color: outlined ? FfTokens.panelOutline : t.divider,
+          color: outlined ? FfTokens.nocturneHairline : t.divider,
           width: 1,
         ),
         boxShadow: outlined ? FfTokens.panelGlow() : null,

@@ -2,12 +2,12 @@ import 'package:flutter/material.dart';
 
 /// Nocturne tokens / sizes from `design/mobile/screens/Mobile Caption Viewer.html`.
 abstract final class MobileDesign {
-  static const bg = Color(0xFF101315);
+  static const bg = Color(0xFF0B0E10);
   static const panel = Color(0xFF181D22);
   static const chip = Color(0xFF1E242A);
   static const hover = Color(0xFF2A3035);
   static const input = Color(0xFF262D35);
-  static const photoChrome = Color(0xFF101418);
+  static const photoChrome = Color(0xFF0B0D0F);
 
   static const text = Color(0xFFE8EEF4);
   static const textSecondary = Color(0xFF959AA0);

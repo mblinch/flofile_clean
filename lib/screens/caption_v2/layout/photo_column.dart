@@ -471,10 +471,12 @@ class _PhotoCard extends StatelessWidget {
         ? controller.currentIndex
         : controller.imagePaths.indexOf(shown);
 
+    // Near-black stage — same ground as Big Picture behind the preview.
     return Container(
       decoration: BoxDecoration(
-        color: tokens.surface,
+        color: FfTokens.nocturneStage,
         borderRadius: BorderRadius.circular(FfTokens.radiusCard),
+        border: Border.all(color: FfTokens.nocturneHairline),
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(FfTokens.radiusCard),
@@ -495,7 +497,7 @@ class _PhotoCard extends StatelessWidget {
                 fit: StackFit.expand,
                 children: [
                   ColoredBox(
-                    color: FfTokens.photoHeader,
+                    color: FfTokens.nocturneStage,
                     child: shown == null
                         ? Center(
                             child: TextButton(

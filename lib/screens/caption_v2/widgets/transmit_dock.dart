@@ -68,7 +68,7 @@ const double _kActionBarPad = 10;
 const double _kActionGap = 8;
 const double _kMinActionSpacer = 16;
 
-const Color _kActionBarBg = Color(0xFF14181C);
+const Color _kActionBarBg = FfTokens.nocturneDeep;
 const Color _kActionSecondaryBg = Color(0xFF1E242A);
 const Color _kActionHairline = Color(0x1EE8EEF4); // rgba(232,238,244,.12)
 const Color _kSavePrevBg = Color(0xFF15222B);

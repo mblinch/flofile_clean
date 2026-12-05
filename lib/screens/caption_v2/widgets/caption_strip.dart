@@ -249,53 +249,43 @@ class CaptionStrip extends StatelessWidget {
       return _CompactCaptionStrip(strip: this, tokens: t);
     }
 
+    final period = _periodBar(t);
+    final panel = _CaptionPanel(
+      tokens: t,
+      onTap: onEditTap,
+      fillHeight: fillHeight,
+      multiWriteCount: multiWriteCount,
+      resizeGrip: resizeGrip,
+      headerTrailing: onPersonalityChanged == null
+          ? null
+          : _PersonalityBar(
+              value: personality ?? '',
+              tokens: t,
+              onChanged: onPersonalityChanged!,
+            ),
+      headerActions: headerActions,
+      periodFooter: period,
+      childBuilder: (captionSize) => _captionText(
+        t,
+        captionSize,
+        fill: fillHeight,
+      ),
+    );
+
     return SizedBox(
       width: double.infinity,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (fillHeight)
-            Expanded(
-              child: _CaptionPanel(
-                tokens: t,
-                onTap: onEditTap,
-                fillHeight: true,
-                multiWriteCount: multiWriteCount,
-                resizeGrip: resizeGrip,
-                headerTrailing: onPersonalityChanged == null
-                    ? null
-                    : _PersonalityBar(
-                        value: personality ?? '',
-                        tokens: t,
-                        onChanged: onPersonalityChanged!,
-                      ),
-                headerActions: headerActions,
-                childBuilder: (captionSize) => _captionBody(
-                  t,
-                  captionSize,
-                  fill: true,
-                ),
-              ),
-            )
-          else
-            _CaptionPanel(
-              tokens: t,
-              onTap: onEditTap,
-              multiWriteCount: multiWriteCount,
-              resizeGrip: resizeGrip,
-              headerTrailing: onPersonalityChanged == null
-                  ? null
-                  : _PersonalityBar(
-                      value: personality ?? '',
-                      tokens: t,
-                      onChanged: onPersonalityChanged!,
-                    ),
-              headerActions: headerActions,
-              childBuilder: (captionSize) => _captionBody(
-                t,
-                captionSize,
-              ),
+          if (fillHeight) Expanded(child: panel) else panel,
+          if (footer != null) ...[
+            const SizedBox(height: 4),
+            _FirebarPeriodShell(
+              active: firebarActive,
+              shellKey: firebarShellKey,
+              child: footer!,
             ),
+          ],
           if (onHeadlineChanged != null) ...[
             const SizedBox(height: 4),
             _MetadataBar(
@@ -325,7 +315,7 @@ class CaptionStrip extends StatelessWidget {
   /// roster / verb UI under the cursor. Longer text scrolls inside.
   static const int fixedCaptionLines = 5;
 
-  Widget _captionBody(
+  Widget _captionText(
     FfTokens t,
     double captionSize, {
     bool fill = false,
@@ -390,91 +380,59 @@ class CaptionStrip extends StatelessWidget {
               );
     // Fixed-height box (empty hint and full Getty sentence share the same
     // space) so nothing below the caption jumps when lines wrap.
-    final text = SizedBox(
+    if (fill) {
+      return SingleChildScrollView(child: textChild);
+    }
+    return SizedBox(
       height: lineHeight * fixedCaptionLines,
-      child: SingleChildScrollView(
-        child: textChild,
-      ),
+      child: SingleChildScrollView(child: textChild),
     );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (fill)
-          Expanded(
-            child: SingleChildScrollView(
-              child: textChild,
-            ),
-          )
-        else
-          text,
-        if (inningLabel != null ||
-            onPreTap != null ||
-            onPostTap != null ||
-            showGettyEditorsNotes ||
-            footer != null) ...[
-          const SizedBox(height: 8),
-          _FirebarPeriodShell(
-            active: firebarActive && footer != null,
-            shellKey: firebarShellKey,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (inningLabel != null ||
-                    onPreTap != null ||
-                    onPostTap != null ||
-                    showGettyEditorsNotes)
-                  _InningCard(
-                    inningLabel: inningLabel,
-                    timingUnitLabel: timingUnitLabel,
-                    inning: inning,
-                    regulationCount: regulationCount,
-                    extraLabel: extraLabel,
-                    maxInning: maxInning,
-                    segmentPrefix: segmentPrefix,
-                    selectedHalf: selectedHalf,
-                    quarterMode: quarterMode,
-                    onQuarterModeChanged:
-                        inningStepperOnly ? null : onQuarterModeChanged,
-                    onHalfSelected: inningStepperOnly ? null : onHalfSelected,
-                    onInningSelected: onInningSelected,
-                    onInningDecrement: onInningDecrement,
-                    onInningIncrement: onInningIncrement,
-                    inningDisabled: inningDisabled,
-                    onInningActivate: onInningActivate,
-                    timingPhraseEnabled: timingPhraseEnabled,
-                    onTimingPhraseEnabledChanged:
-                        onTimingPhraseEnabledChanged,
-                    preSelected: preSelected,
-                    postSelected: postSelected,
-                    onPreTap: inningStepperOnly ? null : onPreTap,
-                    onPostTap: inningStepperOnly ? null : onPostTap,
-                    mlbTimestampVisible:
-                        inningStepperOnly ? false : mlbTimestampVisible,
-                    mlbTimestampEnabled: mlbTimestampEnabled,
-                    mlbTimestampLoading: mlbTimestampLoading,
-                    mlbTimestampMatched: mlbTimestampMatched,
-                    onMlbTimestampTap: onMlbTimestampTap,
-                    showGettyEditorsNotes: showGettyEditorsNotes,
-                    selectedGettyEditorsNote: selectedGettyEditorsNote,
-                    gettyEditorsNoteCustomText: gettyEditorsNoteCustomText,
-                    onGettyEditorsNoteChanged: onGettyEditorsNoteChanged,
-                    stepperOnly: inningStepperOnly,
-                    tokens: t,
-                    flat: firebarActive && footer != null,
-                  ),
-                if ((inningLabel != null ||
-                        onPreTap != null ||
-                        onPostTap != null ||
-                        showGettyEditorsNotes) &&
-                    footer != null)
-                  const SizedBox(height: 4),
-                if (footer != null) footer!,
-              ],
-            ),
-          ),
-        ],
-      ],
+  }
+
+  /// Period strip for the caption card footer — same chrome as Big Picture.
+  Widget? _periodBar(FfTokens t) {
+    if (inningLabel == null &&
+        onPreTap == null &&
+        onPostTap == null &&
+        !showGettyEditorsNotes) {
+      return null;
+    }
+    return _InningCard(
+      inningLabel: inningLabel,
+      timingUnitLabel: timingUnitLabel,
+      inning: inning,
+      regulationCount: regulationCount,
+      extraLabel: extraLabel,
+      maxInning: maxInning,
+      segmentPrefix: segmentPrefix,
+      selectedHalf: selectedHalf,
+      quarterMode: quarterMode,
+      onQuarterModeChanged: inningStepperOnly ? null : onQuarterModeChanged,
+      onHalfSelected: inningStepperOnly ? null : onHalfSelected,
+      onInningSelected: onInningSelected,
+      onInningDecrement: onInningDecrement,
+      onInningIncrement: onInningIncrement,
+      inningDisabled: inningDisabled,
+      onInningActivate: onInningActivate,
+      timingPhraseEnabled: timingPhraseEnabled,
+      onTimingPhraseEnabledChanged: onTimingPhraseEnabledChanged,
+      preSelected: preSelected,
+      postSelected: postSelected,
+      onPreTap: inningStepperOnly ? null : onPreTap,
+      onPostTap: inningStepperOnly ? null : onPostTap,
+      mlbTimestampVisible: inningStepperOnly ? false : mlbTimestampVisible,
+      mlbTimestampEnabled: mlbTimestampEnabled,
+      mlbTimestampLoading: mlbTimestampLoading,
+      mlbTimestampMatched: mlbTimestampMatched,
+      onMlbTimestampTap: onMlbTimestampTap,
+      showGettyEditorsNotes: showGettyEditorsNotes,
+      selectedGettyEditorsNote: selectedGettyEditorsNote,
+      gettyEditorsNoteCustomText: gettyEditorsNoteCustomText,
+      onGettyEditorsNoteChanged: onGettyEditorsNoteChanged,
+      stepperOnly: inningStepperOnly,
+      tokens: t,
+      flat: true,
+      cardFooter: true,
     );
   }
 }
@@ -1315,6 +1273,7 @@ class _CaptionPanel extends StatefulWidget {
     required this.childBuilder,
     this.headerTrailing,
     this.headerActions,
+    this.periodFooter,
     this.onTap,
     this.fillHeight = false,
     this.multiWriteCount = 0,
@@ -1325,6 +1284,8 @@ class _CaptionPanel extends StatefulWidget {
   final Widget Function(double captionSize) childBuilder;
   final Widget? headerTrailing;
   final Widget? headerActions;
+  /// Period strip flush under the caption body (Big Picture layout).
+  final Widget? periodFooter;
   final VoidCallback? onTap;
   final bool fillHeight;
   final int multiWriteCount;
@@ -1341,8 +1302,11 @@ class _CaptionPanelState extends State<_CaptionPanel> {
 
   static const _chip = Color(0xFF1E242A);
   static const _hairline = Color(0x12FFFFFF); // rgba(255,255,255,.07)
+  static const _barWash = Color(0x08FFFFFF);
   static const _captionLabel = Color(0xFF959AA0);
   static const _multiAlert = Color(0xFFF5D000);
+  /// Match Big Picture / remote caption card.
+  static const _radius = 14.0;
 
   @override
   void initState() {
@@ -1382,12 +1346,10 @@ class _CaptionPanelState extends State<_CaptionPanel> {
             ? 'Applying to this photo'
             : 'Applying to these $n photos')
         .toUpperCase();
-    // Always paint a 1.5px border so multi alerts don't grow the caption
-    // card and shove Save / grids down when navigating frames.
     final sizeStepper = AaTextSizeControl(
-      height: 28,
-      segmentWidth: 30,
-      radius: 7,
+      height: 22,
+      segmentWidth: 24,
+      radius: 6,
       fillColor: _chip,
       canSmaller: _captionSize > PreferencesService.captionTextSizeMin,
       canLarger: _captionSize < PreferencesService.captionTextSizeMax,
@@ -1402,9 +1364,9 @@ class _CaptionPanelState extends State<_CaptionPanel> {
       overflow: TextOverflow.ellipsis,
       style: TextStyle(
         fontFamily: FfTokens.fontFamily,
-        fontSize: 11,
+        fontSize: 10.5,
         fontWeight: FontWeight.w700,
-        letterSpacing: multi ? 0.88 : 1.54, // .08em / .14em at 11px
+        letterSpacing: multi ? 0.84 : 1.47,
         height: 1,
         color: multi ? _multiAlert : _captionLabel,
       ),
@@ -1420,16 +1382,16 @@ class _CaptionPanelState extends State<_CaptionPanel> {
               waitDuration: const Duration(milliseconds: 280),
               child: Material(
                 color: _chip,
-                borderRadius: BorderRadius.circular(7),
+                borderRadius: BorderRadius.circular(6),
                 child: InkWell(
                   onTap: widget.onTap,
-                  borderRadius: BorderRadius.circular(7),
+                  borderRadius: BorderRadius.circular(6),
                   child: SizedBox(
-                    height: 28,
-                    width: 28,
+                    height: 22,
+                    width: 22,
                     child: Icon(
-                      PhosphorIconsRegular.paintBrush,
-                      size: 14,
+                      PhosphorIconsRegular.pencilSimple,
+                      size: 12,
                       color: _styleHovered
                           ? const Color(0xFFE8EEF4)
                           : _captionLabel,
@@ -1441,29 +1403,31 @@ class _CaptionPanelState extends State<_CaptionPanel> {
           );
 
     final body = Padding(
-      padding: const EdgeInsets.fromLTRB(14, 6, 14, 20),
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (widget.headerTrailing != null) ...[
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                const Text(
-                  'PERSONALITY',
-                  softWrap: false,
-                  style: TextStyle(
-                    fontFamily: FfTokens.fontFamily,
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1.2,
-                    height: 1,
-                    color: Color(0xFF6A6E73),
+            SizedBox(
+              height: 20,
+              child: Row(
+                children: [
+                  const Text(
+                    'PERSONALITY',
+                    softWrap: false,
+                    style: TextStyle(
+                      fontFamily: FfTokens.fontFamily,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1.4,
+                      height: 1,
+                      color: Color(0xFF6A6E73),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                Flexible(child: widget.headerTrailing!),
-              ],
+                  const SizedBox(width: 8),
+                  Expanded(child: widget.headerTrailing!),
+                ],
+              ),
             ),
             const SizedBox(height: 6),
           ],
@@ -1476,12 +1440,10 @@ class _CaptionPanelState extends State<_CaptionPanel> {
     );
 
     final headerBar = Container(
-      height: 34,
+      height: 32,
       padding: const EdgeInsets.fromLTRB(14, 0, 8, 0),
       decoration: BoxDecoration(
-        color: multi
-            ? _multiAlert.withValues(alpha: 0.07)
-            : Colors.white.withValues(alpha: 0.025),
+        color: multi ? _multiAlert.withValues(alpha: 0.07) : _barWash,
         border: Border(
           bottom: BorderSide(
             color: multi
@@ -1511,43 +1473,12 @@ class _CaptionPanelState extends State<_CaptionPanel> {
       ),
     );
 
-    return Container(
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: multi ? _multiAlert.withValues(alpha: 0.10) : t.surface,
-        borderRadius: BorderRadius.circular(FfTokens.radiusCard),
-        border: Border.all(
-          color: multi
-              ? _multiAlert.withValues(alpha: 0.85)
-              : _hairline,
-          width: 1.5,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          headerBar,
-          if (widget.fillHeight)
-            Expanded(
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Positioned.fill(child: body),
-                  if (widget.resizeGrip != null)
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: 6,
-                      child: Center(child: widget.resizeGrip!),
-                    ),
-                ],
-              ),
-            )
-          else
-            Stack(
+    final textStack = widget.fillHeight
+        ? Expanded(
+            child: Stack(
               clipBehavior: Clip.none,
               children: [
-                body,
+                Positioned.fill(child: body),
                 if (widget.resizeGrip != null)
                   Positioned(
                     left: 0,
@@ -1557,6 +1488,40 @@ class _CaptionPanelState extends State<_CaptionPanel> {
                   ),
               ],
             ),
+          )
+        : Stack(
+            clipBehavior: Clip.none,
+            children: [
+              body,
+              if (widget.resizeGrip != null)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 6,
+                  child: Center(child: widget.resizeGrip!),
+                ),
+            ],
+          );
+
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: multi ? _multiAlert.withValues(alpha: 0.10) : t.surface,
+        borderRadius: BorderRadius.circular(_radius),
+        border: Border.all(
+          color: multi
+              ? _multiAlert.withValues(alpha: 0.85)
+              : _hairline,
+          width: multi ? 1.5 : 1.0,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: widget.fillHeight ? MainAxisSize.max : MainAxisSize.min,
+        children: [
+          headerBar,
+          textStack,
+          if (widget.periodFooter != null) widget.periodFooter!,
         ],
       ),
     );
@@ -1598,6 +1563,7 @@ class _InningCard extends StatefulWidget {
     this.onGettyEditorsNoteChanged,
     this.stepperOnly = false,
     this.flat = false,
+    this.cardFooter = false,
     required this.tokens,
   });
 
@@ -1637,6 +1603,9 @@ class _InningCard extends StatefulWidget {
 
   /// Inside the active Firebar shell — drop the inner card fill.
   final bool flat;
+
+  /// Flush footer of the caption card (Big Picture / remote chrome).
+  final bool cardFooter;
   final FfTokens tokens;
 
   @override
@@ -1755,17 +1724,29 @@ class _InningCardState extends State<_InningCard> {
       ],
     ];
 
+    final footer = widget.cardFooter;
     return Container(
       height: 32,
-      padding: const EdgeInsets.fromLTRB(2, 0, 2, 0),
+      padding: footer
+          ? const EdgeInsets.fromLTRB(14, 0, 6, 0)
+          : const EdgeInsets.fromLTRB(2, 0, 2, 0),
       decoration: BoxDecoration(
-        color: widget.flat ? Colors.transparent : const Color(0xFF1E242A),
-        borderRadius: BorderRadius.circular(10),
+        color: footer
+            ? const Color(0x08FFFFFF)
+            : widget.flat
+                ? Colors.transparent
+                : const Color(0xFF1E242A),
+        borderRadius: footer ? null : BorderRadius.circular(10),
+        border: footer
+            ? const Border(
+                top: BorderSide(color: Color(0x12FFFFFF)),
+              )
+            : null,
       ),
       child: Row(
         children: [
           Padding(
-            padding: const EdgeInsets.only(left: 8, right: 6),
+            padding: EdgeInsets.only(left: footer ? 0 : 8, right: footer ? 8 : 6),
             child: Tooltip(
               message: timingOn
                   ? 'Time of game on — tap to turn off'
@@ -1785,9 +1766,9 @@ class _InningCardState extends State<_InningCard> {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontFamily: FfTokens.fontFamily,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.8,
+                      fontSize: footer ? 10 : 11,
+                      fontWeight: footer ? FontWeight.w700 : FontWeight.w600,
+                      letterSpacing: footer ? 1.4 : 0.8,
                       height: 1,
                       color: timingOn
                           ? const Color(0xFF6A6E73)

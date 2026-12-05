@@ -1081,10 +1081,19 @@ class BluetoothRemoteHost extends ChangeNotifier {
             savedAt: entry.savedAt,
           ),
       ],
-      quickVerbs: [
-        for (final key in c.quickVerbKeys.take(CaptionV2Controller.quickVerbLimit))
-          if (c.verbDefinition(key) != null) key,
-      ],
+      quickVerbs: () {
+        final keys = [
+          for (final key
+              in c.quickVerbKeys.take(CaptionV2Controller.quickVerbLimit))
+            if (c.verbDefinition(key) != null) key,
+        ];
+        keys.sort((a, b) {
+          final la = c.verbDefinition(a)?.label ?? a;
+          final lb = c.verbDefinition(b)?.label ?? b;
+          return la.toLowerCase().compareTo(lb.toLowerCase());
+        });
+        return keys;
+      }(),
     );
   }
 

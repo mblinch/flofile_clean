@@ -18,8 +18,12 @@ class FfTokens extends ThemeExtension<FfTokens> {
   /// Verb / action text in the caption — soft teal, distinct from [firebar].
   static const captionVerb = Color(0xFF7EC8D8);
 
-  /// Surfaces — soft cool slate (blue kept, but less saturated than before).
-  static const nocturneBg = Color(0xFF101315);
+  /// Surfaces — soft cool slate (same values as Big Picture / remote).
+  /// Near-black ground behind grey cards (Big Picture stage / remote panel).
+  static const nocturneDeep = Color(0xFF0B0E10);
+  /// Photo stage surround (Big Picture preview well).
+  static const nocturneStage = Color(0xFF0B0D0F);
+  static const nocturneBg = nocturneDeep;
   static const nocturneEl = Color(0xFF181D22);
   static const nocturneSf = Color(0xFF1E242A);
   static const nocturneHv = Color(0xFF2A3035);
@@ -28,7 +32,7 @@ class FfTokens extends ThemeExtension<FfTokens> {
   static const nocturneSunken = Color(0xFF262D35);
 
   /// Picture-preview chrome (headers + photo surround).
-  static const photoHeader = Color(0xFF101418);
+  static const photoHeader = nocturneStage;
 
   /// Selected / soft accent fills
   static const nocturneAccentSoft = Color(0xFF20313C);
@@ -36,7 +40,8 @@ class FfTokens extends ThemeExtension<FfTokens> {
   static const nocturneAccentEdge = Color(0xFF3A6076);
   static const nocturneAccentDeep = Color(0xFF2A4858);
 
-  /// Lines — rgba(232,238,244,…)
+  /// Lines — rgba(232,238,244,…) / Big Picture hairline white@.07
+  static const nocturneHairline = Color(0x12FFFFFF);
   static const nocturneLn = Color(0x1EE8EEF4); // .12
   static const nocturneLn2 = Color(0x2EE8EEF4); // .18
 
@@ -82,20 +87,17 @@ class FfTokens extends ThemeExtension<FfTokens> {
   /// Soft heading spotlight (accent @ 0.18).
   static const glow = Color(0x2E4A7A96);
 
-  /// Soft grey rim for player / caption panels (border + glow).
-  static const panelOutline = Color(0xFF5A6570);
+  /// Soft rim for player / caption panels — Big Picture hairline, not grey chrome.
+  static const panelOutline = nocturneHairline;
 
-  /// Soft grey rim glow for outlined panels (players, caption).
+  /// Soft rim glow for outlined panels (players, caption). Kept subtle so
+  /// Captioning cards sit on the near-black ground like Big Picture remote cards.
   static List<BoxShadow> panelGlow([Color color = panelOutline]) => [
         BoxShadow(
-          color: color.withValues(alpha: 0.28),
-          blurRadius: 14,
+          color: Colors.black.withValues(alpha: 0.35),
+          blurRadius: 10,
           spreadRadius: 0,
-        ),
-        BoxShadow(
-          color: color.withValues(alpha: 0.14),
-          blurRadius: 28,
-          spreadRadius: 1,
+          offset: const Offset(0, 1),
         ),
       ];
 
@@ -137,9 +139,14 @@ class FfTokens extends ThemeExtension<FfTokens> {
         Shadow(
           color: favourite
               ? const Color(0x8CE8C547)
-              : color.withValues(alpha: 0.35),
-          blurRadius: favourite ? 8 : (selected ? 10 : 6),
+              : color.withValues(alpha: selected ? 0.55 : 0.42),
+          blurRadius: favourite ? 10 : (selected ? 14 : 10),
         ),
+        if (!favourite)
+          Shadow(
+            color: color.withValues(alpha: 0.18),
+            blurRadius: selected ? 22 : 16,
+          ),
       ];
 
   @Deprecated('Use panelGlow')

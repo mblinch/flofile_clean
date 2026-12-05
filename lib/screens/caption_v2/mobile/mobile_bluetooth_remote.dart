@@ -10,6 +10,7 @@ import '../../../services/bluetooth_remote/bluetooth_remote_client.dart';
 import '../../../services/bluetooth_remote/local_remote_facade.dart';
 import '../../../services/bluetooth_remote/remote_protocol.dart';
 import '../../../services/preferences_service.dart';
+import '../../../theme/ff_tokens.dart';
 import '../../../widgets/flo_loading_rocket.dart';
 import '../data/caption_history.dart';
 import '../data/caption_v2_controller.dart';
@@ -148,9 +149,11 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
   static const _playerGap = 5.0;
   static const _rosterCols = 7;
   static const _rosterTileHMin = 30.0;
+  /// Jersey-range label + glowing rule above each roster row (matches captioning).
+  static const _rangeLabelH = 15.0;
   static const _contentPad = 12.0;
   /// Near-black behind the grey cards and bottom dock.
-  static const _panelBg = Color(0xFF0B0E10);
+  static const _panelBg = FfTokens.nocturneDeep;
   /// rgba(255,255,255,.07)
   static const _hairline = Color(0x12FFFFFF);
   /// White at 3% over a grey card (header / period / tabs).
@@ -1123,6 +1126,9 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
         add(v);
       }
     }
+    out.sort(
+      (a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()),
+    );
     return out;
   }
 
@@ -1153,11 +1159,6 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
 
   Widget _quickVerbsRow(RemoteSessionState s) {
     final quick = _quickVerbs(s);
-    // + Add tracks curated slots, not auto-fill padding.
-    final curatedCount = s.quickVerbs.where((key) {
-      return s.verbs.any((v) => v.key == key);
-    }).length;
-    final showAdd = curatedCount < _quickVerbCount;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -1167,51 +1168,65 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
       ),
       // ~2 wrap lines (~56 px content) at remote width — GestureDetector
       // chips avoid Material min-tap bloat that was shoving verbs onto 3–4 lines.
-      child: Wrap(
-        alignment: WrapAlignment.center,
-        runAlignment: WrapAlignment.center,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 0,
-        runSpacing: 0,
+      child: Stack(
+        clipBehavior: Clip.none,
         children: [
-          const Padding(
-            padding: EdgeInsets.only(right: 3),
-            child: Icon(
-              PhosphorIconsFill.star,
-              size: 13,
-              color: _quickStarInk,
-              shadows: [
-                Shadow(
-                  color: Color(0x807FB4CF),
-                  blurRadius: 8,
-                ),
+          // Equal side insets keep verbs centered between corner star and edit.
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 22),
+            child: Wrap(
+              alignment: WrapAlignment.center,
+              runAlignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 0,
+              runSpacing: 0,
+              children: [
+                for (var i = 0; i < quick.length; i++) ...[
+                  _QuickVerbStripWord(
+                    label: quick[i].label,
+                    selected: s.selectedVerb == quick[i].key,
+                    pinned: s.pinnedVerb == quick[i].key,
+                    showDot: i < quick.length - 1,
+                    onTap: () => unawaited(
+                      _tapAsync(() => _selectVerbFromRemote(quick[i].key)),
+                    ),
+                    onLongPress: () => unawaited(
+                      _tapAsync(() => _client.toggleVerbPin(quick[i].key)),
+                    ),
+                    onSecondaryTap: () => unawaited(
+                      _tapAsync(() => _client.toggleQuickVerb(quick[i].key)),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
-          for (var i = 0; i < quick.length; i++) ...[
-            _QuickVerbStripWord(
-              label: quick[i].label,
-              selected: s.selectedVerb == quick[i].key,
-              pinned: s.pinnedVerb == quick[i].key,
-              showDot: i < quick.length - 1,
-              onTap: () => unawaited(
-                _tapAsync(() => _selectVerbFromRemote(quick[i].key)),
-              ),
-              onLongPress: () => unawaited(
-                _tapAsync(() => _client.toggleVerbPin(quick[i].key)),
-              ),
-              onSecondaryTap: () => unawaited(
-                _tapAsync(() => _client.toggleQuickVerb(quick[i].key)),
-              ),
-            ),
-          ],
-          if (showAdd)
-            Padding(
-              padding: EdgeInsets.only(left: quick.isEmpty ? 0 : 3),
-              child: _QuickVerbAddChip(
-                onTap: () => unawaited(_openQuickVerbPicker()),
+          const Positioned(
+            top: 0,
+            left: 0,
+            child: SizedBox(
+              width: 22,
+              height: 22,
+              child: Icon(
+                PhosphorIconsFill.star,
+                size: 13,
+                color: _quickStarInk,
+                shadows: [
+                  Shadow(
+                    color: Color(0x807FB4CF),
+                    blurRadius: 8,
+                  ),
+                ],
               ),
             ),
+          ),
+          Positioned(
+            top: 0,
+            right: 0,
+            child: _QuickVerbEditChip(
+              onTap: () => unawaited(_openQuickVerbPicker()),
+            ),
+          ),
         ],
       ),
     );
@@ -1281,6 +1296,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
 
           // Pick columns closest to square, then stretch tile height so the
           // filled rows always consume the full roster area (no empty gap).
+          // Each row also carries a jersey-range index label.
           var bestCols = _rosterCols;
           var bestScore = double.infinity;
           for (var cols = 4; cols <= 8; cols++) {
@@ -1288,8 +1304,10 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
             if (gridWidth <= 0 || gridHeight <= 0) break;
             final tileW =
                 (gridWidth - (cols - 1) * _playerGap) / cols;
-            final tileH =
-                (gridHeight - (rows - 1) * _playerGap) / rows;
+            final tileH = (gridHeight -
+                    rows * _rangeLabelH -
+                    (rows - 1) * _playerGap) /
+                rows;
             if (tileW < _rosterTileHMin || tileH < _rosterTileHMin) {
               continue;
             }
@@ -1303,14 +1321,17 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
           final rows =
               ((count + bestCols - 1) ~/ bestCols).clamp(1, 99);
           // Scroll only when min-size tiles can't fit; otherwise fill height.
-          final minContentH =
-              rows * _rosterTileHMin + (rows - 1) * _playerGap;
+          final minContentH = rows * (_rosterTileHMin + _rangeLabelH) +
+              (rows - 1) * _playerGap;
           final needsScroll = minContentH > gridHeight + 0.5;
           final tileHeight = needsScroll
               ? _rosterTileHMin
               : math.max(
                   _rosterTileHMin,
-                  (gridHeight - (rows - 1) * _playerGap) / rows,
+                  (gridHeight -
+                          rows * _rangeLabelH -
+                          (rows - 1) * _playerGap) /
+                      rows,
                 );
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2811,6 +2832,92 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     );
   }
 
+  /// Number-sorted chunks for range labels (e.g. "3–20") above each row.
+  List<({String title, List<RemotePlayerInfo> players})> _numberSortedRows(
+    List<RemotePlayerInfo> players, {
+    required int columns,
+  }) {
+    final cols = columns.clamp(1, 12);
+    final sorted = List<RemotePlayerInfo>.from(players)
+      ..sort((a, b) {
+        final an = int.tryParse(a.jersey.trim());
+        final bn = int.tryParse(b.jersey.trim());
+        if (an != null && bn != null) return an.compareTo(bn);
+        if (an != null) return -1;
+        if (bn != null) return 1;
+        return a.jersey.compareTo(b.jersey);
+      });
+    final out = <({String title, List<RemotePlayerInfo> players})>[];
+    for (var i = 0; i < sorted.length; i += cols) {
+      final end = i + cols > sorted.length ? sorted.length : i + cols;
+      final row = sorted.sublist(i, end);
+      out.add((title: _rangeLabelFor(row), players: row));
+    }
+    return out;
+  }
+
+  String _rangeLabelFor(List<RemotePlayerInfo> row) {
+    int? min;
+    int? max;
+    for (final p in row) {
+      final n = int.tryParse(p.jersey.trim());
+      if (n == null) continue;
+      min = min == null ? n : math.min(min, n);
+      max = max == null ? n : math.max(max, n);
+    }
+    if (min == null || max == null) return row.first.jersey;
+    if (min == max) return '$min';
+    return '$min–$max';
+  }
+
+  Widget _rangeLabelRow(String title, {required bool isFirst}) {
+    final ink = MobileDesign.textMuted;
+    final label = Text(
+      title,
+      style: TextStyle(
+        fontFamily: MobileDesign.font,
+        fontSize: 13.5,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0.4,
+        height: 1,
+        color: ink,
+        fontFeatures: MobileDesign.tabular,
+      ),
+    );
+    final rule = Container(
+      height: 1,
+      decoration: BoxDecoration(
+        color: MobileDesign.text.withValues(alpha: 0.14),
+        boxShadow: [
+          BoxShadow(
+            color: MobileDesign.text.withValues(alpha: 0.28),
+            blurRadius: 6,
+            spreadRadius: 0.5,
+          ),
+        ],
+      ),
+    );
+    return SizedBox(
+      height: _rangeLabelH,
+      child: Padding(
+        padding: EdgeInsets.only(
+          top: isFirst ? 0 : 1,
+          bottom: 1,
+          left: 1,
+          right: 1,
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            label,
+            const SizedBox(width: 6),
+            Expanded(child: rule),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _playerGrid({
     required List<RemotePlayerInfo> players,
     required List<String> selected,
@@ -2835,145 +2942,184 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
         ),
       );
     }
-    return GridView.builder(
-      padding: EdgeInsets.zero,
-      clipBehavior: Clip.none,
+
+    final rows = _numberSortedRows(players, columns: columns);
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < rows.length; i++) ...[
+          if (i > 0) const SizedBox(height: _playerGap),
+          _rangeLabelRow(rows[i].title, isFirst: i == 0),
+          SizedBox(
+            height: tileHeight,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var col = 0; col < columns; col++) ...[
+                  if (col > 0) const SizedBox(width: _playerGap),
+                  Expanded(
+                    child: col < rows[i].players.length
+                        ? _playerTile(
+                            rows[i].players[col],
+                            selected: selected,
+                            pinnedCode: pinnedCode,
+                            nameSize: nameSize,
+                            numberSize: numberSize,
+                            radius: radius,
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+
+    if (!scrollable && expand) {
+      return body;
+    }
+    return SingleChildScrollView(
       primary: false,
       physics: scrollable
           ? const BouncingScrollPhysics()
           : const NeverScrollableScrollPhysics(),
-      shrinkWrap: !expand && !scrollable,
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: columns,
-        mainAxisSpacing: _playerGap,
-        crossAxisSpacing: _playerGap,
-        mainAxisExtent: tileHeight,
-      ),
-      itemCount: players.length,
-      itemBuilder: (context, index) {
-        final p = players[index];
-        final on = selected.contains(p.code);
-        final pinned = pinnedCode == p.code;
-        final goalie = p.isGoalie;
-        final short = _playerSurname(p.name);
-        Color borderColor = Colors.transparent;
-        if (on) {
-          borderColor = MobileDesign.accentBright;
-        } else if (pinned) {
-          borderColor = MobileDesign.accentEdge;
-        }
-        return Stack(
-          clipBehavior: Clip.none,
-          children: [
-            Material(
-              color: on ? MobileDesign.accentSoft : _rosterChip,
-              borderRadius: BorderRadius.circular(radius),
-              child: InkWell(
-                // Don't await BLE — optimistic toggle updates the tile immediately.
-                // Tap again on a selected player deselects (host + client toggle).
-                // Long-press / right-click (desktop Big Picture) pins.
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  unawaited(_client.selectPlayer(p.code));
-                },
-                onLongPress: () {
-                  HapticFeedback.selectionClick();
-                  unawaited(_client.togglePlayerPin(p.code));
-                },
-                onSecondaryTap: () {
-                  HapticFeedback.selectionClick();
-                  unawaited(_client.togglePlayerPin(p.code));
-                },
-                borderRadius: BorderRadius.circular(radius),
-                child: SizedBox.expand(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(radius),
-                      border: Border.all(color: borderColor),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 3),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          _RemoteFitText(
-                            short,
-                            maxLines: 1,
-                            textAlign: TextAlign.center,
-                            minFontSize: 6.5,
-                            style: TextStyle(
-                              fontFamily: MobileDesign.font,
-                              fontSize: nameSize,
-                              fontWeight: FontWeight.w600,
-                              letterSpacing: 0.45,
-                              height: 1.05,
-                              color: on
-                                  ? _selectedName
-                                  : const Color(0xFF959AA0),
-                            ),
-                          ),
-                          const SizedBox(height: 1),
-                          Text(
-                            p.jersey,
-                            maxLines: 1,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontFamily: MobileDesign.font,
-                              fontSize: numberSize,
-                              fontWeight: FontWeight.w800,
-                              height: 1.08,
-                              letterSpacing: -0.02 * numberSize,
-                              fontFeatures: MobileDesign.tabular,
-                              color: on
-                                  ? _selectedLabel
-                                  : MobileDesign.text,
-                            ),
-                          ),
-                        ],
+      child: body,
+    );
+  }
+
+  Widget _playerTile(
+    RemotePlayerInfo p, {
+    required List<String> selected,
+    required String? pinnedCode,
+    required double nameSize,
+    required double numberSize,
+    required double radius,
+  }) {
+    final on = selected.contains(p.code);
+    final pinned = pinnedCode == p.code;
+    final goalie = p.isGoalie;
+    final short = _playerSurname(p.name);
+    final numberColor = on ? _selectedLabel : MobileDesign.text;
+    Color borderColor = Colors.transparent;
+    if (on) {
+      borderColor = MobileDesign.accentBright;
+    } else if (pinned) {
+      borderColor = MobileDesign.accentEdge;
+    }
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Material(
+          color: on ? MobileDesign.accentSoft : _rosterChip,
+          borderRadius: BorderRadius.circular(radius),
+          child: InkWell(
+            // Don't await BLE — optimistic toggle updates the tile immediately.
+            // Tap again on a selected player deselects (host + client toggle).
+            // Long-press / right-click (desktop Big Picture) pins.
+            onTap: () {
+              HapticFeedback.selectionClick();
+              unawaited(_client.selectPlayer(p.code));
+            },
+            onLongPress: () {
+              HapticFeedback.selectionClick();
+              unawaited(_client.togglePlayerPin(p.code));
+            },
+            onSecondaryTap: () {
+              HapticFeedback.selectionClick();
+              unawaited(_client.togglePlayerPin(p.code));
+            },
+            borderRadius: BorderRadius.circular(radius),
+            child: SizedBox.expand(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(radius),
+                  border: Border.all(color: borderColor),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _RemoteFitText(
+                        short,
+                        maxLines: 1,
+                        textAlign: TextAlign.center,
+                        minFontSize: 6.5,
+                        style: TextStyle(
+                          fontFamily: MobileDesign.font,
+                          fontSize: nameSize,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.45,
+                          height: 1.05,
+                          color: on
+                              ? _selectedName
+                              : const Color(0xFF959AA0),
+                        ),
                       ),
-                    ),
+                      const SizedBox(height: 1),
+                      Text(
+                        p.jersey,
+                        maxLines: 1,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontFamily: MobileDesign.font,
+                          fontSize: numberSize,
+                          fontWeight: FontWeight.w800,
+                          height: 1.08,
+                          letterSpacing: -0.02 * numberSize,
+                          fontFeatures: MobileDesign.tabular,
+                          color: numberColor,
+                          shadows: FfTokens.jerseyGlow(
+                            color: numberColor,
+                            selected: on,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
             ),
-            if (pinned)
-              const Positioned(
-                top: -5,
-                right: -4,
-                child: _RemotePinBadge(),
-              ),
-            // Same bottom-right G mark as desktop roster polish tiles.
-            if (goalie)
-              Positioned(
-                right: 2,
-                bottom: 2,
-                child: Opacity(
-                  opacity: 0.7,
-                  child: Container(
-                    width: 10,
-                    height: 10,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: MobileDesign.accentEdge,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                    child: const Text(
-                      'G',
-                      style: TextStyle(
-                        fontFamily: MobileDesign.font,
-                        fontSize: 7,
-                        fontWeight: FontWeight.w800,
-                        height: 1,
-                        color: Colors.white,
-                      ),
-                    ),
+          ),
+        ),
+        if (pinned)
+          const Positioned(
+            top: -5,
+            right: -4,
+            child: _RemotePinBadge(),
+          ),
+        // Same bottom-right G mark as desktop roster polish tiles.
+        if (goalie)
+          Positioned(
+            right: 2,
+            bottom: 2,
+            child: Opacity(
+              opacity: 0.7,
+              child: Container(
+                width: 10,
+                height: 10,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: MobileDesign.accentEdge,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+                child: const Text(
+                  'G',
+                  style: TextStyle(
+                    fontFamily: MobileDesign.font,
+                    fontSize: 7,
+                    fontWeight: FontWeight.w800,
+                    height: 1,
+                    color: Colors.white,
                   ),
                 ),
               ),
-          ],
-        );
-      },
+            ),
+          ),
+      ],
     );
   }
 
@@ -3507,9 +3653,9 @@ class _QuickVerbStripWord extends StatelessWidget {
   }
 }
 
-/// Dashed "+ Add" at the end of the quick-verb strip (when under 10).
-class _QuickVerbAddChip extends StatelessWidget {
-  const _QuickVerbAddChip({required this.onTap});
+/// Edit control in the top-right of the quick-verb strip.
+class _QuickVerbEditChip extends StatelessWidget {
+  const _QuickVerbEditChip({required this.onTap});
 
   final VoidCallback onTap;
 
@@ -3521,73 +3667,18 @@ class _QuickVerbAddChip extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(7),
-        child: CustomPaint(
-          painter: _QuickVerbDashedBorderPainter(
-            color: const Color(0x735A8EAB), // rgba(90,142,171,.45)
-            radius: 7,
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  PhosphorIconsBold.plus,
-                  size: 12,
-                  color: MobileDesign.accentBright,
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  'Add',
-                  style: TextStyle(
-                    fontFamily: MobileDesign.font,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    height: 1,
-                    color: MobileDesign.accentBright,
-                  ),
-                ),
-              ],
-            ),
+        child: const SizedBox(
+          width: 22,
+          height: 22,
+          child: Icon(
+            PhosphorIconsBold.pencilSimple,
+            size: 13,
+            color: MobileDesign.accentBright,
           ),
         ),
       ),
     );
   }
-}
-
-class _QuickVerbDashedBorderPainter extends CustomPainter {
-  _QuickVerbDashedBorderPainter({required this.color, required this.radius});
-
-  final Color color;
-  final double radius;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rrect = RRect.fromRectAndRadius(
-      Offset.zero & size,
-      Radius.circular(radius),
-    );
-    final path = Path()..addRRect(rrect);
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1;
-    const dash = 3.0;
-    const gap = 2.5;
-    for (final metric in path.computeMetrics()) {
-      var dist = 0.0;
-      while (dist < metric.length) {
-        final next = (dist + dash).clamp(0.0, metric.length);
-        canvas.drawPath(metric.extractPath(dist, next), paint);
-        dist = next + gap;
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _QuickVerbDashedBorderPainter oldDelegate) =>
-      oldDelegate.color != color || oldDelegate.radius != radius;
 }
 
 /// Picker to add/remove curated quick verbs (uses [toggleQuickVerb]).

@@ -475,11 +475,14 @@ class EffectiveVerbCatalog {
     allVerbs.sort(
       (a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()),
     );
+    final favoriteVerbs = [
+      for (final key in favoriteKeyOrder)
+        if (byKey.containsKey(key)) byKey[key]!,
+    ]..sort(
+        (a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()),
+      );
     final effective = <String, List<EffectiveVerb>>{
-      'Favorites': [
-        for (final key in favoriteKeyOrder)
-          if (byKey.containsKey(key)) byKey[key]!,
-      ],
+      'Favorites': favoriteVerbs,
     };
     for (final category in orderedCategories) {
       final verbs = [

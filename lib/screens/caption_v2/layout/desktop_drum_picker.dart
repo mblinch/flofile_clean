@@ -16,8 +16,7 @@ import '../widgets/base_row.dart';
 import '../widgets/celebration_dropdown.dart';
 import '../widgets/custom_name_entry.dart';
 import '../widgets/rbi_row.dart';
-import '../widgets/roster_coach_footer.dart';
-import '../widgets/team_players_button.dart';
+import '../widgets/roster_also_row.dart';
 import '../widgets/verb_tile.dart';
 import 'caption_v2_verb_editor.dart';
 import 'verb_accordion.dart';
@@ -460,10 +459,8 @@ class _DrumPickerState extends State<DrumPicker> {
     final players = homePlayers.length >= awayPlayers.length
         ? homePlayers
         : awayPlayers;
-    // Subjects strip + optional Coaching strip (same height language).
-    final hasStaff =
-        controller.homeStaff.isNotEmpty || controller.awayStaff.isNotEmpty;
-    final subjectDockH = 42.0 + (hasStaff ? 50.0 : 0.0);
+    // ALSO chip row (staff + Players/Team/Teammates) — one strip.
+    final subjectDockH = 8.0 + RosterAlsoRow.height + 8.0;
     final avail = box.size.height - subjectDockH;
     if (avail <= 0 || players.isEmpty) return;
 
@@ -895,6 +892,10 @@ class _DrumPickerState extends State<DrumPicker> {
     );
   }
 
+  /// Near-black behind number chips — same as Big Picture roster card so
+  /// chips (#242B32) pop harder.
+  static const _rosterCardBg = Color(0xFF0C0F12);
+
   Widget _columnShell({
     required FfTokens tokens,
     required bool armed,
@@ -904,11 +905,11 @@ class _DrumPickerState extends State<DrumPicker> {
   }) {
     return Container(
       decoration: BoxDecoration(
-        color: tokens.surface,
+        color: _rosterCardBg,
         borderRadius: BorderRadius.circular(FfTokens.radiusCard),
         border: armed
             ? Border.all(color: tokens.accent, width: FfTokens.focusOutlineWidth)
-            : null,
+            : Border.all(color: FfTokens.nocturneHairline),
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(FfTokens.radiusCard),
@@ -988,22 +989,9 @@ class _DrumPickerState extends State<DrumPicker> {
               item.jerseyNumber == player.jerseyNumber,
         );
 
-    Widget subjectDock() => Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            RosterCoachFooter(
-              controller: controller,
-              isHome: isHome,
-              tokens: tokens,
-              compactPadding: true,
-            ),
-            TeamPlayersButton(
-              controller: controller,
-              isHome: isHome,
-              tokens: tokens,
-              compactTop: controller.staffForSide(isHome: isHome).isNotEmpty,
-            ),
-          ],
+    Widget subjectDock() => RosterAlsoRow(
+          controller: controller,
+          isHome: isHome,
         );
 
     Widget playerList() {
@@ -1421,7 +1409,7 @@ class _DrumPickerState extends State<DrumPicker> {
         final showCelebration = selectedKey != null &&
             controller.verbNeedsCelebration(selectedKey);
         // Flush with roster lanes — same 36px top bar, no extra top pad, so
-        // the first jersey-range rule lines up with History.
+        // the first jersey-range rule lines up with Quick verbs.
         return Column(
           children: [
             _verbTopLine(tokens),
@@ -1543,24 +1531,25 @@ class _DrumPickerState extends State<DrumPicker> {
         : listVerbs
             .indexWhere((v) => v.key == controller.selectedVerb)
             .clamp(0, listVerbs.length - 1);
-    final history = _azHistoryVerbs();
+    final quick = _azQuickVerbs();
     final mode = controller.verbIndexFilterMode;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (history.isNotEmpty)
-          _AzHistoryStrip(
-            verbs: history,
-            tokens: tokens,
-            selectedKey: controller.selectedVerb,
-            onPick: (verb) {
-              _arm(DrumLane.verbs);
-              final index = listVerbs.indexWhere((v) => v.key == verb.key);
-              if (index >= 0) _setIndex(DrumLane.verbs, index);
-              controller.selectVerb(verb.key);
-            },
-          ),
+        _AzQuickVerbsStrip(
+          verbs: quick,
+          tokens: tokens,
+          selectedKey: controller.selectedVerb,
+          onEdit: () => unawaited(_openAzQuickVerbPicker()),
+          onPick: (verb) {
+            _arm(DrumLane.verbs);
+            final index = listVerbs.indexWhere((v) => v.key == verb.key);
+            if (index >= 0) _setIndex(DrumLane.verbs, index);
+            controller.selectVerb(verb.key);
+          },
+          onRemove: (verb) => unawaited(controller.toggleQuickVerb(verb.key)),
+        ),
         Expanded(
           key: _azListBodyKey,
           child: listVerbs.isEmpty && !searching
@@ -1632,20 +1621,46 @@ class _DrumPickerState extends State<DrumPicker> {
     }
   }
 
-  List<EffectiveVerb> _azHistoryVerbs() {
-    if (!controller.verbIndexShowHistory) return const [];
-    final limit = controller.verbIndexHistoryLimit.clamp(
-      1,
-      CaptionV2Controller.verbIndexHistoryLimitMax,
-    );
+  List<EffectiveVerb> _azQuickVerbs() {
     final out = <EffectiveVerb>[];
-    for (final key in controller.verbIndexHistory) {
+    for (final key in controller.quickVerbKeys) {
       final verb = controller.verbDefinition(key);
       if (verb == null) continue;
       out.add(verb);
-      if (out.length >= limit) break;
+      if (out.length >= CaptionV2Controller.quickVerbLimit) break;
     }
+    out.sort(
+      (a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()),
+    );
     return out;
+  }
+
+  Future<void> _openAzQuickVerbPicker() async {
+    final verbs = <EffectiveVerb>[
+      for (final entry in controller.verbDefinitionsByCategory.entries)
+        if (entry.key != 'Favorites' && entry.key != 'All')
+          ...entry.value,
+    ];
+    final seen = <String>{};
+    final unique = <EffectiveVerb>[
+      for (final v in verbs)
+        if (seen.add(v.key)) v,
+    ]..sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()));
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return _AzQuickVerbPickerDialog(
+          verbs: unique,
+          isQuick: controller.isQuickVerb,
+          canAddMore: () =>
+              controller.quickVerbKeys.length <
+              CaptionV2Controller.quickVerbLimit,
+          onToggle: (key) => controller.toggleQuickVerb(key),
+        );
+      },
+    );
+    if (mounted) setState(() {});
   }
 
   List<(String, List<EffectiveVerb>)> _azCategoryBands({
@@ -1676,18 +1691,22 @@ class _DrumPickerState extends State<DrumPicker> {
   }
 }
 
-class _AzHistoryStrip extends StatelessWidget {
-  const _AzHistoryStrip({
+class _AzQuickVerbsStrip extends StatelessWidget {
+  const _AzQuickVerbsStrip({
     required this.verbs,
     required this.tokens,
     required this.selectedKey,
+    required this.onEdit,
     required this.onPick,
+    required this.onRemove,
   });
 
   final List<EffectiveVerb> verbs;
   final FfTokens tokens;
   final String? selectedKey;
+  final VoidCallback onEdit;
   final ValueChanged<EffectiveVerb> onPick;
+  final ValueChanged<EffectiveVerb> onRemove;
 
   @override
   Widget build(BuildContext context) {
@@ -1699,43 +1718,177 @@ class _AzHistoryStrip extends StatelessWidget {
       ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Stack(
           children: [
             Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: PhosphorIcon(
-                PhosphorIconsRegular.clockCounterClockwise,
-                size: 12,
-                color: FfTokens.accentHover,
-              ),
+              padding: const EdgeInsets.only(right: 22),
+              child: verbs.isEmpty
+                  ? const Text(
+                      '—',
+                      style: TextStyle(
+                        fontFamily: FfTokens.fontFamily,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w400,
+                        color: FfTokens.nocturneT3,
+                        decoration: TextDecoration.none,
+                      ),
+                    )
+                  : Wrap(
+                      spacing: 4,
+                      runSpacing: 4,
+                      children: [
+                        for (final verb in verbs)
+                          GestureDetector(
+                            onTap: () => onPick(verb),
+                            onSecondaryTap: () => onRemove(verb),
+                            child: Text(
+                              verb.label,
+                              style: TextStyle(
+                                fontFamily: FfTokens.fontFamily,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                color: selectedKey == verb.key
+                                    ? tokens.text
+                                    : tokens.text.withValues(alpha: 0.78),
+                                decoration: TextDecoration.none,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
             ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  for (final verb in verbs)
-                    GestureDetector(
-                      onTap: () => onPick(verb),
-                      child: Text(
-                        verb.label,
-                        style: TextStyle(
-                          fontFamily: FfTokens.fontFamily,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          color: selectedKey == verb.key
-                              ? tokens.text
-                              : tokens.text.withValues(alpha: 0.78),
-                          decoration: TextDecoration.none,
-                        ),
+            Positioned(
+              top: 0,
+              right: 0,
+              child: Tooltip(
+                message: 'Edit quick verbs',
+                waitDuration: const Duration(milliseconds: 400),
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    onTap: onEdit,
+                    borderRadius: BorderRadius.circular(7),
+                    child: const SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: Icon(
+                        PhosphorIconsBold.pencilSimple,
+                        size: 13,
+                        color: FfTokens.accentHover,
                       ),
                     ),
-                ],
+                  ),
+                ),
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AzQuickVerbPickerDialog extends StatefulWidget {
+  const _AzQuickVerbPickerDialog({
+    required this.verbs,
+    required this.isQuick,
+    required this.canAddMore,
+    required this.onToggle,
+  });
+
+  final List<EffectiveVerb> verbs;
+  final bool Function(String key) isQuick;
+  final bool Function() canAddMore;
+  final Future<void> Function(String key) onToggle;
+
+  @override
+  State<_AzQuickVerbPickerDialog> createState() =>
+      _AzQuickVerbPickerDialogState();
+}
+
+class _AzQuickVerbPickerDialogState extends State<_AzQuickVerbPickerDialog> {
+  static const _starInk = Color(0xFF7FB4CF);
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: FfTokens.nocturneSf,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: const BorderSide(color: FfTokens.nocturneLn),
+      ),
+      titlePadding: const EdgeInsets.fromLTRB(16, 14, 8, 0),
+      contentPadding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+      title: Row(
+        children: [
+          const PhosphorIcon(
+            PhosphorIconsFill.star,
+            size: 16,
+            color: _starInk,
+          ),
+          const SizedBox(width: 8),
+          const Expanded(
+            child: Text(
+              'Quick verbs',
+              style: TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFFE8EEF4),
+                decoration: TextDecoration.none,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text(
+              'Done',
+              style: TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontWeight: FontWeight.w600,
+                color: FfTokens.accentHover,
+              ),
+            ),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 340,
+        height: 420,
+        child: ListView.builder(
+          itemCount: widget.verbs.length,
+          itemBuilder: (context, i) {
+            final v = widget.verbs[i];
+            final on = widget.isQuick(v.key);
+            final lockedOut = !on && !widget.canAddMore();
+            return ListTile(
+              dense: true,
+              enabled: on || !lockedOut,
+              onTap: lockedOut
+                  ? null
+                  : () async {
+                      await widget.onToggle(v.key);
+                      if (mounted) setState(() {});
+                    },
+              leading: PhosphorIcon(
+                on ? PhosphorIconsFill.star : PhosphorIconsRegular.star,
+                size: 16,
+                color: on ? _starInk : FfTokens.nocturneT3,
+              ),
+              title: Text(
+                v.label,
+                style: TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w500,
+                  color: lockedOut
+                      ? FfTokens.nocturneT3
+                      : const Color(0xFFE8EEF4),
+                  decoration: TextDecoration.none,
+                ),
+              ),
+            );
+          },
         ),
       ),
     );
@@ -3792,6 +3945,13 @@ class _PolishGridTile extends StatefulWidget {
 class _PolishGridTileState extends State<_PolishGridTile> {
   bool _hovered = false;
 
+  /// Match Big Picture / remote number chips.
+  static const _chip = Color(0xFF242B32);
+  static const _chipHover = Color(0xFF2A3138);
+  static const _selectedLabel = Color(0xFFCFE7F3);
+  static const _selectedName = Color(0xFF9FC7DB);
+  static const _radius = 11.0;
+
   @override
   Widget build(BuildContext context) {
     // Pin badge stays; selection highlight only when actually selected.
@@ -3799,16 +3959,18 @@ class _PolishGridTileState extends State<_PolishGridTile> {
     final goalie = _RosterPolish.isGoalie(widget.player);
     final fill = selected
         ? FfTokens.nocturneAccentSoft
-        : (_hovered ? const Color(0xFF2A3138) : const Color(0xFF232A31));
-    final border = selected
-        ? FfTokens.nocturneAccentEdge
-        : const Color(0x0DE8EEF4);
-    final nameColor =
-        selected ? const Color(0xFF9FC3D6) : FfTokens.nocturneT2;
+        : (_hovered ? _chipHover : _chip);
+    Color borderColor = Colors.transparent;
+    if (selected) {
+      borderColor = FfTokens.accentHover; // bright accent ring
+    } else if (widget.pinned) {
+      borderColor = FfTokens.nocturneAccentEdge;
+    }
+    final nameColor = selected ? _selectedName : FfTokens.nocturneT2;
     final favGlow = widget.favoritesMode && widget.favorite;
     final numberColor = favGlow
         ? FfTokens.gold
-        : (selected ? Colors.white : const Color(0xFFF2F6FA));
+        : (selected ? _selectedLabel : FfTokens.nocturneTx);
     final last = _RosterPolish.lastName(widget.player).toUpperCase();
     final jersey = widget.player.jerseyNumber?.trim();
     final jerseyLabel =
@@ -3826,61 +3988,55 @@ class _PolishGridTileState extends State<_PolishGridTile> {
             ? null
             : (details) => widget.onSecondaryTap!(details.globalPosition),
         child: Stack(
+          clipBehavior: Clip.none,
           children: [
             AnimatedContainer(
               duration: const Duration(milliseconds: 120),
               height: widget.height,
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 3),
               decoration: BoxDecoration(
                 color: fill,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: border, width: 1),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color(0x0DFFFFFF),
-                    blurRadius: 0,
-                    offset: Offset(0, 1),
-                  ),
-                ],
+                borderRadius: BorderRadius.circular(_radius),
+                border: Border.all(color: borderColor, width: 1),
               ),
-              clipBehavior: Clip.hardEdge,
+              // Soft clip so jersey text-shadow glow can bloom past the tile.
+              clipBehavior: Clip.none,
               child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: _FittingLastName(
-                      text: last,
-                      color: nameColor,
-                    ),
+                  _FittingLastName(
+                    text: last,
+                    color: nameColor,
+                    letterSpacing: 0.45,
+                    weight: FontWeight.w600,
                   ),
+                  const SizedBox(height: 1),
                   // Scale the number down to the tile — never clip digits.
                   Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.only(bottom: 1),
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.center,
-                        child: Text(
-                          jerseyLabel,
-                          maxLines: 1,
-                          softWrap: false,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontFamily: FfTokens.fontFamily,
-                            fontSize: widget.jerseyFontSize,
-                            fontWeight: FontWeight.w800,
-                            height: 1,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.center,
+                      child: Text(
+                        jerseyLabel,
+                        maxLines: 1,
+                        softWrap: false,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontFamily: FfTokens.fontFamily,
+                          fontSize: widget.jerseyFontSize,
+                          fontWeight: FontWeight.w800,
+                          height: 1.08,
+                          letterSpacing: -0.02 * widget.jerseyFontSize,
+                          color: numberColor,
+                          fontFeatures: const [
+                            FontFeature.tabularFigures(),
+                          ],
+                          shadows: FfTokens.jerseyGlow(
                             color: numberColor,
-                            fontFeatures: const [
-                              FontFeature.tabularFigures(),
-                            ],
-                            shadows: FfTokens.jerseyGlow(
-                              color: numberColor,
-                              selected: selected,
-                              favourite: favGlow,
-                            ),
+                            selected: selected,
+                            favourite: favGlow,
                           ),
                         ),
                       ),
@@ -3891,13 +4047,9 @@ class _PolishGridTileState extends State<_PolishGridTile> {
             ),
             if (widget.pinned)
               const Positioned(
-                right: 2,
-                top: 2,
-                child: PhosphorIcon(
-                  PhosphorIconsFill.pushPin,
-                  size: 9,
-                  color: FfTokens.accentHover,
-                ),
+                top: -5,
+                right: -4,
+                child: _PolishPinBadge(),
               ),
             if (goalie)
               Positioned(
@@ -3917,7 +4069,7 @@ class _PolishGridTileState extends State<_PolishGridTile> {
                       'G',
                       style: TextStyle(
                         fontFamily: FfTokens.fontFamily,
-                        fontSize: 10,
+                        fontSize: 7,
                         fontWeight: FontWeight.w800,
                         height: 1,
                         color: Colors.white,
@@ -3935,14 +4087,48 @@ class _PolishGridTileState extends State<_PolishGridTile> {
   }
 }
 
+/// Circular pin mark — same chrome as Big Picture remote chips.
+class _PolishPinBadge extends StatelessWidget {
+  const _PolishPinBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 16,
+      height: 16,
+      alignment: Alignment.center,
+      decoration: const BoxDecoration(
+        color: Color(0xFF5A8EAB),
+        shape: BoxShape.circle,
+        boxShadow: [
+          BoxShadow(
+            color: FfTokens.nocturneDeep,
+            blurRadius: 0,
+            spreadRadius: 2,
+          ),
+        ],
+      ),
+      child: const Icon(
+        PhosphorIconsFill.pushPin,
+        size: 9,
+        color: Color(0xFF0C1A22),
+      ),
+    );
+  }
+}
+
 class _FittingLastName extends StatelessWidget {
   const _FittingLastName({
     required this.text,
     required this.color,
+    this.letterSpacing = 0.3,
+    this.weight = FontWeight.w500,
   });
 
   final String text;
   final Color color;
+  final double letterSpacing;
+  final FontWeight weight;
 
   static const double _baseSize = 8.5;
   static const double _minSize = 5.5;
@@ -3952,12 +4138,12 @@ class _FittingLastName extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxW = constraints.maxWidth;
-        const style = TextStyle(
+        final style = TextStyle(
           fontFamily: FfTokens.labelFamily,
           fontSize: _baseSize,
-          fontWeight: FontWeight.w500,
-          letterSpacing: 0.3,
-          height: 1.15,
+          fontWeight: weight,
+          letterSpacing: letterSpacing,
+          height: 1.05,
         );
         final painter = TextPainter(
           text: TextSpan(text: text, style: style),
@@ -3977,9 +4163,11 @@ class _FittingLastName extends StatelessWidget {
           style: TextStyle(
             fontFamily: FfTokens.labelFamily,
             fontSize: size,
-            fontWeight: FontWeight.w500,
-            letterSpacing: size < _baseSize ? 0.15 : 0.3,
-            height: 1.15,
+            fontWeight: weight,
+            letterSpacing: size < _baseSize
+                ? letterSpacing * 0.5
+                : letterSpacing,
+            height: 1.05,
             color: color,
           ),
         );
@@ -4019,7 +4207,7 @@ class _PolishAddPlayerTileState extends State<_PolishAddPlayerTile> {
         child: Container(
           height: widget.height,
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(9),
+            borderRadius: BorderRadius.circular(11),
             border: Border.all(
               color: color.withValues(alpha: _hovered ? 0.3 : 0.14),
               width: 1,
@@ -4384,7 +4572,7 @@ class _RosterRangeLabel extends StatelessWidget {
   final String title;
   final FfTokens tokens;
 
-  /// First row sits flush under the top bar (aligned with verb History).
+  /// First row sits flush under the top bar (aligned with Quick verbs).
   final bool isFirst;
 
   @override
@@ -4393,7 +4581,7 @@ class _RosterRangeLabel extends StatelessWidget {
       title,
       style: TextStyle(
         fontFamily: FfTokens.fontFamily,
-        fontSize: 9.5,
+        fontSize: 13.5,
         fontWeight: FontWeight.w600,
         letterSpacing: 0.4,
         height: 1,
@@ -4403,32 +4591,30 @@ class _RosterRangeLabel extends StatelessWidget {
     );
     final rule = Container(
       height: 1,
-      color: tokens.text.withValues(alpha: 0.06),
+      decoration: BoxDecoration(
+        color: tokens.text.withValues(alpha: 0.14),
+        boxShadow: [
+          BoxShadow(
+            color: tokens.text.withValues(alpha: 0.28),
+            blurRadius: 6,
+            spreadRadius: 0.5,
+          ),
+        ],
+      ),
     );
 
-    // First rule pins to the content top — same Y as History's top edge.
-    if (isFirst) {
-      return Padding(
-        padding: const EdgeInsets.only(left: 2, right: 2, bottom: 2),
-        child: SizedBox(
-          height: 11,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              label,
-              const SizedBox(width: 6),
-              Expanded(child: rule),
-            ],
-          ),
-        ),
-      );
-    }
-
+    // First row sits flush under the top bar; later rows keep a little top pad.
     return Padding(
-      padding: const EdgeInsets.only(top: 2, bottom: 1, left: 2, right: 2),
+      padding: EdgeInsets.only(
+        top: isFirst ? 0 : 2,
+        bottom: isFirst ? 2 : 1,
+        left: 2,
+        right: 2,
+      ),
       child: SizedBox(
-        height: 12,
+        height: isFirst ? 15 : 16,
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             label,
             const SizedBox(width: 6),

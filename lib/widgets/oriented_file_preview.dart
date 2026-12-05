@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../photo_edit/graded_memory_image.dart';
 import '../photo_edit/photo_adjustments.dart';
 import '../photo_edit/photo_crop.dart';
+import '../theme/ff_tokens.dart';
 import '../utils/oriented_image_bytes.dart';
 
 /// File preview that respects JPEG EXIF orientation (thumbnails, grids).
@@ -125,14 +126,14 @@ class _OrientedFilePreviewState extends State<OrientedFilePreview> {
   Widget build(BuildContext context) {
     if (_bytes == null) {
       return const ColoredBox(
-        color: Color(0xFF101418),
+        color: FfTokens.nocturneStage,
         child: Center(
           child: SizedBox(
             width: 20,
             height: 20,
             child: CircularProgressIndicator(
               strokeWidth: 2,
-              color: Color(0xFF6A6E73),
+              color: FfTokens.nocturneT3,
             ),
           ),
         ),

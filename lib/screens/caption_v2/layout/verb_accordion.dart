@@ -904,8 +904,7 @@ class _VerbCascadeLimitMenuState extends State<_VerbCascadeLimitMenu> {
     final gearTop = origin.dy;
     final gearBottom = origin.dy + box.size.height;
     // Match layout flip: prefer above when the estimated menu fits.
-    final estimatedH =
-        widget.controller.verbIndexShowHistory ? 232.0 : 196.0;
+    const estimatedH = 196.0;
     final opensAbove = gearTop - gap - estimatedH >= 8;
 
     _entry = OverlayEntry(
@@ -1056,11 +1055,6 @@ class _VerbSettingsCard extends StatelessWidget {
       listenable: controller,
       builder: (context, _) {
         final listAll = controller.verbListAll;
-        final historyOn = controller.verbIndexShowHistory;
-        final historyN = controller.verbIndexHistoryLimit.clamp(
-          1,
-          CaptionV2Controller.verbIndexHistoryLimitMax,
-        );
 
         return Padding(
           // Leave room for the caret diamond toward the gear.
@@ -1147,39 +1141,6 @@ class _VerbSettingsCard extends StatelessWidget {
                           ),
                         ),
                       ),
-                      const _VsDivider(),
-                      const _VsSectionLabel('SHOW'),
-                      _VsHistoryRow(
-                        value: historyOn,
-                        onChanged: controller.setVerbIndexShowHistory,
-                      ),
-                      ClipRect(
-                        child: AnimatedAlign(
-                          duration: const Duration(milliseconds: 200),
-                          curve: const Cubic(0.2, 0.8, 0.2, 1),
-                          alignment: Alignment.topCenter,
-                          heightFactor: historyOn ? 1 : 0,
-                          child: AnimatedOpacity(
-                            duration: const Duration(milliseconds: 150),
-                            opacity: historyOn ? 1 : 0,
-                            child: _VsRow(
-                              indent: true,
-                              label: 'Verbs shown',
-                              labelColor: FfTokens.nocturneT2,
-                              labelWeight: FontWeight.w400,
-                              labelSize: 12.5,
-                              trailing: SizedBox(
-                                width: _controlWidth,
-                                child: _VsStepper(
-                                  value: historyN,
-                                  onDelta: (d) => controller
-                                      .setVerbIndexHistoryLimit(historyN + d),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
                     ],
                   ),
                 ),
@@ -1236,21 +1197,6 @@ class _VsSectionLabel extends StatelessWidget {
           color: FfTokens.nocturneT3,
           decoration: TextDecoration.none,
         ),
-      ),
-    );
-  }
-}
-
-class _VsDivider extends StatelessWidget {
-  const _VsDivider();
-
-  @override
-  Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      child: ColoredBox(
-        color: Color(0x14E8EEF4),
-        child: SizedBox(height: 1, width: double.infinity),
       ),
     );
   }
@@ -1362,74 +1308,6 @@ class _VsHoverTapState extends State<_VsHoverTap> {
             borderRadius: BorderRadius.circular(8),
           ),
           child: widget.child,
-        ),
-      ),
-    );
-  }
-}
-
-class _VsHistoryRow extends StatelessWidget {
-  const _VsHistoryRow({
-    required this.value,
-    required this.onChanged,
-  });
-
-  final bool value;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return _VsRow(
-      label: 'History',
-      subtext: 'Recent verbs above the list',
-      onTap: () => onChanged(!value),
-      trailing: _VsSwitch(value: value, onChanged: onChanged),
-    );
-  }
-}
-
-class _VsSwitch extends StatelessWidget {
-  const _VsSwitch({required this.value, required this.onChanged});
-
-  final bool value;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: () => onChanged(!value),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        width: 30,
-        height: 18,
-        decoration: BoxDecoration(
-          color: value ? FfTokens.nocturneAc : const Color(0xFF2F363C),
-          borderRadius: BorderRadius.circular(9),
-          boxShadow: value
-              ? null
-              : const [
-                  BoxShadow(
-                    color: Color(0x1EE8EEF4), // .12
-                    blurRadius: 0,
-                    spreadRadius: 1,
-                  ),
-                ],
-        ),
-        child: AnimatedAlign(
-          duration: const Duration(milliseconds: 180),
-          curve: const Cubic(0.2, 0.8, 0.2, 1),
-          alignment: value ? Alignment.centerRight : Alignment.centerLeft,
-          child: Padding(
-            padding: const EdgeInsets.all(2),
-            child: Container(
-              width: 14,
-              height: 14,
-              decoration: BoxDecoration(
-                color: value ? Colors.white : FfTokens.nocturneT2,
-                shape: BoxShape.circle,
-              ),
-            ),
-          ),
         ),
       ),
     );
@@ -1580,64 +1458,6 @@ class _VsSegButtonState extends State<_VsSegButton> {
   }
 }
 
-class _VsStepper extends StatelessWidget {
-  const _VsStepper({
-    required this.value,
-    required this.onDelta,
-  });
-
-  final int value;
-  final ValueChanged<int> onDelta;
-
-  @override
-  Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: const Color(0xFF151A1E),
-        borderRadius: BorderRadius.circular(7),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x14E8EEF4),
-            blurRadius: 0,
-            spreadRadius: 1,
-          ),
-        ],
-      ),
-      child: SizedBox(
-        height: 28,
-        child: Row(
-          children: [
-            _VsStepBtn(
-              icon: PhosphorIconsBold.minus,
-              onTap: value > 1 ? () => onDelta(-1) : null,
-            ),
-            Expanded(
-              child: Text(
-                '$value',
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontFamily: FfTokens.fontFamily,
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  color: FfTokens.nocturneTx,
-                  decoration: TextDecoration.none,
-                  fontFeatures: [FontFeature.tabularFigures()],
-                ),
-              ),
-            ),
-            _VsStepBtn(
-              icon: PhosphorIconsBold.plus,
-              onTap: value < CaptionV2Controller.verbIndexHistoryLimitMax
-                  ? () => onDelta(1)
-                  : null,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 /// Gear-menu text size: small A · value · big A (Header Fix).
 class _VsTextSizeStepper extends StatelessWidget {
   const _VsTextSizeStepper({
@@ -1773,59 +1593,6 @@ class _VsAaBtnState extends State<_VsAaBtn> {
     );
   }
 }
-
-class _VsStepBtn extends StatefulWidget {
-  const _VsStepBtn({required this.icon, required this.onTap});
-
-  final IconData icon;
-  final VoidCallback? onTap;
-
-  @override
-  State<_VsStepBtn> createState() => _VsStepBtnState();
-}
-
-class _VsStepBtnState extends State<_VsStepBtn> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final enabled = widget.onTap != null;
-    final color = !enabled
-        ? FfTokens.nocturneT3.withValues(alpha: 0.45)
-        : (_hovered ? Colors.white : FfTokens.nocturneT2);
-    return MouseRegion(
-      cursor:
-          enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 80),
-          width: 26,
-          height: 28,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: enabled && _hovered
-                ? FfTokens.nocturneSunken
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(7),
-          ),
-          child: PhosphorIcon(widget.icon, size: 12, color: color),
-        ),
-      ),
-    );
-  }
-}
-
-const _stepValueStyle = TextStyle(
-  fontFamily: FfTokens.fontFamily,
-  fontSize: 13,
-  fontWeight: FontWeight.w600,
-  color: FfTokens.nocturneTx,
-  decoration: TextDecoration.none,
-  fontFeatures: [FontFeature.tabularFigures()],
-);
 
 class _VerbOrgSegments extends StatelessWidget {
   const _VerbOrgSegments({
