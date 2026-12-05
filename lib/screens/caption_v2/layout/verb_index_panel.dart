@@ -23,8 +23,9 @@ const _kDimVerb = Color(0xFF454C52);
 const _kDimLetter = Color(0xFF2F363C);
 const _kFilterDim = Color(0xFF5A6168);
 const _kDot = Color(0xFF3A4148);
-/// Inter-verb separator star size.
-const _kSepDotSize = 7.0;
+/// Inter-verb separator sizes — stars on Quick strip, dots on A–Z rows.
+const _kSepStarSize = 7.0;
+const _kSepDotSize = 3.0;
 const _kSepStarInk = Color(0xFF5A6570);
 const _kMatch = Color(0xFFE8763A);
 const _kPill = Color(0xFF2F363C);
@@ -99,30 +100,39 @@ class VerbIndexDensityMetrics {
     required this.lineHeight,
     required this.pad,
     required this.gap,
+    this.chipPad = defaultChipPad,
   });
 
   final double lineHeight;
   final double pad;
   final double gap;
 
+  /// Chip highlight pad each side. Keep ≤ gap/2 − 1 so wrapSpacing can
+  /// cancel both pads and text-to-text distance equals [gap].
+  final double chipPad;
+
+  /// Default chip highlight pad (padding:0 6px; margin:0 -6px).
+  static const double defaultChipPad = 6;
+
   /// Cozy spacing for the verb index (lh ≈ fs+5 so A–W fits).
   factory VerbIndexDensityMetrics.from(double fontSize) {
-    // Verb column gap is fixed at 20px (--cg).
+    // Same text-to-text gap / chip pad as the Quick verbs strip so stars
+    // sit centered without leftover pad after each label.
     return VerbIndexDensityMetrics(
       lineHeight: fontSize + 5,
       pad: 1,
-      gap: 20,
+      gap: 10,
+      chipPad: 4,
     );
   }
-
-  /// Chip highlight pad each side (padding:0 6px; margin:0 -6px).
-  static const double chipPad = 6;
 
   /// Wrap spacing so text-to-text distance equals [gap] (padding cancels).
   double get wrapSpacing => math.max(2, gap - chipPad * 2);
 
-  /// Dot left inset so the circle is centered in the gap between chips.
-  double get sepDotLeft => chipPad - gap / 2 - _kSepDotSize / 2;
+  /// Separator left inset — centered in the actual Wrap gap between chip boxes
+  /// (uses [wrapSpacing], not raw [gap], so a floored spacing still centers).
+  double sepDotLeft({double sepSize = _kSepDotSize}) =>
+      -wrapSpacing / 2 - sepSize / 2;
 }
 
 /// How many wrap rows [verbs] need at [fontSize] inside [wrapWidth].
@@ -141,7 +151,7 @@ int estimateVerbWrapLines({
   );
   var lines = 1;
   var x = 0.0;
-  const chrome = VerbIndexDensityMetrics.chipPad * 2 + 2;
+  final chrome = dens.chipPad * 2 + 2;
   for (var i = 0; i < verbs.length; i++) {
     final painter = TextPainter(
       text: TextSpan(text: verbs[i].label, style: style),
@@ -174,18 +184,20 @@ double historyFontToFit({
   double minFs = 11,
   int maxLines = 3,
   double? gap,
+  double? chipPad,
 }) {
   if (verbs.isEmpty || wrapWidth < 1) return preferredFs;
   final steps = math.max(0, ((preferredFs - minFs) * 10).round());
   for (var i = 0; i <= steps; i++) {
     final fs = preferredFs - i / 10.0;
     final base = VerbIndexDensityMetrics.from(fs);
-    final dens = gap == null
+    final dens = (gap == null && chipPad == null)
         ? base
         : VerbIndexDensityMetrics(
             lineHeight: base.lineHeight,
             pad: base.pad,
-            gap: gap,
+            gap: gap ?? base.gap,
+            chipPad: chipPad ?? base.chipPad,
           );
     if (estimateVerbWrapLines(
           verbs: verbs,
@@ -471,13 +483,13 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
     }
     const min = CaptionV2Controller.verbIndexFontSizeMin;
     const max = CaptionV2Controller.verbIndexFontSizeMax;
-    const preferred = CaptionV2Controller.verbIndexFontSizeDefault;
     final steps = ((max - min) * 10).round();
     for (var i = steps; i >= 0; i--) {
       final size = min + i / 10.0;
       if (simulate(size) <= budget + 0.5) {
-        // Fill the box up to the design default; aA can still go larger.
-        return math.min(size, preferred);
+        // Grow into the empty space under the last letter so the box fills
+        // instead of leaving a dead gap above CUSTOM. aA can still nudge.
+        return size;
       }
     }
     return min;
@@ -607,7 +619,7 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
     );
     var lines = 1;
     var x = 0.0;
-    const chrome = VerbIndexDensityMetrics.chipPad * 2 + 2;
+    final chrome = dens.chipPad * 2 + 2;
     for (var i = 0; i < verbs.length; i++) {
       final measured = measuredWidths[verbs[i].key];
       final double chipW;
@@ -2556,8 +2568,10 @@ class _QuickVerbsBlock extends StatelessWidget {
                     1.0,
                     constraints.maxWidth - _editW,
                   );
-                  // Tighter than the A–Z rows (gap 20) so faves sit denser.
+                  // Match A–Z density (gap 10 / pad 4). chipPad must stay
+                  // ≤ gap/2 − 1 or wrapSpacing floors and stars drift.
                   const faveGap = 10.0;
+                  const faveChipPad = 4.0;
                   final histFs = verbs.isEmpty
                       ? preferredFs
                       : historyFontToFit(
@@ -2566,12 +2580,14 @@ class _QuickVerbsBlock extends StatelessWidget {
                           wrapWidth: wrapW,
                           textScaler: scaler,
                           gap: faveGap,
+                          chipPad: faveChipPad,
                         );
                   final histBase = VerbIndexDensityMetrics.from(histFs);
                   final histDens = VerbIndexDensityMetrics(
                     lineHeight: histBase.lineHeight,
                     pad: histBase.pad,
                     gap: faveGap,
+                    chipPad: faveChipPad,
                   );
                   // Size to the Wrap itself — a guessed line count was short
                   // and let chips paint over the A–Z list under the teal strip.
@@ -2770,8 +2786,9 @@ class _DottedVerbWrapState extends State<_DottedVerbWrap> {
           pinned: widget.verbs[i].key == widget.pinnedKey,
           focused: widget.verbs[i].key == widget.focusKey,
           showSep: _showSepAt(i, forceSep: forceSep),
-          gap: widget.dens.gap,
-          sepDotLeft: widget.dens.sepDotLeft,
+          starSep: true,
+          chipPad: widget.dens.chipPad,
+          sepDotLeft: widget.dens.sepDotLeft(sepSize: _kSepStarSize),
           onTap: () => widget.onPick(widget.verbs[i]),
           onSecondary: (pos) =>
               widget.onContextMenu(widget.verbs[i], pos),
@@ -3082,8 +3099,9 @@ class _LetterRowState extends State<_LetterRow> {
       score: widget.scores[verb.key],
       // No leading dot on a wrapped line (i==0 / line-starts stay bare).
       showSep: i > 0 && !_lineStarts.contains(verb.key),
-      gap: widget.dens.gap,
-      sepDotLeft: widget.dens.sepDotLeft,
+      starSep: false,
+      chipPad: widget.dens.chipPad,
+      sepDotLeft: widget.dens.sepDotLeft(),
       homeCode: widget.codes[verb.key],
       showHomeCode: widget.altHints,
       homeHighlight: widget.altBuf.isNotEmpty &&
@@ -3122,7 +3140,8 @@ class _VerbChip extends StatefulWidget {
     this.pinned = false,
     this.score,
     this.showSep = false,
-    this.gap = 20,
+    this.starSep = false,
+    this.chipPad = VerbIndexDensityMetrics.defaultChipPad,
     this.sepDotLeft = -5.5,
     this.homeCode,
     this.showHomeCode = false,
@@ -3148,7 +3167,9 @@ class _VerbChip extends StatefulWidget {
   final bool pinned;
   final VerbMatchScore? score;
   final bool showSep;
-  final double gap;
+  /// Quick strip uses stars; A–Z letter rows use small dots.
+  final bool starSep;
+  final double chipPad;
   final double sepDotLeft;
   final String? homeCode;
   final bool showHomeCode;
@@ -3239,19 +3260,31 @@ class _VerbChipState extends State<_VerbChip> {
             children: [
               if (widget.showSep)
                 Positioned(
-                  // Vertically center star in the chip row (optical nudge up).
+                  // Match the text's -0.5 optical nudge so sep + label share
+                  // the same vertical center in the chip row.
                   left: widget.sepDotLeft,
                   top: 0,
                   bottom: 0,
-                  width: _kSepDotSize,
+                  width: widget.starSep ? _kSepStarSize : _kSepDotSize,
                   child: Center(
                     child: Transform.translate(
                       offset: const Offset(0, -0.5),
-                      child: const PhosphorIcon(
-                        PhosphorIconsFill.star,
-                        size: _kSepDotSize,
-                        color: _kSepStarInk,
-                      ),
+                      child: widget.starSep
+                          ? const PhosphorIcon(
+                              PhosphorIconsFill.star,
+                              size: _kSepStarSize,
+                              color: _kSepStarInk,
+                            )
+                          : const SizedBox(
+                              width: _kSepDotSize,
+                              height: _kSepDotSize,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: _kDot,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                            ),
                     ),
                   ),
                 ),
@@ -3260,9 +3293,7 @@ class _VerbChipState extends State<_VerbChip> {
               // Plain box so Fit changes size in one frame, with no tween.
               Container(
                 height: widget.lh,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: VerbIndexDensityMetrics.chipPad,
-                ),
+                padding: EdgeInsets.symmetric(horizontal: widget.chipPad),
                 // Always paint a 1px border so selected/hover don't change
                 // chip size and overflow the wrap row.
                 decoration: BoxDecoration(

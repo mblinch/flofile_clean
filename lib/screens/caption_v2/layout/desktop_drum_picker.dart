@@ -1476,9 +1476,9 @@ class _DrumPickerState extends State<DrumPicker> {
               ),
             if (showCustom)
               Padding(
-                padding: const EdgeInsets.fromLTRB(4, 2, 4, 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
                     Text(
                       'CUSTOM',
@@ -1488,17 +1488,20 @@ class _DrumPickerState extends State<DrumPicker> {
                         applyHeightToLastDescent: false,
                       ),
                     ),
-                    const SizedBox(height: 4),
-                    _DrumCustomVerbField(
-                      textController: _customVerbController,
-                      focusNode: _customVerbFocusNode,
-                      tokens: tokens,
-                      pinned: controller.customVerbPinned,
-                      canUseLast:
-                          controller.lastCustomVerbPhrase.trim().isNotEmpty,
-                      onChanged: controller.setCustomVerbPhrase,
-                      onTogglePin: controller.toggleCustomVerbPin,
-                      onUseLast: controller.useLastCustomVerb,
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _DrumCustomVerbField(
+                        textController: _customVerbController,
+                        focusNode: _customVerbFocusNode,
+                        tokens: tokens,
+                        pinned: controller.customVerbPinned,
+                        canUseLast: controller.lastCustomVerbPhrase
+                            .trim()
+                            .isNotEmpty,
+                        onChanged: controller.setCustomVerbPhrase,
+                        onTogglePin: controller.toggleCustomVerbPin,
+                        onUseLast: controller.useLastCustomVerb,
+                      ),
                     ),
                   ],
                 ),

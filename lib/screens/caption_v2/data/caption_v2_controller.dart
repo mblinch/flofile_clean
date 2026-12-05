@@ -658,10 +658,11 @@ class CaptionV2Controller extends ChangeNotifier {
   static const int verbFontStepMax = 12;
 
   /// Verb Index type range (gear stepper). Fit may use tenths inside it.
-  /// Design default is 14px; Fit shrinks below this when needed, never grows past.
+  /// Design default is 14px; Fit shrinks below this when needed, and grows
+  /// up to [verbIndexFontSizeMax] to fill empty space under the last letter.
   static const double verbIndexFontSizeDefault = 14;
   static const double verbIndexFontSizeMin = 12;
-  static const double verbIndexFontSizeMax = 18;
+  static const double verbIndexFontSizeMax = 20;
 
   double get verbFontScale =>
       1 + verbFontStep * (verbFontStepPx / verbFontBasePx);

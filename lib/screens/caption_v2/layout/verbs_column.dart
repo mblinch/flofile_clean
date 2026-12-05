@@ -204,9 +204,9 @@ class _VerbsColumnState extends State<VerbsColumn> {
                       ),
                     ),
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(8, 6, 8, 12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                      padding: const EdgeInsets.fromLTRB(8, 4, 8, 6),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
                           Text(
                             'CUSTOM',
@@ -216,19 +216,21 @@ class _VerbsColumnState extends State<VerbsColumn> {
                               applyHeightToLastDescent: false,
                             ),
                           ),
-                          const SizedBox(height: 4),
-                          _CustomVerbField(
-                            textController: _customVerbController,
-                            focusNode: _customVerbFocusNode,
-                            tokens: t,
-                            pinned: controller.customVerbPinned,
-                            canUseLast: controller
-                                .lastCustomVerbPhrase
-                                .trim()
-                                .isNotEmpty,
-                            onChanged: controller.setCustomVerbPhrase,
-                            onTogglePin: controller.toggleCustomVerbPin,
-                            onUseLast: controller.useLastCustomVerb,
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _CustomVerbField(
+                              textController: _customVerbController,
+                              focusNode: _customVerbFocusNode,
+                              tokens: t,
+                              pinned: controller.customVerbPinned,
+                              canUseLast: controller
+                                  .lastCustomVerbPhrase
+                                  .trim()
+                                  .isNotEmpty,
+                              onChanged: controller.setCustomVerbPhrase,
+                              onTogglePin: controller.toggleCustomVerbPin,
+                              onUseLast: controller.useLastCustomVerb,
+                            ),
                           ),
                         ],
                       ),

@@ -19,6 +19,10 @@ import '../widgets/freeform_pill.dart';
 import 'mobile_design.dart';
 import 'mobile_phone_frame.dart';
 
+/// Inter-verb separator — matches desktop verb index stars.
+const _kRemoteSepStarSize = 7.0;
+const _kRemoteSepStarInk = Color(0xFF5A6570);
+
 /// Phone Bluetooth remote — also opens locally on desktop Big Picture.
 class MobileBluetoothRemotePage extends StatefulWidget {
   const MobileBluetoothRemotePage({
@@ -1091,7 +1095,6 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
   }
 
   static const _quickVerbCount = 12;
-  static const _quickStarInk = Color(0xFF7FB4CF);
 
   /// Quick verbs under the pin strip — curated keys first, then fill so the
   /// row stays useful on phone even if `quickVerbs` hasn't synced yet.
@@ -1171,11 +1174,11 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          // Equal side insets keep verbs centered between corner star and edit.
+          // Right inset clears the edit chip; no leading star badge.
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 22),
+            padding: const EdgeInsets.only(right: 22),
             child: Wrap(
-              alignment: WrapAlignment.center,
+              alignment: WrapAlignment.start,
               runAlignment: WrapAlignment.center,
               crossAxisAlignment: WrapCrossAlignment.center,
               spacing: 0,
@@ -1186,7 +1189,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
                     label: quick[i].label,
                     selected: s.selectedVerb == quick[i].key,
                     pinned: s.pinnedVerb == quick[i].key,
-                    showDot: i < quick.length - 1,
+                    showSep: i < quick.length - 1,
                     onTap: () => unawaited(
                       _tapAsync(() => _selectVerbFromRemote(quick[i].key)),
                     ),
@@ -1199,25 +1202,6 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
                   ),
                 ],
               ],
-            ),
-          ),
-          const Positioned(
-            top: 0,
-            left: 0,
-            child: SizedBox(
-              width: 22,
-              height: 22,
-              child: Icon(
-                PhosphorIconsFill.star,
-                size: 13,
-                color: _quickStarInk,
-                shadows: [
-                  Shadow(
-                    color: Color(0x807FB4CF),
-                    blurRadius: 8,
-                  ),
-                ],
-              ),
             ),
           ),
           Positioned(
@@ -3563,13 +3547,13 @@ class _AlsoChip extends StatelessWidget {
   }
 }
 
-/// Compact quick-verb word + trailing · (no Material tap-target padding).
+/// Compact quick-verb word + trailing star (no Material tap-target padding).
 class _QuickVerbStripWord extends StatelessWidget {
   const _QuickVerbStripWord({
     required this.label,
     required this.selected,
     required this.pinned,
-    required this.showDot,
+    required this.showSep,
     required this.onTap,
     required this.onLongPress,
     required this.onSecondaryTap,
@@ -3578,7 +3562,7 @@ class _QuickVerbStripWord extends StatelessWidget {
   final String label;
   final bool selected;
   final bool pinned;
-  final bool showDot;
+  final bool showSep;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
   final VoidCallback onSecondaryTap;
@@ -3590,6 +3574,7 @@ class _QuickVerbStripWord extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Stack(
           clipBehavior: Clip.none,
@@ -3600,7 +3585,7 @@ class _QuickVerbStripWord extends StatelessWidget {
               onLongPress: onLongPress,
               onSecondaryTap: onSecondaryTap,
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
                 decoration: BoxDecoration(
                   color: selected ? MobileDesign.accentSoft : Colors.transparent,
                   borderRadius: BorderRadius.circular(6),
@@ -3634,18 +3619,13 @@ class _QuickVerbStripWord extends StatelessWidget {
               ),
           ],
         ),
-        if (showDot)
+        if (showSep)
           const Padding(
-            padding: EdgeInsets.only(left: 1, right: 1),
-            child: Text(
-              '·',
-              style: TextStyle(
-                fontFamily: MobileDesign.font,
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: Color(0xFF3E464D),
-                height: 1,
-              ),
+            padding: EdgeInsets.symmetric(horizontal: 3),
+            child: PhosphorIcon(
+              PhosphorIconsFill.star,
+              size: _kRemoteSepStarSize,
+              color: _kRemoteSepStarInk,
             ),
           ),
       ],
@@ -4410,7 +4390,7 @@ class _VerbIndexList extends StatelessWidget {
                   for (var j = 0; j < group.$2.length; j++)
                     _wordUnit(
                       group.$2[j],
-                      showDot: j < group.$2.length - 1,
+                      showSep: j < group.$2.length - 1,
                       dense: dense,
                     ),
                 ],
@@ -4422,14 +4402,15 @@ class _VerbIndexList extends StatelessWidget {
     );
   }
 
-  /// Word + trailing "·" as one no-wrap unit so wraps never start with a dot.
+  /// Word + trailing star as one no-wrap unit so wraps never start with a sep.
   Widget _wordUnit(
     RemoteVerbInfo verb, {
-    required bool showDot,
+    required bool showSep,
     required bool dense,
   }) {
     return Row(
       mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         _VerbWordChip(
           label: verb.label,
@@ -4443,16 +4424,16 @@ class _VerbIndexList extends StatelessWidget {
               : () => onToggleFavorite!(verb.key),
           dense: dense,
         ),
-        if (showDot)
+        if (showSep)
           Padding(
             padding: EdgeInsets.symmetric(horizontal: dense ? 2 : 4),
-            child: Text(
+            child: const Text(
               '·',
               style: TextStyle(
                 fontFamily: MobileDesign.font,
-                fontSize: dense ? 11 : 12,
+                fontSize: 12,
                 fontWeight: FontWeight.w700,
-                color: const Color(0xFF3E464D),
+                color: Color(0xFF3E464D),
                 height: 1,
               ),
             ),
