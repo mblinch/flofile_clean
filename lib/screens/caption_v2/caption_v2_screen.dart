@@ -28,6 +28,7 @@ import '../../services/camera_serial_service.dart';
 import '../../services/crash_reporting_service.dart';
 import '../../widgets/bug_report_dialog.dart';
 import '../../widgets/flo_boot_splash.dart';
+import '../../widgets/flo_loading_caption.dart';
 import '../../widgets/flo_loading_rocket.dart';
 import '../../widgets/preferences_dialog.dart';
 import '../../widgets/older_roster_dialog.dart';
@@ -7698,39 +7699,26 @@ class _SessionLoadingPaneState extends State<_SessionLoadingPane> {
                 opacity: widget.depart ? 0 : 1,
                 duration: const Duration(milliseconds: 280),
                 curve: Curves.easeOutCubic,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      'Preparing session',
-                      textAlign: TextAlign.center,
-                      style: tokens.labelStyle.copyWith(
-                        fontSize: tokens.textSizeBody,
-                        color: tokens.text,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      widget.label,
-                      textAlign: TextAlign.center,
-                      style: tokens.secondaryLabelStyle.copyWith(
-                        color: tokens.textSecondary,
-                      ),
-                    ),
-                    if (widget.onStop != null) ...[
-                      const SizedBox(height: 16),
-                      TextButton(
-                        onPressed: widget.onStop,
-                        child: Text(
-                          'Stop',
-                          style: tokens.metaStyle.copyWith(
-                            color: tokens.text,
-                            fontWeight: FontWeight.w600,
+                child: FloLoadingCaption(
+                  title: 'Preparing session',
+                  status: widget.label,
+                  progress: widget.progress,
+                  action: widget.onStop == null
+                      ? null
+                      : TextButton(
+                          onPressed: widget.onStop,
+                          style: TextButton.styleFrom(
+                            foregroundColor: FfTokens.nocturneTx,
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          child: Text(
+                            'Stop',
+                            style: tokens.metaStyle.copyWith(
+                              color: FfTokens.nocturneTx,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
-                  ],
                 ),
               ),
             ),

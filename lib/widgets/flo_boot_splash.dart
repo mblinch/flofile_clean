@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../theme/ff_tokens.dart';
+import 'flo_loading_caption.dart';
 import 'flo_loading_rocket.dart';
 
 /// Dark branded frame shown while the process, auth, or profile gate starts.
@@ -48,7 +49,7 @@ class FloBootSplash extends StatelessWidget {
   }
 }
 
-/// Bottom-centred title, status line, and sliding progress bar.
+/// Bottom-centred frosted caption card (brand, live status, progress).
 /// Cold-start hero fades in at t = 3.0 s (800 ms); quiet holds are immediate.
 class _SplashBottomCopy extends StatefulWidget {
   const _SplashBottomCopy({
@@ -64,9 +65,8 @@ class _SplashBottomCopy extends StatefulWidget {
 }
 
 class _SplashBottomCopyState extends State<_SplashBottomCopy>
-    with TickerProviderStateMixin {
+    with SingleTickerProviderStateMixin {
   late final AnimationController _fade;
-  late final AnimationController _bar;
 
   bool _fadeScheduled = false;
 
@@ -77,10 +77,6 @@ class _SplashBottomCopyState extends State<_SplashBottomCopy>
       vsync: this,
       duration: const Duration(milliseconds: 800),
     );
-    _bar = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1400),
-    )..repeat();
   }
 
   @override
@@ -100,7 +96,6 @@ class _SplashBottomCopyState extends State<_SplashBottomCopy>
   @override
   void dispose() {
     _fade.dispose();
-    _bar.dispose();
     super.dispose();
   }
 
@@ -109,91 +104,34 @@ class _SplashBottomCopyState extends State<_SplashBottomCopy>
     // Cold-start uses [FloLaunchRoot.status]; quiet holds pass a fixed message.
     final liveBootStatus = widget.message == 'Loading';
 
-    Widget statusLine(String status) {
-      return Text(
-        status,
-        textAlign: TextAlign.center,
-        style: const TextStyle(
-          fontFamily: FfTokens.fontFamily,
-          fontSize: 13,
-          fontWeight: FontWeight.w500,
-          letterSpacing: 0.52,
-          color: FfTokens.nocturneT2,
-        ),
-      );
-    }
-
     return Align(
       alignment: Alignment.bottomCenter,
       child: Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.sizeOf(context).height * 0.07,
+        padding: EdgeInsets.fromLTRB(
+          24,
+          0,
+          24,
+          MediaQuery.sizeOf(context).height * 0.06,
         ),
         child: FadeTransition(
           opacity: _fade,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'FloFile Captions',
-                style: TextStyle(
-                  fontFamily: FfTokens.fontFamily,
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.4,
-                  color: FfTokens.nocturneTx,
-                ),
-              ),
-              const SizedBox(height: 8),
-              if (liveBootStatus)
-                ValueListenableBuilder<String>(
-                  valueListenable: FloLaunchRoot.status,
-                  builder: (context, status, _) => statusLine(status),
-                )
-              else
-                statusLine(widget.message),
-              const SizedBox(height: 14),
-              SizedBox(
-                width: 180,
-                height: 4,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(2),
-                  child: ColoredBox(
-                    color: Colors.white.withValues(alpha: 0.12),
-                    child: AnimatedBuilder(
-                      animation: _bar,
-                      builder: (context, child) {
-                        // Match CSS: 0% → translateX(-110%), 100% → 280%.
-                        final t = Curves.easeInOut.transform(_bar.value);
-                        final dx = -110 + t * (280 - -110);
-                        return Stack(
-                          textDirection: TextDirection.ltr,
-                          children: [
-                            Transform.translate(
-                              offset: Offset(180 * dx / 100, 0),
-                              child: child,
-                            ),
-                          ],
-                        );
-                      },
-                      child: Container(
-                        width: 180 * 0.40,
-                        height: 4,
-                        decoration: const BoxDecoration(
-                          borderRadius: BorderRadius.all(Radius.circular(2)),
-                          gradient: LinearGradient(
-                            colors: [
-                              Color(0xFF5A8EAB),
-                              Color(0xFF9FD3EE),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0, 0.18),
+              end: Offset.zero,
+            ).animate(
+              CurvedAnimation(parent: _fade, curve: Curves.easeOutCubic),
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 360),
+              child: liveBootStatus
+                  ? ValueListenableBuilder<String>(
+                      valueListenable: FloLaunchRoot.status,
+                      builder: (context, status, _) =>
+                          FloLoadingCaption(status: status),
+                    )
+                  : FloLoadingCaption(status: widget.message),
+            ),
           ),
         ),
       ),

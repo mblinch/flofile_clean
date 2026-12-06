@@ -68,6 +68,10 @@ class FloLoadingRocket extends StatefulWidget {
   /// Tiny parked ship scale (of the normal cruise frame) — distant speck.
   static const double parkScale = 0.09;
 
+  /// Cold-start hero size relative to the original full-size frame. The park
+  /// speck divides this back out so the hub corner ship keeps its size.
+  static const double _bootHeroScale = 0.72;
+
   /// Session finale: fly off → moon pops → hero lands → hand off.
   static const Duration landDuration = Duration(milliseconds: 3400);
 
@@ -1120,29 +1124,31 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
                   ),
                 ),
               ),
-              // Moon under the rocket (session load landing).
-              if (_anim.moonEnabled)
-                ListenableBuilder(
-                  listenable: _anim,
-                  builder: (context, child) {
-                    if (_anim.moonRise < 0.02 || _moonLayer == null) {
-                      return const SizedBox.shrink();
-                    }
-                    final d = _anim.moonDiameter();
-                    final c = _anim.moonCenter();
-                    return Positioned(
-                      left: c.dx - d / 2,
-                      top: c.dy - d / 2,
-                      width: d,
-                      height: d,
-                      child: Opacity(
-                        opacity: _clamp01(_anim.moonRise * 1.2),
-                        child: child,
-                      ),
-                    );
-                  },
-                  child: _moonLayer,
-                ),
+              // Moon under the rocket (session load landing). Always in the
+              // tree: the shared launch rocket turns the moon on mid-flight
+              // without a rebuild, so gating on [moonEnabled] at build time
+              // left only the halo glow on screen.
+              ListenableBuilder(
+                listenable: _anim,
+                builder: (context, _) {
+                  if (!_anim.moonEnabled || _anim.moonRise < 0.02) {
+                    return const SizedBox.shrink();
+                  }
+                  final d = _anim.moonDiameter();
+                  final c = _anim.moonCenter();
+                  _ensureMoon(d);
+                  return Positioned(
+                    left: c.dx - d / 2,
+                    top: c.dy - d / 2,
+                    width: d,
+                    height: d,
+                    child: Opacity(
+                      opacity: _clamp01(_anim.moonRise * 1.2),
+                      child: _moonLayer,
+                    ),
+                  );
+                },
+              ),
               // Hide PNG layers once off-screen — no cape/transform work.
               ListenableBuilder(
                 listenable: _anim,
@@ -1310,7 +1316,8 @@ class _RocketAnim extends ChangeNotifier {
     if (size.width <= 0 || size.height <= 0) return 120;
     if (!compactHero) {
       final shortest = math.min(size.width, size.height);
-      return math.min(shortest * 0.42, 330.0);
+      return math.min(shortest * 0.42, 330.0) *
+          FloLoadingRocket._bootHeroScale;
     }
     // Session pane is shorter than boot splash — fit the FULL ship (guy on
     // top) with margin for chrome + "Preparing session" copy.
@@ -1319,6 +1326,12 @@ class _RocketAnim extends ChangeNotifier {
     final byHeight = maxH * FloLoadingRocket._assetW / FloLoadingRocket._assetH;
     return math.min(maxW, byHeight).clamp(96.0, 150.0);
   }
+
+  /// Park speck scale of the current frame — same on-screen size whether the
+  /// frame is the (shrunk) boot hero or the compact session ship.
+  double get _parkScale => compactHero
+      ? FloLoadingRocket.parkScale
+      : FloLoadingRocket.parkScale / FloLoadingRocket._bootHeroScale;
 
   /// Moon centre in screen space (rises from below).
   Offset moonCenter() {
@@ -1345,7 +1358,7 @@ class _RocketAnim extends ChangeNotifier {
   Offset _hubParkCenter(double frameH, double sway, double bob) {
     final narrow = size.width < 600;
     if (!narrow) {
-      final tinyHalfH = frameH * FloLoadingRocket.parkScale * 0.5;
+      final tinyHalfH = frameH * _parkScale * 0.5;
       final tinyHalfW = tinyHalfH *
           FloLoadingRocket._assetW /
           FloLoadingRocket._assetH;
@@ -1366,7 +1379,7 @@ class _RocketAnim extends ChangeNotifier {
     final gearTop =
         parkSafeTop + headerPadTop + (rowH - gearSize) / 2;
     final gearBottom = gearTop + gearSize;
-    final tinyHalfH = frameH * FloLoadingRocket.parkScale * 0.5;
+    final tinyHalfH = frameH * _parkScale * 0.5;
     // Sit just under the gear chip so the ship tucks beneath settings.
     return Offset(
       gearCenterX + sway,
@@ -1404,7 +1417,7 @@ class _RocketAnim extends ChangeNotifier {
 
     // Hub park / Go-time recenter: lerp center cruise ↔ distant upper-right.
     if (parkBlend > 0.001 && !(exitT > 0 && landMode)) {
-      final scale = _lerp(1.0, FloLoadingRocket.parkScale, parkBlend);
+      final scale = _lerp(1.0, _parkScale, parkBlend);
       final parkBob = math.sin(t * 1.8) * 1.2 * parkBlend;
       final parkSway = math.sin(t * 1.1) * 0.8 * parkBlend;
       final park = _hubParkCenter(frameH, parkSway, parkBob);
