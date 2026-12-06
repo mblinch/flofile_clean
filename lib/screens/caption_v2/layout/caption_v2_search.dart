@@ -359,12 +359,15 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
     // While H/V is open, mute the title/chips so the Which? choices own the focus.
     final labelColor = amb
         ? const Color(0xFF6A6E73)
-        : (active ? FfTokens.firebar : const Color(0xFF959AA0));
+        : (active ? FfTokens.firebar : const Color(0xFF6A6E73));
+    final iconColor = amb
+        ? const Color(0xFF6A6E73)
+        : (active ? FfTokens.firebar : FfTokens.accentHover);
     final borderColor = widget.embedded
         ? Colors.transparent
         : (active
             ? FfTokens.firebar.withValues(alpha: 0.7)
-            : const Color(0x1EE8EEF4));
+            : const Color(0x12FFFFFF));
 
     // Keep portal visibility in sync even when rebuilds arrive without a
     // controller listener tick (e.g. focus-only paint paths).
@@ -456,13 +459,13 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
               child: AnimatedContainer(
                 key: _firebarBarKey,
                 duration: const Duration(milliseconds: 150),
-                constraints: const BoxConstraints(minHeight: 32),
-                padding: const EdgeInsets.fromLTRB(10, 2, 6, 2),
+                constraints: const BoxConstraints(minHeight: 36),
+                padding: const EdgeInsets.fromLTRB(12, 2, 10, 2),
                 decoration: BoxDecoration(
                   color: widget.embedded
                       ? Colors.transparent
-                      : const Color(0xFF1E242A),
-                  borderRadius: BorderRadius.circular(8),
+                      : const Color(0xFF181D22),
+                  borderRadius: BorderRadius.circular(10),
                   // Keep a 1px border when embedded (transparent) so activating
                   // Firebar does not shrink this row under the shared shell.
                   border: Border.all(
@@ -476,29 +479,23 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
               children: [
                 PhosphorIcon(
                   PhosphorIconsFill.fire,
-                  size: 13,
-                  color: labelColor,
+                  size: 15,
+                  color: iconColor,
                 ),
-                const SizedBox(width: 5),
+                const SizedBox(width: 8),
                 Text(
                   'Firebar',
                   maxLines: 1,
                   softWrap: false,
                   style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w400,
                     height: 1,
                     color: labelColor,
                   ),
                 ),
-                const SizedBox(width: 6),
-                Container(
-                  width: 1,
-                  height: 16,
-                  color: const Color(0x1EE8EEF4),
-                ),
-                const SizedBox(width: 6),
+                const SizedBox(width: 8),
                 Expanded(
                   child: Row(
                     children: [

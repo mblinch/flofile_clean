@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -47,15 +48,15 @@ const LinearGradient _kActionTealGradientPressed = LinearGradient(
   stops: [0.0, 0.55, 1.0],
 );
 
-const double _kActionRowHeight = 32;
+const double _kActionRowHeight = 36;
 const double _kActionChipHeight = 28;
 const double _kToolIconSize = 28;
 
-/// Icon-only tool cluster width (5×28 + divider + pad).
-const double _kToolsIconsWidth = 149;
+/// Icon-only tool cluster width (4×28 + pad) — Refresh lives in the FTP menu.
+const double _kToolsIconsWidth = 120;
 
-/// Icon+label tool cluster (Copy/Paste/Paste last/History/Refresh).
-const double _kToolsLabeledWidth = 310;
+/// Icon+label tool cluster (Copy/Paste/Paste last/History).
+const double _kToolsLabeledWidth = 268;
 
 /// Approx widths used when deciding whether labels fit with Burst reserved.
 const double _kApproxSavePrevWidth = 72;
@@ -69,8 +70,8 @@ const double _kActionGap = 8;
 const double _kMinActionSpacer = 16;
 
 const Color _kActionBarBg = FfTokens.nocturneDeep;
-const Color _kActionSecondaryBg = Color(0xFF1E242A);
-const Color _kActionHairline = Color(0x1EE8EEF4); // rgba(232,238,244,.12)
+const Color _kActionSecondaryBg = Color(0xFF181D22);
+const Color _kActionHairline = Color(0x12FFFFFF); // rgba(255,255,255,.07)
 const Color _kSavePrevBg = Color(0xFF15222B);
 const Color _kSavePrevBgHover = Color(0xFF1C2D38);
 const Color _kSavePrevInk = Color(0xFFBFD3DF);
@@ -331,6 +332,7 @@ class CaptionV2ActionRow extends StatelessWidget {
               enabled: transmitEnabled,
               onTransmit: onTransmit,
               onHistory: ftpActive ? null : onFtpHistory,
+              onRefresh: onRefresh,
               shortcut: showShortcuts ? _ftpShortcut : null,
             ),
           ],
@@ -1514,20 +1516,20 @@ class _SavePrevButton extends StatelessWidget {
         final ink = hovered || pressed ? Colors.white : _kSavePrevInk;
         return _BarShell(
           height: _kActionRowHeight,
-          padding: const EdgeInsets.fromLTRB(9, 0, 11, 0),
+          padding: const EdgeInsets.fromLTRB(14, 0, 14, 0),
           background: bg,
-          radius: 8,
-          outline: _kSaveInset,
+          radius: 10,
+          outline: _kActionHairline,
           pressed: pressed,
           nudge: false,
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(PhosphorIconsBold.caretLeft, size: 13, color: ink),
-              const SizedBox(width: 5),
+              const SizedBox(width: 6),
               Text(
                 'Save',
-                style: _barLabel(ink, size: 13),
+                style: _barLabel(ink, size: 14, weight: FontWeight.w700),
               ),
             ],
           ),
@@ -1562,9 +1564,9 @@ class _SaveNextButton extends StatelessWidget {
                 : _kActionTealGradient;
         return _BarShell(
           height: _kActionRowHeight,
-          padding: const EdgeInsets.fromLTRB(12, 0, 10, 0),
+          padding: const EdgeInsets.fromLTRB(16, 0, 10, 0),
           gradient: gradient,
-          radius: 8,
+          radius: 10,
           outline: _kSaveNextInset,
           glow: _kSaveNextGlow,
           pressed: pressed,
@@ -1640,6 +1642,7 @@ class _ToolGroup extends StatelessWidget {
   final String pasteLastShortcut;
   final List<CaptionHistoryEntry> captionHistory;
   final ValueChanged<CaptionHistoryEntry>? onCaptionHistorySelect;
+  /// Kept for API compat — Refresh moved into the FTP target menu.
   final VoidCallback? onRefresh;
   final bool showLabels;
 
@@ -1647,11 +1650,11 @@ class _ToolGroup extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       height: _kActionRowHeight,
-      padding: const EdgeInsets.all(2),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
       decoration: BoxDecoration(
         color: _kActionSecondaryBg,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: const Color(0x14E8EEF4)),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: _kActionHairline),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -1674,24 +1677,10 @@ class _ToolGroup extends StatelessWidget {
             tooltip: 'Paste last caption ($pasteLastShortcut)',
             onPressed: onPasteLast,
           ),
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 2),
-            child: SizedBox(
-              width: 1,
-              height: 16,
-              child: ColoredBox(color: Color(0x1AE8EEF4)),
-            ),
-          ),
           _CaptionHistoryButton(
             entries: captionHistory,
             onSelect: onCaptionHistorySelect,
             showLabel: showLabels,
-          ),
-          _ToolIconButton(
-            icon: PhosphorIconsRegular.arrowClockwise,
-            label: showLabels ? 'Refresh' : null,
-            tooltip: 'Refresh',
-            onPressed: onRefresh,
           ),
         ],
       ),
@@ -2612,6 +2601,7 @@ class _FtpGroup extends StatelessWidget {
     required this.enabled,
     required this.onTransmit,
     this.onHistory,
+    this.onRefresh,
     this.shortcut,
   });
 
@@ -2620,6 +2610,7 @@ class _FtpGroup extends StatelessWidget {
   final bool enabled;
   final VoidCallback? onTransmit;
   final VoidCallback? onHistory;
+  final VoidCallback? onRefresh;
   final String? shortcut;
 
   @override
@@ -2629,40 +2620,14 @@ class _FtpGroup extends StatelessWidget {
       enabled: enabled,
       expand: narrow,
       onPressed: onTransmit,
+      onHistory: onHistory,
+      onRefresh: onRefresh,
       shortcut: shortcut,
     );
     return Row(
       mainAxisSize: narrow ? MainAxisSize.max : MainAxisSize.min,
       children: [
         if (narrow) Expanded(child: send) else send,
-        if (onHistory != null) ...[
-          const SizedBox(width: 8),
-          _BarTap(
-            tooltip: 'FTP history',
-            enabled: true,
-            onTap: onHistory,
-            builder: (hovered, pressed) {
-              final bg = hovered || pressed
-                  ? FfTokens.nocturneSunken
-                  : _kActionSecondaryBg;
-              return _BarShell(
-                height: _kActionRowHeight,
-                width: _kActionRowHeight,
-                padding: EdgeInsets.zero,
-                background: bg,
-                radius: 8,
-                outline: _kActionHairline,
-                pressed: pressed,
-                nudge: false,
-                child: const Icon(
-                  PhosphorIconsRegular.clockClockwise,
-                  size: 15,
-                  color: FfTokens.nocturneT2,
-                ),
-              );
-            },
-          ),
-        ],
       ],
     );
   }
@@ -2786,6 +2751,8 @@ class _FtpSendButton extends StatelessWidget {
     required this.enabled,
     required this.expand,
     required this.onPressed,
+    this.onHistory,
+    this.onRefresh,
     this.shortcut,
   });
 
@@ -2793,6 +2760,8 @@ class _FtpSendButton extends StatelessWidget {
   final bool enabled;
   final bool expand;
   final VoidCallback? onPressed;
+  final VoidCallback? onHistory;
+  final VoidCallback? onRefresh;
   final String? shortcut;
 
   String get _destination {
@@ -2804,6 +2773,39 @@ class _FtpSendButton extends StatelessWidget {
     return trimmed;
   }
 
+  Future<void> _openMenu(BuildContext context) async {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final origin = box.localToGlobal(Offset.zero);
+    final size = box.size;
+    final action = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(
+        origin.dx,
+        origin.dy + size.height + 4,
+        origin.dx + size.width,
+        origin.dy + size.height + 4,
+      ),
+      items: [
+        if (onRefresh != null)
+          const PopupMenuItem(
+            value: 'refresh',
+            child: Text('Refresh caption'),
+          ),
+        if (onHistory != null)
+          const PopupMenuItem(
+            value: 'history',
+            child: Text('FTP history'),
+          ),
+      ],
+    );
+    if (action == 'refresh') {
+      onRefresh?.call();
+    } else if (action == 'history') {
+      onHistory?.call();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final canSend = enabled && onPressed != null;
@@ -2811,24 +2813,29 @@ class _FtpSendButton extends StatelessWidget {
     final tip = shortcut == null
         ? (status.isEmpty ? 'FTP' : 'FTP · $status')
         : 'FTP · $shortcut';
+    final hasMenu = onRefresh != null || onHistory != null;
 
     return _BarTap(
       tooltip: tip,
       semanticLabel: 'FTP',
-      enabled: canSend,
-      onTap: onPressed,
+      enabled: canSend || hasMenu,
+      onTap: canSend
+          ? onPressed
+          : (hasMenu
+              ? () {
+                  unawaited(_openMenu(context));
+                }
+              : null),
       builder: (hovered, pressed) {
         final bg = hovered || pressed
             ? FfTokens.nocturneSunken
             : _kActionSecondaryBg;
-        // Avoid LayoutBuilder inside _BarTap — hover setState under
-        // OverlayPortal/action-row rebuilds asserts debugNeedsLayout.
-        return _BarShell(
+        final shell = _BarShell(
           height: _kActionRowHeight,
           width: expand ? double.infinity : null,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 14),
           background: bg,
-          radius: 8,
+          radius: 10,
           outline: _kActionHairline,
           pressed: pressed,
           nudge: false,
@@ -2838,41 +2845,44 @@ class _FtpSendButton extends StatelessWidget {
             children: [
               const Icon(
                 PhosphorIconsRegular.cloudArrowUp,
-                size: 14,
+                size: 15,
                 color: FfTokens.nocturneT2,
               ),
-              const SizedBox(width: 6),
-              Flexible(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.center,
-                  child: Text.rich(
-                    TextSpan(
-                      children: [
-                        TextSpan(
-                          text: 'FTP:',
-                          style: _barLabel(
-                            FfTokens.nocturneT2,
-                            weight: FontWeight.w500,
-                            size: 12.5,
-                          ),
-                        ),
-                        if (status.isNotEmpty) ...[
-                          const TextSpan(text: ' '),
-                          TextSpan(
-                            text: status,
-                            style: _barLabel(FfTokens.nocturneTx, size: 12.5),
-                          ),
-                        ],
-                      ],
-                    ),
+              if (status.isNotEmpty) ...[
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    status,
                     maxLines: 1,
                     softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                    style: _barLabel(
+                      FfTokens.nocturneTx,
+                      size: 13,
+                      weight: FontWeight.w600,
+                    ),
                   ),
                 ),
-              ),
+              ] else ...[
+                const SizedBox(width: 6),
+                Text(
+                  'FTP',
+                  style: _barLabel(
+                    FfTokens.nocturneTx,
+                    size: 13,
+                    weight: FontWeight.w600,
+                  ),
+                ),
+              ],
             ],
           ),
+        );
+        if (!hasMenu) return shell;
+        // Secondary click opens the menu (Refresh / FTP history).
+        return GestureDetector(
+          onSecondaryTap: () => unawaited(_openMenu(context)),
+          onLongPress: () => unawaited(_openMenu(context)),
+          child: shell,
         );
       },
     );

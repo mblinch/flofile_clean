@@ -1,0 +1,62 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Remote – faves on team screen</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+<style>
+:root{--p:#181D22;--tx:#E8EEF4;--t2:#959AA0;--t3:#6A6E73;--acb:#5A8EAB;--acs:#20313C;--ace:#3A6076;--hair:rgba(255,255,255,.07)}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0A0C0E;color:var(--tx);font-family:Inter,system-ui,sans-serif;padding:30px}
+h1{font-size:13px;letter-spacing:.14em;color:var(--t3);margin-bottom:6px}
+p.s{color:var(--t2);font-size:14.5px;margin-bottom:22px;line-height:21px;max-width:1300px}
+.row{display:flex;gap:34px;align-items:flex-start}
+.col{width:380px}
+.k{font-size:11px;font-weight:700;letter-spacing:.14em;color:var(--acb);margin-bottom:3px}
+.t{font-size:15.5px;font-weight:700;margin-bottom:5px}
+.d{font-size:12.5px;line-height:18px;color:var(--t2);min-height:90px;margin-bottom:10px}
+.card{background:#14181C;border:1px solid var(--hair);border-radius:14px;overflow:hidden;height:440px;display:flex;flex-direction:column}
+.tabs{display:flex;align-items:center;gap:2px;height:34px;padding:0 6px;border-bottom:1px solid var(--hair);flex:none}
+.tab{flex:1;height:26px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;letter-spacing:.08em;color:var(--t2)}
+.tab.on{background:var(--acs);box-shadow:inset 0 0 0 1px var(--ace);color:#CFE7F3}
+.fv{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;padding:6px 8px;background:rgba(90,142,171,.06);row-gap:0;flex:none}
+.fv.top{border-bottom:1px solid var(--hair)}
+.fv.bot{border-top:1px solid var(--hair)}
+.fv .st{color:#7FB4CF;font-size:12px;margin-right:4px;text-shadow:0 0 6px rgba(127,180,207,.5)}
+.g{display:inline-flex;align-items:center;white-space:nowrap}
+.w{font-size:13px;font-weight:500;color:#DDE3E8;padding:2.5px 5px;border-radius:6px;line-height:18px}
+.w.sel{background:var(--acs);box-shadow:inset 0 0 0 1px var(--acb);color:#CFE7F3}
+.dt{color:#3E464D;font-weight:700;font-size:11px}
+.grid{padding:7px;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));grid-auto-rows:1fr;gap:5px;flex:1;min-height:0}
+.grid .pt{height:auto;min-height:48px}
+.pt{height:50px;border-radius:9px;background:#242B32;display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative}
+.pt s{text-decoration:none;font-size:8px;font-weight:700;letter-spacing:.03em;color:var(--t2);white-space:nowrap;max-width:100%;overflow:hidden;padding:0 2px}
+.pt b{font-size:20px;font-weight:800;line-height:22px}
+.pt.sel{background:var(--acs);box-shadow:inset 0 0 0 1px var(--acb)}
+.pt.sel b{color:#CFE7F3}
+.rng{grid-column:1/-1;font-size:9.5px;font-weight:700;color:var(--t3);letter-spacing:.06em;margin:2px 0 -2px 2px}
+.also{display:flex;gap:5px;padding:0 7px 7px;flex:none}
+.ch{flex:1;height:28px;border-radius:8px;background:#242B32;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600}
+.ch em{font-style:normal;color:var(--t3);font-size:10px;font-weight:700;margin-right:3px}
+.notes{width:290px;font-size:13.5px;line-height:20px;color:var(--t2)}
+.notes b{color:var(--tx);display:block;margin:14px 0 3px}.notes b:first-child{margin-top:0}
+</style></head><body>
+<h1>FLOFILE REMOTE · FAVES ON THE TEAM SCREEN ONLY</h1>
+<p class="s">Faves live on the TOR / FLA pages, so you can pick a player and a verb without switching tabs. The verbs page keeps just the full A–Z list. Both fit 24 players, 12 faves and the ALSO row.</p>
+<div class="row" id="row"></div>
+<script>
+const F=['Celebrates a Goal','Goes to the Net','Guards the Net','Hallway','Handles the Puck','Locker Room','Looks On','Player Introductions','Post Game Win','Saves','Scores','Shoots'];
+const P=[['Blankenburg',3],['Sissons',15],['MacEwen',19],['Paul',20],['McCabe',22],['Duhaime',24],['Raty',26],['Stecher',28],['Matthews',34],['Mermis',36],['Stolarz',41],['Raddysh',43],['Rielly',44],['Cowan',53],['Bobrovsky',72],['Blueger',73],['Joshua',81],['Marchenko',86],['Nylander',88],['Brisson',90],['Tavares',91],['McKenna',92],['Ekman-Larsson',95],['Roslovic',96]];
+const fv=(cls)=>`<div class="fv ${cls}"><span class="st"><i class="ph-fill ph-star"></i></span>${F.map((w,i)=>`<span class="g"><span class="w ${w=='Goes to the Net'?'sel':''}">${w}</span>${i<F.length-1?'<span class="dt">·</span>':''}</span>`).join('')}</div>`;
+const tiles=(ranges)=>P.map(([n,k],i)=>(ranges&&i%6==0?`<div class="rng">${P[i][1]}–${P[i+5][1]}</div>`:'')+`<div class="pt ${k==73?'sel':''}"><s>${n.toUpperCase()}</s><b>${k}</b></div>`).join('');
+const also='<div class="also"><div class="ch"><em>HC</em>Hiller</div><div class="ch">Players</div><div class="ch">Team</div><div class="ch">Teams</div></div>';
+const tabs='<div class="tabs"><div class="tab on">TOR</div><div class="tab"><i class="ph ph-lightning"></i></div><div class="tab">FLA</div></div>';
+const opts=[
+['A · RECOMMENDED','Players first, faves below','Players stay at the top where they are today, and the tiles stretch to fill the space. The faves sit in a teal strip just under the grid, above ALSO, closer to your thumb. The number-range labels (3–24, 26–43 …) go, which frees the room. The grid is still sorted by number, so the rows read the same.',tabs+`<div class="grid">${tiles(false)}</div>`+fv('bot')+`<div style="height:7px;flex:none"></div>`+also],
+['B','Faves on top, no range labels','Like today, with the faves strip above the players. The space comes from dropping the range labels and making the tiles slightly shorter.',tabs+fv('top')+`<div class="grid">${tiles(false)}</div>`+also]
+];
+document.getElementById('row').innerHTML=opts.map(([k,t,d,h])=>`<div class="col"><div class="k">${k}</div><div class="t">${t}</div><div class="d">${d}</div><div class="card">${h}</div></div>`).join('')+`<div class="notes">
+<b>Why A</b>On the team page you pick the player first, then the verb. Players on top and faves under them follow that order, and the faves land right above ALSO and the Save/FTP buttons, where your thumb already is.
+<b>Range labels</b>The 3–24 / 26–43 dividers take about 80 pt and don't do anything. The numbers on the tiles already show the order. Dropping them is what makes room for the faves.
+<b>Faves look</b>The same centred words with a teal star as on the verbs page. The selected verb is teal.
+<b>Verbs page</b>Just the full A–Z list, with the pinned verb shown in the tab.
+</div>`;
+document.fonts.ready.then(()=>document.querySelectorAll('.pt s').forEach(e=>{let f=8;while(e.scrollWidth>e.clientWidth+.5&&f>5.5){f-=.25;e.style.fontSize=f+'px'}}));
+</script></body></html>

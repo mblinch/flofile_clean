@@ -421,7 +421,10 @@ class _DrumPickerState extends State<DrumPicker> {
   }
 
   static const double _minTileHeight = 42;
-  static const double _maxTileHeight = 64;
+  /// Tall windows should grow chips to fill — don't leave a dead zone.
+  static const double _maxTileHeight = 110;
+  static const double _gridRowGap = 3;
+  static const double _gridListTopPad = 8;
 
   /// Grid aA: larger A drops a column (bigger squares); smaller A adds one.
   void _stepNumberColumns(int delta) {
@@ -459,8 +462,8 @@ class _DrumPickerState extends State<DrumPicker> {
     final players = homePlayers.length >= awayPlayers.length
         ? homePlayers
         : awayPlayers;
-    // ALSO chip row (staff + Players/Team/Teammates) — one strip.
-    final subjectDockH = 8.0 + RosterAlsoRow.height + 8.0;
+    // ALSO strip: RosterAlsoRow padding (6+8) + chip row height.
+    const subjectDockH = 6.0 + RosterAlsoRow.height + 8.0;
     final avail = box.size.height - subjectDockH;
     if (avail <= 0 || players.isEmpty) return;
 
@@ -473,14 +476,23 @@ class _DrumPickerState extends State<DrumPicker> {
         includeAddPlayer: !_groupByPosition,
       );
       if (tileRows <= 0) return;
-      // Position headers XOR range labels — never both.
-      final chrome = _groupByPosition
-          ? 2 * 16.0 + (tileRows - 1) * 3.0
-          : tileRows * 12.0 + (tileRows - 1) * 3.0;
+      // Range labels are gone — only list pad, optional position headers, gaps.
+      final sectionCount = _groupByPosition
+          ? _RosterPolish.sections(
+              players: players,
+              groupByPosition: true,
+            ).length
+          : 0;
+      final chrome = _gridListTopPad +
+          (sectionCount > 0
+              ? sectionCount * 16.0 +
+                  (sectionCount > 1 ? (sectionCount - 1) * 4.0 : 0)
+              : 0) +
+          (tileRows - 1) * _gridRowGap;
       // Prefer taller tiles; scroll rather than going pancake-flat.
       final th =
           ((avail - chrome) / tileRows).clamp(_minTileHeight, _maxTileHeight);
-      final nf = (th * 0.48).clamp(17.0, 26.0);
+      final nf = (th * 0.48).clamp(17.0, 36.0);
       if ((th - _tileHeight).abs() < 0.5 &&
           (nf - _jerseyFontSize).abs() < 0.5) {
         return;
@@ -591,7 +603,8 @@ class _DrumPickerState extends State<DrumPicker> {
       final rowH = _VerbAccordion.rowHeight * scale * heightScale;
       final needed = listVerbs.length * rowH +
           headerCount * (_VerbAccordion.letterGroupGap + headerH);
-      if (needed <= available + 2) {
+      // Leave room under the last verb so it never clips above CUSTOM.
+      if (needed <= available - 12) {
         best = step;
         break;
       }
@@ -892,9 +905,8 @@ class _DrumPickerState extends State<DrumPicker> {
     );
   }
 
-  /// Near-black behind number chips — same as Big Picture roster card so
-  /// chips (#242B32) pop harder.
-  static const _rosterCardBg = Color(0xFF0C0F12);
+  /// Panel body behind number chips / verb list.
+  static const _rosterCardBg = Color(0xFF101418);
 
   Widget _columnShell({
     required FfTokens tokens,
@@ -1220,13 +1232,6 @@ class _DrumPickerState extends State<DrumPicker> {
           onSelectPinned: pinnedForLane == null
               ? null
               : () => _commit(lane, rosterIndexOf(pinnedForLane)),
-          textSize: AaTextSizeControl(
-            height: 20,
-            canSmaller: canTextSmaller,
-            canLarger: canTextLarger,
-            onSmaller: onTextSmaller,
-            onLarger: onTextLarger,
-          ),
           gear: PlayerGearMenu(
             textSizeValue: textSizeValue,
             textSizeLabel: _numberMode ? 'Squares' : 'Text size',
@@ -1476,7 +1481,7 @@ class _DrumPickerState extends State<DrumPicker> {
               ),
             if (showCustom)
               Padding(
-                padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
+                padding: const EdgeInsets.fromLTRB(4, 6, 4, 6),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
@@ -1534,25 +1539,12 @@ class _DrumPickerState extends State<DrumPicker> {
         : listVerbs
             .indexWhere((v) => v.key == controller.selectedVerb)
             .clamp(0, listVerbs.length - 1);
-    final quick = _azQuickVerbs();
     final mode = controller.verbIndexFilterMode;
 
+    // Faves editing stays on the header star — no separate top strip.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _AzQuickVerbsStrip(
-          verbs: quick,
-          tokens: tokens,
-          selectedKey: controller.selectedVerb,
-          onEdit: () => unawaited(_openAzQuickVerbPicker()),
-          onPick: (verb) {
-            _arm(DrumLane.verbs);
-            final index = listVerbs.indexWhere((v) => v.key == verb.key);
-            if (index >= 0) _setIndex(DrumLane.verbs, index);
-            controller.selectVerb(verb.key);
-          },
-          onRemove: (verb) => unawaited(controller.toggleQuickVerb(verb.key)),
-        ),
         Expanded(
           key: _azListBodyKey,
           child: listVerbs.isEmpty && !searching
@@ -2490,7 +2482,7 @@ class _VerbAccordionSection extends StatelessWidget {
               tokens: tokens,
               leadingPadding: 4,
               fontSize: fontSize,
-              gold: isFavorites,
+              gold: false,
               letterBands: category == 'All',
               scrollable: true,
               onVerbArmed: onVerbArmed,
@@ -2512,7 +2504,7 @@ class _VerbAccordionSection extends StatelessWidget {
                     tokens: tokens,
                     leadingPadding: 4,
                     fontSize: fontSize,
-                    gold: isFavorites,
+                    gold: false,
                     letterBands: category == 'All',
                     onVerbArmed: onVerbArmed,
                     onToggleFavorite: onToggleFavorite,
@@ -2849,7 +2841,7 @@ class _VerbRowsState extends State<_VerbRows> {
       behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
       child: SingleChildScrollView(
         controller: _scrollController,
-        padding: const EdgeInsets.fromLTRB(2, 4, 2, 2),
+        padding: const EdgeInsets.fromLTRB(2, 8, 2, 10),
         child: child,
       ),
     );
@@ -2875,7 +2867,7 @@ class _VerbRowsState extends State<_VerbRows> {
           final body = _bandedBody(twoColumns: twoColumns);
           if (widget.scrollable) return _wrapScroll(body);
           return Padding(
-            padding: const EdgeInsets.fromLTRB(2, 4, 2, 2),
+            padding: const EdgeInsets.fromLTRB(2, 8, 2, 10),
             child: body,
           );
         },
@@ -2886,14 +2878,14 @@ class _VerbRowsState extends State<_VerbRows> {
         behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
         child: ListView.builder(
           controller: _scrollController,
-          padding: const EdgeInsets.fromLTRB(2, 4, 2, 2),
+          padding: const EdgeInsets.fromLTRB(2, 8, 2, 10),
           itemCount: widget.verbs.length,
           itemBuilder: (context, index) => _row(index),
         ),
       );
     }
     return Padding(
-      padding: const EdgeInsets.fromLTRB(2, 4, 2, 2),
+      padding: const EdgeInsets.fromLTRB(2, 8, 2, 10),
       child: Column(
         children: [
           for (var index = 0; index < widget.verbs.length; index++)
@@ -3329,9 +3321,12 @@ class _VerbAccordionRow extends StatelessWidget {
     } else {
       fill = null;
     }
-    final labelColor = gold
-        ? FfTokens.favoritesVerb
-        : (selected ? Colors.white : FfTokens.nocturneTx);
+    final pinned = controller.isVerbPinned(verb.key);
+    // Faves look like every other verb — no special gold colour.
+    final labelColor = selected ? const Color(0xFFCFE7F3) : const Color(0xFFDDE3E8);
+    final borderColor = selected
+        ? FfTokens.accentHover
+        : (pinned ? FfTokens.nocturneAccentEdge : null);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       child: CmdClick(
@@ -3354,26 +3349,15 @@ class _VerbAccordionRow extends StatelessWidget {
             decoration: BoxDecoration(
               color: fill,
               borderRadius: BorderRadius.circular(7),
-              border: selected
-                  ? Border.all(
-                      color: FfTokens.nocturneAccentEdge,
-                      width: 1,
-                    )
-                  : null,
+              border: borderColor == null
+                  ? null
+                  : Border.all(color: borderColor, width: 1),
             ),
             child: Row(
               children: [
                 if (bandLetter != null) ...[
                   VerbBandLetter(letter: bandLetter, tokens: tokens),
                   const SizedBox(width: 4),
-                ],
-                if (controller.isVerbPinned(verb.key)) ...[
-                  PhosphorIcon(
-                    PhosphorIconsFill.pushPin,
-                    size: 10,
-                    color: FfTokens.pinned,
-                  ),
-                  const SizedBox(width: 3),
                 ],
                 Expanded(
                   child: Text(
@@ -3384,9 +3368,9 @@ class _VerbAccordionRow extends StatelessWidget {
                     style: TextStyle(
                       fontFamily: FfTokens.fontFamily,
                       fontSize: fontSize,
-                      fontWeight: FontWeight.w400,
+                      fontWeight: FontWeight.w500,
                       fontVariations: [
-                        const FontVariation('wght', 400),
+                        const FontVariation('wght', 500),
                         FontVariation('opsz', fontSize.clamp(14.0, 32.0)),
                       ],
                       height: 1.05,
@@ -3640,13 +3624,25 @@ class _RosterPolish {
     final cols = columns.clamp(1, 12);
     final secs = sections(players: players, groupByPosition: groupByPosition);
     var rows = 0;
+    var lastRowFill = 0;
     for (final section in secs) {
       final numbered = section.players.where((p) => jersey(p) != null).length;
       final other = section.players.length - numbered;
-      if (numbered > 0) rows += (numbered / cols).ceil();
-      if (other > 0) rows += (other / cols).ceil();
+      if (numbered > 0) {
+        rows += (numbered / cols).ceil();
+        lastRowFill = numbered % cols;
+        if (lastRowFill == 0) lastRowFill = cols;
+      }
+      if (other > 0) {
+        rows += (other / cols).ceil();
+        lastRowFill = other % cols;
+        if (lastRowFill == 0) lastRowFill = cols;
+      }
     }
-    if (includeAddPlayer && !groupByPosition) rows += 1;
+    // +Player shares the last partial row when a column is free.
+    if (includeAddPlayer && !groupByPosition) {
+      if (rows == 0 || lastRowFill >= cols) rows += 1;
+    }
     return rows;
   }
 
@@ -3756,7 +3752,7 @@ class _PolishNumberRoster extends StatelessWidget {
       return ScrollConfiguration(
         behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(4, 0, 4, 0),
+          padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
           children: [
             for (var i = 0; i < sections.length; i++) ...[
               _RosterSectionHeader(
@@ -3795,14 +3791,9 @@ class _PolishNumberRoster extends StatelessWidget {
     return ScrollConfiguration(
       behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(4, 0, 4, 0),
+        padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
         children: [
           for (var i = 0; i < rows.length; i++) ...[
-            _RosterRangeLabel(
-              title: rows[i].title,
-              tokens: tokens,
-              isFirst: i == 0,
-            ),
             _PolishTileGrid(
               players: rows[i].players,
               columns: cols,
@@ -3818,6 +3809,7 @@ class _PolishNumberRoster extends StatelessWidget {
               onSecondaryTap: onSecondaryTap,
               onAddPlayer: i == rows.length - 1 ? onAddPlayer : null,
             ),
+            if (i < rows.length - 1) const SizedBox(height: 3),
           ],
           if (footer != null) footer!,
         ],
@@ -3948,12 +3940,12 @@ class _PolishGridTile extends StatefulWidget {
 class _PolishGridTileState extends State<_PolishGridTile> {
   bool _hovered = false;
 
-  /// Match Big Picture / remote number chips.
-  static const _chip = Color(0xFF242B32);
-  static const _chipHover = Color(0xFF2A3138);
+  /// Match Desktop captioning clean number chips.
+  static const _chip = Color(0xFF1F262D);
+  static const _chipHover = Color(0xFF262D35);
   static const _selectedLabel = Color(0xFFCFE7F3);
   static const _selectedName = Color(0xFF9FC7DB);
-  static const _radius = 11.0;
+  static const _radius = 10.0;
 
   @override
   Widget build(BuildContext context) {
@@ -3997,7 +3989,7 @@ class _PolishGridTileState extends State<_PolishGridTile> {
               duration: const Duration(milliseconds: 120),
               height: widget.height,
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 3),
+              padding: const EdgeInsets.fromLTRB(3, 7, 3, 4),
               decoration: BoxDecoration(
                 color: fill,
                 borderRadius: BorderRadius.circular(_radius),
@@ -4006,16 +3998,15 @@ class _PolishGridTileState extends State<_PolishGridTile> {
               // Soft clip so jersey text-shadow glow can bloom past the tile.
               clipBehavior: Clip.none,
               child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   _FittingLastName(
                     text: last,
                     color: nameColor,
-                    letterSpacing: 0.45,
-                    weight: FontWeight.w600,
+                    letterSpacing: 0.5,
+                    weight: FontWeight.w700,
                   ),
-                  const SizedBox(height: 1),
+                  const SizedBox(height: 2),
                   // Scale the number down to the tile — never clip digits.
                   Expanded(
                     child: FittedBox(
@@ -4048,12 +4039,6 @@ class _PolishGridTileState extends State<_PolishGridTile> {
                 ],
               ),
             ),
-            if (widget.pinned)
-              const Positioned(
-                top: -5,
-                right: -4,
-                child: _PolishPinBadge(),
-              ),
             if (goalie)
               Positioned(
                 right: 2,
@@ -4133,8 +4118,8 @@ class _FittingLastName extends StatelessWidget {
   final double letterSpacing;
   final FontWeight weight;
 
-  static const double _baseSize = 8.5;
-  static const double _minSize = 5.5;
+  static const double _baseSize = 9.5;
+  static const double _minSize = 6.5;
 
   @override
   Widget build(BuildContext context) {
@@ -4199,8 +4184,9 @@ class _PolishAddPlayerTileState extends State<_PolishAddPlayerTile> {
 
   @override
   Widget build(BuildContext context) {
-    final color =
-        _hovered ? widget.tokens.text : widget.tokens.textTertiary;
+    final color = _hovered
+        ? widget.tokens.textSecondary
+        : const Color(0xFF6A6E73);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
@@ -4210,22 +4196,22 @@ class _PolishAddPlayerTileState extends State<_PolishAddPlayerTile> {
         child: Container(
           height: widget.height,
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(11),
-            border: Border.all(
-              color: color.withValues(alpha: _hovered ? 0.3 : 0.14),
-              width: 1,
-            ),
+            borderRadius: BorderRadius.circular(10),
           ),
-          child: Column(
+          foregroundDecoration: _DashedBorderDecoration(
+            color: Color.fromRGBO(255, 255, 255, _hovered ? 0.22 : 0.12),
+            radius: 10,
+          ),
+          child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              PhosphorIcon(PhosphorIconsRegular.plus, size: 15, color: color),
-              const SizedBox(height: 2),
+              PhosphorIcon(PhosphorIconsRegular.plus, size: 13, color: color),
+              const SizedBox(width: 6),
               Text(
                 'Player',
                 style: TextStyle(
                   fontFamily: FfTokens.fontFamily,
-                  fontSize: 10.5,
+                  fontSize: 12,
                   fontWeight: FontWeight.w600,
                   height: 1,
                   color: color,
@@ -4236,6 +4222,51 @@ class _PolishAddPlayerTileState extends State<_PolishAddPlayerTile> {
         ),
       ),
     );
+  }
+}
+
+class _DashedBorderDecoration extends Decoration {
+  const _DashedBorderDecoration({
+    required this.color,
+    required this.radius,
+  });
+
+  final Color color;
+  final double radius;
+
+  @override
+  BoxPainter createBoxPainter([VoidCallback? onChanged]) {
+    return _DashedBorderPainter(color: color, radius: radius);
+  }
+}
+
+class _DashedBorderPainter extends BoxPainter {
+  _DashedBorderPainter({required this.color, required this.radius});
+
+  final Color color;
+  final double radius;
+
+  @override
+  void paint(Canvas canvas, Offset offset, ImageConfiguration configuration) {
+    final size = configuration.size;
+    if (size == null) return;
+    final rect = offset & size;
+    final rrect = RRect.fromRectAndRadius(rect.deflate(0.5), Radius.circular(radius));
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    final path = Path()..addRRect(rrect);
+    for (final metric in path.computeMetrics()) {
+      var distance = 0.0;
+      const dash = 3.0;
+      const gap = 3.0;
+      while (distance < metric.length) {
+        final next = math.min(distance + dash, metric.length);
+        canvas.drawPath(metric.extractPath(distance, next), paint);
+        distance = next + gap;
+      }
+    }
   }
 }
 
@@ -4281,7 +4312,7 @@ class _PolishListRoster extends StatelessWidget {
     return ScrollConfiguration(
       behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(2, 0, 2, 0),
+        padding: const EdgeInsets.fromLTRB(2, 8, 2, 0),
         children: [
           for (var i = 0; i < sections.length; i++) ...[
             _RosterSectionHeader(
@@ -4691,7 +4722,7 @@ class _RosterSortChipState extends State<_RosterSortChip> {
   }
 }
 
-/// Roster panel top bar — TOR · 🔍 · ☆ · | pin | · ⚙
+/// Roster panel top bar — TOR HOME · pin · 🔍 · ☆ · ⋯
 class _RosterTopBar extends StatefulWidget {
   const _RosterTopBar({
     required this.abbr,
@@ -4701,7 +4732,6 @@ class _RosterTopBar extends StatefulWidget {
     required this.onFavoritesToggle,
     required this.onFilterChanged,
     required this.gear,
-    this.textSize,
     this.pinnedPlayer,
     this.onUnpin,
     this.onSelectPinned,
@@ -4714,8 +4744,6 @@ class _RosterTopBar extends StatefulWidget {
   final VoidCallback onFavoritesToggle;
   final ValueChanged<String> onFilterChanged;
   final Widget gear;
-  /// aA control: columns in grid mode, text size in list mode.
-  final Widget? textSize;
   final Player? pinnedPlayer;
   final VoidCallback? onUnpin;
   final VoidCallback? onSelectPinned;
@@ -4817,177 +4845,163 @@ class _RosterTopBarState extends State<_RosterTopBar>
     final pinned = widget.pinnedPlayer;
     final hideChrome = searchVisible;
 
-    return SizedBox(
+    return Container(
       height: _RosterTopBar.barHeight,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 2),
-        child: LayoutBuilder(
-            builder: (context, constraints) {
-              // Team label ~40px; aA + gear → search spans the middle.
-              final trailingReserve =
-                  30.0 + (widget.textSize == null ? 0.0 : 44.0);
-              final teamW = _measureTeamWidth(widget.abbr);
-              final searchLeft = teamW;
-              final searchFullW = math.max(
-                28.0,
-                constraints.maxWidth - searchLeft - trailingReserve,
-              );
-              return Stack(
-                clipBehavior: Clip.none,
+      padding: const EdgeInsets.fromLTRB(14, 0, 8, 0),
+      decoration: const BoxDecoration(
+        color: Color(0x08FFFFFF),
+        border: Border(
+          bottom: BorderSide(color: Color(0x12FFFFFF)),
+        ),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final teamW = _measureTeamWidth(widget.abbr);
+          final searchFullW =
+              math.max(28.0, constraints.maxWidth - teamW - 72);
+          return Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.only(left: 6),
-                        child: Text(
-                          widget.abbr,
-                          style: const TextStyle(
-                            fontFamily: FfTokens.fontFamily,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 0.3,
-                            height: 1,
-                            color: Colors.white,
-                            decoration: TextDecoration.none,
-                          ),
+                  SizedBox(
+                    height: _RosterTopBar.barHeight,
+                    child: Center(
+                      child: Text(
+                        widget.abbr,
+                        textHeightBehavior: const TextHeightBehavior(
+                          applyHeightToFirstAscent: false,
+                          applyHeightToLastDescent: false,
                         ),
-                      ),
-                      IgnorePointer(
-                        ignoring: hideChrome,
-                        child: Opacity(
-                          opacity: hideChrome ? 0 : 1,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              _RosterIconButton(
-                                width: 24,
-                                height: 24,
-                                hovered: _searchHovered,
-                                onHover: (v) =>
-                                    setState(() => _searchHovered = v),
-                                onTap: () => _openSearch(),
-                                tooltip: 'Search players',
-                                child: PhosphorIcon(
-                                  PhosphorIconsRegular.magnifyingGlass,
-                                  size: 13,
-                                  color: _searchHovered
-                                      ? FfTokens.nocturneTx
-                                      : FfTokens.nocturneT2,
-                                ),
-                              ),
-                              const _RosterVSep(tight: true),
-                              _RosterIconButton(
-                                width: 24,
-                                height: 24,
-                                hovered: _favHovered || widget.favoritesOn,
-                                active: widget.favoritesOn,
-                                activeColor: const Color(0x1FE8C547),
-                                onHover: (v) =>
-                                    setState(() => _favHovered = v),
-                                onTap: widget.onFavoritesToggle,
-                                tooltip: 'Favorite players',
-                                child: PhosphorIcon(
-                                  widget.favoritesOn
-                                      ? PhosphorIconsFill.star
-                                      : PhosphorIconsRegular.star,
-                                  size: 13,
-                                  color: widget.favoritesOn
-                                      ? FfTokens.gold
-                                      : (_favHovered
-                                          ? FfTokens.nocturneTx
-                                          : FfTokens.nocturneT2),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      IgnorePointer(
-                        ignoring: hideChrome,
-                        child: Opacity(
-                          opacity: hideChrome ? 0 : 1,
-                          child: const _RosterVSep(tight: true),
-                        ),
-                      ),
-                      Expanded(
-                        child: AnimatedOpacity(
-                          duration: const Duration(milliseconds: 150),
-                          opacity: hideChrome ? 0 : 1,
-                          child: IgnorePointer(
-                            ignoring: hideChrome,
-                            child: Align(
-                              alignment: pinned == null
-                                  ? Alignment.center
-                                  : Alignment.centerLeft,
-                              child: _RosterPinSlot(
-                                player: pinned,
-                                onSelect: widget.onSelectPinned,
-                                onUnpin: widget.onUnpin,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      IgnorePointer(
-                        ignoring: hideChrome,
-                        child: Opacity(
-                          opacity: hideChrome ? 0 : 1,
-                          child: const _RosterVSep(tight: true),
-                        ),
-                      ),
-                      if (widget.textSize != null) ...[
-                        const SizedBox(width: 10),
-                        IgnorePointer(
-                          ignoring: hideChrome,
-                          child: Opacity(
-                            opacity: hideChrome ? 0 : 1,
-                            child: widget.textSize!,
-                          ),
-                        ),
-                        const SizedBox(width: 2),
-                      ],
-                      widget.gear,
-                    ],
-                  ),
-                  if (searchVisible)
-                    Positioned(
-                      left: searchLeft,
-                      top: 5,
-                      height: 26,
-                      child: AnimatedBuilder(
-                        animation: _expand,
-                        builder: (context, child) {
-                          final t = _ease.transform(_expand.value);
-                          final w = 28 + (searchFullW - 28) * t;
-                          return SizedBox(
-                            width: w,
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(7),
-                              child: OverflowBox(
-                                alignment: Alignment.centerLeft,
-                                maxWidth: searchFullW,
-                                minWidth: searchFullW,
-                                child: SizedBox(
-                                  width: searchFullW,
-                                  child: child,
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                        child: _RosterExpandingSearch(
-                          controller: widget.filterController,
-                          focusNode: widget.filterFocusNode,
-                          onKeyEvent: _onSearchKey,
-                          onClose: _closeSearch,
+                        style: const TextStyle(
+                          fontFamily: FfTokens.fontFamily,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.64,
+                          height: 1,
+                          color: Colors.white,
+                          decoration: TextDecoration.none,
                         ),
                       ),
                     ),
+                  ),
+                  const SizedBox(width: 2),
+                  IgnorePointer(
+                    ignoring: hideChrome,
+                    child: Opacity(
+                      opacity: hideChrome ? 0 : 1,
+                      child: _RosterIconButton(
+                        width: 28,
+                        height: 28,
+                        hovered: _searchHovered,
+                        onHover: (v) =>
+                            setState(() => _searchHovered = v),
+                        onTap: () => _openSearch(),
+                        tooltip: 'Search players',
+                        child: PhosphorIcon(
+                          PhosphorIconsRegular.magnifyingGlass,
+                          size: 15,
+                          color: _searchHovered
+                              ? FfTokens.nocturneTx
+                              : FfTokens.nocturneT2,
+                        ),
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: Opacity(
+                      opacity: hideChrome ? 0 : 1,
+                      child: IgnorePointer(
+                        ignoring: hideChrome,
+                        child: Center(
+                          child: _RosterPinSlot(
+                            player: pinned,
+                            onSelect: widget.onSelectPinned,
+                            onUnpin: widget.onUnpin,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  IgnorePointer(
+                    ignoring: hideChrome,
+                    child: Opacity(
+                      opacity: hideChrome ? 0 : 1,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _RosterIconButton(
+                            width: 28,
+                            height: 28,
+                            hovered: _favHovered || widget.favoritesOn,
+                            active: widget.favoritesOn,
+                            activeColor: const Color(0x1FE8C547),
+                            onHover: (v) =>
+                                setState(() => _favHovered = v),
+                            onTap: widget.onFavoritesToggle,
+                            tooltip: 'Favorite players',
+                            child: PhosphorIcon(
+                              widget.favoritesOn
+                                  ? PhosphorIconsFill.star
+                                  : PhosphorIconsRegular.star,
+                              size: 15,
+                              color: widget.favoritesOn
+                                  ? FfTokens.gold
+                                  : (_favHovered
+                                      ? FfTokens.nocturneTx
+                                      : FfTokens.nocturneT2),
+                            ),
+                          ),
+                          widget.gear,
+                        ],
+                      ),
+                    ),
+                  ),
                 ],
-              );
-            },
-        ),
+              ),
+              if (searchVisible)
+                Positioned(
+                  // Expand from beside the team abbr (search icon slot).
+                  left: _measureTeamWidth(widget.abbr),
+                  right: 72,
+                  top: (_RosterTopBar.barHeight - 26) / 2,
+                  height: 26,
+                  child: AnimatedBuilder(
+                    animation: _expand,
+                    builder: (context, child) {
+                      final t = _ease.transform(_expand.value);
+                      final w = 28 + (searchFullW - 28) * t;
+                      return Align(
+                        alignment: Alignment.centerLeft,
+                        child: SizedBox(
+                          width: w,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(7),
+                            child: OverflowBox(
+                              alignment: Alignment.centerLeft,
+                              maxWidth: searchFullW,
+                              minWidth: searchFullW,
+                              child: SizedBox(
+                                width: searchFullW,
+                                child: child,
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                    child: _RosterExpandingSearch(
+                      controller: widget.filterController,
+                      focusNode: widget.filterFocusNode,
+                      onKeyEvent: _onSearchKey,
+                      onClose: _closeSearch,
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -4998,15 +5012,15 @@ class _RosterTopBarState extends State<_RosterTopBar>
         text: abbr,
         style: const TextStyle(
           fontFamily: FfTokens.fontFamily,
-          fontSize: 15,
+          fontSize: 16,
           fontWeight: FontWeight.w800,
-          letterSpacing: 0.3,
+          letterSpacing: 0.64,
         ),
       ),
       maxLines: 1,
       textDirection: TextDirection.ltr,
     )..layout();
-    return painter.width + 6 + 2; // left pad + breathing room
+    return painter.width + 2; // gap before search icon
   }
 }
 
@@ -5228,23 +5242,20 @@ class _RosterPinSlotState extends State<_RosterPinSlot> {
   Widget build(BuildContext context) {
     final player = widget.player;
     if (player == null) {
-      return const SizedBox(
-        height: 24,
-        width: double.infinity,
+      return const Tooltip(
+        message: '⌘-click a player to pin',
+        waitDuration: Duration(milliseconds: 400),
         child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
           mainAxisSize: MainAxisSize.min,
           children: [
             PhosphorIcon(
               PhosphorIconsRegular.pushPin,
-              size: 13,
+              size: 12,
               color: FfTokens.pinnedHint,
             ),
-            SizedBox(width: 5),
+            SizedBox(width: 6),
             Text(
-              'CMD+',
-              maxLines: 1,
-              softWrap: false,
+              '⌘',
               style: TextStyle(
                 fontFamily: FfTokens.fontFamily,
                 fontSize: 12,
@@ -5254,7 +5265,7 @@ class _RosterPinSlotState extends State<_RosterPinSlot> {
                 decoration: TextDecoration.none,
               ),
             ),
-            SizedBox(width: 1),
+            SizedBox(width: 2),
             PhosphorIcon(
               PhosphorIconsRegular.mouseLeftClick,
               size: 14,
@@ -5269,96 +5280,81 @@ class _RosterPinSlotState extends State<_RosterPinSlot> {
     final jerseyLabel =
         (jersey == null || jersey.isEmpty) ? '—' : jersey;
     final last = _RosterPolish.lastName(player);
+    final label = '$jerseyLabel $last';
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: const Color(0x1F4A7A96), // .12
-        borderRadius: BorderRadius.circular(6),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x4D4A7A96), // .30
-            blurRadius: 0,
-            spreadRadius: 1,
-          ),
-        ],
-      ),
-      child: SizedBox(
-        height: 22,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(7, 0, 2, 0),
-          child: Row(
-            children: [
-              const PhosphorIcon(
-                PhosphorIconsFill.pushPin,
-                size: 11,
-                color: FfTokens.accentHover,
-              ),
-              const SizedBox(width: 5),
-              Text(
-                jerseyLabel,
-                style: const TextStyle(
-                  fontFamily: FfTokens.fontFamily,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
-                  height: 1,
-                  color: Colors.white,
-                  decoration: TextDecoration.none,
-                  fontFeatures: [FontFeature.tabularFigures()],
-                  shadows: [
-                    Shadow(
-                      color: Color(0xCC5A8EAB),
-                      blurRadius: 6,
-                    ),
-                  ],
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 160),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: const Color(0xFF20313C),
+          borderRadius: BorderRadius.circular(7),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0xFF3A6076),
+              blurRadius: 0,
+              spreadRadius: 1,
+            ),
+          ],
+        ),
+        child: SizedBox(
+          height: 24,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(8, 0, 6, 0),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const PhosphorIcon(
+                  PhosphorIconsFill.pushPin,
+                  size: 11,
+                  color: Color(0xFF7FB4CF),
                 ),
-              ),
-              const SizedBox(width: 5),
-              Expanded(
-                child: GestureDetector(
-                  onTap: widget.onSelect,
-                  behavior: HitTestBehavior.opaque,
-                  child: Text(
-                    last,
-                    maxLines: 1,
-                    softWrap: false,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontFamily: FfTokens.fontFamily,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                      height: 1,
-                      color: Colors.white,
-                      decoration: TextDecoration.none,
+                const SizedBox(width: 5),
+                Flexible(
+                  child: GestureDetector(
+                    onTap: widget.onSelect,
+                    behavior: HitTestBehavior.opaque,
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontFamily: FfTokens.fontFamily,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        height: 1,
+                        color: Color(0xFFCFE7F3),
+                        decoration: TextDecoration.none,
+                      ),
                     ),
                   ),
                 ),
-              ),
-              Tooltip(
-                message: 'Unpin',
-                waitDuration: const Duration(milliseconds: 400),
-                child: MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  onEnter: (_) => setState(() => _closeHovered = true),
-                  onExit: (_) => setState(() => _closeHovered = false),
-                  child: GestureDetector(
-                    onTap: widget.onUnpin,
-                    child: SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: Center(
-                        child: PhosphorIcon(
-                          PhosphorIconsRegular.x,
-                          size: 11,
+                const SizedBox(width: 4),
+                Tooltip(
+                  message: 'Unpin',
+                  waitDuration: const Duration(milliseconds: 400),
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    onEnter: (_) => setState(() => _closeHovered = true),
+                    onExit: (_) => setState(() => _closeHovered = false),
+                    child: GestureDetector(
+                      onTap: widget.onUnpin,
+                      child: Text(
+                        '✕',
+                        style: TextStyle(
+                          fontFamily: FfTokens.fontFamily,
+                          fontSize: 10,
+                          height: 1,
                           color: _closeHovered
                               ? FfTokens.nocturneTx
-                              : const Color(0xFF6A6E73),
+                              : const Color(0xFF7FB4CF),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -6092,8 +6088,8 @@ class _PlayerGearMenuState extends State<PlayerGearMenu> {
             borderRadius: BorderRadius.circular(7),
           ),
           child: PhosphorIcon(
-            PhosphorIconsRegular.gearSix,
-            size: 14,
+            PhosphorIconsRegular.dotsThreeOutline,
+            size: 15,
             color: active ? FfTokens.nocturneTx : FfTokens.nocturneT2,
           ),
         ),
@@ -6186,6 +6182,30 @@ class _RosterGearCard extends StatelessWidget {
                         color: Color(0xFF6A6E73),
                         decoration: TextDecoration.none,
                       ),
+                    ),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(8, 2, 8, 8),
+                    child: Row(
+                      children: [
+                        PhosphorIcon(
+                          PhosphorIconsRegular.pushPin,
+                          size: 13,
+                          color: FfTokens.pinnedHint,
+                        ),
+                        SizedBox(width: 6),
+                        Text(
+                          'CMD+click to pin',
+                          style: TextStyle(
+                            fontFamily: FfTokens.fontFamily,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            height: 1.2,
+                            color: FfTokens.pinnedHint,
+                            decoration: TextDecoration.none,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                   if (showView)

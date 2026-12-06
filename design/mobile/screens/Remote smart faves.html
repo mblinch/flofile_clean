@@ -1,0 +1,86 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Remote – clever faves</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+<style>
+:root{--tx:#E8EEF4;--t2:#959AA0;--t3:#6A6E73;--acb:#5A8EAB;--acs:#20313C;--ace:#3A6076;--hair:rgba(255,255,255,.07)}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0A0C0E;color:var(--tx);font-family:Inter,system-ui,sans-serif;padding:30px}
+h1{font-size:13px;letter-spacing:.14em;color:var(--t3);margin-bottom:6px}
+p.s{color:var(--t2);font-size:14.5px;margin-bottom:22px;line-height:21px;max-width:1500px}
+.row{display:flex;gap:30px;align-items:flex-start}
+.col{width:372px}
+.k{font-size:11px;font-weight:700;letter-spacing:.14em;color:var(--acb);margin-bottom:3px}
+.t{font-size:15.5px;font-weight:700;margin-bottom:5px}
+.d{font-size:12.5px;line-height:18px;color:var(--t2);min-height:108px;margin-bottom:10px}
+.sub{font-size:10px;font-weight:700;letter-spacing:.12em;color:var(--t3);margin:12px 0 6px}
+.card{background:#14181C;border:1px solid var(--hair);border-radius:14px;overflow:hidden;position:relative}
+.tabs{display:flex;align-items:center;gap:2px;height:32px;padding:0 6px;border-bottom:1px solid var(--hair)}
+.tab{flex:1;height:24px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:700;letter-spacing:.08em;color:var(--t2)}
+.tab.on{background:var(--acs);box-shadow:inset 0 0 0 1px var(--ace);color:#CFE7F3}
+.grid{padding:7px;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px}
+.pt{height:46px;border-radius:9px;background:#242B32;display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative}
+.pt s{text-decoration:none;font-size:7.5px;font-weight:700;letter-spacing:.03em;color:var(--t2);white-space:nowrap;max-width:100%;overflow:hidden;padding:0 2px}
+.pt b{font-size:19px;font-weight:800;line-height:21px}
+.pt.sel{background:var(--acs);box-shadow:inset 0 0 0 1px var(--acb)}
+.pt.sel b{color:#CFE7F3}
+.pt .gk{position:absolute;right:3px;bottom:3px;font-size:7px;font-weight:800;background:#3A4450;color:#CFE7F3;border-radius:3px;padding:0 2px}
+.pt.dim{opacity:.35}
+.fv{border-top:1px solid var(--hair);background:rgba(90,142,171,.06);padding:5px 8px 7px}
+.fh{display:flex;align-items:center;justify-content:center;gap:6px;font-size:9.5px;font-weight:700;letter-spacing:.12em;color:#7FB4CF;margin-bottom:3px}
+.fh i{font-size:11px}
+.fh em{font-style:normal;color:var(--t3);letter-spacing:.06em}
+.ws{display:flex;flex-wrap:wrap;justify-content:center;align-items:center}
+.g{display:inline-flex;align-items:center;white-space:nowrap}
+.w{font-size:13px;font-weight:500;color:#DDE3E8;padding:2.5px 5px;border-radius:6px;line-height:18px}
+.w.sel{background:var(--acs);box-shadow:inset 0 0 0 1px var(--acb);color:#CFE7F3}
+.dt{color:#3E464D;font-weight:700;font-size:11px}
+.also{display:flex;gap:5px;padding:7px}
+.ch{flex:1;height:26px;border-radius:8px;background:#242B32;display:flex;align-items:center;justify-content:center;font-size:11.5px;font-weight:600}
+/* radial */
+.ov{position:absolute;inset:32px 0 0 0;background:rgba(8,10,12,.55)}
+.ring{position:absolute;width:0;height:0}
+.ring .c{position:absolute;left:-30px;top:-30px;width:60px;height:60px;border-radius:50%;background:var(--acs);box-shadow:0 0 0 2px var(--acb),0 0 24px rgba(90,142,171,.5);display:flex;flex-direction:column;align-items:center;justify-content:center}
+.ring .c s{text-decoration:none;font-size:7.5px;font-weight:700;color:#9FC7DB}
+.ring .c b{font-size:20px;font-weight:800;color:#fff;line-height:21px}
+.pe{position:absolute;transform:translate(-50%,-50%);height:26px;padding:0 9px;border-radius:13px;background:#242B32;box-shadow:0 4px 14px rgba(0,0,0,.5),inset 0 0 0 1px rgba(255,255,255,.08);display:flex;align-items:center;font-size:12px;font-weight:600;white-space:nowrap}
+.pe.hot{background:var(--acs);box-shadow:0 4px 14px rgba(0,0,0,.5),inset 0 0 0 1.5px var(--acb);color:#CFE7F3}
+.fing{position:absolute;width:30px;height:30px;border-radius:50%;background:rgba(255,255,255,.16);border:1.5px solid rgba(255,255,255,.4);transform:translate(-50%,-50%)}
+.trail{position:absolute;height:2px;background:linear-gradient(90deg,rgba(90,142,171,.0),rgba(90,142,171,.9));transform-origin:0 50%}
+.notes{width:310px;font-size:13.5px;line-height:20px;color:var(--t2)}
+.notes b{color:var(--tx);display:block;margin:14px 0 3px}.notes b:first-child{margin-top:0}
+</style></head><body>
+<h1>FLOFILE REMOTE · SMARTER FAVES ON THE TEAM PAGE</h1>
+<p class="s">Same layout A (players on top, faves strip below), but the strip is smarter, so fewer words do more. Each idea can stand alone, and 1 and 2 combine well.</p>
+<div class="row" id="row"></div>
+<script>
+const P=[['Blankenburg',3],['Sissons',15],['MacEwen',19],['Paul',20],['McCabe',22],['Duhaime',24],['Raty',26],['Stecher',28],['Matthews',34],['Mermis',36],['Stolarz',41,1],['Raddysh',43],['Rielly',44],['Cowan',53],['Bobrovsky',72,1],['Blueger',73],['Joshua',81],['Marchenko',86],['Nylander',88],['Brisson',90],['Tavares',91],['McKenna',92],['Ekman-Larsson',95],['Roslovic',96]];
+const tabs='<div class="tabs"><div class="tab on">TOR</div><div class="tab"><i class="ph ph-lightning"></i></div><div class="tab">FLA</div></div>';
+const grid=(sel,dimAll)=>`<div class="grid">${P.map(([n,k,g])=>`<div class="pt ${k==sel?'sel':''} ${dimAll&&k!=sel?'dim':''}"><s>${n.toUpperCase()}</s><b>${k}</b>${g?'<span class="gk">G</span>':''}</div>`).join('')}</div>`;
+const strip=(icon,label,sub,ws,sel)=>`<div class="fv"><div class="fh"><i class="ph-fill ph-${icon}"></i>${label}${sub?`<em>· ${sub}</em>`:''}</div><div class="ws">${ws.map((w,i)=>`<span class="g"><span class="w ${w==sel?'sel':''}">${w}</span>${i<ws.length-1?'<span class="dt">·</span>':''}</span>`).join('')}</div></div>`;
+const also='<div class="also"><div class="ch">HC Hiller</div><div class="ch">Players</div><div class="ch">Team</div><div class="ch">Teams</div></div>';
+const card=(inner)=>`<div class="card">${tabs}${inner}</div>`;
+const game=['Celebrates a Goal','Goes to the Net','Shoots','Scores','Skates','Handles the Puck','Battles','Checks','Faceoff','Passes'];
+const pre=['Warm Ups','Player Introductions','National Anthem','Takes the Ice','Stretching','Hallway','Locker Room','Arrivals'];
+const goalie=['Saves','Guards the Net','Stands in Net','Looks On','Celebrates a Goal','Warm Ups','Takes the Ice','Dejection'];
+// radial
+const radial=()=>{const cx=186, cy=150; const items=['Shoots','Scores','Celebrates a Goal','Skates','Goes to the Net','Battles','Handles the Puck','Faceoff'];
+ const R=[[0,-74],[78,-46],[96,8],[74,60],[0,80],[-74,60],[-96,8],[-78,-46]];
+ return `<div class="ov"></div><div style="position:absolute;left:${cx}px;top:${cy}px" class="ring"><div class="c"><s>MATTHEWS</s><b>34</b></div></div>`+
+ items.map((w,i)=>`<div class="pe ${w=='Scores'?'hot':''}" style="left:${cx+R[i][0]}px;top:${cy+R[i][1]}px">${w}</div>`).join('')+
+ `<div class="trail" style="left:${cx}px;top:${cy}px;width:86px;transform:rotate(-31deg)"></div><div class="fing" style="left:${cx+76}px;top:${cy-44}px"></div>`;};
+const cols=[
+['1 · RECOMMENDED','Faves that follow the period','Separate fave lists for Pre, In-game and Post. The strip switches automatically when you tap the Period. Pre shows warm-ups, intros and anthem. 1/2/3/OT shows action verbs. Post shows wins, losses and three stars. Each list stays short (8–10), so it fits in two to three lines.',
+  `<div class="sub">PERIOD 1 · IN-GAME FAVES</div>`+card(grid(34)+strip('star','IN-GAME','1st period',game,'Scores')+also)+
+  `<div class="sub">PERIOD PRE · PRE-GAME FAVES</div>`+card(grid(null)+strip('star','PRE-GAME','',pre,'')+also)],
+['2','Goalie verbs when you tap a goalie','Goalies already have the little G tag. Tap one and the strip swaps to goalie verbs (Saves, Guards the Net, Stands in Net …). Tap a skater and it switches back.',
+  `<div class="sub">SKATER SELECTED</div>`+card(grid(34)+strip('star','IN-GAME','',game,'Shoots')+also)+
+  `<div class="sub">GOALIE (STOLARZ 41) SELECTED</div>`+card(grid(41)+strip('hockey','GOALIE','Stolarz',goalie,'Saves')+also)],
+['3','Hold a player, slide to a verb','Press and hold a player tile: your top 8 faves pop up in a ring around your thumb. Slide onto one and let go, and that picks the player and the verb in one gesture. The strip below can stay as a backup, or go.',
+  `<div class="sub">HOLD MATTHEWS, SLIDE TO "SCORES"</div>`+`<div class="card" style="height:420px">${tabs}${grid(34,true)}${strip('star','IN-GAME','',game,'')}${also}${radial()}</div>`]];
+document.getElementById('row').innerHTML=cols.map(([k,t,d,h])=>`<div class="col"><div class="k">${k}</div><div class="t">${t}</div><div class="d">${d}</div>${h}</div>`).join('')+`<div class="notes">
+<b>My pick: 1, plus 2</b>The period is something you already set all game. If the faves follow it, the strip is always the right 8–10 verbs, never 20. Goalie verbs (2) are a small extra that saves a trip to the verbs page every time you shoot the net.
+<b>3 is the fastest</b>One press-and-slide gives both player and verb. It's very quick once learned, but it's a hidden gesture, so it works best as a power-user extra on top of 1.
+<b>Editing</b>Each list (Pre, In-game, Post, Goalie) is edited the same way faves are today. The verbs page still has everything.
+</div>`;
+document.fonts.ready.then(()=>document.querySelectorAll('.pt s').forEach(e=>{let f=7.5;while(e.scrollWidth>e.clientWidth+.5&&f>5){f-=.25;e.style.fontSize=f+'px'}}));
+</script></body></html>

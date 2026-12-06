@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter, MaskFilter, BlurStyle;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -9,6 +10,7 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import '../../../services/bluetooth_remote/bluetooth_remote_client.dart';
 import '../../../services/bluetooth_remote/local_remote_facade.dart';
 import '../../../services/bluetooth_remote/remote_protocol.dart';
+import '../../../services/bluetooth_remote/wheel_categories.dart';
 import '../../../services/preferences_service.dart';
 import '../../../theme/ff_tokens.dart';
 import '../../../widgets/flo_loading_rocket.dart';
@@ -18,10 +20,6 @@ import '../widgets/aa_text_size_control.dart';
 import '../widgets/freeform_pill.dart';
 import 'mobile_design.dart';
 import 'mobile_phone_frame.dart';
-
-/// Inter-verb separator — matches desktop verb index stars.
-const _kRemoteSepStarSize = 7.0;
-const _kRemoteSepStarInk = Color(0xFF5A6570);
 
 /// Phone Bluetooth remote — also opens locally on desktop Big Picture.
 class MobileBluetoothRemotePage extends StatefulWidget {
@@ -179,8 +177,11 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
   final _pageFocus = FocusNode(debugLabel: 'remoteMainPages');
   final _customVerbCtrl = TextEditingController();
   final _customVerbFocus = FocusNode(debugLabel: 'remoteCustomVerb');
-  /// 0 = Home roster, 1 = Verbs, 2 = Away roster.
-  final PageController _mainPageController = PageController();
+  /// Team body is only Home/Away. Verbs is a separate overlay, never a
+  /// middle page — Tab/wheel cannot land on it.
+  bool _awayTeam = false;
+  bool _showingVerbs = false;
+  int get _mainPage => _showingVerbs ? 1 : (_awayTeam ? 2 : 0);
   Timer? _statusTicker;
   Timer? _captionSendTimer;
   Timer? _customVerbSendTimer;
@@ -194,9 +195,31 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
   String? _rememberedHostName;
   bool _pairingLoaded = false;
   bool _showPinEntry = false;
-  int _mainPage = 0;
   _FootballUnit _homeUnit = _FootballUnit.off;
   _FootballUnit _awayUnit = _FootballUnit.off;
+  /// Set true to re-enable hold/double-tap verb wheel + list popover.
+  /// Implementation is kept below; UI wiring is gated on this flag.
+  static const bool _holdVerbPickerEnabled = false;
+
+  /// Hold-for-verb wheel over the roster card body.
+  _VerbWheelSession? _verbWheel;
+  /// Hold-for-verb list popover (alternate to the wheel).
+  _VerbListSession? _verbList;
+  /// `wheel` (default) or `list` — hold verb picker UI.
+  String _holdVerbUi = 'wheel';
+  /// 320 ms hold-to-open on a player tile (design trigger).
+  Timer? _playerHoldTimer;
+  int? _holdPointerId;
+  Offset? _holdOriginGlobal;
+  double _holdTravel = 0;
+  RemotePlayerInfo? _holdPlayer;
+  Rect? _holdTileRect;
+  /// Double-tap also opens the picker (does not pin on release).
+  String? _lastPlayerTapCode;
+  DateTime? _lastPlayerTapAt;
+  /// Double-tap a verb → jump to the roster still missing a player.
+  String? _lastVerbTapKey;
+  DateTime? _lastVerbTapAt;
   bool _remoteOpenNotified = false;
   bool _customEditorOpen = false;
   double _captionFontSize = PreferencesService.captionTextSizeDefault;
@@ -219,6 +242,10 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     _client.addListener(_onClient);
     _captionFocus.addListener(_onCaptionFocusChanged);
     _customVerbFocus.addListener(_onCustomVerbFocusChanged);
+    // Tab → Home↔Away. Hardware handler so it works even when Big Picture
+    // focus is outside this subtree (Shortcuts alone miss those presses).
+    HardwareKeyboard.instance.addHandler(_handleHardwareTeamKeys);
+    widget.localController?.addListener(_onLocalControllerChanged);
     _statusTicker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted || _captionFocus.hasFocus || _customVerbFocus.hasFocus) {
         return;
@@ -235,12 +262,29 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     if (state == AppLifecycleState.resumed) {
       unawaited(_ensureConnectedToRememberedHost());
     }
+    // Backgrounding cancels an open verb picker with no selection change.
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _closeVerbPicker();
+    }
   }
+
+  void _closeVerbPicker() {
+    if (_verbWheel == null && _verbList == null) return;
+    setState(() {
+      _verbWheel = null;
+      _verbList = null;
+    });
+  }
+
+  void _closeVerbWheel() => _closeVerbPicker();
 
   Future<void> _bootstrap() async {
     final prefs = await PreferencesService.getInstance();
     final captionSize = await prefs.getCaptionTextSize();
     final captionH = await prefs.getBluetoothRemoteCaptionHeight();
+    final holdUi = await prefs.getBluetoothRemoteHoldVerbUi();
     if (_isLocal) {
       if (!mounted) return;
       setState(() {
@@ -250,6 +294,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
         _rememberedHostName = 'This Mac';
         _captionFontSize = captionSize;
         _captionBoxHeight = captionH;
+        _holdVerbUi = holdUi;
       });
       _syncCaptionFromSession(force: true);
       return;
@@ -263,6 +308,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
       _pairingLoaded = true;
       _captionFontSize = captionSize;
       _captionBoxHeight = captionH;
+      _holdVerbUi = holdUi;
       _showPinEntry = remembered.pin == null && !_client.authed;
       if (remembered.pin != null) {
         _pinCtrl.text = remembered.pin!;
@@ -295,25 +341,75 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     }
   }
 
+  void _cancelPlayerHold({bool clearPointer = true}) {
+    _playerHoldTimer?.cancel();
+    _playerHoldTimer = null;
+    _holdPlayer = null;
+    _holdTileRect = null;
+    _holdOriginGlobal = null;
+    _holdTravel = 0;
+    if (clearPointer) _holdPointerId = null;
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _cancelPlayerHold();
     _statusTicker?.cancel();
     _client.removeListener(_onClient);
     _localFacade?.dispose();
     // Hub may resume presence watch after pop; leave the live pair alone.
     _pinCtrl.dispose();
-    _mainPageController.dispose();
     _captionSendTimer?.cancel();
     _customVerbSendTimer?.cancel();
     _captionFocus.removeListener(_onCaptionFocusChanged);
     _captionFocus.dispose();
     _customVerbFocus.removeListener(_onCustomVerbFocusChanged);
     _customVerbFocus.dispose();
+    HardwareKeyboard.instance.removeHandler(_handleHardwareTeamKeys);
+    widget.localController?.removeListener(_onLocalControllerChanged);
     _pageFocus.dispose();
     _captionCtrl.dispose();
     _customVerbCtrl.dispose();
     super.dispose();
+  }
+
+  /// Do not follow desktop columnFocus. Auto-advance and Space on the
+  /// captioning columns set it to Verbs (1); Tab/wheel on this remote own
+  /// Home↔Away themselves.
+  void _onLocalControllerChanged() {}
+
+  /// Big Picture / remote: Tab = Home↔Away, Space = Verbs.
+  /// Always consume Tab so WidgetsApp NextFocusIntent cannot walk the
+  /// Home → Verbs → Away buttons.
+  bool _handleHardwareTeamKeys(KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return false;
+    final key = event.logicalKey;
+    final isTab = key == LogicalKeyboardKey.tab;
+    final isSpace = key == LogicalKeyboardKey.space;
+    if (!isTab && !isSpace) return false;
+    if (!mounted) return false;
+    final linked = _isLocal || (_client.connected && _client.authed);
+    if (!linked) return false;
+    final typing = _captionFocus.hasFocus ||
+        _customVerbFocus.hasFocus ||
+        _customEditorOpen;
+    if (isTab) {
+      if (!typing) {
+        _cycleTeams(HardwareKeyboard.instance.isShiftPressed ? -1 : 1);
+      }
+      return true;
+    }
+    if (typing) return false;
+    if (_verbWheel != null || _verbList != null) return true;
+    _goToVerbsPage();
+    return true;
+  }
+
+  void _goToVerbsPage() {
+    if (!_canCycleMainPages) return;
+    if (_mainPage == 1) return;
+    _goToMainPage(1);
   }
 
   void _onCaptionFocusChanged() {
@@ -985,76 +1081,93 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     return Focus(
       focusNode: _pageFocus,
       autofocus: true,
-      onKeyEvent: _onPageKeyEvent,
-      child: Listener(
-        onPointerSignal: _onMainPointerSignal,
-        child: ColoredBox(
-          color: _panelBg,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    4,
-                    4,
-                    4,
-                    0,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (captionFocused)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 2),
-                          child: Align(
-                            alignment: Alignment.centerRight,
-                            child: TextButton.icon(
-                              onPressed: _dismissKeyboard,
-                              icon: const Icon(
-                                PhosphorIconsRegular.check,
-                                size: 16,
+      skipTraversal: true,
+      onKeyEvent: (node, event) {
+        if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+          return KeyEventResult.ignored;
+        }
+        // Consume only — hardware handler already switches the page.
+        // Calling _cycleTeams here too made Tab leave Verbs then immediately
+        // toggle back, so it looked stuck on one team.
+        if (event.logicalKey == LogicalKeyboardKey.tab) {
+          return KeyEventResult.handled;
+        }
+        if (event.logicalKey == LogicalKeyboardKey.space) {
+          if (_captionFocus.hasFocus || _customVerbFocus.hasFocus) {
+            return KeyEventResult.ignored;
+          }
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: ColoredBox(
+        color: _panelBg,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  4,
+                  4,
+                  4,
+                  0,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (captionFocused)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 2),
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton.icon(
+                            onPressed: _dismissKeyboard,
+                            icon: const Icon(
+                              PhosphorIconsRegular.check,
+                              size: 16,
+                              color: MobileDesign.accentBright,
+                            ),
+                            label: const Text(
+                              'Done',
+                              style: TextStyle(
+                                fontFamily: MobileDesign.font,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
                                 color: MobileDesign.accentBright,
-                              ),
-                              label: const Text(
-                                'Done',
-                                style: TextStyle(
-                                  fontFamily: MobileDesign.font,
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                  color: MobileDesign.accentBright,
-                                ),
                               ),
                             ),
                           ),
                         ),
-                      // Caption card owns the period footer.
-                      _captionPreviewBox(s),
-                      const SizedBox(height: 6),
-                      // Roster card owns TOR · VERBS · FLA + ALSO.
-                      // Use Listener (not GestureDetector) so long-press pin
-                      // on player/verb tiles isn't stolen by a parent tap arena.
+                      ),
+                    // Caption card owns the period footer.
+                    _captionPreviewBox(s),
+                    const SizedBox(height: 6),
+                    // Roster card owns TOR · VERBS · FLA + ALSO.
+                    // Use Listener (not GestureDetector) so long-press pin
+                    // on player/verb tiles isn't stolen by a parent tap arena.
                       Expanded(
-                        child: Listener(
-                          behavior: HitTestBehavior.translucent,
-                          onPointerDown: (_) {
-                            _dismissKeyboard();
-                            if (!_pageFocus.hasFocus) {
-                              _pageFocus.requestFocus();
-                            }
-                          },
-                          child: _rosterCard(s),
+                        child: ExcludeFocusTraversal(
+                          child: Listener(
+                            behavior: HitTestBehavior.translucent,
+                            onPointerDown: (_) {
+                              _dismissKeyboard();
+                              if (!_pageFocus.hasFocus) {
+                                _pageFocus.requestFocus();
+                              }
+                            },
+                            child: _rosterCard(s),
+                          ),
                         ),
                       ),
-                      // Tight gap — custom field sits just above the dock.
-                      const SizedBox(height: 6),
-                    ],
-                  ),
+                    // Tight gap — custom field sits just above the dock.
+                    const SizedBox(height: 6),
+                  ],
                 ),
               ),
-              if (!compactForKeyboard) _actionDock(s, bottomInset: bottomInset),
-            ],
-          ),
+            ),
+            if (!compactForKeyboard) _actionDock(s, bottomInset: bottomInset),
+          ],
         ),
       ),
     );
@@ -1062,6 +1175,8 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
 
   /// Grey roster card: tab bar on top, PageView body, ALSO inside each roster page.
   Widget _rosterCard(RemoteSessionState s) {
+    final wheel = _holdVerbPickerEnabled ? _verbWheel : null;
+    final list = _holdVerbPickerEnabled ? _verbList : null;
     return Container(
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
@@ -1074,18 +1189,67 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _mainSwitch(s),
-          _pinnedStrip(s),
-          _quickVerbsRow(s),
           Expanded(
-            child: PageView(
-              controller: _mainPageController,
-              onPageChanged: (page) {
-                setState(() => _mainPage = page);
-              },
+            child: Stack(
+              fit: StackFit.expand,
               children: [
-                _rosterScreen(s, isHome: true),
-                _verbsScreen(s),
-                _rosterScreen(s, isHome: false),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _pinnedStrip(s),
+                    Expanded(
+                      child: _showingVerbs
+                          ? _verbsScreen(s)
+                          : IndexedStack(
+                              index: _awayTeam ? 1 : 0,
+                              sizing: StackFit.expand,
+                              children: [
+                                _rosterScreen(s, isHome: true),
+                                _rosterScreen(s, isHome: false),
+                              ],
+                            ),
+                    ),
+                  ],
+                ),
+                // Steal wheel for Home↔Away (nested scrollables would eat it).
+                Positioned.fill(
+                  child: Listener(
+                    behavior: HitTestBehavior.translucent,
+                    onPointerSignal: _onMainPointerSignal,
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+                if (wheel != null)
+                  _VerbWheelOverlay(
+                    session: wheel,
+                    onGeometry: (center, scale, barRect) {
+                      wheel.centerGlobal = center;
+                      wheel.scale = scale;
+                      wheel.barGlobalRect = barRect;
+                    },
+                    onSelectCategory: _setWheelCategory,
+                    onEditCategories: () {
+                      _closeVerbPicker();
+                      unawaited(_openWheelCategoriesEditor());
+                    },
+                    onStickyPointer: wheel.sticky
+                        ? (event) => _onStickyWheelPointer(event)
+                        : null,
+                  ),
+                if (list != null)
+                  _VerbListOverlay(
+                    session: list,
+                    onGeometry: (stripRect, rowRects) {
+                      list.stripGlobalRect = stripRect;
+                      list.rowGlobalRects = rowRects;
+                    },
+                    onSelectCategory: _setListCategory,
+                    onEditCategories: () {
+                      _closeVerbPicker();
+                      unawaited(_openWheelCategoriesEditor());
+                    },
+                    onStickyPointer: (event) => _onStickyListPointer(event),
+                  ),
               ],
             ),
           ),
@@ -1094,40 +1258,28 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     );
   }
 
-  static const _quickVerbCount = 12;
+  List<WheelCategory> _resolvedWheelCategories(RemoteSessionState s) {
+    if (s.wheelCategories.isNotEmpty) {
+      return List<WheelCategory>.from(s.wheelCategories);
+    }
+    return defaultWheelCategoriesForSport(
+      s.sport,
+      quickVerbKeys: s.quickVerbs,
+    );
+  }
 
-  /// Quick verbs under the pin strip — curated keys first, then fill so the
-  /// row stays useful on phone even if `quickVerbs` hasn't synced yet.
-  List<RemoteVerbInfo> _quickVerbs(RemoteSessionState s) {
+  List<RemoteVerbInfo> _verbsForCategory(
+    RemoteSessionState s,
+    WheelCategory cat,
+  ) {
     final byKey = {for (final v in s.verbs) v.key: v};
     final out = <RemoteVerbInfo>[];
     final seen = <String>{};
-    void add(RemoteVerbInfo? v) {
-      if (v == null || !seen.add(v.key) || out.length >= _quickVerbCount) {
-        return;
-      }
+    for (final key in cat.verbKeys) {
+      final v = byKey[key];
+      if (v == null || !seen.add(v.key)) continue;
       out.add(v);
-    }
-
-    for (final key in s.quickVerbs) {
-      add(byKey[key]);
-    }
-    // Phone BLE can briefly miss curated keys after connect; keep the strip
-    // populated from history / favorites / A–Z so it never looks empty.
-    if (out.isEmpty) {
-      for (final key in s.verbHistory) {
-        add(byKey[key]);
-      }
-      for (final v in s.verbs) {
-        if (v.favorite) add(v);
-      }
-      final alpha = List<RemoteVerbInfo>.from(s.verbs)
-        ..sort(
-          (a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()),
-        );
-      for (final v in alpha) {
-        add(v);
-      }
+      if (out.length >= 8) break;
     }
     out.sort(
       (a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()),
@@ -1135,95 +1287,636 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     return out;
   }
 
-  Future<void> _openQuickVerbPicker() async {
+  void _setWheelCategory(int index) {
+    final wheel = _verbWheel;
+    if (wheel == null) return;
+    if (index < 0 || index >= wheel.categories.length) return;
+    if (index == wheel.categoryIndex) {
+      setState(() {
+        wheel.fingerOnBar = true;
+        wheel.fingerOnPencil = false;
+        wheel.hotIndex = null;
+      });
+      return;
+    }
+    HapticFeedback.selectionClick();
+    final s = _client.session;
+    final cat = wheel.categories[index];
+    setState(() {
+      wheel.categoryIndex = index;
+      wheel.verbs = _verbsForCategory(s, cat);
+      wheel.hotIndex = null;
+      wheel.fingerOnBar = true;
+      wheel.fingerOnPencil = false;
+      wheel.emptyAddWedge = wheel.verbs.isEmpty;
+    });
+  }
+
+  void _setListCategory(int index) {
+    final list = _verbList;
+    if (list == null) return;
+    if (index < 0 || index >= list.categories.length) return;
+    if (index == list.categoryIndex) {
+      setState(() {
+        list.fingerOnStrip = true;
+        list.fingerOnPencil = false;
+        list.hotIndex = null;
+      });
+      return;
+    }
+    HapticFeedback.selectionClick();
+    final s = _client.session;
+    final cat = list.categories[index];
+    setState(() {
+      list.categoryIndex = index;
+      list.verbs = _verbsForCategory(s, cat);
+      list.hotIndex = null;
+      list.fingerOnStrip = true;
+      list.fingerOnPencil = false;
+    });
+  }
+
+  Future<void> _openWheelCategoriesEditor() async {
     if (!mounted) return;
     HapticFeedback.selectionClick();
-    final verbs = List<RemoteVerbInfo>.from(_client.session.verbs)
-      ..sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()));
-    await showModalBottomSheet<void>(
+    final s = _client.session;
+    final initial = _resolvedWheelCategories(s);
+    final result = await showModalBottomSheet<List<WheelCategory>>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: MobileDesign.panel,
       barrierColor: const Color(0x99000000),
-      builder: (sheetContext) {
-        return _QuickVerbPickerSheet(
-          verbs: verbs,
-          isQuick: (key) => _client.session.quickVerbs.contains(key),
-          canAddMore: () =>
-              _client.session.quickVerbs.length < _quickVerbCount,
-          onToggle: (key) => _tapAsync(() => _client.toggleQuickVerb(key)),
-          onDone: () => Navigator.of(sheetContext).pop(),
-        );
-      },
+      builder: (ctx) => _WheelCategoriesEditorSheet(
+        categories: initial,
+        verbs: s.verbs,
+        sport: s.sport,
+      ),
     );
+    if (!mounted || result == null) return;
+    await _client.setWheelCategories(result);
     if (mounted) setState(() {});
   }
 
-  Widget _quickVerbsRow(RemoteSessionState s) {
-    final quick = _quickVerbs(s);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: const BoxDecoration(
-        color: Color(0x0F5A8EAB), // rgba(90,142,171,.06)
-        border: Border(bottom: BorderSide(color: _hairline)),
-      ),
-      // ~2 wrap lines (~56 px content) at remote width — GestureDetector
-      // chips avoid Material min-tap bloat that was shoving verbs onto 3–4 lines.
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          // Right inset clears the edit chip; no leading star badge.
-          Padding(
-            padding: const EdgeInsets.only(right: 22),
-            child: Wrap(
-              alignment: WrapAlignment.start,
-              runAlignment: WrapAlignment.center,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 0,
-              runSpacing: 0,
-              children: [
-                for (var i = 0; i < quick.length; i++) ...[
-                  _QuickVerbStripWord(
-                    label: quick[i].label,
-                    selected: s.selectedVerb == quick[i].key,
-                    pinned: s.pinnedVerb == quick[i].key,
-                    showSep: i < quick.length - 1,
-                    onTap: () => unawaited(
-                      _tapAsync(() => _selectVerbFromRemote(quick[i].key)),
-                    ),
-                    onLongPress: () => unawaited(
-                      _tapAsync(() => _client.toggleVerbPin(quick[i].key)),
-                    ),
-                    onSecondaryTap: () => unawaited(
-                      _tapAsync(() => _client.toggleQuickVerb(quick[i].key)),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          Positioned(
-            top: 0,
-            right: 0,
-            child: _QuickVerbEditChip(
-              onTap: () => unawaited(_openQuickVerbPicker()),
-            ),
-          ),
-        ],
-      ),
+  bool _openVerbWheel(
+    RemotePlayerInfo p,
+    Offset globalPosition, {
+    double maxTravel = 0,
+    bool fromHold = false,
+  }) {
+    final s = _client.session;
+    final categories = _resolvedWheelCategories(s);
+    final anyVerbs = categories.any((c) => c.verbKeys.isNotEmpty);
+    if (!anyVerbs) return false;
+    final catIndex = wheelCategoryIndexForSituation(
+      categories: categories,
+      isGoalie: p.isGoalie,
+      preGame: s.preGame,
+      postGame: s.postGame,
     );
+    final cat = categories[catIndex];
+    final verbs = _verbsForCategory(s, cat);
+    HapticFeedback.lightImpact();
+    setState(() {
+      _verbList = null;
+      _verbWheel = _VerbWheelSession(
+        player: p,
+        categories: categories,
+        categoryIndex: catIndex,
+        verbs: verbs,
+        emptyAddWedge: verbs.isEmpty,
+        // Overlay tracks the next pointer (double-tap) or the continuing hold.
+        sticky: true,
+        fromHold: fromHold,
+        originGlobal: globalPosition,
+        currentGlobal: globalPosition,
+        maxTravel: maxTravel,
+      );
+    });
+    return true;
+  }
+
+  bool _openVerbList(
+    RemotePlayerInfo p,
+    Offset globalPosition,
+    Rect tileGlobalRect, {
+    double maxTravel = 0,
+    bool fromHold = false,
+  }) {
+    final s = _client.session;
+    final categories = _resolvedWheelCategories(s);
+    final anyVerbs = categories.any((c) => c.verbKeys.isNotEmpty);
+    if (!anyVerbs) return false;
+    final catIndex = wheelCategoryIndexForSituation(
+      categories: categories,
+      isGoalie: p.isGoalie,
+      preGame: s.preGame,
+      postGame: s.postGame,
+    );
+    final cat = categories[catIndex];
+    final verbs = _verbsForCategory(s, cat);
+    HapticFeedback.lightImpact();
+    setState(() {
+      _verbWheel = null;
+      _verbList = _VerbListSession(
+        player: p,
+        categories: categories,
+        categoryIndex: catIndex,
+        verbs: verbs,
+        fromHold: fromHold,
+        originGlobal: globalPosition,
+        currentGlobal: globalPosition,
+        tileGlobalRect: tileGlobalRect,
+        maxTravel: maxTravel,
+      );
+    });
+    return true;
+  }
+
+  void _openVerbPicker(
+    RemotePlayerInfo p,
+    Offset globalPosition, {
+    Rect? tileRect,
+    double maxTravel = 0,
+    bool fromHold = false,
+  }) {
+    if (!_holdVerbPickerEnabled) return;
+    if (_verbWheel != null || _verbList != null) return;
+    final rect = tileRect ??
+        Rect.fromCenter(center: globalPosition, width: 48, height: 56);
+    final opened = _holdVerbUi == 'list'
+        ? _openVerbList(
+            p,
+            globalPosition,
+            rect,
+            maxTravel: maxTravel,
+            fromHold: fromHold,
+          )
+        : _openVerbWheel(
+            p,
+            globalPosition,
+            maxTravel: maxTravel,
+            fromHold: fromHold,
+          );
+    if (!opened && fromHold) {
+      // Every category empty → today's long-press pin.
+      HapticFeedback.selectionClick();
+      unawaited(_client.togglePlayerPin(p.code));
+      _cancelPlayerHold();
+    }
+  }
+
+  void _firePlayerHold() {
+    if (!_holdVerbPickerEnabled) {
+      _cancelPlayerHold();
+      return;
+    }
+    final p = _holdPlayer;
+    final origin = _holdOriginGlobal;
+    if (p == null || origin == null) return;
+    if (_verbWheel != null || _verbList != null) return;
+    final travel = _holdTravel;
+    final tileRect = _holdTileRect ??
+        Rect.fromCenter(center: origin, width: 48, height: 56);
+    _playerHoldTimer = null;
+    _lastPlayerTapAt = null;
+    _openVerbPicker(
+      p,
+      origin,
+      tileRect: tileRect,
+      maxTravel: travel,
+      fromHold: true,
+    );
+  }
+
+  Future<void> _setHoldVerbUi(String ui) async {
+    final next = ui.trim().toLowerCase() == 'list' ? 'list' : 'wheel';
+    if (_holdVerbUi == next) return;
+    HapticFeedback.selectionClick();
+    setState(() => _holdVerbUi = next);
+    await _prefs?.saveBluetoothRemoteHoldVerbUi(next);
+  }
+
+  void _onStickyWheelPointer(PointerEvent event) {
+    final wheel = _verbWheel;
+    if (wheel == null || !wheel.sticky) return;
+
+    if (event is PointerDownEvent) {
+      wheel.originGlobal = event.position;
+      wheel.currentGlobal = event.position;
+      wheel.maxTravel = 0;
+      wheel.hotIndex = null;
+      wheel.fingerOnBar = false;
+      wheel.fingerOnPencil = false;
+      setState(() {});
+      return;
+    }
+    if (event is PointerMoveEvent) {
+      wheel.currentGlobal = event.position;
+      final travel = (wheel.currentGlobal - wheel.originGlobal).distance;
+      if (travel > wheel.maxTravel) wheel.maxTravel = travel;
+      _updateWheelFromFinger(wheel);
+      setState(() {});
+      return;
+    }
+    if (event is PointerUpEvent || event is PointerCancelEvent) {
+      wheel.currentGlobal = event.position;
+      final travel = (wheel.currentGlobal - wheel.originGlobal).distance;
+      if (travel > wheel.maxTravel) wheel.maxTravel = travel;
+      _updateWheelFromFinger(wheel);
+      _holdPointerId = null;
+
+      // Hold-open + still finger → pin via commit. Double-tap sticky uses
+      // the light-tap path below (close / keep open / pick) without pinning.
+      if (wheel.fromHold && wheel.maxTravel <= 12) {
+        _commitVerbWheelRelease(wheel);
+        return;
+      }
+
+      final center = wheel.centerGlobal;
+      final dist = center == null
+          ? 0.0
+          : (wheel.currentGlobal - center).distance;
+      final scale = wheel.scale;
+      final dismissR =
+          (_HudVerbWheelPainter.outerR + 10 + 26 + 8) * scale;
+      final outer = _HudVerbWheelPainter.outerR * scale;
+      final inner = _HudVerbWheelPainter.innerR * scale;
+
+      // Light re-tap after sticky open: wedge / outside / centre.
+      if (wheel.hotIndex == null &&
+          !wheel.fingerOnBar &&
+          !wheel.fingerOnPencil) {
+        if (center == null) {
+          setState(() {});
+          return;
+        }
+        if (dist > dismissR) {
+          _closeVerbWheel();
+          return;
+        }
+        if (dist >= inner && dist <= outer + 4 * scale) {
+          final n = wheel.emptyAddWedge
+              ? 1
+              : math.max(3, wheel.verbs.length);
+          if (n > 0) {
+            final delta = wheel.currentGlobal - center;
+            var idx = _verbWheelIndexForDelta(delta, n);
+            if (wheel.emptyAddWedge) {
+              wheel.hotIndex = 0;
+              _commitVerbWheelRelease(wheel);
+              return;
+            }
+            if (idx < wheel.verbs.length) {
+              wheel.hotIndex = idx;
+              _commitVerbWheelRelease(wheel);
+              return;
+            }
+          }
+        }
+        setState(() {});
+        return;
+      }
+      _commitVerbWheelRelease(wheel);
+    }
+  }
+
+  void _updateWheelFromFinger(_VerbWheelSession wheel) {
+    final center = wheel.centerGlobal;
+    if (center == null) return;
+
+    final delta = wheel.currentGlobal - center;
+    final dist = delta.distance;
+    final scale = wheel.scale;
+    final outer = _HudVerbWheelPainter.outerR * scale;
+    final ringInner = outer + 10 * scale;
+    final ringOuter = ringInner + 26 * scale;
+    final angle = math.atan2(delta.dx, -delta.dy); // 0 = top, + = clockwise
+    const start = -85 * math.pi / 180;
+    const span = 170 * math.pi / 180;
+    const pen = 15 * math.pi / 180;
+    final nCats = wheel.categories.length;
+    final catSpan = nCats <= 0 ? span : (span - pen) / nCats;
+    final inRing = nCats > 0 &&
+        dist >= ringInner - 2 * scale &&
+        dist <= ringOuter + 4 * scale &&
+        angle >= start &&
+        angle <= start + span;
+
+    if (inRing) {
+      wheel.hotIndex = null;
+      final pencilStart = start + nCats * catSpan;
+      if (angle >= pencilStart) {
+        wheel.fingerOnBar = true;
+        wheel.fingerOnPencil = true;
+        return;
+      }
+      wheel.fingerOnPencil = false;
+      var best = 0;
+      for (var i = 0; i < nCats; i++) {
+        final a0 = start + i * catSpan;
+        final a1 = a0 + catSpan;
+        if (angle >= a0 && angle < a1) {
+          best = i;
+          break;
+        }
+        best = i;
+      }
+      if (best != wheel.categoryIndex) {
+        _setWheelCategory(best);
+      } else {
+        wheel.fingerOnBar = true;
+      }
+      return;
+    }
+
+    wheel.fingerOnBar = false;
+    wheel.fingerOnPencil = false;
+    int? hot;
+    final n = wheel.emptyAddWedge
+        ? 1
+        : math.max(3, wheel.verbs.length);
+    // Require travel so a still hold-finger (often far from wheel centre)
+    // can still release to pin without lighting a wedge.
+    if (wheel.maxTravel > 12 &&
+        n > 0 &&
+        dist > 40 * scale &&
+        dist < ringInner) {
+      hot = _verbWheelIndexForDelta(delta, n);
+      // Padded empty wedges (min 3) are not selectable.
+      if (!wheel.emptyAddWedge && hot >= wheel.verbs.length) {
+        hot = null;
+      }
+    }
+    if (hot != wheel.hotIndex) {
+      wheel.hotIndex = hot;
+      if (hot != null) HapticFeedback.selectionClick();
+    }
+  }
+
+  void _commitVerbWheelRelease(_VerbWheelSession wheel) {
+    final onBar = wheel.fingerOnBar;
+    final onPencil = wheel.fingerOnPencil;
+    final hot = onBar ? null : wheel.hotIndex;
+    final player = wheel.player;
+    final verbs = List<RemoteVerbInfo>.from(wheel.verbs);
+    final emptyAdd = wheel.emptyAddWedge;
+    final still = wheel.maxTravel <= 12;
+
+    // Hold still → pin/unpin. Double-tap open never pins on a still release.
+    if (still && wheel.fromHold && !onPencil) {
+      setState(() => _verbWheel = null);
+      HapticFeedback.selectionClick();
+      unawaited(_client.togglePlayerPin(player.code));
+      return;
+    }
+
+    // Sticky wheel: releasing on a category keeps it open (tap/slide switch).
+    if (onBar && !onPencil && wheel.sticky) {
+      setState(() {
+        wheel.fingerOnBar = false;
+        wheel.hotIndex = null;
+        wheel.maxTravel = 0;
+      });
+      return;
+    }
+
+    setState(() => _verbWheel = null);
+
+    if (onPencil) {
+      unawaited(_openWheelCategoriesEditor());
+      return;
+    }
+    // Releasing on a category (non-sticky) → close, no change.
+    if (onBar) return;
+    if (hot != null && emptyAdd && hot == 0) {
+      unawaited(_openWheelCategoriesEditor());
+      return;
+    }
+    if (hot != null && hot >= 0 && hot < verbs.length) {
+      unawaited(_selectPlayerAndVerb(player, verbs[hot]));
+      return;
+    }
+    // Centre / cancel → no change.
+  }
+
+  void _onStickyListPointer(PointerEvent event) {
+    final list = _verbList;
+    if (list == null) return;
+
+    if (event is PointerDownEvent) {
+      // Fresh press after hold-open — restart tracking.
+      list.originGlobal = event.position;
+      list.currentGlobal = event.position;
+      list.maxTravel = 0;
+      list.hotIndex = null;
+      list.fingerOnStrip = false;
+      list.fingerOnPencil = false;
+      setState(() {});
+      return;
+    }
+    if (event is PointerMoveEvent) {
+      list.currentGlobal = event.position;
+      final travel = (list.currentGlobal - list.originGlobal).distance;
+      if (travel > list.maxTravel) list.maxTravel = travel;
+      _updateListFromFinger(list);
+      setState(() {});
+      return;
+    }
+    if (event is PointerUpEvent || event is PointerCancelEvent) {
+      list.currentGlobal = event.position;
+      final travel = (list.currentGlobal - list.originGlobal).distance;
+      if (travel > list.maxTravel) list.maxTravel = travel;
+      _updateListFromFinger(list);
+      _holdPointerId = null;
+      _commitVerbListRelease(list);
+    }
+  }
+
+  void _updateListFromFinger(_VerbListSession list) {
+    if (list.maxTravel <= 12) {
+      list.hotIndex = null;
+      list.fingerOnStrip = false;
+      list.fingerOnPencil = false;
+      return;
+    }
+
+    final pos = list.currentGlobal;
+    final strip = list.stripGlobalRect;
+    if (strip != null &&
+        pos.dy >= strip.top - 4 &&
+        pos.dy <= strip.bottom + 4) {
+      list.hotIndex = null;
+      list.fingerOnStrip = true;
+      final nCats = list.categories.length;
+      // Layout: [cat × n] with 4px gaps, then 4px + 26px pencil.
+      const gap = 4.0;
+      const pencilW = 26.0;
+      final pencilLeft = strip.right - pencilW;
+      if (pos.dx >= pencilLeft - 2) {
+        list.fingerOnPencil = true;
+        return;
+      }
+      list.fingerOnPencil = false;
+      if (nCats <= 0) return;
+      final catsSpan = (pencilLeft - gap) - strip.left;
+      final piecePitch = catsSpan / nCats;
+      final idx =
+          ((pos.dx - strip.left) / piecePitch).floor().clamp(0, nCats - 1);
+      if (idx != list.categoryIndex) {
+        _setListCategory(idx);
+      }
+      return;
+    }
+
+    list.fingerOnStrip = false;
+    list.fingerOnPencil = false;
+    final rows = list.rowGlobalRects;
+    if (rows.isEmpty || list.verbs.isEmpty) {
+      list.hotIndex = null;
+      return;
+    }
+
+    int? hot;
+    if (pos.dy < rows.first.top) {
+      hot = 0;
+    } else if (pos.dy > rows.last.bottom) {
+      hot = rows.length - 1;
+    } else {
+      for (var i = 0; i < rows.length; i++) {
+        if (pos.dy >= rows[i].top && pos.dy <= rows[i].bottom) {
+          hot = i;
+          break;
+        }
+        // Gaps between rows: pick nearest by y.
+        if (i < rows.length - 1 &&
+            pos.dy > rows[i].bottom &&
+            pos.dy < rows[i + 1].top) {
+          final mid = (rows[i].bottom + rows[i + 1].top) / 2;
+          hot = pos.dy < mid ? i : i + 1;
+          break;
+        }
+      }
+      hot ??= rows.length - 1;
+    }
+    if (hot != null && hot >= list.verbs.length) {
+      hot = list.verbs.length - 1;
+    }
+    if (hot != list.hotIndex) {
+      list.hotIndex = hot;
+      if (hot != null) HapticFeedback.selectionClick();
+    }
+  }
+
+  void _commitVerbListRelease(_VerbListSession list) {
+    final onStrip = list.fingerOnStrip;
+    final onPencil = list.fingerOnPencil;
+    final hot = onStrip ? null : list.hotIndex;
+    final player = list.player;
+    final verbs = List<RemoteVerbInfo>.from(list.verbs);
+    final still = list.maxTravel <= 12;
+
+    // Hold still → pin. Double-tap sticky: still release closes with no pin.
+    if (still) {
+      setState(() => _verbList = null);
+      if (list.fromHold) {
+        HapticFeedback.selectionClick();
+        unawaited(_client.togglePlayerPin(player.code));
+      }
+      return;
+    }
+
+    setState(() => _verbList = null);
+
+    if (onPencil) {
+      unawaited(_openWheelCategoriesEditor());
+      return;
+    }
+    // Release on a category piece → close, no change.
+    if (onStrip) return;
+    if (hot != null && hot >= 0 && hot < verbs.length) {
+      unawaited(_selectPlayerAndVerb(player, verbs[hot]));
+    }
+  }
+
+  Future<void> _selectPlayerAndVerb(
+    RemotePlayerInfo player,
+    RemoteVerbInfo verb,
+  ) async {
+    // Ensure both end selected (selectPlayer / selectVerb toggle if already on).
+    if (!_client.session.selectedCodes.contains(player.code)) {
+      await _client.selectPlayer(player.code);
+    }
+    if (_client.session.selectedVerb != verb.key) {
+      await _selectVerbFromRemote(verb.key);
+    }
+    if (mounted) setState(() {});
+  }
+
+  /// Double-tap a roster tile → keep player selected and jump to VERBS.
+  Future<void> _selectPlayerAndGoToVerbs(RemotePlayerInfo player) async {
+    if (!_client.session.selectedCodes.contains(player.code)) {
+      await _client.selectPlayer(player.code);
+    }
+    if (!mounted) return;
+    HapticFeedback.selectionClick();
+    _goToMainPage(1);
+  }
+
+  /// Roster page (0 home / 2 away) that still needs a selected player.
+  /// Returns 1 (verbs) when both sides already have someone selected.
+  int _rosterPageNeedingPlayer(RemoteSessionState s) {
+    final homeCodes = {for (final p in s.home) p.code};
+    final awayCodes = {for (final p in s.away) p.code};
+    final homeSelected = s.selectedCodes.any(homeCodes.contains);
+    final awaySelected = s.selectedCodes.any(awayCodes.contains);
+    if (!homeSelected) return 0;
+    if (!awaySelected) return 2;
+    return 1;
+  }
+
+  /// Double-tap a verb → keep it selected and jump to the open roster side.
+  Future<void> _selectVerbAndGoToOpenRoster(String key) async {
+    if (_client.session.selectedVerb != key) {
+      await _selectVerbFromRemote(key);
+    }
+    if (!mounted) return;
+    HapticFeedback.selectionClick();
+    final page = _rosterPageNeedingPlayer(_client.session);
+    if (page != _mainPage) _goToMainPage(page);
+  }
+
+  void _onVerbTap(String key) {
+    final now = DateTime.now();
+    final isDouble = _lastVerbTapKey == key &&
+        _lastVerbTapAt != null &&
+        now.difference(_lastVerbTapAt!) < const Duration(milliseconds: 600);
+    if (isDouble) {
+      _lastVerbTapKey = null;
+      _lastVerbTapAt = null;
+      unawaited(_selectVerbAndGoToOpenRoster(key));
+      return;
+    }
+    _lastVerbTapKey = key;
+    _lastVerbTapAt = now;
+    unawaited(_tapAsync(() => _selectVerbFromRemote(key)));
+  }
+
+  /// Wedge index for a delta from wheel centre (0 = top, clockwise).
+  static int _verbWheelIndexForDelta(Offset delta, int n) {
+    if (n <= 0) return 0;
+    // Angle 0 at top, clockwise — matches the HTML sin/cos mapping.
+    var angle = math.atan2(delta.dx, -delta.dy);
+    if (angle < 0) angle += 2 * math.pi;
+    final step = 2 * math.pi / n;
+    return ((angle + step / 2) / step).floor() % n;
   }
 
   /// Tools + Save/FTP pinned under the cards.
   Widget _actionDock(RemoteSessionState s, {required double bottomInset}) {
     final saveError = (_client.lastError as String?)?.trim();
     return Container(
-      decoration: const BoxDecoration(
-        color: _panelBg,
-        border: Border(top: BorderSide(color: _hairline)),
-      ),
+      color: _panelBg,
       padding: EdgeInsets.fromLTRB(4, 4, 4, 6 + bottomInset),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -1427,8 +2120,8 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     return ColoredBox(
       color: const Color(0xFF0F1316),
       child: Padding(
-        // Keep sides/top; pull CUSTOM snug to the card bottom above the dock.
-        padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+        // List is full-bleed; CUSTOM keeps its own side inset.
+        padding: const EdgeInsets.fromLTRB(0, 4, 0, 4),
         child: _verbListView(s),
       ),
     );
@@ -1445,47 +2138,34 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
   }
 
   void _goToMainPage(int page) {
-    final from = _mainPage;
-    setState(() => _mainPage = page);
-    if (!_mainPageController.hasClients) return;
-    // Home ↔ Away would animate through Verbs; jump so the tab doesn't
-    // visually cross the middle page.
-    if ((from - page).abs() > 1) {
-      _mainPageController.jumpToPage(page);
-      return;
-    }
-    unawaited(
-      _mainPageController.animateToPage(
-        page,
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
-      ),
-    );
+    final next = page.clamp(0, 2);
+    setState(() {
+      if (next == 1) {
+        _showingVerbs = true;
+      } else {
+        _showingVerbs = false;
+        _awayTeam = next == 2;
+      }
+    });
   }
 
   bool get _canCycleMainPages =>
       !_customEditorOpen &&
       !_captionFocus.hasFocus &&
-      !_customVerbFocus.hasFocus;
+      !_customVerbFocus.hasFocus &&
+      _verbWheel == null &&
+      _verbList == null;
 
-  void _cycleMainPage(int delta) {
+  /// Tab / mouse wheel: Home ↔ Away. Leaves Verbs back to the last team.
+  void _cycleTeams([int delta = 1]) {
     if (!_canCycleMainPages) return;
-    final next = (_mainPage + delta) % 3;
-    final page = next < 0 ? next + 3 : next;
-    if (page == _mainPage) return;
-    _tap(() => _goToMainPage(page));
-  }
-
-  KeyEventResult _onPageKeyEvent(FocusNode node, KeyEvent event) {
-    if (!_canCycleMainPages) return KeyEventResult.ignored;
-    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
-      return KeyEventResult.ignored;
-    }
-    if (event.logicalKey != LogicalKeyboardKey.tab) {
-      return KeyEventResult.ignored;
-    }
-    _cycleMainPage(HardwareKeyboard.instance.isShiftPressed ? -1 : 1);
-    return KeyEventResult.handled;
+    setState(() {
+      if (_showingVerbs) {
+        _showingVerbs = false;
+      } else {
+        _awayTeam = !_awayTeam;
+      }
+    });
   }
 
   void _onMainPointerSignal(PointerSignalEvent event) {
@@ -1494,30 +2174,33 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
       _wheelPageAccum = 0;
       return;
     }
-    final dy = event.scrollDelta.dy;
-    final dx = event.scrollDelta.dx;
-    final delta = dx.abs() > dy.abs() ? dx : dy;
-    if (delta.abs() < 1) return;
+    // Claim the wheel so nested scrollables don't also move.
+    GestureBinding.instance.pointerSignalResolver.register(event, (resolved) {
+      if (resolved is! PointerScrollEvent) return;
+      final dy = resolved.scrollDelta.dy;
+      final dx = resolved.scrollDelta.dx;
+      final delta = dx.abs() > dy.abs() ? dx : dy;
+      if (delta.abs() < 1) return;
 
-    // Accumulate so a light flick doesn't jump Home ↔ Verbs ↔ Away.
-    if (_wheelPageAccum != 0 && delta.sign != _wheelPageAccum.sign) {
+      // Accumulate so a light flick doesn't jump Home ↔ Away.
+      if (_wheelPageAccum != 0 && delta.sign != _wheelPageAccum.sign) {
+        _wheelPageAccum = 0;
+      }
+      _wheelPageAccum += delta;
+      const threshold = 48.0;
+      if (_wheelPageAccum.abs() < threshold) return;
+
+      final now = DateTime.now();
+      final last = _lastWheelPageSwitch;
+      if (last != null &&
+          now.difference(last) < const Duration(milliseconds: 420)) {
+        return;
+      }
+      _lastWheelPageSwitch = now;
+      final direction = _wheelPageAccum > 0 ? 1 : -1;
       _wheelPageAccum = 0;
-    }
-    _wheelPageAccum += delta;
-    const threshold = 48.0;
-    if (_wheelPageAccum.abs() < threshold) return;
-
-    final now = DateTime.now();
-    final last = _lastWheelPageSwitch;
-    if (last != null &&
-        now.difference(last) < const Duration(milliseconds: 420)) {
-      return;
-    }
-    _lastWheelPageSwitch = now;
-    final direction = _wheelPageAccum > 0 ? 1 : -1;
-    _wheelPageAccum = 0;
-    // Scroll down / right → next page (Home → Verbs → Away).
-    _cycleMainPage(direction);
+      _cycleTeams(direction);
+    });
   }
 
   void _saveAndGoPrevious() {
@@ -1578,63 +2261,77 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
         ? 'AWAY'
         : s.awayAbbr.trim().toUpperCase();
 
-    // Tab bar matches the period footer: height 32, wash, hairline, no track.
-    // Pinned verb sits in the Actions title; player pins stay in [_pinnedStrip].
-    final pinnedVerbLabel = _pinnedVerbLabelOf(s);
-    return Container(
-      height: 32,
-      padding: const EdgeInsets.symmetric(horizontal: 6),
-      decoration: const BoxDecoration(
-        color: _barWash,
-        border: Border(bottom: BorderSide(color: _hairline)),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: _mainSwitchHalf(
-              title: homeAbbr,
-              selected: _mainPage == 0,
-              badgeCount: _mainPage == 0 ? 0 : homeSelected,
-              showPin: false,
-              onTap: () => _tap(() => _goToMainPage(0)),
-              onEdit: editRosters,
-              editTooltip: 'Edit roster',
+    // Tab bar matches the period footer: wash, hairline, no track.
+    // Pins live in [_pinnedStrip] under the tabs (home · verb · away).
+    // ExcludeFocus: otherwise keyboard Tab focus-walks Home→Verbs→Away.
+    // Big Picture: keycaps on the tabs so Tab/Space are visible at the control.
+    final showKeys = _isLocal;
+    return ExcludeFocus(
+      child: Container(
+        height: showKeys ? 42 : 32,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        decoration: const BoxDecoration(
+          color: _barWash,
+          border: Border(bottom: BorderSide(color: _hairline)),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: _mainSwitchHalf(
+                title: homeAbbr,
+                selected: _mainPage == 0,
+                badgeCount: _mainPage == 0 ? 0 : homeSelected,
+                showPin: false,
+                shortcut: showKeys ? 'tab' : null,
+                onTap: () => _tap(() {
+                  _goToMainPage(0);
+                  widget.localController?.setColumnFocus(0);
+                }),
+                onEdit: editRosters,
+                editTooltip: 'Edit roster',
+              ),
             ),
-          ),
-          const SizedBox(width: 2),
-          Expanded(
-            child: _mainSwitchHalf(
-              title: pinnedVerbLabel ?? '',
-              titleIcon: PhosphorIconsRegular.lightning,
-              selected: _mainPage == 1,
-              badgeCount: 0,
-              showPin: pinnedVerbLabel != null,
-              showVerbDot: _mainPage != 1 &&
-                  verbSelected &&
-                  pinnedVerbLabel == null,
-              onTap: () => _tap(() => _goToMainPage(1)),
-              onEdit: editVerbs,
-              editTooltip: 'Edit verbs',
+            const SizedBox(width: 2),
+            Expanded(
+              child: _mainSwitchHalf(
+                title: '',
+                titleIcon: PhosphorIconsRegular.lightning,
+                selected: _mainPage == 1,
+                badgeCount: 0,
+                showPin: false,
+                showVerbDot: _mainPage != 1 && verbSelected,
+                shortcut: showKeys ? 'space' : null,
+                onTap: () => _tap(() {
+                  _goToMainPage(1);
+                  widget.localController?.setColumnFocus(1);
+                }),
+                onEdit: editVerbs,
+                editTooltip: 'Edit verbs',
+              ),
             ),
-          ),
-          const SizedBox(width: 2),
-          Expanded(
-            child: _mainSwitchHalf(
-              title: awayAbbr,
-              selected: _mainPage == 2,
-              badgeCount: _mainPage == 2 ? 0 : awaySelected,
-              showPin: false,
-              onTap: () => _tap(() => _goToMainPage(2)),
-              onEdit: editRosters,
-              editTooltip: 'Edit roster',
+            const SizedBox(width: 2),
+            Expanded(
+              child: _mainSwitchHalf(
+                title: awayAbbr,
+                selected: _mainPage == 2,
+                badgeCount: _mainPage == 2 ? 0 : awaySelected,
+                showPin: false,
+                shortcut: showKeys ? 'tab' : null,
+                onTap: () => _tap(() {
+                  _goToMainPage(2);
+                  widget.localController?.setColumnFocus(2);
+                }),
+                onEdit: editRosters,
+                editTooltip: 'Edit roster',
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 
-  /// Pin row under TOR · Actions · FLA — player pins only (verb lives in the tab).
+  /// Pin row under TOR · ⚡ · FLA — home player · verb · away player.
   Widget _pinnedStrip(RemoteSessionState s) {
     final pinnedPlayer = _pinnedPlayerOf(s);
     final pinnedCode = (s.pinnedPlayerCode ?? '').trim();
@@ -1648,10 +2345,12 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
         : pinnedCode.startsWith('v');
     final homePlayer = playerIsHome ? pinnedPlayer : null;
     final awayPlayer = playerIsAway ? pinnedPlayer : null;
+    final pinnedVerbLabel = _pinnedVerbLabelOf(s);
     final hasPins = homePlayer != null ||
         (playerIsHome && pinnedCode.isNotEmpty) ||
         awayPlayer != null ||
-        (playerIsAway && pinnedCode.isNotEmpty);
+        (playerIsAway && pinnedCode.isNotEmpty) ||
+        pinnedVerbLabel != null;
 
     Widget cell({required Widget? chip}) {
       return Expanded(
@@ -1697,8 +2396,22 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
                         : null,
                   ),
                   const SizedBox(width: 2),
-                  // Middle cell empty — pinned verb shows in the Actions tab title.
-                  cell(chip: null),
+                  cell(
+                    chip: pinnedVerbLabel != null
+                        ? _PinnedUnderTabChip(
+                            label: pinnedVerbLabel,
+                            onTap: () => _tap(() => _goToMainPage(1)),
+                            onUnpin: () => unawaited(_tapAsync(() {
+                              if (s.customVerbPinned) {
+                                return _client.toggleCustomVerbPin();
+                              }
+                              final key = (s.pinnedVerb ?? '').trim();
+                              if (key.isEmpty) return Future<void>.value();
+                              return _client.toggleVerbPin(key);
+                            })),
+                          )
+                        : null,
+                  ),
                   const SizedBox(width: 2),
                   cell(
                     chip: awayPlayer != null
@@ -1730,16 +2443,19 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     bool showVerbDot = false,
     VoidCallback? onEdit,
     String? editTooltip,
+    String? shortcut,
   }) {
     final ink = selected ? const Color(0xFFE8EEF4) : const Color(0xFF959AA0);
+    final hasKeys = shortcut != null;
     return Material(
       color: selected ? MobileDesign.accentSoft : Colors.transparent,
       borderRadius: BorderRadius.circular(6),
       child: InkWell(
         onTap: onTap,
+        canRequestFocus: false,
         borderRadius: BorderRadius.circular(6),
         child: Container(
-          height: 24,
+          height: hasKeys ? 36 : 24,
           alignment: Alignment.center,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(6),
@@ -1755,7 +2471,11 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
                   padding: EdgeInsets.symmetric(
                     horizontal: onEdit != null ? 30 : 6,
                   ),
-                  child: Row(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -1824,6 +2544,12 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
                             shape: BoxShape.circle,
                           ),
                         ),
+                      ],
+                    ],
+                      ),
+                      if (shortcut != null) ...[
+                        const SizedBox(height: 1),
+                        _RemoteKbd(shortcut, lit: selected),
                       ],
                     ],
                   ),
@@ -1914,17 +2640,12 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Quick verbs live in [_quickVerbsRow] under the pin strip — no
-        // favorites star filter on desktop or phone remote.
         Expanded(
           child: _VerbIndexList(
             verbs: verbs,
-            favesOnly: false,
             selectedKey: s.selectedVerb,
             pinnedKey: s.pinnedVerb,
-            onTap: (key) => unawaited(
-              _tapAsync(() => _selectVerbFromRemote(key)),
-            ),
+            onTap: _onVerbTap,
             onLongPress: (key) => unawaited(
               _tapAsync(() => _client.toggleVerbPin(key)),
             ),
@@ -1934,7 +2655,10 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
           ),
         ),
         const SizedBox(height: 4),
-        _customVerbRow(s),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          child: _customVerbRow(s),
+        ),
       ],
     );
   }
@@ -2418,6 +3142,8 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     final history = s.captionHistory;
     final historyEnabled = history.isNotEmpty;
 
+    final listMode = _holdVerbUi == 'list';
+
     return Container(
       height: 36,
       decoration: BoxDecoration(
@@ -2427,6 +3153,34 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
       ),
       child: Row(
         children: [
+          if (_holdVerbPickerEnabled)
+            Padding(
+              padding: const EdgeInsets.only(left: 4, right: 2),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: const Color(0xFF161C21),
+                  borderRadius: BorderRadius.circular(7),
+                ),
+                child: SizedBox(
+                  height: 28,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _HoldVerbUiSeg(
+                        label: 'Wheel',
+                        selected: !listMode,
+                        onTap: () => unawaited(_setHoldVerbUi('wheel')),
+                      ),
+                      _HoldVerbUiSeg(
+                        label: 'List',
+                        selected: listMode,
+                        onTap: () => unawaited(_setHoldVerbUi('list')),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           tool(
             icon: PhosphorIconsRegular.copy,
             label: 'Copy',
@@ -2985,89 +3739,251 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     final pinned = pinnedCode == p.code;
     final goalie = p.isGoalie;
     final short = _playerSurname(p.name);
-    final numberColor = on ? _selectedLabel : MobileDesign.text;
+    final held =
+        _holdVerbPickerEnabled && _verbList?.player.code == p.code;
+    final numberColor = held
+        ? Colors.white
+        : (on ? _selectedLabel : MobileDesign.text);
     Color borderColor = Colors.transparent;
-    if (on) {
+    if (held) {
+      borderColor = const Color(0xFF8FD3F5);
+    } else if (on) {
       borderColor = MobileDesign.accentBright;
     } else if (pinned) {
       borderColor = MobileDesign.accentEdge;
     }
+    final fill = held
+        ? const Color(0xFF16232C)
+        : (on ? MobileDesign.accentSoft : _rosterChip);
+
+    Widget tileFace() {
+      return SizedBox.expand(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(radius),
+            border: Border.all(
+              color: borderColor,
+              width: held ? 1.5 : 1,
+            ),
+            boxShadow: held
+                ? const [
+                    BoxShadow(
+                      color: Color(0x595AC8FA),
+                      blurRadius: 7,
+                    ),
+                  ]
+                : null,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 3),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _RemoteFitText(
+                  short,
+                  maxLines: 1,
+                  textAlign: TextAlign.center,
+                  minFontSize: 6.5,
+                  style: TextStyle(
+                    fontFamily: MobileDesign.font,
+                    fontSize: nameSize,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.45,
+                    height: 1.05,
+                    color: held
+                        ? const Color(0xFF9FC7DB)
+                        : (on
+                            ? _selectedName
+                            : const Color(0xFF959AA0)),
+                  ),
+                ),
+                const SizedBox(height: 1),
+                Text(
+                  p.jersey,
+                  maxLines: 1,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: MobileDesign.font,
+                    fontSize: numberSize,
+                    fontWeight: FontWeight.w800,
+                    height: 1.08,
+                    letterSpacing: -0.02 * numberSize,
+                    fontFeatures: MobileDesign.tabular,
+                    color: numberColor,
+                    shadows: FfTokens.jerseyGlow(
+                      color: numberColor,
+                      selected: on || held,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    // Feature off: tap = select, double-tap = select + VERBS page,
+    // long-press / right-click = pin.
+    // Manual double-tap window (600 ms) — Flutter's built-in ~300 ms is too
+    // tight on desktop and the 2nd click was toggling the player off.
+    Widget gestures() {
+      if (!_holdVerbPickerEnabled) {
+        return GestureDetector(
+          onSecondaryTap: () {
+            HapticFeedback.selectionClick();
+            unawaited(_client.togglePlayerPin(p.code));
+          },
+          onLongPress: () {
+            HapticFeedback.selectionClick();
+            unawaited(_client.togglePlayerPin(p.code));
+          },
+          onTapUp: (details) {
+            final kb = HardwareKeyboard.instance;
+            if (kb.isMetaPressed || kb.isControlPressed) {
+              HapticFeedback.selectionClick();
+              unawaited(_client.togglePlayerPin(p.code));
+              return;
+            }
+            final now = DateTime.now();
+            final isDouble = _lastPlayerTapCode == p.code &&
+                _lastPlayerTapAt != null &&
+                now.difference(_lastPlayerTapAt!) <
+                    const Duration(milliseconds: 600);
+            if (isDouble) {
+              _lastPlayerTapAt = null;
+              _lastPlayerTapCode = null;
+              // Do not call selectPlayer again — it toggles and would clear.
+              unawaited(_selectPlayerAndGoToVerbs(p));
+              return;
+            }
+            _lastPlayerTapAt = now;
+            _lastPlayerTapCode = p.code;
+            HapticFeedback.selectionClick();
+            unawaited(_client.selectPlayer(p.code));
+          },
+          child: tileFace(),
+        );
+      }
+
+      // Feature on: hold 320 ms / double-tap opens wheel or list.
+      return Builder(
+        builder: (tileContext) {
+          Rect? tileRectOf() {
+            final box = tileContext.findRenderObject() as RenderBox?;
+            if (box == null || !box.hasSize) return null;
+            return box.localToGlobal(Offset.zero) & box.size;
+          }
+
+          return Listener(
+            behavior: HitTestBehavior.opaque,
+            onPointerDown: (event) {
+              if (_verbWheel != null || _verbList != null) return;
+              final kb = HardwareKeyboard.instance;
+              if (kb.isMetaPressed || kb.isControlPressed) {
+                HapticFeedback.selectionClick();
+                unawaited(_client.togglePlayerPin(p.code));
+                return;
+              }
+              _cancelPlayerHold();
+              _holdPointerId = event.pointer;
+              _holdOriginGlobal = event.position;
+              _holdTravel = 0;
+              _holdPlayer = p;
+              _holdTileRect = tileRectOf();
+              _playerHoldTimer = Timer(
+                const Duration(milliseconds: 320),
+                _firePlayerHold,
+              );
+            },
+            onPointerMove: (event) {
+              if (event.pointer != _holdPointerId) return;
+              if (_verbList != null) {
+                _onStickyListPointer(event);
+                return;
+              }
+              if (_verbWheel != null) {
+                _onStickyWheelPointer(event);
+                return;
+              }
+              final origin = _holdOriginGlobal;
+              if (origin == null) return;
+              final travel = (event.position - origin).distance;
+              if (travel > _holdTravel) _holdTravel = travel;
+              if (travel > 12) _cancelPlayerHold();
+            },
+            onPointerUp: (event) {
+              if (event.pointer != _holdPointerId) return;
+              if (_verbList != null) {
+                _onStickyListPointer(event);
+                return;
+              }
+              if (_verbWheel != null) {
+                _onStickyWheelPointer(event);
+                return;
+              }
+              final pending = _playerHoldTimer?.isActive ?? false;
+              final origin = _holdOriginGlobal ?? event.position;
+              final tileRect = _holdTileRect ?? tileRectOf();
+              _cancelPlayerHold();
+              if (!pending) return;
+
+              final now = DateTime.now();
+              final isDouble = _lastPlayerTapCode == p.code &&
+                  _lastPlayerTapAt != null &&
+                  now.difference(_lastPlayerTapAt!) <
+                      const Duration(milliseconds: 400);
+              _lastPlayerTapAt = now;
+              _lastPlayerTapCode = p.code;
+              if (isDouble) {
+                _lastPlayerTapAt = null;
+                _openVerbPicker(
+                  p,
+                  origin,
+                  tileRect: tileRect,
+                  fromHold: false,
+                );
+                return;
+              }
+              HapticFeedback.selectionClick();
+              unawaited(_client.selectPlayer(p.code));
+            },
+            onPointerCancel: (event) {
+              if (event.pointer != _holdPointerId) return;
+              if (_verbList != null) {
+                _onStickyListPointer(event);
+                return;
+              }
+              if (_verbWheel != null) {
+                _onStickyWheelPointer(event);
+                return;
+              }
+              _cancelPlayerHold();
+            },
+            child: GestureDetector(
+              onSecondaryTap: () {
+                HapticFeedback.selectionClick();
+                unawaited(_client.togglePlayerPin(p.code));
+              },
+              child: tileFace(),
+            ),
+          );
+        },
+      );
+    }
+
     return Stack(
       clipBehavior: Clip.none,
       children: [
         Material(
-          color: on ? MobileDesign.accentSoft : _rosterChip,
+          color: fill,
           borderRadius: BorderRadius.circular(radius),
-          child: InkWell(
-            // Don't await BLE — optimistic toggle updates the tile immediately.
-            // Tap again on a selected player deselects (host + client toggle).
-            // Long-press / right-click (desktop Big Picture) pins.
-            onTap: () {
-              HapticFeedback.selectionClick();
-              unawaited(_client.selectPlayer(p.code));
-            },
-            onLongPress: () {
-              HapticFeedback.selectionClick();
-              unawaited(_client.togglePlayerPin(p.code));
-            },
-            onSecondaryTap: () {
-              HapticFeedback.selectionClick();
-              unawaited(_client.togglePlayerPin(p.code));
-            },
-            borderRadius: BorderRadius.circular(radius),
-            child: SizedBox.expand(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(radius),
-                  border: Border.all(color: borderColor),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 3),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _RemoteFitText(
-                        short,
-                        maxLines: 1,
-                        textAlign: TextAlign.center,
-                        minFontSize: 6.5,
-                        style: TextStyle(
-                          fontFamily: MobileDesign.font,
-                          fontSize: nameSize,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 0.45,
-                          height: 1.05,
-                          color: on
-                              ? _selectedName
-                              : const Color(0xFF959AA0),
-                        ),
-                      ),
-                      const SizedBox(height: 1),
-                      Text(
-                        p.jersey,
-                        maxLines: 1,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontFamily: MobileDesign.font,
-                          fontSize: numberSize,
-                          fontWeight: FontWeight.w800,
-                          height: 1.08,
-                          letterSpacing: -0.02 * numberSize,
-                          fontFeatures: MobileDesign.tabular,
-                          color: numberColor,
-                          shadows: FfTokens.jerseyGlow(
-                            color: numberColor,
-                            selected: on,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
+          elevation: held ? 8 : 0,
+          shadowColor: held
+              ? const Color(0x595AC8FA)
+              : Colors.transparent,
+          child: gestures(),
         ),
         if (pinned)
           const Positioned(
@@ -3547,237 +4463,39 @@ class _AlsoChip extends StatelessWidget {
   }
 }
 
-/// Compact quick-verb word + trailing star (no Material tap-target padding).
-class _QuickVerbStripWord extends StatelessWidget {
-  const _QuickVerbStripWord({
-    required this.label,
-    required this.selected,
-    required this.pinned,
-    required this.showSep,
-    required this.onTap,
-    required this.onLongPress,
-    required this.onSecondaryTap,
-  });
+class _RemoteKbd extends StatelessWidget {
+  const _RemoteKbd(this.label, {this.lit = false});
 
   final String label;
-  final bool selected;
-  final bool pinned;
-  final bool showSep;
-  final VoidCallback onTap;
-  final VoidCallback onLongPress;
-  final VoidCallback onSecondaryTap;
-
-  static const _ink = Color(0xFFDDE3E8);
-  static const _selectedInk = Color(0xFFCFE7F3);
+  final bool lit;
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Stack(
-          clipBehavior: Clip.none,
-          children: [
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: onTap,
-              onLongPress: onLongPress,
-              onSecondaryTap: onSecondaryTap,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                decoration: BoxDecoration(
-                  color: selected ? MobileDesign.accentSoft : Colors.transparent,
-                  borderRadius: BorderRadius.circular(6),
-                  border: selected
-                      ? Border.all(color: MobileDesign.accentBright)
-                      : (pinned
-                          ? Border.all(color: MobileDesign.accentEdge)
-                          : null),
-                ),
-                child: Text(
-                  label,
-                  softWrap: false,
-                  style: TextStyle(
-                    fontFamily: MobileDesign.font,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                    height: 18 / 13,
-                    color: selected ? _selectedInk : _ink,
-                  ),
-                ),
-              ),
-            ),
-            if (pinned)
-              const Positioned(
-                top: -4,
-                right: -4,
-                child: _RemotePinBadge(
-                  size: 12,
-                  ringColor: Color(0xFF0F1316),
-                ),
-              ),
-          ],
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
+      decoration: BoxDecoration(
+        color: lit ? const Color(0x3320313C) : const Color(0xFF1A1F24),
+        borderRadius: BorderRadius.circular(3),
+        border: Border.all(
+          color: lit ? const Color(0x663A6076) : const Color(0x22FFFFFF),
         ),
-        if (showSep)
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 3),
-            child: PhosphorIcon(
-              PhosphorIconsFill.star,
-              size: _kRemoteSepStarSize,
-              color: _kRemoteSepStarInk,
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-/// Edit control in the top-right of the quick-verb strip.
-class _QuickVerbEditChip extends StatelessWidget {
-  const _QuickVerbEditChip({required this.onTap});
-
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      borderRadius: BorderRadius.circular(7),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(7),
-        child: const SizedBox(
-          width: 22,
-          height: 22,
-          child: Icon(
-            PhosphorIconsBold.pencilSimple,
-            size: 13,
-            color: MobileDesign.accentBright,
-          ),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontFamily: MobileDesign.font,
+          fontSize: 8.5,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.4,
+          height: 1.2,
+          color: lit ? MobileDesign.accentBright : const Color(0xFF6A6E73),
         ),
       ),
     );
   }
 }
 
-/// Picker to add/remove curated quick verbs (uses [toggleQuickVerb]).
-class _QuickVerbPickerSheet extends StatefulWidget {
-  const _QuickVerbPickerSheet({
-    required this.verbs,
-    required this.isQuick,
-    required this.canAddMore,
-    required this.onToggle,
-    required this.onDone,
-  });
-
-  final List<RemoteVerbInfo> verbs;
-  final bool Function(String key) isQuick;
-  final bool Function() canAddMore;
-  final Future<void> Function(String key) onToggle;
-  final VoidCallback onDone;
-
-  @override
-  State<_QuickVerbPickerSheet> createState() => _QuickVerbPickerSheetState();
-}
-
-class _QuickVerbPickerSheetState extends State<_QuickVerbPickerSheet> {
-  @override
-  Widget build(BuildContext context) {
-    final bottom = MediaQuery.paddingOf(context).bottom;
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(14, 12, 14, 10 + bottom),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                const Icon(
-                  PhosphorIconsFill.star,
-                  size: 16,
-                  color: Color(0xFF7FB4CF),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Quick verbs',
-                    style: TextStyle(
-                      fontFamily: MobileDesign.font,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: MobileDesign.text,
-                    ),
-                  ),
-                ),
-                TextButton(
-                  onPressed: widget.onDone,
-                  child: Text(
-                    'Done',
-                    style: TextStyle(
-                      fontFamily: MobileDesign.font,
-                      fontWeight: FontWeight.w600,
-                      color: MobileDesign.accentBright,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.sizeOf(context).height * 0.55,
-              ),
-              child: ListView.builder(
-                shrinkWrap: true,
-                itemCount: widget.verbs.length,
-                itemBuilder: (context, i) {
-                  final v = widget.verbs[i];
-                  final on = widget.isQuick(v.key);
-                  final lockedOut = !on && !widget.canAddMore();
-                  return ListTile(
-                    dense: true,
-                    enabled: on || !lockedOut,
-                    onTap: lockedOut
-                        ? null
-                        : () async {
-                            await widget.onToggle(v.key);
-                            if (mounted) setState(() {});
-                          },
-                    leading: Icon(
-                      on
-                          ? PhosphorIconsFill.star
-                          : PhosphorIconsRegular.star,
-                      size: 18,
-                      color: on
-                          ? const Color(0xFF7FB4CF)
-                          : MobileDesign.textMuted,
-                    ),
-                    title: Text(
-                      v.label,
-                      style: TextStyle(
-                        fontFamily: MobileDesign.font,
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w500,
-                        color: lockedOut
-                            ? MobileDesign.textMuted
-                            : MobileDesign.text,
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Pin chip under a TOR / VERBS / FLA tab (design/desktop/Big Picture pinned under tabs).
+/// Pin chip under a TOR / ⚡ / FLA tab — design/mobile Remote verbs page.
 class _PinnedUnderTabChip extends StatelessWidget {
   const _PinnedUnderTabChip({
     required this.label,
@@ -3796,120 +4514,77 @@ class _PinnedUnderTabChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isPlayer = jersey.isNotEmpty;
-    // Players: accentSoft. Verbs: deeper teal so the middle chip reads apart.
-    final fill = isPlayer ? MobileDesign.accentSoft : const Color(0xFF2A4554);
-    final ring = isPlayer ? MobileDesign.accentEdge : const Color(0xFF4A7A96);
     return Material(
-      color: fill,
-      borderRadius: BorderRadius.circular(7),
+      color: MobileDesign.accentSoft,
+      borderRadius: BorderRadius.circular(6),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(7),
+        borderRadius: BorderRadius.circular(6),
         child: Container(
-          height: 24,
+          height: 22,
           width: double.infinity,
-          padding: const EdgeInsets.fromLTRB(8, 0, 5, 0),
+          padding: const EdgeInsets.fromLTRB(7, 0, 5, 0),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(7),
-            border: Border.all(color: ring),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: MobileDesign.accentEdge),
           ),
-          child: isPlayer ? _playerRow() : _verbRow(),
-        ),
-      ),
-    );
-  }
-
-  /// Player: pin · number · surname · × (content packs left of the ×).
-  Widget _playerRow() {
-    return Row(
-      children: [
-        const Icon(
-          PhosphorIconsFill.pushPin,
-          size: 12,
-          color: _pinInk,
-        ),
-        const SizedBox(width: 5),
-        Text(
-          jersey,
-          style: const TextStyle(
-            fontFamily: MobileDesign.font,
-            fontSize: 12.5,
-            fontWeight: FontWeight.w700,
-            height: 1,
-            color: _pinInk,
-          ),
-        ),
-        const SizedBox(width: 5),
-        Expanded(
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontFamily: MobileDesign.font,
-              fontSize: 12.5,
-              fontWeight: FontWeight.w600,
-              height: 1,
-              color: _label,
-            ),
-          ),
-        ),
-        const SizedBox(width: 2),
-        _unpinButton(),
-      ],
-    );
-  }
-
-  /// Verb: label dead-centred in the chip; pin left, × right.
-  Widget _verbRow() {
-    return Stack(
-      alignment: Alignment.center,
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 22),
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontFamily: MobileDesign.font,
-              fontSize: 12.5,
-              fontWeight: FontWeight.w600,
-              height: 1,
-              color: _label,
-            ),
-          ),
-        ),
-        const Align(
-          alignment: Alignment.centerLeft,
-          child: Icon(
-            PhosphorIconsFill.pushPin,
-            size: 12,
-            color: _pinInk,
-          ),
-        ),
-        Align(
-          alignment: Alignment.centerRight,
-          child: _unpinButton(),
-        ),
-      ],
-    );
-  }
-
-  Widget _unpinButton() {
-    return InkWell(
-      onTap: onUnpin,
-      borderRadius: BorderRadius.circular(4),
-      child: const SizedBox(
-        width: 18,
-        height: 18,
-        child: Center(
-          child: Icon(
-            PhosphorIconsBold.x,
-            size: 10,
-            color: _pinInk,
+          child: Row(
+            children: [
+              const Icon(
+                PhosphorIconsFill.pushPin,
+                size: 10,
+                color: _pinInk,
+              ),
+              const SizedBox(width: 4),
+              if (jersey.isNotEmpty) ...[
+                Text(
+                  jersey,
+                  style: const TextStyle(
+                    fontFamily: MobileDesign.font,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    height: 1,
+                    color: _pinInk,
+                  ),
+                ),
+                const SizedBox(width: 3),
+              ],
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontFamily: MobileDesign.font,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    height: 1,
+                    color: _label,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 2),
+              InkWell(
+                onTap: onUnpin,
+                borderRadius: BorderRadius.circular(4),
+                child: const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: Center(
+                    child: Text(
+                      '✕',
+                      style: TextStyle(
+                        fontFamily: MobileDesign.font,
+                        fontSize: 8.5,
+                        fontWeight: FontWeight.w600,
+                        height: 1,
+                        color: _pinInk,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -3952,29 +4627,25 @@ class _RemotePinBadge extends StatelessWidget {
   }
 }
 
-/// Verb word chip — shared by letter rows, Recent, and Custom.
+/// Verb word chip in the full-width A–Z list (Remote verbs page).
 class _VerbWordChip extends StatefulWidget {
   const _VerbWordChip({
     required this.label,
     required this.selected,
     required this.pinned,
+    required this.fontSize,
     required this.onTap,
     this.onLongPress,
     this.onSecondaryTap,
-    this.onToggleFavorite,
-    this.historyStyle = false,
-    this.dense = false,
   });
 
   final String label;
   final bool selected;
   final bool pinned;
+  final double fontSize;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
   final VoidCallback? onSecondaryTap;
-  final VoidCallback? onToggleFavorite;
-  final bool historyStyle;
-  final bool dense;
 
   @override
   State<_VerbWordChip> createState() => _VerbWordChipState();
@@ -3983,12 +4654,11 @@ class _VerbWordChip extends StatefulWidget {
 class _VerbWordChipState extends State<_VerbWordChip> {
   static const _verbInk = Color(0xFFDDE3E8);
   static const _selectedLabel = Color(0xFFCFE7F3);
-  static const _listBg = Color(0xFF0F1316);
 
   /// Cmd/Ctrl is often released before [onTap]; capture it on pointer-down.
   bool _cmdPin = false;
 
-  void _onTapDown(TapDownDetails _) {
+  void _captureCmd(PointerDownEvent _) {
     final kb = HardwareKeyboard.instance;
     _cmdPin = widget.onLongPress != null &&
         (kb.isMetaPressed || kb.isControlPressed);
@@ -4005,72 +4675,63 @@ class _VerbWordChipState extends State<_VerbWordChip> {
 
   @override
   Widget build(BuildContext context) {
-    final ink = widget.selected ? _selectedLabel : _verbInk;
-    final radius =
-        BorderRadius.circular(widget.historyStyle || widget.dense ? 6 : 7);
-    final pad = widget.historyStyle
-        ? const EdgeInsets.symmetric(horizontal: 8, vertical: 2)
-        : (widget.dense
-            ? const EdgeInsets.symmetric(horizontal: 7, vertical: 2)
-            : const EdgeInsets.symmetric(horizontal: 7, vertical: 4));
-    // Recent uses the same type size as the verb list words.
-    final fontSize = widget.dense ? 12.5 : 14.5;
-    final lineHeight = widget.dense ? 1.15 : 20 / 14.5;
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        Material(
-          color:
-              widget.selected ? MobileDesign.accentSoft : Colors.transparent,
+    final selected = widget.selected;
+    final pinnedOnly = widget.pinned && !selected;
+    final Color ink;
+    final FontWeight weight;
+    if (selected) {
+      ink = _selectedLabel;
+      weight = FontWeight.w500;
+    } else {
+      ink = _verbInk;
+      weight = FontWeight.w500;
+    }
+    final fs = widget.fontSize;
+    final scale = fs / _VerbIndexList.baseVerbFs;
+    final padH = 5.0 * scale;
+    final padV = 2.5 * scale;
+    final radius = BorderRadius.all(Radius.circular(6 * scale));
+    return Material(
+      color: selected ? MobileDesign.accentSoft : Colors.transparent,
+      borderRadius: radius,
+      child: Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: _captureCmd,
+        onPointerCancel: (_) => _cmdPin = false,
+        child: InkWell(
+          onTap: _onTap,
+          onTapCancel: () => _cmdPin = false,
+          // Cmd-click / long-press → pin. Right-click → fave (desktop).
+          onLongPress: widget.onLongPress,
+          onSecondaryTap: widget.onSecondaryTap ?? widget.onLongPress,
           borderRadius: radius,
-          child: InkWell(
-            onTapDown: _onTapDown,
-            onTapCancel: () => _cmdPin = false,
-            onTap: _onTap,
-            onLongPress: widget.onLongPress,
-            onDoubleTap: widget.onToggleFavorite,
-            // Desktop: right-click adds/removes quick-use. Phone: long-press pins.
-            // Favorites stay on double-click / double-tap.
-            onSecondaryTap: widget.onSecondaryTap ??
-                widget.onToggleFavorite ??
-                widget.onLongPress,
-            borderRadius: radius,
-            hoverColor: Colors.white.withValues(alpha: 0.05),
-            highlightColor: Colors.white.withValues(alpha: 0.05),
-            splashColor: Colors.white.withValues(alpha: 0.05),
-            child: Container(
-              padding: pad,
-              decoration: BoxDecoration(
-                borderRadius: radius,
-                border: widget.selected
-                    ? Border.all(color: MobileDesign.accentBright)
-                    : (widget.pinned
-                        ? Border.all(color: MobileDesign.accentEdge)
-                        : null),
-              ),
-              child: Text(
-                widget.label,
-                style: TextStyle(
-                  fontFamily: MobileDesign.font,
-                  fontSize: fontSize,
-                  fontWeight: FontWeight.w500,
-                  height: lineHeight,
-                  color: ink,
-                ),
+          hoverColor: Colors.white.withValues(alpha: 0.05),
+          highlightColor: Colors.white.withValues(alpha: 0.05),
+          splashColor: Colors.white.withValues(alpha: 0.05),
+          child: Container(
+            padding: EdgeInsets.symmetric(horizontal: padH, vertical: padV),
+            decoration: BoxDecoration(
+              borderRadius: radius,
+              border: selected
+                  ? Border.all(color: MobileDesign.accentBright)
+                  : (pinnedOnly
+                      ? Border.all(color: MobileDesign.accentEdge)
+                      : null),
+            ),
+            child: Text(
+              widget.label,
+              softWrap: false,
+              style: TextStyle(
+                fontFamily: MobileDesign.font,
+                fontSize: fs,
+                fontWeight: weight,
+                height: 20 / 13.5,
+                color: ink,
               ),
             ),
           ),
         ),
-        if (widget.pinned)
-          Positioned(
-            top: widget.dense ? -4 : -5,
-            right: widget.dense ? -4 : -5,
-            child: _RemotePinBadge(
-              size: widget.dense ? 13 : 15,
-              ringColor: _listBg,
-            ),
-          ),
-      ],
+      ),
     );
   }
 }
@@ -4139,37 +4800,35 @@ class _RemoteHeaderState {
   final Color ring;
 }
 
-/// Mac-style Verb Index: letter column + wrapping word chips per letter.
+/// Full-width A–Z verb list — one letter row each, alternating row wash.
+/// Shrinks type to keep every verb visible when the panel is short.
 class _VerbIndexList extends StatelessWidget {
   const _VerbIndexList({
     required this.verbs,
-    required this.favesOnly,
     required this.selectedKey,
     required this.pinnedKey,
     required this.onTap,
     required this.onLongPress,
     required this.onSecondaryTap,
-    this.onToggleFavorite,
   });
 
   final List<RemoteVerbInfo> verbs;
-  final bool favesOnly;
   final String? selectedKey;
   final String? pinnedKey;
   final ValueChanged<String> onTap;
   final ValueChanged<String> onLongPress;
   final ValueChanged<String> onSecondaryTap;
-  final ValueChanged<String>? onToggleFavorite;
 
-  static const _letterColW = 34.0;
-  static const _letterInk = Color(0xFFF2F6FA);
-  static const _rowBg = Color(0xFF181D22);
-  static const _chipCharW = 7.4; // ~14.5 Inter medium
-  static const _chipPadX = 18.0;
-  /// Dot + side pads + wrap gap between word units.
-  static const _dotW = 16.0;
-  static const _lineHComfort = 30.0;
-  static const _lineHDense = 24.0;
+  static const baseVerbFs = 13.5;
+  static const _minVerbFs = 9.0;
+  static const _baseLetterFs = 14.0;
+  static const _baseLetterColW = 28.0;
+  static const _baseRowPadV = 2.0;
+  static const _baseRowPadR = 8.0;
+  static const _baseDotFs = 11.0;
+  static const _letterInk = Color(0xFFFFFFFF);
+  static const _rowWash = Color(0x09FFFFFF); // white @ 3.5%
+  static const _dotInk = Color(0xFF3E464D);
 
   List<(String, List<RemoteVerbInfo>)> get _groups {
     final out = <(String, List<RemoteVerbInfo>)>[];
@@ -4193,61 +4852,110 @@ class _VerbIndexList extends StatelessWidget {
     return out;
   }
 
-  /// Approx wrap-line count so multi-word letters (P, S) get more flex.
-  int _estimateLines(List<RemoteVerbInfo> verbs, double wrapWidth) {
-    if (verbs.isEmpty || wrapWidth <= 0) return 1;
-    var lines = 1;
-    var x = 0.0;
-    for (var i = 0; i < verbs.length; i++) {
-      final unit =
-          verbs[i].label.length * _chipCharW + _chipPadX + (i > 0 ? _dotW : 0);
-      if (x > 0 && x + unit > wrapWidth) {
-        lines++;
-        x = verbs[i].label.length * _chipCharW + _chipPadX;
-      } else {
-        x += unit;
+  double _lineHeight(double verbFs) => verbFs * (20 / 13.5) + 5.0 * (verbFs / baseVerbFs);
+
+  double _estimateHeight({
+    required List<(String, List<RemoteVerbInfo>)> groups,
+    required double verbFs,
+    required double maxWidth,
+    required TextScaler textScaler,
+  }) {
+    final scale = verbFs / baseVerbFs;
+    final letterColW = math.max(18.0, _baseLetterColW * scale);
+    final rowPadV = _baseRowPadV * scale;
+    final rowPadR = _baseRowPadR * scale;
+    final padH = 5.0 * scale;
+    final wrapW = math.max(1.0, maxWidth - letterColW - rowPadR);
+    final lineH = _lineHeight(verbFs);
+    final style = TextStyle(
+      fontFamily: MobileDesign.font,
+      fontSize: verbFs,
+      fontWeight: FontWeight.w500,
+      height: 20 / 13.5,
+    );
+    final dotStyle = TextStyle(
+      fontFamily: MobileDesign.font,
+      fontSize: _baseDotFs * scale,
+      fontWeight: FontWeight.w700,
+      height: 1,
+    );
+    final dotPainter = TextPainter(
+      text: TextSpan(text: '·', style: dotStyle),
+      textDirection: TextDirection.ltr,
+      textScaler: textScaler,
+      maxLines: 1,
+    )..layout();
+    final dotW = dotPainter.width;
+
+    var total = 0.0;
+    for (final group in groups) {
+      var lines = 1;
+      var x = 0.0;
+      for (var i = 0; i < group.$2.length; i++) {
+        final painter = TextPainter(
+          text: TextSpan(text: group.$2[i].label, style: style),
+          textDirection: TextDirection.ltr,
+          textScaler: textScaler,
+          maxLines: 1,
+        )..layout();
+        final chipW = painter.width + padH * 2;
+        final unitW = chipW + (i < group.$2.length - 1 ? dotW : 0);
+        if (i == 0) {
+          x = unitW;
+          continue;
+        }
+        if (x + unitW > wrapW + 0.5) {
+          lines++;
+          x = unitW;
+        } else {
+          x += unitW;
+        }
       }
+      total += rowPadV * 2 + lines * lineH;
     }
-    return lines.clamp(1, 4);
+    return total;
   }
 
-  /// Split letter groups into two columns, reading down the left then right.
-  /// Balance by wrap-line weight so both columns fill to similar density.
-  List<List<(String, List<RemoteVerbInfo>)>> _columns(
-    List<(String, List<RemoteVerbInfo>)> groups, {
-    double wrapWidth = 200,
+  double _fitVerbFs({
+    required List<(String, List<RemoteVerbInfo>)> groups,
+    required double maxWidth,
+    required double maxHeight,
+    required TextScaler textScaler,
   }) {
-    if (groups.length <= 1) return [groups];
-    final weights = [
-      for (final g in groups) _estimateLines(g.$2, wrapWidth),
-    ];
-    final total = weights.fold<int>(0, (n, w) => n + w);
-    final target = (total + 1) ~/ 2;
-    final left = <(String, List<RemoteVerbInfo>)>[];
-    final right = <(String, List<RemoteVerbInfo>)>[];
-    var leftWeight = 0;
-    var fillLeft = true;
-    for (var i = 0; i < groups.length; i++) {
-      if (fillLeft && (left.isEmpty || leftWeight < target)) {
-        left.add(groups[i]);
-        leftWeight += weights[i];
-        if (leftWeight >= target) fillLeft = false;
-      } else {
-        right.add(groups[i]);
+    if (maxHeight <= 0 || maxWidth <= 0) return baseVerbFs;
+    if (_estimateHeight(
+          groups: groups,
+          verbFs: baseVerbFs,
+          maxWidth: maxWidth,
+          textScaler: textScaler,
+        ) <=
+        maxHeight + 0.5) {
+      return baseVerbFs;
+    }
+    final steps = ((baseVerbFs - _minVerbFs) * 4).round(); // 0.25 px
+    for (var i = 1; i <= steps; i++) {
+      final fs = baseVerbFs - i * 0.25;
+      if (_estimateHeight(
+            groups: groups,
+            verbFs: fs,
+            maxWidth: maxWidth,
+            textScaler: textScaler,
+          ) <=
+          maxHeight + 0.5) {
+        return fs;
       }
     }
-    if (right.isEmpty) return [left];
-    return [left, right];
+    return _minVerbFs;
   }
 
   @override
   Widget build(BuildContext context) {
     final groups = _groups;
     if (groups.isEmpty) {
-      return Center(
+      return const Center(
         child: Text(
-          favesOnly ? 'No favorites yet' : 'No verbs',
-          style: const TextStyle(
+          'No verbs',
+          style: TextStyle(
             fontFamily: MobileDesign.font,
             fontSize: 12.5,
             color: Color(0xFF6A6E73),
@@ -4255,127 +4963,95 @@ class _VerbIndexList extends StatelessWidget {
         ),
       );
     }
+    final scaler = MediaQuery.textScalerOf(context);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final height = constraints.maxHeight;
-        final width = constraints.maxWidth;
-        if (!height.isFinite || height <= 0 || !width.isFinite || width <= 0) {
-          return const SizedBox.shrink();
+        final maxW = constraints.maxWidth;
+        final maxH = constraints.maxHeight;
+        final verbFs = _fitVerbFs(
+          groups: groups,
+          maxWidth: maxW,
+          maxHeight: maxH.isFinite ? maxH : double.infinity,
+          textScaler: scaler,
+        );
+        final scale = verbFs / baseVerbFs;
+        final letterFs = _baseLetterFs * scale;
+        final letterColW = math.max(18.0, _baseLetterColW * scale);
+        final rowPadV = _baseRowPadV * scale;
+        final rowPadR = _baseRowPadR * scale;
+        final dotFs = _baseDotFs * scale;
+        final list = Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var i = 0; i < groups.length; i++)
+              _letterRow(
+                group: groups[i],
+                shaded: i.isOdd,
+                verbFs: verbFs,
+                letterFs: letterFs,
+                letterColW: letterColW,
+                rowPadV: rowPadV,
+                rowPadR: rowPadR,
+                dotFs: dotFs,
+              ),
+          ],
+        );
+        // Prefer a no-scroll fit; at the floor size, scroll if still tall.
+        if (maxH.isFinite &&
+            _estimateHeight(
+                  groups: groups,
+                  verbFs: verbFs,
+                  maxWidth: maxW,
+                  textScaler: scaler,
+                ) >
+                maxH + 1) {
+          return SingleChildScrollView(child: list);
         }
-
-        final gap = 6.0;
-        final approxColW = ((width - gap) / 2).clamp(1.0, width);
-        final approxWrap =
-            (approxColW - _letterColW - 4).clamp(1.0, 10000.0);
-        final cols = _columns(groups, wrapWidth: approxWrap);
-        final colCount = cols.length;
-        final colGap = colCount > 1 ? gap : 0.0;
-        final colW =
-            ((width - colGap) / colCount).clamp(1.0, width);
-        final wrapWidth = (colW - _letterColW - 4).clamp(1.0, 10000.0);
-
-        var maxEstH = 0.0;
-        for (final col in cols) {
-          final lines = [
-            for (final g in col) _estimateLines(g.$2, wrapWidth),
-          ];
-          final total = lines.fold<int>(0, (sum, n) => sum + n);
-          maxEstH = math.max(maxEstH, total * _lineHComfort);
-        }
-        final dense = maxEstH > height;
-
-        Widget buildCol(List<(String, List<RemoteVerbInfo>)> col) {
-          final lineCounts = [
-            for (final g in col) _estimateLines(g.$2, wrapWidth),
-          ];
-          final totalFlex =
-              lineCounts.fold<int>(0, (sum, n) => sum + n).clamp(1, 9999);
-          const gapH = 5.0;
-          final gapCount = math.max(0, col.length - 1);
-          final rowBudget =
-              (height - gapCount * gapH).clamp(0.0, height);
-          // Explicit pixel heights so the column always consumes the full
-          // slot — Expanded alone was leaving a dead zone under the list.
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (var i = 0; i < col.length; i++) ...[
-                if (i > 0) const SizedBox(height: gapH),
-                SizedBox(
-                  height: rowBudget * (lineCounts[i] / totalFlex),
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: _rowBg,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: _letterRow(
-                        col[i],
-                        dense: dense,
-                        maxWidth: colW,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          );
-        }
-
-        final body = colCount == 1
-            ? buildCol(cols.first)
-            : Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(child: buildCol(cols[0])),
-                  SizedBox(width: colGap),
-                  Expanded(child: buildCol(cols[1])),
-                ],
-              );
-
-        return SizedBox(
-          width: width,
-          height: height,
-          child: body,
+        return Align(
+          alignment: Alignment.topCenter,
+          child: list,
         );
       },
     );
   }
 
-  Widget _letterRow(
-    (String, List<RemoteVerbInfo>) group, {
-    required bool dense,
-    required double maxWidth,
+  Widget _letterRow({
+    required (String, List<RemoteVerbInfo>) group,
+    required bool shaded,
+    required double verbFs,
+    required double letterFs,
+    required double letterColW,
+    required double rowPadV,
+    required double rowPadR,
+    required double dotFs,
   }) {
-    final letterSize = dense ? 13.0 : 15.0;
-    final letterW = dense ? 26.0 : 30.0;
-    return SizedBox(
-      width: maxWidth,
+    return ColoredBox(
+      color: shaded ? _rowWash : Colors.transparent,
       child: Padding(
-        padding: EdgeInsets.fromLTRB(0, dense ? 1 : 2, 2, dense ? 1 : 2),
+        padding: EdgeInsets.fromLTRB(0, rowPadV, rowPadR, rowPadV),
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SizedBox(
-              width: letterW,
+              width: letterColW,
               child: Text(
                 group.$1,
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontFamily: MobileDesign.font,
-                  fontSize: letterSize,
+                  fontSize: letterFs,
                   fontWeight: FontWeight.w800,
-                  height: dense ? 18 / 13 : 22 / 15,
+                  height: 25 / 14,
                   color: _letterInk,
                   shadows: [
                     Shadow(
                       color: Colors.white.withValues(alpha: 0.45),
-                      blurRadius: 8,
+                      blurRadius: 8 * (verbFs / baseVerbFs),
                     ),
                     Shadow(
-                      color: Colors.white.withValues(alpha: 0.55),
-                      blurRadius: 2,
+                      color: Colors.white.withValues(alpha: 0.6),
+                      blurRadius: 2 * (verbFs / baseVerbFs),
                     ),
                   ],
                 ),
@@ -4383,15 +5059,14 @@ class _VerbIndexList extends StatelessWidget {
             ),
             Expanded(
               child: Wrap(
-                spacing: dense ? 2 : 4,
-                runSpacing: dense ? 2 : 4,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   for (var j = 0; j < group.$2.length; j++)
                     _wordUnit(
                       group.$2[j],
+                      verbFs: verbFs,
+                      dotFs: dotFs,
                       showSep: j < group.$2.length - 1,
-                      dense: dense,
                     ),
                 ],
               ),
@@ -4402,11 +5077,12 @@ class _VerbIndexList extends StatelessWidget {
     );
   }
 
-  /// Word + trailing star as one no-wrap unit so wraps never start with a sep.
+  /// Word + trailing · as one no-wrap unit so wraps never start with a dot.
   Widget _wordUnit(
     RemoteVerbInfo verb, {
+    required double verbFs,
+    required double dotFs,
     required bool showSep,
-    required bool dense,
   }) {
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -4416,26 +5092,20 @@ class _VerbIndexList extends StatelessWidget {
           label: verb.label,
           selected: selectedKey == verb.key,
           pinned: pinnedKey == verb.key,
+          fontSize: verbFs,
           onTap: () => onTap(verb.key),
           onLongPress: () => onLongPress(verb.key),
           onSecondaryTap: () => onSecondaryTap(verb.key),
-          onToggleFavorite: onToggleFavorite == null
-              ? null
-              : () => onToggleFavorite!(verb.key),
-          dense: dense,
         ),
         if (showSep)
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: dense ? 2 : 4),
-            child: const Text(
-              '·',
-              style: TextStyle(
-                fontFamily: MobileDesign.font,
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: Color(0xFF3E464D),
-                height: 1,
-              ),
+          Text(
+            '·',
+            style: TextStyle(
+              fontFamily: MobileDesign.font,
+              fontSize: dotFs,
+              fontWeight: FontWeight.w700,
+              color: _dotInk,
+              height: 1,
             ),
           ),
       ],
@@ -4769,6 +5439,2118 @@ class _RemoteCustomVerbSheetState extends State<_RemoteCustomVerbSheet> {
           borderRadius: BorderRadius.circular(8),
           child: Icon(icon, size: 18, color: color),
         ),
+      ),
+    );
+  }
+}
+
+/// Compact Wheel / List segmented control in the tools row.
+class _HoldVerbUiSeg extends StatelessWidget {
+  const _HoldVerbUiSeg({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Hold verb picker: $label',
+      waitDuration: const Duration(milliseconds: 280),
+      child: Material(
+        color: selected ? const Color(0xFF16232C) : Colors.transparent,
+        borderRadius: BorderRadius.circular(6),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(6),
+          child: Container(
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            decoration: selected
+                ? BoxDecoration(
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: const Color(0xFF8FD3F5), width: 1),
+                  )
+                : null,
+            child: Text(
+              label,
+              style: TextStyle(
+                fontFamily: MobileDesign.font,
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.04,
+                color: selected
+                    ? const Color(0xFFE6F6FF)
+                    : const Color(0xFF7F8A93),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// In-progress double-tap verb list popover over a roster card.
+class _VerbListSession {
+  _VerbListSession({
+    required this.player,
+    required this.categories,
+    required this.categoryIndex,
+    required this.verbs,
+    required this.originGlobal,
+    required this.currentGlobal,
+    required this.tileGlobalRect,
+    this.fromHold = false,
+    this.maxTravel = 0,
+  });
+
+  final RemotePlayerInfo player;
+  final List<WheelCategory> categories;
+  int categoryIndex;
+  List<RemoteVerbInfo> verbs;
+  /// True when opened by a 320 ms hold (still release pins).
+  final bool fromHold;
+  Offset originGlobal;
+  Offset currentGlobal;
+  Rect tileGlobalRect;
+  Rect? stripGlobalRect;
+  List<Rect> rowGlobalRects = const [];
+  double maxTravel;
+  int? hotIndex;
+  bool fingerOnStrip = false;
+  bool fingerOnPencil = false;
+
+  WheelCategory get activeCategory => categories[categoryIndex];
+}
+
+/// Scrim + HUD verb list popover beside the held tile.
+class _VerbListOverlay extends StatefulWidget {
+  const _VerbListOverlay({
+    required this.session,
+    required this.onGeometry,
+    required this.onSelectCategory,
+    required this.onEditCategories,
+    required this.onStickyPointer,
+  });
+
+  final _VerbListSession session;
+  final void Function(Rect stripRect, List<Rect> rowRects) onGeometry;
+  final ValueChanged<int> onSelectCategory;
+  final VoidCallback onEditCategories;
+  final ValueChanged<PointerEvent> onStickyPointer;
+
+  @override
+  State<_VerbListOverlay> createState() => _VerbListOverlayState();
+}
+
+class _VerbListOverlayState extends State<_VerbListOverlay>
+    with TickerProviderStateMixin {
+  late final AnimationController _anim;
+  late final AnimationController _crossfade;
+  late final Animation<double> _fade;
+  late final Animation<double> _slide;
+  final GlobalKey _stackKey = GlobalKey();
+  final GlobalKey _stripKey = GlobalKey();
+  final List<GlobalKey> _rowKeys = [];
+  Offset _overlayOrigin = Offset.zero;
+
+  static const double _popWIdeal = 280;
+  static const double _popWMin = 220;
+  static const double _catH = 26;
+  static const double _rowH = 31;
+  static const double _hintH = 28;
+  static const double _gap = 4;
+  static const double _listTopGap = 6;
+  static const double _hintTopGap = 7;
+
+  @override
+  void initState() {
+    super.initState();
+    final reduce = WidgetsBinding
+        .instance.platformDispatcher.accessibilityFeatures.reduceMotion;
+    _anim = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 140),
+    );
+    _crossfade = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 100),
+      value: 1,
+    );
+    _fade = CurvedAnimation(parent: _anim, curve: Curves.easeOut);
+    _slide = reduce
+        ? const AlwaysStoppedAnimation(0)
+        : Tween<double>(begin: 6, end: 0).animate(
+            CurvedAnimation(parent: _anim, curve: Curves.easeOut),
+          );
+    _syncRowKeys();
+    _anim.forward();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _reportGeometry());
+  }
+
+  @override
+  void didUpdateWidget(covariant _VerbListOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncRowKeys();
+    if (oldWidget.session.categoryIndex != widget.session.categoryIndex ||
+        oldWidget.session.verbs != widget.session.verbs) {
+      _crossfade.forward(from: 0);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) => _reportGeometry());
+  }
+
+  void _syncRowKeys() {
+    final n = widget.session.verbs.length.clamp(0, 8);
+    while (_rowKeys.length < n) {
+      _rowKeys.add(GlobalKey());
+    }
+    if (_rowKeys.length > n) {
+      _rowKeys.removeRange(n, _rowKeys.length);
+    }
+  }
+
+  @override
+  void dispose() {
+    _anim.dispose();
+    _crossfade.dispose();
+    super.dispose();
+  }
+
+  void _reportGeometry() {
+    final stripBox =
+        _stripKey.currentContext?.findRenderObject() as RenderBox?;
+    if (stripBox == null || !stripBox.hasSize) return;
+    final stripTopLeft = stripBox.localToGlobal(Offset.zero);
+    final stripRect = stripTopLeft & stripBox.size;
+    final rows = <Rect>[];
+    for (final key in _rowKeys) {
+      final box = key.currentContext?.findRenderObject() as RenderBox?;
+      if (box == null || !box.hasSize) continue;
+      rows.add(box.localToGlobal(Offset.zero) & box.size);
+    }
+    widget.onGeometry(stripRect, rows);
+  }
+
+  double _popoverHeight(int verbCount) {
+    final n = verbCount.clamp(0, 8);
+    final listH = n <= 0 ? 0.0 : n * _rowH + (n - 1) * _gap;
+    return _catH + _listTopGap + listH + _hintTopGap + _hintH;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final session = widget.session;
+    final hot = session.fingerOnStrip ? null : session.hotIndex;
+    final surname = _surnameOf(session.player.name);
+    final reduce = MediaQuery.disableAnimationsOf(context) ||
+        WidgetsBinding
+            .instance.platformDispatcher.accessibilityFeatures.reduceMotion;
+    final catName = session.activeCategory.name;
+
+    final body = FadeTransition(
+      opacity: _fade,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final tileGlobal = session.tileGlobalRect;
+          // Prefer a live origin from this layout pass when available.
+          final layoutBox = context.findRenderObject() as RenderBox?;
+          final origin =
+              (layoutBox != null && layoutBox.hasSize && layoutBox.attached)
+                  ? layoutBox.localToGlobal(Offset.zero)
+                  : _overlayOrigin;
+          final tileLocal = Rect.fromLTRB(
+            tileGlobal.left - origin.dx,
+            tileGlobal.top - origin.dy,
+            tileGlobal.right - origin.dx,
+            tileGlobal.bottom - origin.dy,
+          );
+          final popH = _popoverHeight(session.verbs.length);
+          final maxW = constraints.maxWidth;
+          final maxH = constraints.maxHeight;
+          const margin = 6.0;
+          const gap = 6.0;
+          // Never ask for more width than the card; allow shrinking below 220.
+          var popW = math.min(_popWIdeal, math.max(120.0, maxW - 2 * margin));
+
+          // Prefer the side that can fit the full popover; otherwise the
+          // side with more room (shrink to fit). Never spill past the card.
+          final roomRight = maxW - tileLocal.right - gap - margin;
+          final roomLeft = tileLocal.left - gap - margin;
+          late double left;
+          late double slideSign;
+          if (roomRight >= popW) {
+            left = tileLocal.right + gap;
+            slideSign = 1;
+          } else if (roomLeft >= popW) {
+            left = tileLocal.left - gap - popW;
+            slideSign = -1;
+          } else if (roomRight >= roomLeft && roomRight >= 120) {
+            popW = roomRight;
+            left = tileLocal.right + gap;
+            slideSign = 1;
+          } else if (roomLeft >= 120) {
+            popW = roomLeft;
+            left = tileLocal.left - gap - popW;
+            slideSign = -1;
+          } else {
+            // Neither side fits — open above/below, centered on the tile.
+            left = tileLocal.center.dx - popW / 2;
+            slideSign = 0;
+          }
+          // Hard clamp: popover must stay fully inside the card body.
+          left = left.clamp(margin, math.max(margin, maxW - margin - popW));
+
+          // Align first list row with tile top → strip sits above that.
+          var top = tileLocal.top - _catH - _listTopGap;
+          if (slideSign == 0) {
+            final above = tileLocal.top - gap - popH;
+            final below = tileLocal.bottom + gap;
+            top = above >= margin
+                ? above
+                : (below + popH <= maxH - margin ? below : margin);
+          }
+          top = top.clamp(margin, math.max(margin, maxH - margin - popH));
+
+          Widget hintChild;
+          if (session.fingerOnStrip) {
+            hintChild = Text.rich(
+              TextSpan(
+                style: const TextStyle(
+                  fontFamily: MobileDesign.font,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFFE8EEF4),
+                ),
+                children: [
+                  TextSpan(
+                    text: catName,
+                    style: const TextStyle(color: Color(0xFF8FD3F5)),
+                  ),
+                  const TextSpan(text: ' · slide back down to pick'),
+                ],
+              ),
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            );
+          } else if (hot != null && hot < session.verbs.length) {
+            hintChild = Text.rich(
+              TextSpan(
+                style: const TextStyle(
+                  fontFamily: MobileDesign.font,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFFE8EEF4),
+                ),
+                children: [
+                  TextSpan(text: '$surname '),
+                  TextSpan(
+                    text: session.verbs[hot].label.toLowerCase(),
+                    style: const TextStyle(color: Color(0xFF8FD3F5)),
+                  ),
+                ],
+              ),
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            );
+          } else {
+            hintChild = const Text(
+              'Slide to pick · up for categories',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontFamily: MobileDesign.font,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFFE8EEF4),
+              ),
+            );
+          }
+
+          final nCats = session.categories.length;
+          final verbs = session.verbs.take(8).toList(growable: false);
+
+          return Stack(
+            key: _stackKey,
+            fit: StackFit.expand,
+            children: [
+              // Scrim over card body (tab bar is outside this stack).
+              const ColoredBox(color: Color(0xB306080A)), // .70
+              // Lit held tile above the scrim.
+              Positioned(
+                left: tileLocal.left,
+                top: tileLocal.top,
+                width: tileLocal.width,
+                height: tileLocal.height,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF16232C),
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(
+                      color: const Color(0xFF8FD3F5),
+                      width: 1.5,
+                    ),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x595AC8FA),
+                        blurRadius: 7,
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        surname.toUpperCase(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontFamily: MobileDesign.font,
+                          fontSize: 7.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF9FC7DB),
+                        ),
+                      ),
+                      Text(
+                        session.player.jersey,
+                        maxLines: 1,
+                        style: const TextStyle(
+                          fontFamily: MobileDesign.font,
+                          fontSize: 19,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Positioned(
+                left: left,
+                top: top,
+                width: popW,
+                child: AnimatedBuilder(
+                  animation: Listenable.merge([_anim, _slide]),
+                  builder: (context, child) {
+                    // Keep the open-slide inside the card (don't push past).
+                    var dx = reduce ? 0.0 : _slide.value * slideSign;
+                    if (left + dx < margin) dx = margin - left;
+                    if (left + dx + popW > maxW - margin) {
+                      dx = maxW - margin - popW - left;
+                    }
+                    return Transform.translate(
+                      offset: Offset(dx, 0),
+                      child: child,
+                    );
+                  },
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Category strip
+                      SizedBox(
+                        key: _stripKey,
+                        height: _catH,
+                        child: Row(
+                          children: [
+                            for (var i = 0; i < nCats; i++) ...[
+                              if (i > 0) const SizedBox(width: _gap),
+                              Expanded(
+                                child: _VerbListCatPiece(
+                                  label: session.categories[i].name,
+                                  active: i == session.categoryIndex,
+                                  fingerOn: session.fingerOnStrip &&
+                                      !session.fingerOnPencil &&
+                                      i == session.categoryIndex,
+                                  onTap: () =>
+                                      widget.onSelectCategory(i),
+                                ),
+                              ),
+                            ],
+                            if (nCats > 0) const SizedBox(width: _gap),
+                            _VerbListCatPiece(
+                              label: '✎',
+                              active: false,
+                              pencil: true,
+                              fingerOn: session.fingerOnPencil,
+                              onTap: widget.onEditCategories,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: _listTopGap),
+                      // Verb rows
+                      FadeTransition(
+                        opacity: _crossfade,
+                        child: Column(
+                          children: [
+                            for (var i = 0; i < verbs.length; i++) ...[
+                              if (i > 0) const SizedBox(height: _gap),
+                              _VerbListRow(
+                                key: _rowKeys[i],
+                                label: verbs[i].label,
+                                hot: hot == i,
+                                stagger: reduce
+                                    ? 0
+                                    : (i * 12).clamp(0, 96),
+                                anim: _anim,
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: _hintTopGap),
+                      Container(
+                        height: _hintH,
+                        alignment: Alignment.center,
+                        padding:
+                            const EdgeInsets.symmetric(horizontal: 8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0E1215),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: const Color(0x595A8EAB),
+                          ),
+                        ),
+                        child: hintChild,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: widget.onStickyPointer,
+      onPointerMove: widget.onStickyPointer,
+      onPointerUp: widget.onStickyPointer,
+      onPointerCancel: widget.onStickyPointer,
+      child: body,
+    );
+  }
+
+  static String _surnameOf(String name) {
+    final parts = name.trim().split(RegExp(r'\s+'));
+    if (parts.isEmpty) return '';
+    return parts.last;
+  }
+}
+
+class _VerbListCatPiece extends StatelessWidget {
+  const _VerbListCatPiece({
+    required this.label,
+    required this.active,
+    required this.onTap,
+    this.pencil = false,
+    this.fingerOn = false,
+  });
+
+  final String label;
+  final bool active;
+  final bool pencil;
+  final bool fingerOn;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final on = active || fingerOn;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: SizedBox(
+        width: pencil ? 26 : null,
+        height: 26,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: on ? const Color(0xFF16232C) : const Color(0xFF161C21),
+            borderRadius: BorderRadius.circular(7),
+            border: fingerOn
+                ? Border.all(color: const Color(0xFF8FD3F5), width: 1.5)
+                : null,
+          ),
+          child: Stack(
+            children: [
+              Center(
+                child: Text(
+                  pencil ? label : label.toUpperCase(),
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.visible,
+                  style: TextStyle(
+                    fontFamily: MobileDesign.font,
+                    fontSize: pencil ? 11 : 9.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: pencil ? 0 : 0.08 * 9.5,
+                    color: on
+                        ? const Color(0xFFE6F6FF)
+                        : (pencil
+                            ? const Color(0xFF7FB4CF)
+                            : const Color(0xFF7F8A93)),
+                  ),
+                ),
+              ),
+              if (!pencil)
+                Positioned(
+                  left: 7,
+                  right: 7,
+                  bottom: 2,
+                  child: Container(
+                    height: on ? 2.5 : 1.5,
+                    decoration: BoxDecoration(
+                      color: on
+                          ? const Color(0xFF8FD3F5)
+                          : const Color(0x735A8EAB),
+                      borderRadius: BorderRadius.circular(2),
+                      boxShadow: on
+                          ? const [
+                              BoxShadow(
+                                color: Color(0xFF5AC8FA),
+                                blurRadius: 6,
+                              ),
+                            ]
+                          : null,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _VerbListRow extends StatelessWidget {
+  const _VerbListRow({
+    super.key,
+    required this.label,
+    required this.hot,
+    required this.stagger,
+    required this.anim,
+  });
+
+  final String label;
+  final bool hot;
+  final int stagger;
+  final Animation<double> anim;
+
+  @override
+  Widget build(BuildContext context) {
+    final start = (stagger / 140).clamp(0.0, 0.85);
+    final rowFade = Tween<double>(begin: 0, end: 1).animate(
+      CurvedAnimation(
+        parent: anim,
+        curve: Interval(start, 1, curve: Curves.easeOut),
+      ),
+    );
+    return FadeTransition(
+      opacity: rowFade,
+      child: SizedBox(
+        height: 31,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(8),
+            color: const Color(0xFF161C21),
+            gradient: hot
+                ? const LinearGradient(
+                    colors: [
+                      Color(0x615AC8FA), // 38%
+                      Color(0x0F5AC8FA), // 6%
+                      Color(0xFF161C21),
+                    ],
+                    stops: [0.0, 0.75, 0.75],
+                  )
+                : null,
+          ),
+          child: Stack(
+            children: [
+              Positioned(
+                left: hot ? 4 : 5,
+                top: hot ? 6 : 8,
+                bottom: hot ? 6 : 8,
+                child: Container(
+                  width: hot ? 3 : 1.5,
+                  decoration: BoxDecoration(
+                    color: hot
+                        ? const Color(0xFFBDEBFF)
+                        : const Color(0x8C5A8EAB),
+                    borderRadius: BorderRadius.circular(2),
+                    boxShadow: hot
+                        ? const [
+                            BoxShadow(
+                              color: Color(0xFF5AC8FA),
+                              blurRadius: 8,
+                            ),
+                          ]
+                        : null,
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 12, 0),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: _RemoteFitText(
+                    label,
+                    maxLines: 1,
+                    minFontSize: 12,
+                    textAlign: TextAlign.left,
+                    style: TextStyle(
+                      fontFamily: MobileDesign.font,
+                      fontSize: hot ? 14 : 13.5,
+                      fontWeight: hot ? FontWeight.w700 : FontWeight.w600,
+                      color: hot ? Colors.white : const Color(0xFFC3CCD3),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// In-progress hold-for-verb wheel over a roster card.
+class _VerbWheelSession {
+  _VerbWheelSession({
+    required this.player,
+    required this.categories,
+    required this.categoryIndex,
+    required this.verbs,
+    required this.emptyAddWedge,
+    required this.originGlobal,
+    required this.currentGlobal,
+    this.sticky = false,
+    this.fromHold = false,
+    this.maxTravel = 0,
+  });
+
+  final RemotePlayerInfo player;
+  final List<WheelCategory> categories;
+  int categoryIndex;
+  List<RemoteVerbInfo> verbs;
+  bool emptyAddWedge;
+  /// Double-tap / hold open — overlay owns the pointer afterward.
+  final bool sticky;
+  /// True when opened by a 320 ms hold (still release pins).
+  final bool fromHold;
+  Offset originGlobal;
+  Offset currentGlobal;
+  Offset? centerGlobal;
+  Rect? barGlobalRect;
+  double scale = 1;
+  double maxTravel;
+  int? hotIndex;
+  bool fingerOnBar = false;
+  bool fingerOnPencil = false;
+
+  WheelCategory get activeCategory => categories[categoryIndex];
+}
+
+/// Scrim + HUD-rim weapon wheel (centred on the card body).
+class _VerbWheelOverlay extends StatefulWidget {
+  const _VerbWheelOverlay({
+    required this.session,
+    required this.onGeometry,
+    required this.onSelectCategory,
+    required this.onEditCategories,
+    this.onStickyPointer,
+  });
+
+  final _VerbWheelSession session;
+  final void Function(Offset centerGlobal, double scale, Rect barRect)
+      onGeometry;
+  final ValueChanged<int> onSelectCategory;
+  final VoidCallback onEditCategories;
+  /// When set (sticky / double-tap open), overlay tracks the next pointer.
+  final ValueChanged<PointerEvent>? onStickyPointer;
+
+  @override
+  State<_VerbWheelOverlay> createState() => _VerbWheelOverlayState();
+}
+
+class _VerbWheelOverlayState extends State<_VerbWheelOverlay>
+    with TickerProviderStateMixin {
+  late final AnimationController _anim;
+  late final AnimationController _arcAnim;
+  late final AnimationController _crossfade;
+  late final Animation<double> _fade;
+  late final Animation<double> _scale;
+  late final Animation<double> _arcDraw;
+  final GlobalKey _wheelKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    final reduce = WidgetsBinding
+        .instance.platformDispatcher.accessibilityFeatures.reduceMotion;
+    _anim = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 140),
+    );
+    _arcAnim = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 180),
+    );
+    _crossfade = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 100),
+      value: 1,
+    );
+    _fade = CurvedAnimation(parent: _anim, curve: Curves.easeOut);
+    _scale = reduce
+        ? const AlwaysStoppedAnimation(1)
+        : Tween<double>(begin: 0.9, end: 1).animate(
+            CurvedAnimation(parent: _anim, curve: Curves.easeOut),
+          );
+    _arcDraw = reduce
+        ? const AlwaysStoppedAnimation(1)
+        : CurvedAnimation(parent: _arcAnim, curve: Curves.easeOut);
+    _anim.forward();
+    _arcAnim.forward();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _reportGeometry());
+  }
+
+  @override
+  void didUpdateWidget(covariant _VerbWheelOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.session.categoryIndex != widget.session.categoryIndex ||
+        oldWidget.session.verbs != widget.session.verbs) {
+      _crossfade.forward(from: 0);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) => _reportGeometry());
+  }
+
+  @override
+  void dispose() {
+    _anim.dispose();
+    _arcAnim.dispose();
+    _crossfade.dispose();
+    super.dispose();
+  }
+
+  void _reportGeometry() {
+    final wheelBox = _wheelKey.currentContext?.findRenderObject() as RenderBox?;
+    if (wheelBox == null || !wheelBox.hasSize) return;
+    // Paint size includes ring pad; recover the layout scale from design width.
+    const design =
+        (_HudVerbWheelPainter.outerR + 10 + 26) * 2 + 8;
+    final scale =
+        (wheelBox.size.shortestSide / design).clamp(0.01, 10.0);
+    final center = wheelBox.localToGlobal(wheelBox.size.center(Offset.zero));
+    final ringOuter =
+        (_HudVerbWheelPainter.outerR + 10 + 26) * scale;
+    final barRect = Rect.fromCenter(
+      center: center.translate(0, -ringOuter * 0.55),
+      width: ringOuter * 2.2,
+      height: ringOuter * 1.15,
+    );
+    widget.onGeometry(center, scale, barRect);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final session = widget.session;
+    final hot = session.fingerOnBar ? null : session.hotIndex;
+    final surname = _surnameOf(session.player.name);
+    final surnameUp = surname.toUpperCase();
+    final jersey = session.player.jersey.trim();
+    final reduce = MediaQuery.disableAnimationsOf(context) ||
+        WidgetsBinding
+            .instance.platformDispatcher.accessibilityFeatures.reduceMotion;
+    final catName = session.activeCategory.name;
+
+    final labels = session.emptyAddWedge
+        ? const ['+ Add verbs']
+        : [
+            for (final v in session.verbs) v.label,
+            // Pad to minimum 3 equal wedges.
+            if (session.verbs.length < 3)
+              for (var i = session.verbs.length; i < 3; i++) '',
+          ];
+
+    final body = FadeTransition(
+      opacity: _fade,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // Dim scrim — light blur per prompt §2; HUD says no heavy blur.
+          ClipRect(
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 2, sigmaY: 2),
+              child: const ColoredBox(color: Color(0xB806080A)), // .72
+            ),
+          ),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              // Fit wheel + ring + hint in the card.
+              const design =
+                  (_HudVerbWheelPainter.outerR + 10 + 26) * 2 + 8;
+              final scale =
+                  (constraints.maxWidth / design).clamp(0.55, 1.0);
+              final outer = _HudVerbWheelPainter.outerR * scale;
+              final stackSize = design * scale;
+              final wheelCenter =
+                  Offset(stackSize / 2, stackSize / 2);
+
+              final Widget hintChild;
+              if (session.fingerOnBar) {
+                hintChild = Text.rich(
+                  TextSpan(
+                    style: TextStyle(
+                      fontFamily: MobileDesign.font,
+                      fontSize: 12 * scale.clamp(0.85, 1.0),
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFFE8EEF4),
+                    ),
+                    children: [
+                      TextSpan(
+                        text: catName,
+                        style: const TextStyle(color: Color(0xFF8FD3F5)),
+                      ),
+                      const TextSpan(text: ' · slide back in to pick'),
+                    ],
+                  ),
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                );
+              } else if (hot != null &&
+                  !session.emptyAddWedge &&
+                  hot < session.verbs.length) {
+                hintChild = Text.rich(
+                  TextSpan(
+                    style: TextStyle(
+                      fontFamily: MobileDesign.font,
+                      fontSize: 12 * scale.clamp(0.85, 1.0),
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFFE8EEF4),
+                    ),
+                    children: [
+                      TextSpan(text: '$surname '),
+                      TextSpan(
+                        text: session.verbs[hot].label.toLowerCase(),
+                        style: const TextStyle(color: Color(0xFF8FD3F5)),
+                      ),
+                    ],
+                  ),
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                );
+              } else {
+                hintChild = Text(
+                  'Slide out to pick · into the ring to change',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: MobileDesign.font,
+                    fontSize: 12 * scale.clamp(0.85, 1.0),
+                    fontWeight: FontWeight.w600,
+                    color: const Color(0xFFE8EEF4),
+                  ),
+                );
+              }
+
+              final nCats = session.categories.length;
+              const start = -85 * math.pi / 180;
+              const span = 170 * math.pi / 180;
+              const pen = 15 * math.pi / 180;
+              final catSpan = nCats <= 0 ? span : (span - pen) / nCats;
+              final ringMid = outer + (10 + 13) * scale;
+
+              Offset ringPos(double a) => Offset(
+                    wheelCenter.dx + ringMid * math.sin(a),
+                    wheelCenter.dy - ringMid * math.cos(a),
+                  );
+
+              return Column(
+                children: [
+                  Expanded(
+                    child: Center(
+                      child: ScaleTransition(
+                        scale: reduce
+                            ? const AlwaysStoppedAnimation(1)
+                            : _scale,
+                        child: FadeTransition(
+                          opacity: _crossfade,
+                          child: AnimatedBuilder(
+                            animation: _arcDraw,
+                            builder: (context, _) {
+                              return SizedBox(
+                                width: stackSize,
+                                height: stackSize,
+                                child: Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    Positioned(
+                                      left: 0,
+                                      top: 0,
+                                      child: CustomPaint(
+                                        key: _wheelKey,
+                                        size: Size(stackSize, stackSize),
+                                        painter: _HudVerbWheelPainter(
+                                          center: wheelCenter,
+                                          scale: scale,
+                                          labels: labels,
+                                          hotIndex: hot,
+                                          finger: session.centerGlobal == null
+                                              ? null
+                                              : session.currentGlobal -
+                                                  session.centerGlobal!,
+                                          fingerOnBar: session.fingerOnBar,
+                                          categoryNames: [
+                                            for (final c in session.categories)
+                                              c.name,
+                                          ],
+                                          activeCategory:
+                                              session.categoryIndex,
+                                          fingerOnPencil:
+                                              session.fingerOnPencil,
+                                          arcDrawT: _arcDraw.value,
+                                          showReleasePin: false,
+                                          surname: surnameUp,
+                                          jersey: jersey,
+                                        ),
+                                      ),
+                                    ),
+                                    ..._ringHitTargets(
+                                      nCats: nCats,
+                                      catSpan: catSpan,
+                                      start: start,
+                                      pen: pen,
+                                      ringPos: ringPos,
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      16 * scale,
+                      0,
+                      16 * scale,
+                      10 * scale,
+                    ),
+                    child: Container(
+                      width: double.infinity,
+                      height: 28,
+                      alignment: Alignment.center,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0E1215),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: const Color(0x595A8EAB), // .35
+                        ),
+                      ),
+                      child: hintChild,
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+
+    final sticky = widget.onStickyPointer;
+    if (sticky == null) return body;
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: sticky,
+      onPointerMove: sticky,
+      onPointerUp: sticky,
+      onPointerCancel: sticky,
+      child: body,
+    );
+  }
+
+  List<Widget> _ringHitTargets({
+    required int nCats,
+    required double catSpan,
+    required double start,
+    required double pen,
+    required Offset Function(double a) ringPos,
+  }) {
+    final out = <Widget>[];
+    for (var i = 0; i < nCats; i++) {
+      final a0 = start + i * catSpan;
+      final a1 = a0 + catSpan;
+      final pos = ringPos((a0 + a1) / 2);
+      out.add(
+        Positioned(
+          left: pos.dx - 22,
+          top: pos.dy - 16,
+          width: 44,
+          height: 32,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => widget.onSelectCategory(i),
+          ),
+        ),
+      );
+    }
+    final p0 = start + nCats * catSpan;
+    final p1 = p0 + pen;
+    final pencil = ringPos((p0 + p1) / 2);
+    out.add(
+      Positioned(
+        left: pencil.dx - 16,
+        top: pencil.dy - 16,
+        width: 32,
+        height: 32,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onEditCategories,
+        ),
+      ),
+    );
+    return out;
+  }
+
+  static String _surnameOf(String name) {
+    final parts = name.trim().split(RegExp(r'\s+'));
+    if (parts.isEmpty) return '';
+    return parts.last;
+  }
+}
+
+/// Single CustomPainter for the HUD-rim wheel + category ring (60 fps).
+class _HudVerbWheelPainter extends CustomPainter {
+  _HudVerbWheelPainter({
+    required this.center,
+    required this.scale,
+    required this.labels,
+    required this.hotIndex,
+    required this.finger,
+    required this.fingerOnBar,
+    required this.categoryNames,
+    required this.activeCategory,
+    required this.fingerOnPencil,
+    required this.arcDrawT,
+    required this.showReleasePin,
+    required this.surname,
+    required this.jersey,
+  });
+
+  static const outerR = 124.0;
+  static const innerR = 46.0;
+  static const discR = 39.0; // inner − 7
+  static const halfGap = 3.0; // → 6 px parallel gaps
+
+  final Offset center;
+  final double scale;
+  final List<String> labels;
+  final int? hotIndex;
+  final Offset? finger;
+  final bool fingerOnBar;
+  final List<String> categoryNames;
+  final int activeCategory;
+  final bool fingerOnPencil;
+  final double arcDrawT;
+  final bool showReleasePin;
+  final String surname;
+  final String jersey;
+
+  static const _piece = Color(0xFF161C21);
+  static const _pieceActive = Color(0xFF16232C);
+  static const _labelIdle = Color(0xFFB7C1C9);
+  static const _catIdle = Color(0xFF7F8A93);
+  static const _catActive = Color(0xFFE6F6FF);
+  static const _rimIdle = Color(0x8C5A8EAB); // .55
+  static const _rimCatIdle = Color(0x735A8EAB); // .45
+  static const _rimHot = Color(0xFFBDEBFF);
+  static const _rimActive = Color(0xFF8FD3F5);
+  static const _glow = Color(0xFF5AC8FA);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cx = center.dx;
+    final cy = center.dy;
+    final r0 = innerR * scale;
+    final r1 = outerR * scale;
+    final disc = discR * scale;
+    final R0 = r1 + 10 * scale;
+    final R1 = R0 + 26 * scale;
+    final gap = halfGap * scale;
+    final t = arcDrawT.clamp(0.0, 1.0);
+
+    // —— Category ring (solid pieces, no connector arc to the wheel) ——
+    const start = -85 * math.pi / 180;
+    const span = 170 * math.pi / 180;
+    const pen = 15 * math.pi / 180;
+    final nCats = categoryNames.length;
+    final catSpan = nCats <= 0 ? span : (span - pen) / nCats;
+
+    for (var i = 0; i < nCats; i++) {
+      final a0 = start + i * catSpan;
+      final a1 = a0 + catSpan;
+      final on = i == activeCategory;
+      final under = fingerOnBar && !fingerOnPencil && on;
+      final path = _parallelWedge(cx, cy, R0, R1, a0, a1, gap);
+      canvas.drawPath(path, Paint()..color = on ? _pieceActive : _piece);
+
+      // Outer rim arc (draw-on).
+      final inset = 2 * math.pi / 180;
+      final arcA0 = a0 + inset;
+      final arcA1 = a1 - inset;
+      final drawn1 = arcA0 + (arcA1 - arcA0) * t;
+      if (drawn1 > arcA0) {
+        _strokeArc(
+          canvas,
+          cx,
+          cy,
+          R1 - 2 * scale,
+          arcA0,
+          drawn1,
+          color: on ? _rimActive : _rimCatIdle,
+          width: on ? 3 * scale : 1.5 * scale,
+        );
+        if (on) {
+          _strokeArc(
+            canvas,
+            cx,
+            cy,
+            R1 - 2 * scale,
+            arcA0 + 0.8 * math.pi / 180,
+            drawn1 - 0.8 * math.pi / 180,
+            color: _glow.withValues(alpha: 0.55),
+            width: 5 * scale,
+            blur: 4,
+          );
+        }
+        if (under) {
+          _strokeArc(
+            canvas,
+            cx,
+            cy,
+            R1 - 2 * scale,
+            arcA0,
+            drawn1,
+            color: const Color(0xFF7FB4CF),
+            width: 2 * scale,
+          );
+        }
+      }
+
+      _paintCatLabel(
+        canvas,
+        categoryNames[i].toUpperCase(),
+        cx: cx,
+        cy: cy,
+        radius: (R0 + R1) / 2 - 4 * scale,
+        a0: a0,
+        a1: a1,
+        active: on,
+      );
+    }
+
+    // Pencil piece (no rim arc).
+    if (nCats >= 0) {
+      final a0 = start + nCats * catSpan;
+      final a1 = a0 + pen;
+      final path = _parallelWedge(cx, cy, R0, R1, a0, a1, gap);
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = fingerOnPencil ? _pieceActive : _piece,
+      );
+      final mid = (a0 + a1) / 2;
+      final px = cx + ((R0 + R1) / 2) * math.sin(mid);
+      final py = cy - ((R0 + R1) / 2) * math.cos(mid);
+      _paintPencil(canvas, Offset(px, py), scale);
+    }
+
+    // —— Verb wedges ——
+    final n = labels.length;
+    if (n > 0) {
+      final step = 2 * math.pi / n;
+      for (var i = 0; i < n; i++) {
+        final a0 = (i - 0.5) * step;
+        final a1 = (i + 0.5) * step;
+        final hot = !fingerOnBar && i == hotIndex;
+        final path = _parallelWedge(cx, cy, r0, r1, a0, a1, gap);
+        canvas.drawPath(path, Paint()..color = _piece);
+        if (hot) {
+          canvas.save();
+          canvas.clipPath(path);
+          final shader = RadialGradient(
+            center: Alignment.center,
+            radius: 1,
+            colors: const [
+              Color(0x005AC8FA),
+              Color(0x615AC8FA), // .38
+            ],
+            stops: const [0.35, 1.0],
+          ).createShader(Rect.fromCircle(center: Offset(cx, cy), radius: r1));
+          canvas.drawRect(
+            Rect.fromCircle(center: Offset(cx, cy), radius: r1 + 4),
+            Paint()..shader = shader,
+          );
+          canvas.restore();
+        }
+
+        final inset = 2.5 * math.pi / 180;
+        final arcA0 = a0 + inset;
+        final arcA1 = a1 - inset;
+        final drawn1 = arcA0 + (arcA1 - arcA0) * t;
+        if (drawn1 > arcA0) {
+          if (hot) {
+            _strokeArc(
+              canvas,
+              cx,
+              cy,
+              r1 - 1.5 * scale,
+              arcA0,
+              drawn1,
+              color: _glow.withValues(alpha: 0.6),
+              width: 6 * scale,
+              blur: 4,
+            );
+          }
+          _strokeArc(
+            canvas,
+            cx,
+            cy,
+            r1 - 1.5 * scale,
+            arcA0,
+            drawn1,
+            color: hot ? _rimHot : _rimIdle,
+            width: hot ? 3 * scale : 1.5 * scale,
+          );
+        }
+
+        final label = labels[i];
+        if (label.isNotEmpty) {
+          final am = i * step;
+          final lr = (r0 + r1) / 2 + 2 * scale;
+          final lx = cx + lr * math.sin(am);
+          final ly = cy - lr * math.cos(am);
+          _paintVerbLabel(
+            canvas,
+            label,
+            center: Offset(lx, ly),
+            hot: hot,
+          );
+        }
+      }
+
+      // Thin finger line to hot wedge (not while in the ring).
+      if (!fingerOnBar && hotIndex != null) {
+        final i = hotIndex!;
+        final am = i * step;
+        final aim = finger != null && finger!.distance > 1
+            ? finger!
+            : Offset(math.sin(am), -math.cos(am)) * (108 * scale);
+        final dir = aim / aim.distance;
+        final tip = Offset(cx, cy) + dir * (108 * scale);
+        canvas.drawLine(
+          Offset(cx, cy),
+          tip,
+          Paint()
+            ..color = const Color(0x8C9FD0EA) // .55
+            ..strokeWidth = 1.2 * scale
+            ..strokeCap = StrokeCap.round,
+        );
+      }
+    }
+
+    // —— Centre disc ——
+    canvas.drawCircle(
+      Offset(cx, cy),
+      disc,
+      Paint()..color = const Color(0xFF0B0E10),
+    );
+    _strokeArc(
+      canvas,
+      cx,
+      cy,
+      disc,
+      0,
+      2 * math.pi * t,
+      color: _glow.withValues(alpha: 0.4),
+      width: 3 * scale,
+      blur: 4,
+      fullCircle: true,
+    );
+    canvas.drawCircle(
+      Offset(cx, cy),
+      disc,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4 * scale
+        ..color = _rimActive,
+    );
+
+    final nameStyle = TextStyle(
+      fontFamily: MobileDesign.font,
+      fontSize: 7.5 * scale,
+      fontWeight: FontWeight.w700,
+      letterSpacing: 1,
+      height: 1,
+      color: const Color(0xFF9FC7DB),
+    );
+    final nameTp = TextPainter(
+      text: TextSpan(text: surname, style: nameStyle),
+      textAlign: TextAlign.center,
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout(maxWidth: disc * 1.6);
+    nameTp.paint(
+      canvas,
+      Offset(cx - nameTp.width / 2, cy - 12 * scale - nameTp.height / 2),
+    );
+
+    final numStyle = TextStyle(
+      fontFamily: MobileDesign.font,
+      fontSize: 21 * scale,
+      fontWeight: FontWeight.w800,
+      height: 1,
+      color: Colors.white,
+      fontFeatures: MobileDesign.tabular,
+    );
+    final numTp = TextPainter(
+      text: TextSpan(text: jersey, style: numStyle),
+      textAlign: TextAlign.center,
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    numTp.paint(
+      canvas,
+      Offset(cx - numTp.width / 2, cy + 2 * scale - numTp.height / 2),
+    );
+
+    if (showReleasePin) {
+      final pinStyle = TextStyle(
+        fontFamily: MobileDesign.font,
+        fontSize: 8.5 * scale,
+        fontWeight: FontWeight.w600,
+        height: 1,
+        color: const Color(0xFF7FB4CF),
+      );
+      final pinTp = TextPainter(
+        text: TextSpan(text: 'release = pin', style: pinStyle),
+        textAlign: TextAlign.center,
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+      )..layout();
+      pinTp.paint(
+        canvas,
+        Offset(cx - pinTp.width / 2, cy + 16 * scale),
+      );
+    }
+  }
+
+  void _paintPencil(Canvas canvas, Offset c, double scale) {
+    final s = 12.0 * scale;
+    final path = Path()
+      ..moveTo(c.dx - s * 0.33, c.dy + s * 0.33)
+      ..lineTo(c.dx - s * 0.33, c.dy + s * 0.5)
+      ..lineTo(c.dx - s * 0.17, c.dy + s * 0.5)
+      ..lineTo(c.dx + s * 0.42, c.dy - s * 0.08)
+      ..lineTo(c.dx + s * 0.25, c.dy - s * 0.25)
+      ..close();
+    canvas.drawPath(
+      path,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4 * scale
+        ..strokeJoin = StrokeJoin.round
+        ..color = const Color(0xFF7FB4CF),
+    );
+  }
+
+  void _paintCatLabel(
+    Canvas canvas,
+    String text, {
+    required double cx,
+    required double cy,
+    required double radius,
+    required double a0,
+    required double a1,
+    required bool active,
+  }) {
+    if (text.isEmpty) return;
+    var fontSize = 10.5 * scale;
+    final weight = active ? FontWeight.w800 : FontWeight.w600;
+    final color = active ? _catActive : _catIdle;
+    final mid = (a0 + a1) / 2;
+    final avail = (a1 - a0) * radius * 0.85;
+
+    TextPainter measure(double fs) {
+      return TextPainter(
+        text: TextSpan(
+          text: text,
+          style: TextStyle(
+            fontFamily: MobileDesign.font,
+            fontSize: fs,
+            fontWeight: weight,
+            letterSpacing: 0.6,
+            color: color,
+            height: 1,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+      )..layout();
+    }
+
+    var tp = measure(fontSize);
+    if (tp.width > avail) {
+      fontSize = 9 * scale;
+      tp = measure(fontSize);
+    }
+    String draw = text;
+    if (tp.width > avail && text.isNotEmpty) {
+      // Ellipsize.
+      draw = text;
+      while (draw.length > 1) {
+        draw = '${draw.substring(0, draw.length - 1)}…';
+        tp = TextPainter(
+          text: TextSpan(
+            text: draw,
+            style: TextStyle(
+              fontFamily: MobileDesign.font,
+              fontSize: fontSize,
+              fontWeight: weight,
+              letterSpacing: 0.6,
+              color: color,
+              height: 1,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+          maxLines: 1,
+        )..layout();
+        if (tp.width <= avail) break;
+      }
+    }
+
+    // Letter-by-letter along the arc, upright (never upside down).
+    final chars = <String>[for (final r in draw.runes) String.fromCharCode(r)];
+    final painters = <TextPainter>[];
+    var total = 0.0;
+    for (final ch in chars) {
+      final p = TextPainter(
+        text: TextSpan(
+          text: ch,
+          style: TextStyle(
+            fontFamily: MobileDesign.font,
+            fontSize: fontSize,
+            fontWeight: weight,
+            letterSpacing: 0,
+            color: color,
+            height: 1,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+      )..layout();
+      painters.add(p);
+      total += p.width;
+    }
+    final gap = 0.55 * scale;
+    total += gap * math.max(0, chars.length - 1);
+
+    var angle = mid - (total / radius) / 2;
+    for (var i = 0; i < painters.length; i++) {
+      final p = painters[i];
+      final half = p.width / (2 * radius);
+      final a = angle + half;
+      final x = cx + radius * math.sin(a);
+      final y = cy - radius * math.cos(a);
+      canvas.save();
+      canvas.translate(x, y);
+      // Tops point outward; keep readable L→R across the top.
+      canvas.rotate(a);
+      p.paint(canvas, Offset(-p.width / 2, -p.height / 2));
+      canvas.restore();
+      angle += p.width / radius + gap / radius;
+    }
+  }
+
+  void _paintVerbLabel(
+    Canvas canvas,
+    String label, {
+    required Offset center,
+    required bool hot,
+  }) {
+    final lines = _wrapVerb(label);
+    final fontSize = (hot ? 13.0 : 12.0) * scale;
+    final style = TextStyle(
+      fontFamily: MobileDesign.font,
+      fontSize: fontSize,
+      fontWeight: hot ? FontWeight.w700 : FontWeight.w600,
+      color: hot ? Colors.white : _labelIdle,
+      height: 1.1,
+    );
+    final lineH = 14 * scale;
+    for (var j = 0; j < lines.length; j++) {
+      final tp = TextPainter(
+        text: TextSpan(text: lines[j], style: style),
+        textAlign: TextAlign.center,
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+      )..layout();
+      final dy = (j - (lines.length - 1) / 2) * lineH;
+      tp.paint(
+        canvas,
+        Offset(center.dx - tp.width / 2, center.dy - tp.height / 2 + dy),
+      );
+    }
+  }
+
+  static List<String> _wrapVerb(String t) {
+    const splits = {
+      'Celebrates a Goal': ['Celebrates', 'a Goal'],
+      'Goes to the Net': ['Goes to', 'the Net'],
+      'Guards the Net': ['Guards', 'the Net'],
+      'Handles the Puck': ['Handles', 'the Puck'],
+      'Stands in Net': ['Stands', 'in Net'],
+      'Takes the Ice': ['Takes', 'the Ice'],
+      'Player Introductions': ['Player', 'Intros'],
+      'National Anthem': ['National', 'Anthem'],
+      'Locker Room': ['Locker', 'Room'],
+      'Post Game Win': ['Post Game', 'Win'],
+      'Post Game Loss': ['Post Game', 'Loss'],
+      'Walks to the Ice': ['Walks to', 'the Ice'],
+      'Three Stars': ['Three', 'Stars'],
+    };
+    final known = splits[t];
+    if (known != null) return known;
+    final words = t.split(' ');
+    if (t.length <= 10 || words.length < 2) return [t];
+    final mid = (words.length / 2).ceil();
+    return [
+      words.sublist(0, mid).join(' '),
+      words.sublist(mid).join(' '),
+    ];
+  }
+
+  void _strokeArc(
+    Canvas canvas,
+    double cx,
+    double cy,
+    double r,
+    double a0,
+    double a1, {
+    required Color color,
+    required double width,
+    double blur = 0,
+    bool fullCircle = false,
+  }) {
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = width
+      ..strokeCap = StrokeCap.round
+      ..color = color;
+    if (blur > 0) {
+      paint.maskFilter = MaskFilter.blur(BlurStyle.normal, blur);
+    }
+    if (fullCircle) {
+      canvas.drawCircle(Offset(cx, cy), r, paint);
+      return;
+    }
+    // Our angles: 0 = top, clockwise. Flutter: 0 = east, clockwise.
+    final start = -math.pi / 2 + a0;
+    final sweep = a1 - a0;
+    if (sweep <= 0) return;
+    canvas.drawArc(
+      Rect.fromCircle(center: Offset(cx, cy), radius: r),
+      start,
+      sweep,
+      false,
+      paint,
+    );
+  }
+
+  /// Constant-width (parallel) gap wedge: offset each edge by [half] px.
+  static Path _parallelWedge(
+    double cx,
+    double cy,
+    double r0,
+    double r1,
+    double a0,
+    double a1,
+    double half,
+  ) {
+    Offset p(double r, double a) => Offset(
+          cx + r * math.sin(a),
+          cy - r * math.cos(a),
+        );
+    final o0 = math.asin((half / r0).clamp(0.0, 0.99));
+    final o1 = math.asin((half / r1).clamp(0.0, 0.99));
+    final c0 = a0 + o1;
+    final c1 = a1 - o1;
+    final b0 = a0 + o0;
+    final b1 = a1 - o0;
+    return Path()
+      ..moveTo(p(r1, c0).dx, p(r1, c0).dy)
+      ..arcToPoint(
+        p(r1, c1),
+        radius: Radius.circular(r1),
+        clockwise: true,
+      )
+      ..lineTo(p(r0, b1).dx, p(r0, b1).dy)
+      ..arcToPoint(
+        p(r0, b0),
+        radius: Radius.circular(r0),
+        clockwise: false,
+      )
+      ..close();
+  }
+
+  @override
+  bool shouldRepaint(covariant _HudVerbWheelPainter old) {
+    return old.center != center ||
+        old.scale != scale ||
+        old.hotIndex != hotIndex ||
+        old.finger != finger ||
+        old.fingerOnBar != fingerOnBar ||
+        old.fingerOnPencil != fingerOnPencil ||
+        old.activeCategory != activeCategory ||
+        old.arcDrawT != arcDrawT ||
+        old.showReleasePin != showReleasePin ||
+        old.labels != labels ||
+        old.categoryNames != categoryNames ||
+        old.surname != surname ||
+        old.jersey != jersey;
+  }
+}
+
+/// Editor for verb-wheel categories (rename / reorder / verbs / situation).
+class _WheelCategoriesEditorSheet extends StatefulWidget {
+  const _WheelCategoriesEditorSheet({
+    required this.categories,
+    required this.verbs,
+    required this.sport,
+  });
+
+  final List<WheelCategory> categories;
+  final List<RemoteVerbInfo> verbs;
+  final String sport;
+
+  @override
+  State<_WheelCategoriesEditorSheet> createState() =>
+      _WheelCategoriesEditorSheetState();
+}
+
+class _WheelCategoriesEditorSheetState
+    extends State<_WheelCategoriesEditorSheet> {
+  late List<WheelCategory> _cats;
+  late final List<TextEditingController> _nameCtrls;
+
+  @override
+  void initState() {
+    super.initState();
+    _cats = [
+      for (final c in widget.categories)
+        c.copyWith(verbKeys: List<String>.from(c.verbKeys)),
+    ];
+    _nameCtrls = [
+      for (final c in _cats) TextEditingController(text: c.name),
+    ];
+  }
+
+  @override
+  void dispose() {
+    for (final c in _nameCtrls) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  void _save() => Navigator.of(context).pop(_cats);
+
+  Future<void> _confirmDelete(int index) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: MobileDesign.panel,
+        title: const Text('Delete category?'),
+        content: Text('Remove "${_cats[index].name}"?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && mounted) {
+      setState(() {
+        _cats.removeAt(index);
+        _nameCtrls.removeAt(index).dispose();
+      });
+    }
+  }
+
+  Future<void> _editVerbs(int index) async {
+    final cat = _cats[index];
+    final selected = cat.verbKeys.toSet();
+    final result = await showModalBottomSheet<List<String>>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: MobileDesign.panel,
+      builder: (ctx) => _WheelCategoryVerbPicker(
+        verbs: widget.verbs,
+        selectedKeys: selected,
+        title: cat.name,
+      ),
+    );
+    if (result != null && mounted) {
+      setState(() {
+        _cats[index] = cat.copyWith(verbKeys: result);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottom = MediaQuery.paddingOf(context).bottom;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(14, 12, 14, 10 + bottom),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Wheel categories',
+                  style: TextStyle(
+                    fontFamily: MobileDesign.font,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: MobileDesign.text,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: _save,
+                child: const Text(
+                  'Done',
+                  style: TextStyle(
+                    fontFamily: MobileDesign.font,
+                    fontWeight: FontWeight.w600,
+                    color: MobileDesign.accentBright,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(context).height * 0.55,
+            ),
+            child: ReorderableListView.builder(
+              shrinkWrap: true,
+              itemCount: _cats.length,
+              onReorder: (from, to) {
+                setState(() {
+                  var t = to;
+                  if (from < t) t -= 1;
+                  final item = _cats.removeAt(from);
+                  _cats.insert(t, item);
+                  final ctrl = _nameCtrls.removeAt(from);
+                  _nameCtrls.insert(t, ctrl);
+                });
+              },
+              itemBuilder: (context, i) {
+                final cat = _cats[i];
+                return ListTile(
+                  key: ValueKey(cat.id),
+                  dense: true,
+                  title: TextField(
+                    controller: _nameCtrls[i],
+                    maxLength: 10,
+                    style: const TextStyle(
+                      fontFamily: MobileDesign.font,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w600,
+                      color: MobileDesign.text,
+                    ),
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      border: InputBorder.none,
+                      counterText: '',
+                    ),
+                    onChanged: (v) {
+                      _cats[i] = _cats[i].copyWith(name: v.trim());
+                    },
+                  ),
+                  subtitle: Text(
+                    '${cat.verbKeys.length}/8 · ${_situationLabel(cat.situation)}',
+                    style: const TextStyle(
+                      fontFamily: MobileDesign.font,
+                      fontSize: 12,
+                      color: MobileDesign.textMuted,
+                    ),
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      PopupMenuButton<WheelCategorySituation>(
+                        tooltip: 'Auto pick for',
+                        onSelected: (s) {
+                          setState(() {
+                            // Only one category per situation.
+                            _cats = [
+                              for (var j = 0; j < _cats.length; j++)
+                                _cats[j].copyWith(
+                                  situation: j == i
+                                      ? s
+                                      : (_cats[j].situation == s
+                                          ? WheelCategorySituation.inGame
+                                          : _cats[j].situation),
+                                ),
+                            ];
+                          });
+                        },
+                        itemBuilder: (_) => [
+                          for (final s in WheelCategorySituation.values)
+                            PopupMenuItem(
+                              value: s,
+                              child: Text(_situationLabel(s)),
+                            ),
+                        ],
+                        child: const Icon(
+                          PhosphorIconsRegular.lightning,
+                          size: 16,
+                          color: Color(0xFF7FB4CF),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Edit verbs',
+                        onPressed: () => unawaited(_editVerbs(i)),
+                        icon: const Icon(
+                          PhosphorIconsRegular.listBullets,
+                          size: 16,
+                          color: MobileDesign.textSecondary,
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Delete',
+                        onPressed: _cats.length <= 1
+                            ? null
+                            : () => unawaited(_confirmDelete(i)),
+                        icon: const Icon(
+                          PhosphorIconsRegular.trash,
+                          size: 16,
+                          color: MobileDesign.textMuted,
+                        ),
+                      ),
+                      const Icon(
+                        PhosphorIconsRegular.dotsSixVertical,
+                        size: 16,
+                        color: MobileDesign.textMuted,
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+          if (_cats.length < 6)
+            TextButton.icon(
+              onPressed: () {
+                setState(() {
+                  _cats.add(
+                    WheelCategory(
+                      id: 'c${DateTime.now().microsecondsSinceEpoch}',
+                      name: 'New',
+                      verbKeys: const [],
+                      situation: WheelCategorySituation.inGame,
+                    ),
+                  );
+                  _nameCtrls.add(TextEditingController(text: 'New'));
+                });
+              },
+              icon: const Icon(PhosphorIconsBold.plus, size: 14),
+              label: const Text('Add category'),
+            ),
+        ],
+      ),
+    );
+  }
+
+  static String _situationLabel(WheelCategorySituation s) {
+    return switch (s) {
+      WheelCategorySituation.pre => 'Pre period',
+      WheelCategorySituation.post => 'Post period',
+      WheelCategorySituation.inGame => 'In-game',
+      WheelCategorySituation.goalie => 'Goalie',
+    };
+  }
+}
+
+class _WheelCategoryVerbPicker extends StatefulWidget {
+  const _WheelCategoryVerbPicker({
+    required this.verbs,
+    required this.selectedKeys,
+    required this.title,
+  });
+
+  final List<RemoteVerbInfo> verbs;
+  final Set<String> selectedKeys;
+  final String title;
+
+  @override
+  State<_WheelCategoryVerbPicker> createState() =>
+      _WheelCategoryVerbPickerState();
+}
+
+class _WheelCategoryVerbPickerState extends State<_WheelCategoryVerbPicker> {
+  late final Set<String> _selected;
+  late final List<String> _order;
+  final _search = TextEditingController();
+  String _query = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _selected = {...widget.selectedKeys};
+    _order = [
+      for (final k in widget.selectedKeys)
+        if (_selected.contains(k)) k,
+    ];
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _toggle(String key) {
+    setState(() {
+      if (_selected.remove(key)) {
+        _order.remove(key);
+      } else if (_selected.length < 8) {
+        _selected.add(key);
+        _order.add(key);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottom = MediaQuery.paddingOf(context).bottom;
+    final filtered = [
+      for (final v in widget.verbs)
+        if (_query.isEmpty ||
+            v.label.toLowerCase().contains(_query.toLowerCase()))
+          v,
+    ];
+    return Padding(
+      padding: EdgeInsets.fromLTRB(14, 12, 14, 10 + bottom),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Verbs · ${widget.title}',
+                  style: const TextStyle(
+                    fontFamily: MobileDesign.font,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: MobileDesign.text,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, List<String>.from(_order)),
+                child: Text(
+                  'Done (${_selected.length}/8)',
+                  style: const TextStyle(
+                    fontFamily: MobileDesign.font,
+                    fontWeight: FontWeight.w600,
+                    color: MobileDesign.accentBright,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          TextField(
+            controller: _search,
+            onChanged: (v) => setState(() => _query = v.trim()),
+            style: const TextStyle(
+              fontFamily: MobileDesign.font,
+              fontSize: 14,
+              color: MobileDesign.text,
+            ),
+            decoration: const InputDecoration(
+              isDense: true,
+              prefixIcon: Icon(PhosphorIconsRegular.magnifyingGlass, size: 16),
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 8),
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(context).height * 0.5,
+            ),
+            child: ListView.builder(
+              shrinkWrap: true,
+              itemCount: filtered.length,
+              itemBuilder: (context, i) {
+                final v = filtered[i];
+                final on = _selected.contains(v.key);
+                final locked = !on && _selected.length >= 8;
+                return ListTile(
+                  dense: true,
+                  enabled: on || !locked,
+                  onTap: locked ? null : () => _toggle(v.key),
+                  leading: Icon(
+                    on
+                        ? PhosphorIconsFill.checkCircle
+                        : PhosphorIconsRegular.circle,
+                    size: 18,
+                    color: on
+                        ? const Color(0xFF7FB4CF)
+                        : MobileDesign.textMuted,
+                  ),
+                  title: Text(
+                    v.label,
+                    style: TextStyle(
+                      fontFamily: MobileDesign.font,
+                      fontSize: 14.5,
+                      color: locked
+                          ? MobileDesign.textMuted
+                          : MobileDesign.text,
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }

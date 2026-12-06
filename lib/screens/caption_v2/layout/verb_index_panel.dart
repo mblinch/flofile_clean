@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../../caption_style/verb_index_filter_mode.dart';
+import '../../../services/bluetooth_remote/wheel_categories.dart';
 import '../../../theme/ff_tokens.dart';
 import '../caption_v2_shortcuts.dart';
 import '../data/caption_v2_controller.dart';
@@ -41,7 +42,7 @@ const _kHomeRow = 'asdfjkl';
 
 /// Shared letter/icon column + gap for Quick verbs and letter rows.
 /// Header Fix: grid 28px / 2px, list inset 10, row left pad 6.
-const _kLetterColW = 28.0;
+const _kLetterColW = 34.0;
 const _kLetterColGap = 2.0;
 const _kListSidePad = 10.0;
 const _kRowSidePad = 6.0;
@@ -472,14 +473,17 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
     if (gap == null) return null;
     final nowH = simulate(fromFont);
     final overflow = _scroll.position.maxScrollExtent;
+    // Keep a cushion under the last letter so W / last chips never kiss
+    // or clip under CUSTOM on short windows.
+    const safety = 12.0;
     // A positive gap is empty space to grow into. Once the list scrolls,
     // it is too tall by [overflow]; ignoring that kept Fit from shrinking.
     final double budget;
     if (overflow > 1 && nowH > 1) {
       final real = viewport + overflow;
-      budget = viewport * nowH / real;
+      budget = viewport * nowH / real - safety;
     } else {
-      budget = nowH + gap;
+      budget = nowH + gap - safety;
     }
     const min = CaptionV2Controller.verbIndexFontSizeMin;
     const max = CaptionV2Controller.verbIndexFontSizeMax;
@@ -557,7 +561,7 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
     for (final col in columns) {
       h = math.max(h, columnHeight(col));
     }
-    return h + 2; // ListView bottom padding
+    return h + 10; // ListView bottom padding / last-row cushion
   }
 
   double _estimateIndexGroupHeight({
@@ -570,9 +574,10 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
     Map<String, double>? measuredWidths,
     double measuredFont = 0,
   }) {
-    const verticalPad = 2.0; // 1 top + 1 bottom
-    final sideL = categoryMode ? 8.0 : _kRowSidePad;
-    var wrapW = columnWidth - sideL;
+    final verticalPad = dens.pad * 2;
+    // Match letter-row padding: 0 left + 8 right (category keeps 8).
+    final sidePad = categoryMode ? 8.0 : 8.0;
+    var wrapW = columnWidth - sidePad;
     var headerH = 0.0;
     if (categoryMode) {
       headerH = 3 + 16;
@@ -926,7 +931,7 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
   Future<void> _openQuickVerbPicker() async {
     final verbs = List<EffectiveVerb>.from(_allVerbs(applyHideOthers: false))
       ..sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()));
-    await showDialog<void>(
+    final result = await showDialog<Object?>(
       context: context,
       builder: (dialogContext) {
         return _QuickVerbPickerDialog(
@@ -938,7 +943,75 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
         );
       },
     );
+    if (!mounted) return;
+    if (result == 'wheelCategories') {
+      await _openWheelCategoriesEditor();
+    }
     if (mounted) setState(() {});
+  }
+
+  Future<void> _openWheelCategoriesEditor() async {
+    var cats = List<WheelCategory>.from(
+      c.wheelCategories.isEmpty
+          ? defaultWheelCategoriesForSport(
+              c.sport,
+              quickVerbKeys: c.quickVerbKeys,
+            )
+          : c.wheelCategories,
+    );
+    final saved = await showDialog<List<WheelCategory>>(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setLocal) {
+            return AlertDialog(
+              backgroundColor: FfTokens.nocturneSf,
+              title: const Text('Wheel categories'),
+              content: SizedBox(
+                width: 360,
+                height: 380,
+                child: ReorderableListView.builder(
+                  itemCount: cats.length,
+                  onReorder: (from, to) {
+                    setLocal(() {
+                      var t = to;
+                      if (from < t) t -= 1;
+                      final item = cats.removeAt(from);
+                      cats.insert(t, item);
+                    });
+                  },
+                  itemBuilder: (context, i) {
+                    final cat = cats[i];
+                    return ListTile(
+                      key: ValueKey(cat.id),
+                      dense: true,
+                      title: Text(cat.name),
+                      subtitle: Text(
+                        '${cat.verbKeys.length}/8 verbs · ${cat.situation.name}',
+                      ),
+                      trailing: const Icon(Icons.drag_handle, size: 16),
+                    );
+                  },
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Cancel'),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, cats),
+                  child: const Text('Save'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+    if (saved != null) {
+      await c.saveWheelCategories(saved);
+    }
   }
 
   Future<void> _pick(EffectiveVerb verb, {Offset? origin}) async {
@@ -1222,13 +1295,7 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
         if (verb != null) unawaited(_pick(verb));
         return KeyEventResult.handled;
       }
-      if (!searching) {
-        final quick = _quickVerbs();
-        if (quick.isNotEmpty) {
-          unawaited(_pick(quick.first));
-          return KeyEventResult.handled;
-        }
-      } else if (_matchKeys.isEmpty) {
+      if (searching && _matchKeys.isEmpty) {
         final raw = q.trim();
         if (raw.isNotEmpty) widget.onAddCustom?.call(raw);
         return KeyEventResult.handled;
@@ -1405,30 +1472,12 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
                                     controller: _scroll,
                                     padding: const EdgeInsets.fromLTRB(
                                       _kListSidePad,
-                                      0,
+                                      8,
                                       _kListSidePad,
-                                      2,
+                                      10,
                                     ),
+                                    clipBehavior: Clip.none,
                                     children: [
-                                      if (!searching)
-                                        _QuickVerbsBlock(
-                                          verbs: _quickVerbs(),
-                                          dens: dens,
-                                          fs: fs,
-                                          selectedKey: c.selectedVerb,
-                                          pinnedKey: c.pinnedVerb,
-                                          focusKey: _focusKey,
-                                          dotsTick: _dotsTick,
-                                          onEdit: () =>
-                                              unawaited(_openQuickVerbPicker()),
-                                          onPick: _pick,
-                                          onContextMenu:
-                                              _showVerbContextMenu,
-                                          onToggleFavorite: (v) =>
-                                              widget.onToggleFavorite(v.key),
-                                          onTogglePin: (v) =>
-                                              c.toggleVerbPin(v.key),
-                                        ),
                                       if (searching && _matchKeys.isEmpty)
                                         _EmptyMatches(
                                           query: widget.filterController.text
@@ -1654,7 +1703,11 @@ class _VerbIndexGroupGrid extends StatelessWidget {
   final ValueChanged<EffectiveVerb> onTogglePin;
   final void Function(EffectiveVerb verb, Offset globalPosition) onContextMenu;
 
-  Widget _row((String, List<EffectiveVerb>) group, {required bool isLast}) {
+  Widget _row(
+    (String, List<EffectiveVerb>) group, {
+    required bool isLast,
+    required bool shaded,
+  }) {
     return _LetterRow(
       groupId: group.$1,
       letter: group.$1,
@@ -1678,6 +1731,7 @@ class _VerbIndexGroupGrid extends StatelessWidget {
       dotsTick: dotsTick,
       tierFor: tierFor,
       isLast: isLast,
+      shaded: shaded,
       onHoverGroup: onHoverGroup,
       onHoverVerb: onHoverVerb,
       onLeaveVerb: onLeaveVerb,
@@ -1694,14 +1748,18 @@ class _VerbIndexGroupGrid extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (var i = 0; i < groups.length; i++)
-          _row(groups[i], isLast: i == groups.length - 1),
+          _row(
+            groups[i],
+            isLast: i == groups.length - 1,
+            shaded: i.isOdd,
+          ),
       ],
     );
   }
 }
 
 /// Faves / Frequent filter track — shared by Index and A–Z layouts.
-/// Pills stay content-sized; the pinned slot takes the remaining width.
+/// Pills stay content-sized; the pin chip / empty hint is centred in the bar.
 /// One top row: 🔍 · Faves · pin | ⚙  (Header Fix).
 class VerbIndexTopBar extends StatefulWidget {
   const VerbIndexTopBar({
@@ -1833,148 +1891,133 @@ class _VerbIndexTopBarState extends State<VerbIndexTopBar>
         final pinLabel =
             pinned?.label ?? (customPinned ? customPhrase : null);
         final searchVisible = _searchOpen || _expand.value > 0;
+        final favesOn = mode == VerbIndexFilterMode.faves;
 
-        // Same height as the player-lane header (36).
-        return SizedBox(
+        return Container(
           height: _kTopBarH,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 3),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final fullW = math.max(28.0, constraints.maxWidth - 28);
-                return Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        IgnorePointer(
-                          ignoring: searchVisible,
-                          child: Opacity(
-                            opacity: searchVisible ? 0 : 1,
-                            child: _SearchIconButton(
-                              hovered: _searchHovered,
-                              onHover: (v) =>
-                                  setState(() => _searchHovered = v),
-                              onTap: () => _openSearch(),
+          padding: const EdgeInsets.fromLTRB(14, 0, 8, 0),
+          decoration: const BoxDecoration(
+            color: Color(0x08FFFFFF),
+            border: Border(
+              bottom: BorderSide(color: Color(0x12FFFFFF)),
+            ),
+          ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final fullW = math.max(28.0, constraints.maxWidth - 96);
+              return Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      const SizedBox(
+                        height: _kTopBarH,
+                        child: Center(
+                          child: Text(
+                            'VERBS',
+                            textHeightBehavior: TextHeightBehavior(
+                              applyHeightToFirstAscent: false,
+                              applyHeightToLastDescent: false,
+                            ),
+                            style: TextStyle(
+                              fontFamily: FfTokens.fontFamily,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 1.56,
+                              height: 1,
+                              color: Colors.white,
+                              decoration: TextDecoration.none,
                             ),
                           ),
                         ),
-                        IgnorePointer(
-                          ignoring: searchVisible,
-                          child: Opacity(
-                            opacity: searchVisible ? 0 : 1,
-                            child: const Padding(
-                              padding: EdgeInsets.symmetric(horizontal: 4),
-                              child: SizedBox(
-                                width: 1,
-                                height: 14,
-                                child: ColoredBox(color: Color(0x24E8EEF4)),
+                      ),
+                      const SizedBox(width: 2),
+                      IgnorePointer(
+                        ignoring: searchVisible,
+                        child: Opacity(
+                          opacity: searchVisible ? 0 : 1,
+                          child: _SearchIconButton(
+                            hovered: _searchHovered,
+                            onHover: (v) =>
+                                setState(() => _searchHovered = v),
+                            onTap: () => _openSearch(),
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: Opacity(
+                          opacity: searchVisible ? 0 : 1,
+                          child: IgnorePointer(
+                            ignoring: searchVisible,
+                            child: Center(
+                              child: _PinnedSlot(
+                                label: pinLabel,
+                                onSelect: () {
+                                  if (pinned != null) {
+                                    c.selectVerb(pinned.key);
+                                  }
+                                },
+                                onUnpin: () {
+                                  if (pinned != null) {
+                                    c.unpinVerb();
+                                  } else if (customPinned) {
+                                    c.toggleCustomVerbPin();
+                                  }
+                                },
                               ),
                             ),
                           ),
                         ),
-                        IgnorePointer(
-                          ignoring: searchVisible,
-                          child: Opacity(
-                            opacity: searchVisible ? 0 : 1,
-                            child: _FilterTabs(
-                              mode: mode,
-                              tight: _tabsTight,
-                              onToggle: (next) {
-                                c.setVerbIndexFilterMode(
-                                  mode == next
-                                      ? VerbIndexFilterMode.all
-                                      : next,
-                                );
-                              },
-                              onOverflow: (overflow) {
-                                if (overflow != _tabsTight) {
-                                  setState(() => _tabsTight = overflow);
-                                }
-                              },
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Expanded(
-                          child: AnimatedOpacity(
-                            duration: const Duration(milliseconds: 150),
-                            opacity: searchVisible ? 0 : 1,
-                            child: IgnorePointer(
-                              ignoring: searchVisible,
-                              child: Row(
-                                children: [
-                                  const Padding(
-                                    padding: EdgeInsets.only(right: 6),
-                                    child: SizedBox(
-                                      width: 1,
-                                      height: 14,
-                                      child: ColoredBox(
-                                        color: Color(0x24E8EEF4),
-                                      ),
-                                    ),
-                                  ),
-                                  Expanded(
-                                    child: Align(
-                                      alignment: pinLabel == null
-                                          ? Alignment.center
-                                          : Alignment.centerLeft,
-                                      child: _PinnedSlot(
-                                        label: pinLabel,
-                                        onSelect: pinLabel == null
-                                            ? null
-                                            : () {
-                                                if (pinned != null) {
-                                                  c.selectVerb(pinned.key);
-                                                }
-                                              },
-                                        onUnpin: pinLabel == null
-                                            ? null
-                                            : () {
-                                                if (pinned != null) {
-                                                  c.unpinVerb();
-                                                } else if (customPinned) {
-                                                  c.toggleCustomVerbPin();
-                                                }
-                                              },
-                                      ),
-                                    ),
-                                  ),
-                                ],
+                      ),
+                      IgnorePointer(
+                        ignoring: searchVisible,
+                        child: Opacity(
+                          opacity: searchVisible ? 0 : 1,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _FilterTabs(
+                                mode: mode,
+                                tight: _tabsTight,
+                                onToggle: (next) {
+                                  c.setVerbIndexFilterMode(
+                                    favesOn ? VerbIndexFilterMode.all : next,
+                                  );
+                                },
+                                onOverflow: (overflow) {
+                                  if (overflow != _tabsTight) {
+                                    setState(() => _tabsTight = overflow);
+                                  }
+                                },
                               ),
-                            ),
+                              VerbMenuTools(
+                                controller: c,
+                                tokens: widget.tokens,
+                                showInlineTextSize: false,
+                                gearSize: 28,
+                                textSizeHeight: 26,
+                              ),
+                            ],
                           ),
                         ),
-                        const Padding(
-                          padding: EdgeInsets.only(left: 8, right: 8),
-                          child: SizedBox(
-                            width: 1,
-                            height: 14,
-                            child: ColoredBox(color: Color(0x24E8EEF4)),
-                          ),
-                        ),
-                        VerbMenuTools(
-                          controller: c,
-                          tokens: widget.tokens,
-                          showInlineTextSize: true,
-                          gearSize: 24,
-                          textSizeHeight: 20,
-                        ),
-                      ],
-                    ),
-                    // Expanding search — grows rightward over tabs to gear.
-                    if (searchVisible)
-                      Positioned(
-                        left: 0,
-                        top: (_kTopBarH - 24) / 2,
-                        height: 24,
-                        child: AnimatedBuilder(
-                          animation: _expand,
-                          builder: (context, child) {
-                            final t = _kEase.transform(_expand.value);
-                            final w = 28 + (fullW - 28) * t;
-                            return SizedBox(
+                      ),
+                    ],
+                  ),
+                  if (searchVisible)
+                    Positioned(
+                      left: 58, // beside VERBS label
+                      right: 72,
+                      top: (_kTopBarH - 26) / 2,
+                      height: 26,
+                      child: AnimatedBuilder(
+                        animation: _expand,
+                        builder: (context, child) {
+                          final t = _kEase.transform(_expand.value);
+                          final w = 28 + (fullW - 28) * t;
+                          return Align(
+                            alignment: Alignment.centerLeft,
+                            child: SizedBox(
                               width: w,
                               child: ClipRRect(
                                 borderRadius: BorderRadius.circular(7),
@@ -1988,20 +2031,20 @@ class _VerbIndexTopBarState extends State<VerbIndexTopBar>
                                   ),
                                 ),
                               ),
-                            );
-                          },
-                          child: _ExpandingSearchField(
-                            controller: widget.filterController,
-                            focusNode: widget.filterFocusNode,
-                            onKeyEvent: _onSearchKey,
-                            onClose: _closeSearch,
-                          ),
+                            ),
+                          );
+                        },
+                        child: _ExpandingSearchField(
+                          controller: widget.filterController,
+                          focusNode: widget.filterFocusNode,
+                          onKeyEvent: _onSearchKey,
+                          onClose: _closeSearch,
                         ),
                       ),
-                  ],
-                );
-              },
-            ),
+                    ),
+                ],
+              );
+            },
           ),
         );
       },
@@ -2030,16 +2073,16 @@ class _SearchIconButton extends StatelessWidget {
         onTap: onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 120),
-          width: 24,
-          height: 24,
+          width: 28,
+          height: 28,
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: hovered ? FfTokens.nocturneHv : Colors.transparent,
-            borderRadius: BorderRadius.circular(6),
+            borderRadius: BorderRadius.circular(7),
           ),
           child: PhosphorIcon(
             PhosphorIconsRegular.magnifyingGlass,
-            size: 14,
+            size: 15,
             color: hovered ? FfTokens.nocturneTx : FfTokens.nocturneT2,
           ),
         ),
@@ -2278,15 +2321,15 @@ class _TabButtonState extends State<_TabButton> {
           onTap: widget.onTap,
           behavior: HitTestBehavior.opaque,
           child: SizedBox(
-            height: _kTopBarH,
-            width: 24,
+            height: 28,
+            width: 28,
             child: Stack(
               alignment: Alignment.center,
               children: [
-                PhosphorIcon(widget.icon, size: 14, color: ink),
+                PhosphorIcon(widget.icon, size: 15, color: ink),
                 Positioned(
-                  left: 4,
-                  right: 4,
+                  left: 6,
+                  right: 6,
                   bottom: 2,
                   height: 2,
                   child: DecoratedBox(
@@ -2329,22 +2372,20 @@ class _PinnedSlotState extends State<_PinnedSlot> {
     final hasPin = label != null && label.isNotEmpty;
 
     if (!hasPin) {
-      // Plain hint — no chip/fill (don't read as a search field).
-      return const SizedBox(
-        height: 24,
+      return const Tooltip(
+        message: '⌘-click a verb to pin',
+        waitDuration: Duration(milliseconds: 400),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             PhosphorIcon(
               PhosphorIconsRegular.pushPin,
-              size: 13,
+              size: 12,
               color: FfTokens.pinnedHint,
             ),
-            SizedBox(width: 5),
+            SizedBox(width: 6),
             Text(
-              'CMD+',
-              maxLines: 1,
-              softWrap: false,
+              '⌘',
               style: TextStyle(
                 fontFamily: FfTokens.fontFamily,
                 fontSize: 12,
@@ -2354,7 +2395,7 @@ class _PinnedSlotState extends State<_PinnedSlot> {
                 decoration: TextDecoration.none,
               ),
             ),
-            SizedBox(width: 1),
+            SizedBox(width: 2),
             PhosphorIcon(
               PhosphorIconsRegular.mouseLeftClick,
               size: 14,
@@ -2366,30 +2407,30 @@ class _PinnedSlotState extends State<_PinnedSlot> {
     }
 
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 150),
+      constraints: const BoxConstraints(maxWidth: 160),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: const Color(0x1F4A7A96), // rgba(74,122,150,.12)
-          borderRadius: BorderRadius.circular(6),
+          color: const Color(0xFF20313C),
+          borderRadius: BorderRadius.circular(7),
           boxShadow: const [
             BoxShadow(
-              color: Color(0x4D4A7A96), // rgba(74,122,150,.30)
+              color: Color(0xFF3A6076),
               blurRadius: 0,
               spreadRadius: 1,
             ),
           ],
         ),
         child: SizedBox(
-          height: 22,
+          height: 24,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(7, 0, 2, 0),
+            padding: const EdgeInsets.fromLTRB(8, 0, 6, 0),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 const PhosphorIcon(
                   PhosphorIconsFill.pushPin,
                   size: 11,
-                  color: FfTokens.accentHover,
+                  color: Color(0xFF7FB4CF),
                 ),
                 const SizedBox(width: 5),
                 Flexible(
@@ -2397,21 +2438,22 @@ class _PinnedSlotState extends State<_PinnedSlot> {
                     onTap: widget.onSelect,
                     behavior: HitTestBehavior.opaque,
                     child: Text(
-                      label!,
+                      label,
                       maxLines: 1,
                       softWrap: false,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         fontFamily: FfTokens.fontFamily,
                         fontSize: 12,
-                        fontWeight: FontWeight.w500,
+                        fontWeight: FontWeight.w600,
                         height: 1,
-                        color: Colors.white,
+                        color: Color(0xFFCFE7F3),
                         decoration: TextDecoration.none,
                       ),
                     ),
                   ),
                 ),
+                const SizedBox(width: 4),
                 Tooltip(
                   message: 'Unpin',
                   waitDuration: const Duration(milliseconds: 400),
@@ -2422,23 +2464,15 @@ class _PinnedSlotState extends State<_PinnedSlot> {
                     child: GestureDetector(
                       onTap: widget.onUnpin,
                       behavior: HitTestBehavior.opaque,
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 80),
-                        width: 16,
-                        height: 16,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: _closeHovered
-                              ? const Color(0x14E8EEF4)
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: PhosphorIcon(
-                          PhosphorIconsRegular.x,
-                          size: 11,
+                      child: Text(
+                        '✕',
+                        style: TextStyle(
+                          fontFamily: FfTokens.fontFamily,
+                          fontSize: 10,
+                          height: 1,
                           color: _closeHovered
                               ? FfTokens.nocturneTx
-                              : FfTokens.nocturneT3,
+                              : const Color(0xFF7FB4CF),
                         ),
                       ),
                     ),
@@ -2847,6 +2881,7 @@ class _LetterRow extends StatefulWidget {
     required this.dotsTick,
     required this.tierFor,
     required this.isLast,
+    this.shaded = false,
     required this.onHoverGroup,
     required this.onHoverVerb,
     required this.onLeaveVerb,
@@ -2878,6 +2913,7 @@ class _LetterRow extends StatefulWidget {
   final int dotsTick;
   final int Function(String key) tierFor;
   final bool isLast;
+  final bool shaded;
   final ValueChanged<String?> onHoverGroup;
   final ValueChanged<String?> onHoverVerb;
   final VoidCallback onLeaveVerb;
@@ -3002,25 +3038,24 @@ class _LetterRowState extends State<_LetterRow> {
       letterColor: letterColor,
       emphasized: letterTeal,
     );
-    // Fixed 18px letter column (Header Fix); category labels stay compact.
-    final letterSize = widget.categoryMode ? widget.fs + 1 : 18.0;
+    // Glowing letter column matches phone verbs page (16 / white glow).
+    final letterSize = widget.categoryMode ? widget.fs + 1 : 16.0;
 
     return MouseRegion(
       onEnter: (_) => widget.onHoverGroup(widget.groupId),
       onExit: (_) => widget.onHoverGroup(null),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          border: widget.isLast
-              ? null
-              : const Border(
-                  bottom: BorderSide(color: _kDivider, width: 1),
-                ),
+          color: widget.shaded
+              ? const Color(0x09FFFFFF) // white @ 3.5%
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(6),
         ),
         child: Padding(
           padding: EdgeInsets.fromLTRB(
-            widget.categoryMode ? 8 : _kRowSidePad,
+            widget.categoryMode ? 8 : 0,
             widget.dens.pad,
-            0,
+            8,
             widget.dens.pad,
           ),
           child: widget.categoryMode
@@ -3198,15 +3233,18 @@ class _VerbChipState extends State<_VerbChip> {
   @override
   Widget build(BuildContext context) {
     final pinned = widget.pinned;
-    // Pin badge stays; selection highlight only when actually selected.
+    // Selection highlight only when selected; pin is an outline (no badge).
     final ink = widget.selected || _hot || widget.focused
         ? Colors.white
         : widget.color;
     final Color fill;
     final Color edge;
-    // Selected: #20313C + inset #3A6076. Hover/press: light wash.
+    // Selected: teal fill + accentBright. Pinned: #3A6076 outline.
     if (widget.selected) {
       fill = _kSelectedFill;
+      edge = FfTokens.accentHover;
+    } else if (pinned) {
+      fill = Colors.transparent;
       edge = _kSelectedEdge;
     } else if (_hot || widget.pressing) {
       fill = _kHoverWash;
@@ -3310,26 +3348,6 @@ class _VerbChipState extends State<_VerbChip> {
                   ),
                 ),
               ),
-              if (pinned)
-                Positioned(
-                  top: -4,
-                  right: -4,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: FfTokens.nocturneEl, // #181D22 ring
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: FfTokens.nocturneEl,
-                        width: 1.5,
-                      ),
-                    ),
-                    child: const PhosphorIcon(
-                      PhosphorIconsFill.pushPin,
-                      size: 9,
-                      color: FfTokens.accentHover, // #5A8EAB
-                    ),
-                  ),
-                ),
               if (widget.showHomeCode && widget.homeCode != null)
                 Positioned(
                   left: -2,
@@ -3591,7 +3609,7 @@ class _ShortcutsCard extends StatelessWidget {
       ('F', 'All · Faves'),
       ('↑ ↓ ← →', 'Move'),
       ('Tab', 'Next match'),
-      ('↵', 'Pick · first quick verb when empty'),
+      ('↵', 'Pick focused verb'),
       ('⇧ ↵', 'Add / remove favorite'),
       ('⌘-click', 'Pin / unpin verb'),
       ('⌘ 1–9', 'Pick favorite'),
@@ -4011,38 +4029,65 @@ class _QuickVerbPickerDialogState extends State<_QuickVerbPickerDialog> {
       content: SizedBox(
         width: 340,
         height: 420,
-        child: ListView.builder(
-          itemCount: widget.verbs.length,
-          itemBuilder: (context, i) {
-            final v = widget.verbs[i];
-            final on = widget.isQuick(v.key);
-            final lockedOut = !on && !widget.canAddMore();
-            return ListTile(
-              dense: true,
-              enabled: on || !lockedOut,
-              onTap: lockedOut
-                  ? null
-                  : () async {
-                      await widget.onToggle(v.key);
-                      if (mounted) setState(() {});
-                    },
-              leading: PhosphorIcon(
-                on ? PhosphorIconsFill.star : PhosphorIconsRegular.star,
-                size: 16,
-                color: on ? _starInk : FfTokens.nocturneT3,
-              ),
-              title: Text(
-                v.label,
-                style: TextStyle(
-                  fontFamily: FfTokens.fontFamily,
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w500,
-                  color: lockedOut ? FfTokens.nocturneT3 : FfTokens.nocturneTx,
-                  decoration: TextDecoration.none,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () {
+                  // Close this dialog; categories are edited from the remote
+                  // wheel pencil / Big Picture remote hold-still edit.
+                  Navigator.of(context).pop('wheelCategories');
+                },
+                child: const Text(
+                  'Wheel categories…',
+                  style: TextStyle(
+                    fontFamily: FfTokens.fontFamily,
+                    fontWeight: FontWeight.w600,
+                    color: FfTokens.accentHover,
+                  ),
                 ),
               ),
-            );
-          },
+            ),
+            Expanded(
+              child: ListView.builder(
+                itemCount: widget.verbs.length,
+                itemBuilder: (context, i) {
+                  final v = widget.verbs[i];
+                  final on = widget.isQuick(v.key);
+                  final lockedOut = !on && !widget.canAddMore();
+                  return ListTile(
+                    dense: true,
+                    enabled: on || !lockedOut,
+                    onTap: lockedOut
+                        ? null
+                        : () async {
+                            await widget.onToggle(v.key);
+                            if (mounted) setState(() {});
+                          },
+                    leading: PhosphorIcon(
+                      on ? PhosphorIconsFill.star : PhosphorIconsRegular.star,
+                      size: 16,
+                      color: on ? _starInk : FfTokens.nocturneT3,
+                    ),
+                    title: Text(
+                      v.label,
+                      style: TextStyle(
+                        fontFamily: FfTokens.fontFamily,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w500,
+                        color: lockedOut
+                            ? FfTokens.nocturneT3
+                            : FfTokens.nocturneTx,
+                        decoration: TextDecoration.none,
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
         ),
       ),
     );

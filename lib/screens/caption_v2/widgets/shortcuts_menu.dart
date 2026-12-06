@@ -127,9 +127,15 @@ List<({String keys, String label})> captionV2ShortcutRows({
   return [
     (keys: '$mod K', label: 'Focus Firebar shorthand line'),
     (keys: 'Esc', label: 'Exit Firebar (keep selection)'),
+    (keys: 'Tab / ⇧Tab', label: 'Home ↔ Away'),
+    (keys: 'Space', label: 'Verbs'),
+    (keys: 'Double-click', label: 'Open photo'),
+    (
+      keys: Platform.isMacOS ? '⌘-click' : 'Ctrl-click',
+      label: 'Pin player or verb',
+    ),
     (keys: 'Tab', label: 'Pick Firebar dropdown row'),
     (keys: '↵', label: 'Apply Firebar line'),
-    (keys: 'Tab / ⇧Tab', label: 'Cycle Home → Verbs → Away'),
     (keys: '← →', label: 'Previous / next frame'),
     (keys: 'I', label: 'Open IPTC (thumbnails focused)'),
     (keys: '$mod ↵', label: 'Save & next'),

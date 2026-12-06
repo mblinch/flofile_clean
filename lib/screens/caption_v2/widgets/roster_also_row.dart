@@ -5,7 +5,9 @@ import '../data/caption_v2_controller.dart';
 
 /// Big Picture–style ALSO chips: coaching staff + Players / Team / Teammates.
 ///
-/// Equal-width chips in one row (no Coaching/Subjects bars).
+/// Equal-width chips in one row (no Coaching/Subjects bars). Labels scale
+/// down to stay inside the chip; coach chips show role + surname (full name
+/// in the tooltip).
 class RosterAlsoRow extends StatelessWidget {
   const RosterAlsoRow({
     super.key,
@@ -18,7 +20,7 @@ class RosterAlsoRow extends StatelessWidget {
 
   static const double height = 30;
   static const double _gap = 6;
-  static const _chip = Color(0xFF242B32);
+  static const _chip = Color(0xFF1F262D);
   static const _hairline = Color(0x12FFFFFF);
 
   @override
@@ -43,6 +45,7 @@ class RosterAlsoRow extends StatelessWidget {
         _AlsoChip(
           selected: controller.isStaffSelected(line, isHome: isHome),
           onTap: () => controller.toggleStaffLine(line, isHome: isHome),
+          tooltip: line.name,
           child: Text.rich(
             TextSpan(
               children: [
@@ -50,13 +53,13 @@ class RosterAlsoRow extends StatelessWidget {
                   text: line.roleAbbrev,
                   style: const TextStyle(
                     fontFamily: FfTokens.fontFamily,
-                    fontSize: 10.5,
+                    fontSize: 10,
                     fontWeight: FontWeight.w700,
                     color: Color(0xFF6A6E73),
                   ),
                 ),
                 TextSpan(
-                  text: ' ${line.name}',
+                  text: ' ${line.shortLastName}',
                   style: const TextStyle(
                     fontFamily: FfTokens.fontFamily,
                     fontSize: 12.5,
@@ -67,7 +70,7 @@ class RosterAlsoRow extends StatelessWidget {
               ],
             ),
             maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+            softWrap: false,
             textAlign: TextAlign.center,
           ),
         ),
@@ -120,47 +123,61 @@ class _AlsoChip extends StatelessWidget {
     required this.onTap,
     this.label,
     this.child,
+    this.tooltip,
   }) : assert(label != null || child != null);
 
   final bool selected;
   final VoidCallback onTap;
   final String? label;
   final Widget? child;
+  final String? tooltip;
 
   @override
   Widget build(BuildContext context) {
-    return Material(
+    final labelChild = child ??
+        Text(
+          label!,
+          maxLines: 1,
+          softWrap: false,
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            fontFamily: FfTokens.fontFamily,
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: FfTokens.nocturneTx,
+          ),
+        );
+
+    final chip = Material(
       color: selected ? FfTokens.nocturneAccentSoft : RosterAlsoRow._chip,
-      borderRadius: BorderRadius.circular(9),
+      borderRadius: BorderRadius.circular(8),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(9),
+        borderRadius: BorderRadius.circular(8),
         child: Container(
           height: RosterAlsoRow.height,
           padding: const EdgeInsets.symmetric(horizontal: 4),
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(9),
+            borderRadius: BorderRadius.circular(8),
             border: Border.all(
               color: selected ? FfTokens.accentHover : RosterAlsoRow._hairline,
             ),
           ),
-          child: child ??
-              Text(
-                label!,
-                maxLines: 1,
-                softWrap: false,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontFamily: FfTokens.fontFamily,
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  color: FfTokens.nocturneTx,
-                ),
-              ),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.center,
+            child: labelChild,
+          ),
         ),
       ),
+    );
+    final tip = tooltip?.trim() ?? '';
+    if (tip.isEmpty) return chip;
+    return Tooltip(
+      message: tip,
+      waitDuration: const Duration(milliseconds: 400),
+      child: chip,
     );
   }
 }

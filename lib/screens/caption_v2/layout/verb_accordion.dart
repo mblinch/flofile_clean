@@ -164,7 +164,7 @@ class VerbBandLetter extends StatelessWidget {
   final String? letter;
   final FfTokens tokens;
 
-  static const double width = 12;
+  static const double width = 34;
 
   @override
   Widget build(BuildContext context) {
@@ -176,12 +176,19 @@ class VerbBandLetter extends StatelessWidget {
           : Text(
               letter!,
               maxLines: 1,
-              style: const TextStyle(
+              textAlign: TextAlign.center,
+              style: TextStyle(
                 fontFamily: FfTokens.fontFamily,
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: FfTokens.nocturneT3,
-                height: 1,
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                color: Colors.white,
+                height: 30 / 16,
+                shadows: [
+                  Shadow(
+                    color: Colors.white.withValues(alpha: 0.4),
+                    blurRadius: 8,
+                  ),
+                ],
               ),
             ),
     );
@@ -972,7 +979,7 @@ class _VerbCascadeLimitMenuState extends State<_VerbCascadeLimitMenu> {
             borderRadius: BorderRadius.circular(7),
           ),
           child: PhosphorIcon(
-            PhosphorIconsRegular.gearSix,
+            PhosphorIconsRegular.dotsThreeOutline,
             size: size <= 24 ? 14 : 15,
             color: active ? FfTokens.nocturneTx : FfTokens.nocturneT2,
           ),
@@ -1089,6 +1096,43 @@ class _VerbSettingsCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       const _VsSectionLabel('LIST'),
+                      const Padding(
+                        padding: EdgeInsets.fromLTRB(8, 2, 8, 8),
+                        child: Row(
+                          children: [
+                            PhosphorIcon(
+                              PhosphorIconsRegular.pushPin,
+                              size: 13,
+                              color: FfTokens.pinnedHint,
+                            ),
+                            SizedBox(width: 6),
+                            Text(
+                              'CMD+click to pin',
+                              style: TextStyle(
+                                fontFamily: FfTokens.fontFamily,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                height: 1.2,
+                                color: FfTokens.pinnedHint,
+                                decoration: TextDecoration.none,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      _VsRow(
+                        label: 'Text size',
+                        trailing: SizedBox(
+                          width: _controlWidth,
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: _VerbTextSizeControl(
+                              controller: controller,
+                              height: 26,
+                            ),
+                          ),
+                        ),
+                      ),
                       _VsRow(
                         label: 'Layout',
                         trailing: SizedBox(

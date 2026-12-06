@@ -117,6 +117,7 @@ class PreferencesService {
       'favorite_verbs_baseball'; // Sport-specific favorites
   /// Ordered quick-use verb keys for the remote / Big Picture strip (max 12).
   static const String _keyQuickVerbs = 'quick_verbs';
+  static const String _keyWheelCategories = 'wheel_categories';
   static const String _keyFavoritePlayers = 'favorite_players';
   static const String _keyFavoritePlayersBaseball =
       'favorite_players_baseball'; // Sport-specific player favorites
@@ -266,6 +267,9 @@ class PreferencesService {
   /// Phone: last successful host advertise name (optional match hint).
   static const String _keyBluetoothRemoteActionsView =
       'bluetoothRemoteActionsView';
+  /// Phone remote hold/double-tap verb picker: `wheel` (default) or `list`.
+  static const String _keyBluetoothRemoteHoldVerbUi =
+      'bluetoothRemoteHoldVerbUi';
   /// Remote / Big Picture caption box height (px).
   static const String _keyBluetoothRemoteCaptionHeight =
       'bluetooth_remote_caption_height';
@@ -275,6 +279,12 @@ class PreferencesService {
 
   static const String _keyBluetoothRemoteRememberedHostName =
       'bluetooth_remote_remembered_host_name';
+  /// Phone: last known friendly device label sent to the desktop host.
+  static const String _keyBluetoothRemoteDeviceLabel =
+      'bluetooth_remote_device_label';
+  /// Desktop: last phone label that successfully connected over remote.
+  static const String _keyBluetoothRemoteLastPhoneLabel =
+      'bluetooth_remote_last_phone_label';
   /// Desktop caption layout mode chosen in the last session title bar.
   static const String _keyDesktopCaptionLayoutMode =
       'desktop_caption_layout_mode';
@@ -675,6 +685,34 @@ class PreferencesService {
     await prefs.remove(_keyBluetoothRemoteRememberedHostName);
   }
 
+  Future<String?> getBluetoothRemoteDeviceLabel() async {
+    final prefs = await _getPrefs();
+    final name = prefs.getString(_keyBluetoothRemoteDeviceLabel)?.trim();
+    if (name == null || name.isEmpty) return null;
+    return name;
+  }
+
+  Future<void> saveBluetoothRemoteDeviceLabel(String name) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return;
+    final prefs = await _getPrefs();
+    await prefs.setString(_keyBluetoothRemoteDeviceLabel, trimmed);
+  }
+
+  Future<String?> getBluetoothRemoteLastPhoneLabel() async {
+    final prefs = await _getPrefs();
+    final name = prefs.getString(_keyBluetoothRemoteLastPhoneLabel)?.trim();
+    if (name == null || name.isEmpty) return null;
+    return name;
+  }
+
+  Future<void> saveBluetoothRemoteLastPhoneLabel(String name) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return;
+    final prefs = await _getPrefs();
+    await prefs.setString(_keyBluetoothRemoteLastPhoneLabel, trimmed);
+  }
+
   /// Phone remote: `list` (default) or `wheel` for the Actions section.
   Future<String> getBluetoothRemoteActionsView() async {
     final prefs = await _getPrefs();
@@ -687,6 +725,22 @@ class PreferencesService {
     await prefs.setString(
       _keyBluetoothRemoteActionsView,
       view.trim().toLowerCase() == 'wheel' ? 'wheel' : 'list',
+    );
+  }
+
+  /// Phone remote: `wheel` (default) or `list` for the hold/double-tap verb picker.
+  Future<String> getBluetoothRemoteHoldVerbUi() async {
+    final prefs = await _getPrefs();
+    final view =
+        prefs.getString(_keyBluetoothRemoteHoldVerbUi)?.trim().toLowerCase();
+    return view == 'list' ? 'list' : 'wheel';
+  }
+
+  Future<void> saveBluetoothRemoteHoldVerbUi(String ui) async {
+    final prefs = await _getPrefs();
+    await prefs.setString(
+      _keyBluetoothRemoteHoldVerbUi,
+      ui.trim().toLowerCase() == 'list' ? 'list' : 'wheel',
     );
   }
 
@@ -1459,6 +1513,44 @@ class PreferencesService {
       if (cleaned.length >= 12) break;
     }
     await prefs.setString(_getQuickVerbsKey(sport), json.encode(cleaned));
+    _afterLocalPreferencesChanged();
+  }
+
+  String _getWheelCategoriesKey(String sport) =>
+      '${_keyWheelCategories}_${sport.toLowerCase()}';
+
+  /// Ordered verb-wheel categories for [sport] (max 6). Empty → caller uses defaults.
+  Future<List<Map<String, dynamic>>> getWheelCategories({
+    String sport = 'baseball',
+  }) async {
+    final prefs = await _getPrefs();
+    final raw = prefs.getString(_getWheelCategoriesKey(sport));
+    if (raw == null || raw.isEmpty) return const [];
+    try {
+      final list = json.decode(raw);
+      if (list is! List) return const [];
+      return [
+        for (final item in list)
+          if (item is Map<String, dynamic>)
+            item
+          else if (item is Map)
+            Map<String, dynamic>.from(item),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> saveWheelCategories(
+    List<Map<String, dynamic>> categories, {
+    String sport = 'baseball',
+  }) async {
+    final prefs = await _getPrefs();
+    final cleaned = categories.take(6).toList(growable: false);
+    await prefs.setString(
+      _getWheelCategoriesKey(sport),
+      json.encode(cleaned),
+    );
     _afterLocalPreferencesChanged();
   }
 

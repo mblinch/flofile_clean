@@ -1,0 +1,119 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Desktop – captioning, clean</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+<style>
+:root{--bg:#0B0E10;--p:#14181C;--p2:#181D22;--chip:#1E242A;--tile:#1F262D;--tx:#E8EEF4;--t2:#959AA0;--t3:#6A6E73;--acb:#5A8EAB;--acs:#20313C;--ace:#3A6076;--hair:rgba(255,255,255,.07)}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#060708;color:var(--tx);font-family:Inter,system-ui,sans-serif;padding:24px}
+h1{font-size:13px;letter-spacing:.14em;color:var(--t3);margin-bottom:6px}
+p.s{color:var(--t2);font-size:14.5px;margin-bottom:18px;line-height:21px;max-width:1180px}
+.app{width:1180px;background:var(--bg);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:10px;border:1px solid #1a1f24}
+.card{background:var(--p);border:1px solid var(--hair);border-radius:14px;overflow:hidden}
+.bar{display:flex;align-items:center;gap:8px;height:38px;padding:0 10px 0 16px;background:rgba(255,255,255,.025);border-bottom:1px solid var(--hair)}
+.lbl{font-size:10.5px;font-weight:700;letter-spacing:.14em;color:var(--t3)}
+.ib{width:28px;height:28px;border-radius:7px;display:grid;place-items:center;color:var(--t2);font-size:15px}
+.ib.f{background:var(--chip)}
+.aa{display:flex;height:26px;border-radius:7px;background:var(--chip);overflow:hidden}
+.aa b{width:26px;display:grid;place-items:center;font-size:10px;color:var(--t2)}.aa b+b{font-size:13px;color:var(--tx);border-left:1px solid var(--hair)}
+.btn{height:30px;padding:0 12px;border-radius:8px;background:var(--chip);display:flex;align-items:center;gap:7px;font-size:13px;font-weight:600;color:#C9D0D6;white-space:nowrap}
+.btn i{font-size:15px;color:var(--t2)}
+.sp{flex:1}
+/* caption */
+.ctl{display:flex;align-items:center;gap:8px;color:var(--t3);font-size:13px;font-weight:400}
+.ctl i{font-size:15px;color:var(--acb)}
+.cb{padding:12px 16px 18px;position:relative}
+.per{display:flex;gap:10px;align-items:center;margin-bottom:6px}
+.per b{font-size:14px;font-weight:600}
+.cap{font-size:19px;line-height:28px;color:#E2E7EC}
+.grip{position:absolute;left:50%;bottom:6px;width:36px;height:4px;margin-left:-18px;border-radius:2px;background:#353C43}
+.foot{display:flex;align-items:center;gap:10px;height:42px;padding:0 10px 0 16px;border-top:1px solid var(--hair);background:rgba(255,255,255,.025)}
+.seg{display:flex;gap:2px}
+.seg span{min-width:46px;height:28px;padding:0 10px;border-radius:7px;display:grid;place-items:center;font-size:13.5px;font-weight:600;color:var(--t2)}
+.seg span.on{background:var(--acs);box-shadow:inset 0 0 0 1px var(--ace);color:var(--tx)}
+.sel{height:28px;padding:0 10px;border-radius:7px;background:var(--chip);display:flex;align-items:center;gap:8px;font-size:12.5px;color:#C9D0D6}
+/* action bar */
+.act{display:flex;align-items:center;gap:8px}
+.grp{display:flex;height:36px;background:var(--p2);border:1px solid var(--hair);border-radius:10px;align-items:center;padding:0 4px}
+.grp span{height:28px;padding:0 10px;display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:#C9D0D6;border-radius:7px}
+.grp i{font-size:15px;color:var(--t2)}
+.nav{height:36px;padding:0 14px;border-radius:10px;background:var(--p2);border:1px solid var(--hair);display:flex;align-items:center;gap:6px;font-size:14px;font-weight:700}
+.prim{height:36px;padding:0 10px 0 16px;border-radius:10px;background:linear-gradient(180deg,#22343F,#16222A);border:1px solid #4A7A96;display:flex;align-items:center;gap:10px;font-size:14px;font-weight:700}
+.kb{font-size:11px;font-weight:600;color:#9FC7DB;background:rgba(255,255,255,.06);border-radius:5px;padding:2px 6px}
+.fire{flex:1;height:36px;border-radius:10px;background:var(--p2);border:1px solid var(--hair);display:flex;align-items:center;gap:8px;padding:0 10px 0 12px;color:var(--t3);font-size:13px}
+.fire i{color:#E8763A00;color:var(--acb)}
+/* panels */
+.cols{display:grid;grid-template-columns:1fr 1.15fr 1fr;gap:10px}
+.phd{display:flex;align-items:center;gap:6px;height:42px;padding:0 8px 0 14px;border-bottom:1px solid var(--hair);background:rgba(255,255,255,.025)}
+.phd .tn{font-size:16px;font-weight:800;letter-spacing:.04em}
+.phd .tn small{font-size:10.5px;font-weight:700;letter-spacing:.12em;color:var(--t3);margin-left:6px}
+.pinc{height:24px;padding:0 6px 0 8px;border-radius:7px;background:var(--acs);box-shadow:inset 0 0 0 1px var(--ace);display:flex;align-items:center;gap:5px;font-size:12px;font-weight:600;color:#CFE7F3;margin-left:4px}
+.pinc i{font-size:11px;color:#7FB4CF}
+.pinc .x{font-size:10px;color:#7FB4CF}
+.pb{padding:10px;background:#101418}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.pt{height:64px;border-radius:10px;background:var(--tile);display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative}
+.pt s{text-decoration:none;font-size:9.5px;font-weight:700;letter-spacing:.05em;color:var(--t2);white-space:nowrap}
+.pt b{font-size:27px;font-weight:800;line-height:30px}
+.pt .g{position:absolute;right:6px;bottom:5px;font-size:8px;font-weight:800;color:#9FC7DB;background:rgba(90,142,171,.2);border-radius:3px;padding:0 3px}
+.pt.sel{background:var(--acs);box-shadow:inset 0 0 0 1.5px var(--acb)}.pt.sel b{color:#CFE7F3}
+.pt.add{background:none;border:1px dashed rgba(255,255,255,.12);color:var(--t3);font-size:12px;font-weight:600;flex-direction:row;gap:6px}
+.also{display:flex;gap:6px;margin-top:10px}
+.ch{flex:1;height:30px;border-radius:8px;background:var(--tile);display:flex;align-items:center;justify-content:center;gap:4px;font-size:12.5px;font-weight:600;white-space:nowrap}
+.ch em{font-style:normal;font-size:10px;color:var(--t3);font-weight:700}
+.vl .r{display:flex;align-items:flex-start;padding:3px 8px 3px 0;border-radius:6px}
+.vl .r:nth-child(even){background:rgba(255,255,255,.035)}
+.vl .L{width:34px;flex:none;text-align:center;font-size:16px;font-weight:800;line-height:30px;color:#fff;text-shadow:0 0 8px rgba(255,255,255,.4)}
+.vl .ws{display:flex;flex-wrap:wrap;align-items:center}
+.vl .g2{display:inline-flex;align-items:center;white-space:nowrap}
+.vl .w{font-size:16px;font-weight:500;color:#DDE3E8;padding:3px 6px;border-radius:7px;line-height:24px}
+.vl .w.fav{}
+.vl .w.sel{background:var(--acs);box-shadow:inset 0 0 0 1px var(--acb);color:#CFE7F3}
+.vl .w.pin{box-shadow:inset 0 0 0 1px var(--ace)}
+.vl .dt{color:#3E464D;font-weight:700;font-size:13px}
+.cust{display:flex;align-items:center;gap:10px;margin-top:10px}
+.cust div{flex:1;height:32px;border-radius:8px;border:1px dashed rgba(90,142,171,.35);display:flex;align-items:center;padding:0 12px;color:var(--t3);font-size:13px;gap:6px}
+.notes{width:1180px;display:grid;grid-template-columns:repeat(3,1fr);gap:26px;margin-top:18px;font-size:13.5px;line-height:20px;color:var(--t2)}
+.notes b{color:var(--tx);display:block;margin-bottom:3px}
+</style></head><body>
+<h1>FLOFILE DESKTOP · CAPTIONING, CLEANED UP</h1>
+<p class="s">Same features, far less noise: one header per panel with three icons, no range labels, no underlines in the caption, faves no longer shown as a separate block, and pins as small chips in the panel headers.</p>
+<div class="app">
+ <div class="card">
+  <div class="bar"><span class="ctl"><i class="ph ph-pencil-simple"></i>Caption</span><div class="sp"></div><div class="aa"><b>A</b><b>A</b></div><div class="btn"><i class="ph ph-pencil-simple-line"></i>Freeform</div></div>
+  <div class="cb"><div class="per"><span class="lbl">PERSONALITY</span><b>Jacob Markstrom</b></div>
+   <div class="cap">TORONTO, CANADA - DECEMBER 3: Jacob Markstrom #25 of the Florida Panthers guards the net against the Toronto Maple Leafs during the third period at Scotiabank Arena on December 3, 2026 in Toronto, Canada. (Photo by Mark Blinch/NHLI via Getty Images)</div><div class="grip"></div></div>
+  <div class="foot"><span class="lbl">PERIOD</span><div class="seg"><span>Pre</span><span>1</span><span>2</span><span class="on">3</span><span>OT</span><span>Post</span></div><div class="sp"></div><span class="lbl">EDITOR'S NOTE</span><div class="sel">None <i class="ph ph-caret-down"></i></div></div>
+ </div>
+ <div class="fire" style="flex:none"><i class="ph-fill ph-fire"></i>Firebar<div class="sp"></div><span class="kb">⌘K</span></div>
+ <div class="act">
+  <div class="nav"><i class="ph-bold ph-caret-left"></i>Save</div>
+  <div class="grp"><span><i class="ph ph-copy"></i>Copy</span><span><i class="ph ph-clipboard-text"></i>Paste</span><span><i class="ph ph-arrow-bend-down-left"></i>Paste last</span><span><i class="ph ph-clock-counter-clockwise"></i>History</span></div>
+  <div class="prim">Save <span class="kb">⌘↵</span><i class="ph-bold ph-caret-right"></i></div>
+  <div class="sp"></div>
+  <div class="nav" style="font-weight:600;font-size:13px"><i class="ph ph-cloud-arrow-up" style="color:#959AA0"></i>Photoshelter</div>
+ </div>
+ <div class="cols">
+  <div class="card"><div class="phd"><span class="tn">TOR<small>HOME</small></span><div class="sp"></div><div class="ib"><i class="ph ph-magnifying-glass"></i></div><div class="ib"><i class="ph ph-star"></i></div><div class="ib"><i class="ph ph-dots-three-outline"></i></div></div>
+   <div class="pb"><div class="grid" id="tor"></div><div class="also"><div class="ch"><em>HC</em>Berube</div><div class="ch">Players</div><div class="ch">Team</div><div class="ch">Teams</div></div></div></div>
+  <div class="card"><div class="phd"><span class="tn" style="font-size:13px;letter-spacing:.12em">VERBS</span><div class="pinc"><i class="ph-fill ph-push-pin"></i>Skates<span class="x">✕</span></div><div class="sp"></div><div class="ib"><i class="ph ph-magnifying-glass"></i></div><div class="ib"><i class="ph ph-star"></i></div><div class="ib"><i class="ph ph-dots-three-outline"></i></div></div>
+   <div class="pb vl" id="vl"></div></div>
+  <div class="card"><div class="phd"><span class="tn">FLA<small>AWAY</small></span><div class="sp"></div><div class="ib"><i class="ph ph-magnifying-glass"></i></div><div class="ib"><i class="ph ph-star"></i></div><div class="ib"><i class="ph ph-dots-three-outline"></i></div></div>
+   <div class="pb"><div class="grid" id="fla"></div><div class="also"><div class="ch"><em>HC</em>Maurice</div><div class="ch">Players</div><div class="ch">Team</div><div class="ch">Teams</div></div></div></div>
+ </div>
+</div>
+<div class="notes">
+<div><b>Calmer caption</b>No underlines on every matched word. The caption reads like text. Matches show only on hover. The header title matches the Firebar text (pencil + “Caption”), with A A and Freeform on the right. Period and the editor's note share the footer.</div>
+<div><b>Firebar + toolbar</b>Firebar keeps its own full-width line under the caption, as a clean search-style field (⌘K). Below it, one toolbar: ‹ Save, the clipboard group and the main Save ⌘↵ › side by side, and the FTP target on the right. All the same height.</div>
+<div><b>Clean panels</b>Each panel has one header: the name plus search, faves and a ⋯ menu (text size, settings and the pin shortcut move in there). Range labels are gone. The faves block is gone from the verb list, the pinned verb is a small chip in the Verbs header, and Add Player is a quiet dashed tile at the end.</div>
+</div>
+<script>
+const T=[['Blankenburg',3],['Sissons',15],['MacEwen',19],['Paul',20],['McCabe',22],['Duhaime',24],['Raty',26],['Stecher',28],['Matthews',34],['Mermis',36],['Stolarz',41,1],['Raddysh',43],['Rielly',44],['Cowan',53],['Bobrovsky',72,1],['Blueger',73],['Joshua',81],['Marchenko',86],['Nylander',88],['Brisson',90],['Tavares',91],['McKenna',92],['Ekman-Larsson',95],['Roslovic',96]];
+const F=[['Jones',3],['Ekblad',5],['Gudas',6],['Kulikov',7],['Tkachuk',8],['Bennett',9],['Reinhart',13],['Imama',14],['Lundell',15],['Barkov',16],['Tkachuk',19],['Eller',20],['Hathaway',21],['Verhaeghe',23],['Markstrom',25,1],['Balinskis',26],['Luostarinen',27],['Black',31,1],['Devine',38],['Schmid',40,1],['Forsling',42],['Marchand',63],['Mikkola',77],['Schwindt',79],['Vilmanis',95]];
+const tile=([n,k,g],sel)=>`<div class="pt ${sel?'sel':''}"><s>${n.toUpperCase()}</s><b>${k}</b>${g?'<span class="g">G</span>':''}</div>`;
+document.getElementById('tor').innerHTML=T.map(p=>tile(p)).join('')+'<div class="pt add"><i class="ph ph-plus"></i>Player</div>';
+document.getElementById('fla').innerHTML=F.map(p=>tile(p,p[1]==25)).join('')+'<div class="pt add"><i class="ph ph-plus"></i>Player</div>';
+const G={A:['Arrivals'],B:['Battles','Bench','Blocks'],C:['Celebrates a Goal','Checks','Clears','Comes Off the Ice'],D:['Defends','Dejection'],F:['Faceoff','Fights'],G:['Goes to the Net','Guards the Net'],H:['Hallway','Handles the Puck','Hops the Boards'],L:['Locker Room','Looks On'],N:['National Anthem'],P:['Passes','Player Introductions','Player Intros','Post Game Loss','Post Game Win'],S:['Saves','Scores','Shoots','Skates','Speaks','Stands in Net','Stretching'],T:['Takes the Ice','Three Stars'],W:['Walks to the Ice','Warm Ups']};
+const FAV=['Celebrates a Goal','Goes to the Net','Guards the Net','Hallway','Handles the Puck','Locker Room','Looks On','Player Introductions','Post Game Win','Saves','Scores','Shoots'];
+document.getElementById('vl').innerHTML=Object.entries(G).map(([L,ws])=>`<div class="r"><div class="L">${L}</div><div class="ws">${ws.map((w,i)=>`<span class="g2"><span class="w ${FAV.includes(w)?'fav':''} ${w=='Guards the Net'?'sel':''} ${w=='Skates'?'pin':''}">${w}</span>${i<ws.length-1?'<span class="dt">·</span>':''}</span>`).join('')}</div></div>`).join('')+'<div class="cust"><span class="lbl">CUSTOM</span><div><i class="ph ph-plus"></i>Custom verb</div></div>';
+document.fonts.ready.then(()=>document.querySelectorAll('.pt s').forEach(e=>{let f=9.5;while(e.scrollWidth>e.parentElement.clientWidth-8&&f>6.5){f-=.25;e.style.fontSize=f+'px'}}));
+</script></body></html>

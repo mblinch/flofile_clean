@@ -47,6 +47,10 @@ class CycleColumnIntent extends Intent {
   final int delta;
 }
 
+class FocusVerbsIntent extends Intent {
+  const FocusVerbsIntent();
+}
+
 class ShiftNumberIntent extends Intent {
   const ShiftNumberIntent(this.number);
 
@@ -175,6 +179,7 @@ Map<ShortcutActivator, Intent> buildCaptionV2Shortcuts() {
     const SingleActivator(LogicalKeyboardKey.tab): const CycleColumnIntent(1),
     const SingleActivator(LogicalKeyboardKey.tab, shift: true):
         const CycleColumnIntent(-1),
+    const SingleActivator(LogicalKeyboardKey.space): const FocusVerbsIntent(),
     const SingleActivator(LogicalKeyboardKey.escape): const CloseSearchIntent(),
   };
 

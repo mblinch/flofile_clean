@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
@@ -8,9 +9,11 @@ import 'package:universal_ble/universal_ble.dart';
 
 import '../../screens/caption_v2/data/caption_v2_controller.dart';
 import '../../screens/caption_v2/data/staff_line.dart';
+import '../auth_service.dart';
 import '../mlb_api_service.dart';
 import '../preferences_service.dart';
 import 'remote_protocol.dart';
+import 'wheel_categories.dart';
 
 /// Desktop BLE peripheral: advertises FloFile remote service and applies
 /// phone commands to [CaptionV2Controller].
@@ -23,6 +26,7 @@ class BluetoothRemoteHost extends ChangeNotifier {
   bool _advertising = false;
   bool _authed = false;
   String? _connectedDeviceLabel;
+  String? _lastPhoneLabelCache;
   String? _cachedHostName;
   String? _pin;
   String? _status;
@@ -44,6 +48,7 @@ class BluetoothRemoteHost extends ChangeNotifier {
   StreamSubscription<BlePeripheralAdvertisingStateChanged>? _advSub;
   StreamSubscription<BlePeripheralCharacteristicSubscriptionChanged>?
       _subStream;
+  StreamSubscription<List<BleCentral>>? _centralsSub;
 
   /// Wired from the caption screen so remote Copy matches the Mac toolbar.
   Future<void> Function()? onRemoteCopy;
@@ -65,6 +70,34 @@ class BluetoothRemoteHost extends ChangeNotifier {
   bool get isAuthed => _authed;
   bool get isConnected => _authed;
   String? get connectedDeviceLabel => _connectedDeviceLabel;
+
+  /// Label for UI chips. Falls back to the signed-in account ("Mark's iPhone")
+  /// when iOS withholds the real device name.
+  String get connectedDeviceDisplayLabel {
+    if (_isUsefulDeviceLabel(_connectedDeviceLabel)) {
+      return _prettifyDeviceLabel(_connectedDeviceLabel)!;
+    }
+    if (_isUsefulDeviceLabel(_lastPhoneLabelCache)) {
+      return _prettifyDeviceLabel(_lastPhoneLabelCache)!;
+    }
+    try {
+      final user = AuthService.instance.currentUser;
+      final person = (user?.displayName ?? '').trim().isNotEmpty
+          ? user!.displayName!.trim()
+          : (user?.email?.split('@').first ?? '').trim();
+      if (person.isNotEmpty) {
+        final first = person.split(RegExp(r'\s+')).first.trim();
+        if (first.isNotEmpty && first.length <= 24) {
+          final possessive =
+              first.toLowerCase().endsWith('s') ? "$first'" : "$first's";
+          return "$possessive iPhone";
+        }
+      }
+    } catch (_) {}
+    final raw = (_connectedDeviceLabel ?? '').trim();
+    return raw.isEmpty ? 'Phone' : raw;
+  }
+
   String? get pin => _pin;
   String? get status => _status;
   String? get lastError => _lastError;
@@ -123,6 +156,10 @@ class BluetoothRemoteHost extends ChangeNotifier {
 
     try {
       _pin = await _loadOrCreatePin();
+      try {
+        final prefs = await PreferencesService.getInstance();
+        _lastPhoneLabelCache = await prefs.getBluetoothRemoteLastPhoneLabel();
+      } catch (_) {}
       // Never block advertising on hostname lookup — resolve in the background.
       _cachedHostName ??= _syncDesktopHostNameFallback();
       unawaited(_refreshHostNameInBackground());
@@ -215,6 +252,8 @@ class BluetoothRemoteHost extends ChangeNotifier {
     _advSub = null;
     await _subStream?.cancel();
     _subStream = null;
+    await _centralsSub?.cancel();
+    _centralsSub = null;
     try {
       if (_listening || _advertising) {
         await UniversalBlePeripheral.stopAdvertising();
@@ -304,10 +343,7 @@ class BluetoothRemoteHost extends ChangeNotifier {
     _subStream =
         UniversalBlePeripheral.characteristicSubscriptionStream.listen((event) {
       if (event.isSubscribed) {
-        final bleName = event.name?.trim();
-        if (_isUsefulDeviceLabel(bleName)) {
-          _connectedDeviceLabel = bleName!.trim();
-        } else {
+        if (!_adoptDeviceLabel(event.name)) {
           _rememberSubscribedCentralName();
         }
         // New subscriber — reset fingerprint so the next push is a full state.
@@ -323,12 +359,41 @@ class BluetoothRemoteHost extends ChangeNotifier {
         notifyListeners();
       }
     });
+
+    // BLE GAP names often arrive after subscribe/hello — keep the chip updated.
+    _centralsSub?.cancel();
+    _centralsSub =
+        UniversalBlePeripheral.subscribedCentralsStream.listen((centrals) {
+      for (final central in centrals) {
+        if (_adoptDeviceLabel(central.name)) {
+          if (_authed) {
+            _status = '$connectedDeviceDisplayLabel connected';
+          }
+          notifyListeners();
+          return;
+        }
+      }
+    });
   }
 
+  /// Turns "Marks-iPhone.local" into "Marks iPhone".
+  static String? _prettifyDeviceLabel(String? raw) {
+    var name = (raw ?? '').trim();
+    if (name.isEmpty) return null;
+    name = name.replaceAll(
+      RegExp(r'\.local$', caseSensitive: false),
+      '',
+    );
+    if (name.contains('-') || name.contains('_')) {
+      name = name.replaceAll(RegExp(r'[-_]+'), ' ');
+    }
+    name = name.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return name.isEmpty ? null : name;
+  }
 
   static bool _isUsefulDeviceLabel(String? raw) {
-    final name = (raw ?? '').trim();
-    if (name.isEmpty) return false;
+    final name = _prettifyDeviceLabel(raw);
+    if (name == null) return false;
     final lower = name.toLowerCase();
     const junk = {
       'localhost',
@@ -346,14 +411,29 @@ class BluetoothRemoteHost extends ChangeNotifier {
     return true;
   }
 
+  /// Prefer a real phone name over generic placeholders like "Phone".
+  /// Returns true only when the stored label changes.
+  bool _adoptDeviceLabel(String? raw) {
+    if (!_isUsefulDeviceLabel(raw)) return false;
+    final next = _prettifyDeviceLabel(raw)!;
+    if (_connectedDeviceLabel == next) return false;
+    // Don't replace a good name with another equally-good one from noise.
+    if (_isUsefulDeviceLabel(_connectedDeviceLabel)) return false;
+    _connectedDeviceLabel = next;
+    _lastPhoneLabelCache = next;
+    unawaited(() async {
+      try {
+        final prefs = await PreferencesService.getInstance();
+        await prefs.saveBluetoothRemoteLastPhoneLabel(next);
+      } catch (_) {}
+    }());
+    return true;
+  }
+
   void _rememberSubscribedCentralName() {
     try {
       for (final central in UniversalBlePeripheral.subscribedCentrals) {
-        final name = central.name?.trim();
-        if (_isUsefulDeviceLabel(name)) {
-          _connectedDeviceLabel = name!.trim();
-          return;
-        }
+        if (_adoptDeviceLabel(central.name)) return;
       }
     } catch (_) {}
   }
@@ -458,17 +538,20 @@ class BluetoothRemoteHost extends ChangeNotifier {
         final helloName = cmd.deviceName?.trim();
         // Prefer a real phone name. Ignore junk like "localhost" from
         // Platform.localHostname on iOS.
-        if (_isUsefulDeviceLabel(helloName)) {
-          _connectedDeviceLabel = helloName!.trim();
-        } else if (!_isUsefulDeviceLabel(_connectedDeviceLabel)) {
+        if (!_adoptDeviceLabel(helloName) &&
+            !_isUsefulDeviceLabel(_connectedDeviceLabel)) {
           _rememberSubscribedCentralName();
           if (!_isUsefulDeviceLabel(_connectedDeviceLabel)) {
-            _connectedDeviceLabel = 'Phone';
+            if (_isUsefulDeviceLabel(_lastPhoneLabelCache)) {
+              _connectedDeviceLabel = _prettifyDeviceLabel(_lastPhoneLabelCache);
+            } else {
+              _connectedDeviceLabel = 'Phone';
+            }
           }
         }
         // Ack immediately — don't await hostname resolution on the hello path.
         unawaited(_refreshHostNameInBackground());
-        _status = '${_connectedDeviceLabel ?? 'Phone'} connected';
+        _status = '$connectedDeviceDisplayLabel connected';
         notifyListeners();
         // First pair should also enter Big Picture when a session is up.
         onRemoteOpened?.call();
@@ -608,6 +691,16 @@ class BluetoothRemoteHost extends ChangeNotifier {
             return RemoteAck(ok: false, error: 'Unknown verb $key');
           }
           await c.toggleQuickVerb(key);
+          break;
+        case RemoteCommandOp.wheelCategories:
+          final raw = cmd.text ?? '[]';
+          try {
+            final decoded = jsonDecode(raw);
+            final cats = decodeWheelCategories(decoded);
+            await c.saveWheelCategories(cats);
+          } catch (e) {
+            return RemoteAck(ok: false, error: 'Bad wheel categories: $e');
+          }
           break;
         case RemoteCommandOp.caption:
           final text = cmd.text ?? '';
@@ -1094,6 +1187,12 @@ class BluetoothRemoteHost extends ChangeNotifier {
         });
         return keys;
       }(),
+      wheelCategories: c.wheelCategories.isEmpty
+          ? defaultWheelCategoriesForSport(
+              c.sport,
+              quickVerbKeys: c.quickVerbKeys,
+            )
+          : List<WheelCategory>.from(c.wheelCategories),
     );
   }
 

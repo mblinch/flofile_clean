@@ -1819,9 +1819,7 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
     final status = host.status?.trim().toLowerCase() ?? '';
 
     if (host.isAuthed || status.contains('connected')) {
-      final device = host.connectedDeviceLabel?.trim();
-      final name =
-          (device != null && device.isNotEmpty) ? device : 'Phone';
+      final name = host.connectedDeviceDisplayLabel;
       return _BluetoothStatusView(
         dotColor: FfTokens.sessionOk,
         primaryText: '$name connected.',

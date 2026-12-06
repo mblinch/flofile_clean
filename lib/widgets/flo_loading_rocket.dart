@@ -15,8 +15,10 @@ import 'package:flutter/scheduler.dart';
 ///
 /// Hub handoff: [beginDepart] parks a tiny ship in the top-right and slows
 /// the stars. Go time calls [beginSessionCruise] (recenter) then
-/// [beginSessionLand] (fly-off). Distant moon is a soft flashing beacon —
-/// the guy never lands on it. One continuous instance — never remount.
+/// [beginSessionLand] (moon finale). Moon appears only on the session loading
+/// finale (not cold-start boot): ship flies off, moon rises, little
+/// photographer drops in from the top and lands proud with cape flowing.
+/// One continuous instance — never remount.
 class FloLoadingRocket extends StatefulWidget {
   const FloLoadingRocket({
     super.key,
@@ -40,7 +42,7 @@ class FloLoadingRocket extends StatefulWidget {
   /// Skip pad lift-off and start already in space (session / folder loading).
   final bool cruiseOnly;
 
-  /// Optional 0..1 session load progress (kept for callers; moon is ambient).
+  /// Optional 0..1 session load progress (kept for callers; land drives moon).
   final double? progress;
 
   static const double _assetW = 1024;
@@ -66,16 +68,13 @@ class FloLoadingRocket extends StatefulWidget {
   /// Tiny parked ship scale (of the normal cruise frame) — distant speck.
   static const double parkScale = 0.09;
 
-  /// Session finale: ship flies off while the moon beacon keeps flashing.
-  static const Duration landDuration = Duration(milliseconds: 1400);
+  /// Session finale: fly off → moon pops → hero lands → hand off.
+  static const Duration landDuration = Duration(milliseconds: 3400);
 
-  /// Fly-off spans the whole land beat (no moon-landing phases).
-  static const double _landFlyEnd = 1.0;
-
-  /// When "Let's go!" status copy can show (mid fly-off).
-  static Duration get landCheerDelay => Duration(
-        milliseconds: (landDuration.inMilliseconds * 0.35).round(),
-      );
+  /// Land timeline beats (fractions of [landDuration]).
+  static const double _landFlyEnd = 0.22;
+  static const double _landMoonEnd = 0.34;
+  static const double _landTouchEnd = 0.52;
 
   /// Cruise star speed after lift-off (before / during early exit).
   static const double _cruiseSpeed = 1.0;
@@ -101,7 +100,7 @@ class FloLoadingRocket extends StatefulWidget {
   /// Go time / session load: fly the parked ship back to center cruise.
   static void beginSessionCruise() => _active?._beginSessionCruise();
 
-  /// Session load finished: fly-off finale, then [onDone].
+  /// Session load finished: moon-land finale, then [onDone].
   static void beginSessionLand({VoidCallback? onDone}) =>
       _active?._beginSessionLand(onDone);
 
@@ -174,10 +173,10 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
       _anim.earthGone = true;
       _anim.space = 1;
       _anim.speed = FloLoadingRocket._cruiseSpeed;
-      // Distant flashing moon — not a landing pad.
+      // Moon stays off until the land finale; landMode arms the exit path.
       _anim.moonEnabled = true;
-      _anim.moonRise = 1;
-      _anim.landMode = false;
+      _anim.moonRise = 0;
+      _anim.landMode = true;
       // Boot splash uses ~42vmin; session pane is shorter (title chrome) so
       // keep the ship smaller or it reads as zoomed-in / cropped.
       _anim.compactHero = true;
@@ -210,7 +209,6 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
       'assets/images/loading_rocket.png',
       'assets/images/loading_cape.png',
       'assets/images/loading_hero.png',
-      'assets/images/loading_moon.png',
     ]) {
       precacheImage(AssetImage(asset), context);
     }
@@ -260,8 +258,8 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     _anim.earthGone = true;
     _anim.space = 1;
     _anim.compactHero = true;
-    _anim.moonEnabled = true;
-    _anim.moonRise = 1;
+    _anim.moonEnabled = false;
+    _anim.moonRise = 0;
     _anim.landMode = false;
     _anim.landT = 0;
     _anim.showShipBody = true;
@@ -280,7 +278,7 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     }
   }
 
-  /// Session ready: fly the ship off; moon stays a flashing beacon.
+  /// Session ready: moon-land finale on the continuous rocket.
   void _beginSessionLand(VoidCallback? onDone) {
     _sessionLandDone = onDone;
     if (_recentering) {
@@ -295,7 +293,7 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     _departed = false;
     _departedNotified = false;
     _exitT = 0;
-    // Fly-off needs a live ticker — hub dismiss may have paused us.
+    // Moon land needs a live ticker — hub dismiss may have paused us.
     _heavyPaused = false;
     if (!_ticker.isActive) _ticker.start();
     _anim.earthGone = true;
@@ -303,7 +301,7 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     _anim.compactHero = true;
     _anim.moonEnabled = true;
     _anim.landMode = true;
-    _anim.moonRise = 1;
+    _anim.moonRise = 0;
     _anim.landT = 0;
     _anim.showShipBody = true;
     _anim.soloHero = false;
@@ -316,7 +314,7 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     }
   }
 
-  /// Overlay / cruiseOnly rockets: fly off with the moon beacon still flashing.
+  /// Overlay / cruiseOnly rockets: start the moon-land exit.
   void _beginDepart() {
     if (_departed || _departing) return;
     _departing = true;
@@ -326,7 +324,8 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
       _anim.moonEnabled = true;
       _anim.landMode = true;
       _anim.compactHero = true;
-      _anim.moonRise = 1;
+      // Fresh beat: ship flies out, then moon pops, then little guy lands.
+      _anim.moonRise = 0;
       _anim.showShipBody = true;
       _anim.soloHero = false;
       _anim.celebrate = false;
@@ -364,7 +363,7 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     _anim.capeAngle = 0;
     _anim.capeBillow = 1;
     _anim.glowFlicker = 1;
-    _anim.moonRise = widget.cruiseOnly ? 1.0 : 0.0;
+    _anim.moonRise = 0;
     _anim.landT = 0;
     _anim.rocketScale = 1;
     _anim.parkBlend = 0;
@@ -379,9 +378,9 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     _anim.floaterCooldown = 8.0;
     _anim.elapsed = Duration.zero;
     _anim.moonEnabled = widget.cruiseOnly;
-    _anim.landMode = false;
+    _anim.landMode = widget.cruiseOnly;
     _anim.starDim = 1;
-    _anim.moonFlash = widget.cruiseOnly ? 0.7 : 0;
+    _anim.moonFlash = 0;
 
     // Fresh full-bleed field without remounting the widget.
     final size = _anim.size;
@@ -462,17 +461,45 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
   }
 
   void _syncMoonFromProgress() {
-    // Moon is an ambient flashing beacon — progress does not drive it.
+    // Moon is a finale beat now — progress no longer eases it in during cruise.
   }
 
-  /// Session exit: whole ship stays together and flies off; moon keeps flashing.
+  /// Session land beats: fly off → moon pops → solo hero drops → celebrate.
   void _syncLandPhases(double exitT, double dt) {
-    _anim.showShipBody = true;
-    _anim.soloHero = false;
-    _anim.celebrate = false;
-    _anim.moonRise = 1;
-    // Hide once mostly off-frame so we don't keep transforming off-screen.
-    _anim.rocketVisible = exitT < 0.92;
+    final flyEnd = FloLoadingRocket._landFlyEnd;
+    final moonEnd = FloLoadingRocket._landMoonEnd;
+    final touchEnd = FloLoadingRocket._landTouchEnd;
+
+    if (exitT < flyEnd) {
+      _anim.showShipBody = true;
+      _anim.soloHero = false;
+      _anim.celebrate = false;
+      _anim.rocketVisible = true;
+      _anim.moonRise = 0;
+      return;
+    }
+
+    // Ship is gone — keep only the little guy for the moon beat.
+    _anim.showShipBody = false;
+    _anim.soloHero = true;
+    _anim.rocketVisible = exitT >= moonEnd;
+
+    // Moon pops in quickly after the fly-off.
+    final moonT =
+        _clamp01((exitT - flyEnd * 0.85) / (moonEnd - flyEnd * 0.85));
+    _anim.moonRise = _easeOutCubic(moonT);
+
+    if (exitT < moonEnd) {
+      _anim.celebrate = false;
+      return;
+    }
+
+    if (exitT < touchEnd) {
+      _anim.celebrate = false;
+      return;
+    }
+
+    _anim.celebrate = true;
   }
 
   void _pauseHeavyWork() {
@@ -703,13 +730,12 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
   void _ensureMoon(double size) {
     if (_moonLayer != null && _cachedMoonSize == size) return;
     _cachedMoonSize = size;
-    _moonLayer = Image.asset(
-      'assets/images/loading_moon.png',
+    // Painted disc reads as a moon at loading sizes; the PNG alone looked
+    // like a soft gray blob when scaled into the session pane.
+    _moonLayer = SizedBox(
       width: size,
       height: size,
-      fit: BoxFit.contain,
-      filterQuality: FilterQuality.high,
-      gaplessPlayback: true,
+      child: const CustomPaint(painter: _MoonDiscPainter()),
     );
   }
 
@@ -750,19 +776,13 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     _anim.space = space;
     if (space >= 0.98) _anim.earthGone = true;
 
-    // Distant moon beacon once we're in space (boot cruise, session, hub).
-    if (_anim.earthGone || space > 0.55) {
-      _anim.moonEnabled = true;
-      if (_anim.moonRise < 1) {
-        _anim.moonRise = _clamp01(_anim.moonRise + dt * 1.2);
-      }
-    }
-    // Soft flash — brighter pulses, never fully off (reads as a beacon).
-    if (_anim.moonEnabled && _anim.moonRise > 0.02) {
-      final pulse = 0.5 + 0.5 * math.sin(t * 2.6);
-      final flicker = 0.5 + 0.5 * math.sin(t * 7.1 + 1.3);
-      _anim.moonFlash = 0.38 + 0.42 * pulse + 0.2 * flicker * pulse;
-    } else {
+    // Moon is session-land only — never during cold-start boot / hub park.
+    // Rise is driven by [_syncLandPhases], not an ambient tick.
+    if (!widget.cruiseOnly &&
+        !_sessionCruise &&
+        !(_departing && _anim.landMode)) {
+      _anim.moonEnabled = false;
+      _anim.moonRise = 0;
       _anim.moonFlash = 0;
     }
 
@@ -1100,7 +1120,7 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
                   ),
                 ),
               ),
-              // Distant flashing moon beacon (guy never lands on it).
+              // Moon under the rocket (session load landing).
               if (_anim.moonEnabled)
                 ListenableBuilder(
                   listenable: _anim,
@@ -1110,16 +1130,13 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
                     }
                     final d = _anim.moonDiameter();
                     final c = _anim.moonCenter();
-                    final flash = _anim.moonFlash <= 0
-                        ? 0.7
-                        : _anim.moonFlash;
                     return Positioned(
                       left: c.dx - d / 2,
                       top: c.dy - d / 2,
                       width: d,
                       height: d,
                       child: Opacity(
-                        opacity: _clamp01(_anim.moonRise * flash),
+                        opacity: _clamp01(_anim.moonRise * 1.2),
                         child: child,
                       ),
                     );
@@ -1239,11 +1256,11 @@ class _RocketAnim extends ChangeNotifier {
   /// False after the ship has left — skip glow/PNG transforms.
   bool rocketVisible = true;
 
-  /// Distant flashing moon beacon (not a landing pad).
+  /// Session load: moon under the rocket for a landing beat.
   bool moonEnabled = false;
   bool landMode = false;
   double moonRise = 0;
-  /// 0..1 pulse brightness for the moon beacon.
+  /// Kept for callers; land opacity uses [moonRise] directly.
   double moonFlash = 0;
   /// Multiplier for star alpha — lower when the big rocket is on screen.
   double starDim = 1;
@@ -1280,13 +1297,12 @@ class _RocketAnim extends ChangeNotifier {
 
   void notify() => notifyListeners();
 
-  /// Distant flashing beacon — small disc, not a landing pad.
   double moonDiameter() {
     final shortest = math.min(size.width, size.height);
     if (compactHero) {
-      return math.min(shortest * 0.16, 78.0);
+      return math.min(shortest * 0.42, 220.0);
     }
-    return math.min(shortest * 0.13, 88.0);
+    return math.min(shortest * 0.62, 340.0);
   }
 
   /// Rocket frame width for the current viewport.
@@ -1304,13 +1320,23 @@ class _RocketAnim extends ChangeNotifier {
     return math.min(maxW, byHeight).clamp(96.0, 150.0);
   }
 
-  /// Moon centre — upper sky, clear of the cruising ship.
+  /// Moon centre in screen space (rises from below).
   Offset moonCenter() {
+    final d = moonDiameter();
     final rise = _easeOutCubic(moonRise.clamp(0.0, 1.0));
-    final x = compactHero ? size.width * 0.78 : size.width * 0.76;
-    final restY = compactHero ? size.height * 0.16 : size.height * 0.18;
-    final startY = -moonDiameter() * 0.6;
-    return Offset(x, _lerp(startY, restY, rise));
+    // Compact session: park moon mid-low so the little guy reads on top.
+    final restY = compactHero ? size.height * 0.62 : size.height * 0.78;
+    final startY = size.height + d * 0.55;
+    return Offset(size.width * 0.50, _lerp(startY, restY, rise));
+  }
+
+  /// Where the guy stands once landed (feet on the moon rim).
+  Offset heroLandPad(double frameH) {
+    final c = moonCenter();
+    final r = moonDiameter() * 0.5;
+    // Hero art lives in the upper third of the stacked PNG; park feet on rim.
+    // Landed scale is larger — nudge up so feet stay on the disc.
+    return Offset(c.dx + r * 0.02, c.dy - r - frameH * 0.02);
   }
 
   /// Tiny park target. On phone: centred under the hub gear (SafeArea +
@@ -1359,8 +1385,8 @@ class _RocketAnim extends ChangeNotifier {
 
     final lift = _easeInOut(_clamp01((t - 0.9) / 1.7));
     final bx = _lerp(-size.width * 0.16, 0, lift);
-    // Compact: keep the full guy+ship above the status copy.
-    final cruiseY = compactHero ? -size.height * 0.20 : -size.height * 0.07;
+    // Cruise at true viewport centre (status copy sits below in the pane).
+    const cruiseY = 0.0;
     final by = _lerp(size.height * 0.30, cruiseY, lift);
     final bob = math.sin(t * 2.2) * (compactHero ? 3.0 : 6.0) * _clamp01(t - 2.6);
     final sway = math.sin(t * 1.3) * (compactHero ? 2.0 : 4.0) * _clamp01(t - 2.6);
@@ -1372,7 +1398,7 @@ class _RocketAnim extends ChangeNotifier {
       final halfW = frameW * 0.5;
       final halfH = frameH * 0.5;
       cx = cx.clamp(halfW + 8, size.width - halfW - 8);
-      cy = cy.clamp(halfH + 8, size.height - halfH - 56);
+      cy = cy.clamp(halfH + 8, size.height - halfH - 8);
     }
     rocketScale = 1;
 
@@ -1388,13 +1414,52 @@ class _RocketAnim extends ChangeNotifier {
     }
 
     if (exitT > 0 && landMode) {
-      // Whole ship flies up-right out of frame — no moon landing.
-      final e = (exitT / FloLoadingRocket._landFlyEnd).clamp(0.0, 1.0);
-      final e2 = e * e;
-      final travel = math.max(size.width, size.height) * 1.45;
-      cx += 0.7071 * travel * e2;
-      cy -= 0.7071 * travel * e2;
-      rocketScale = 1;
+      final flyEnd = FloLoadingRocket._landFlyEnd;
+      final moonEnd = FloLoadingRocket._landMoonEnd;
+      final touchEnd = FloLoadingRocket._landTouchEnd;
+
+      if (exitT <= flyEnd) {
+        // 1) Whole ship flies up-right out of frame.
+        final e = (exitT / flyEnd);
+        final e2 = e * e;
+        final travel = math.max(size.width, size.height) * 1.45;
+        cx += 0.7071 * travel * e2;
+        cy -= 0.7071 * travel * e2;
+        rocketScale = 1;
+      } else if (exitT < moonEnd) {
+        // 2) Moon appearing — hero waits just above the top edge.
+        final pad = heroLandPad(frameH);
+        cx = pad.dx;
+        cy = -frameH * 0.55;
+        rocketScale = 0.92;
+      } else if (exitT < touchEnd) {
+        // 3) Guy drops onto the moon — bigger than the cruise ship.
+        final drop =
+            _easeInOut(_clamp01((exitT - moonEnd) / (touchEnd - moonEnd)));
+        final pad = heroLandPad(frameH);
+        final startY = -frameH * 0.55;
+        cx = pad.dx + shakeX * (1 - drop);
+        cy = _lerp(startY, pad.dy, drop) + shakeY * (1 - drop);
+        // Grow into a clear on-moon size, soft squash on touchdown.
+        var scale = _lerp(0.92, 1.12, drop);
+        if (drop > 0.82) {
+          final squash = math.sin(((drop - 0.82) / 0.18) * math.pi);
+          scale *= 1 - 0.07 * squash;
+          cy += 6 * squash;
+        }
+        rocketScale = scale;
+      } else {
+        // 4) Cheer on the moon while holding the lens — hold before handoff.
+        final cele = _clamp01((exitT - touchEnd) / (1 - touchEnd));
+        final pad = heroLandPad(frameH);
+        final hop = math.sin(cele * math.pi * 5.0) *
+            18 *
+            math.exp(-cele * 1.15);
+        final lean = math.sin(cele * math.pi * 2.6) * 4;
+        cx = pad.dx + lean;
+        cy = pad.dy - hop.abs();
+        rocketScale = 1.12 + 0.06 * math.sin(cele * math.pi * 5.0).abs();
+      }
     } else if (exitT > 0) {
       // Boot exit: ease-in up-right off frame.
       final e = exitT * exitT;
@@ -1408,6 +1473,153 @@ class _RocketAnim extends ChangeNotifier {
     final visH = frameH * rocketScale;
     return Rect.fromCenter(center: Offset(cx, cy), width: visW, height: visH);
   }
+}
+
+/// Readable near-side moon for the session-land beat.
+class _MoonDiscPainter extends CustomPainter {
+  const _MoonDiscPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = Offset(size.width / 2, size.height / 2);
+    final r = math.min(size.width, size.height) / 2;
+    if (r <= 1) return;
+
+    canvas.save();
+    canvas.clipPath(Path()..addOval(Rect.fromCircle(center: c, radius: r)));
+
+    // Lit sphere — pale lunar body with cool limb.
+    final body = Paint()
+      ..shader = ui.Gradient.radial(
+        c.translate(-r * 0.28, -r * 0.34),
+        r * 1.15,
+        const [
+          Color(0xFFF4F1E8),
+          Color(0xFFD8D4CA),
+          Color(0xFFA8A59C),
+          Color(0xFF7A7872),
+        ],
+        const [0.0, 0.42, 0.78, 1.0],
+      );
+    canvas.drawCircle(c, r, body);
+
+    // Classic near-side maria (man-in-the-moon).
+    final mare = Paint()..color = const Color(0xFF6A6E78).withValues(alpha: 0.42);
+    void blob(double nx, double ny, double rx, double ry) {
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: Offset(c.dx + nx * r, c.dy + ny * r),
+          width: rx * r * 2,
+          height: ry * r * 2,
+        ),
+        mare,
+      );
+    }
+
+    blob(-0.28, -0.30, 0.34, 0.26); // Imbrium
+    blob(0.18, -0.26, 0.28, 0.24); // Serenitatis
+    blob(0.36, -0.02, 0.26, 0.22); // Tranquillitatis
+    blob(-0.42, 0.06, 0.24, 0.36); // Procellarum
+    blob(-0.06, 0.34, 0.22, 0.14); // Nubium
+    blob(0.22, 0.34, 0.16, 0.12); // Nectaris
+    blob(-0.08, -0.48, 0.36, 0.12); // Frigoris brow
+
+    // Soften maria edges.
+    canvas.drawCircle(
+      c,
+      r,
+      Paint()
+        ..color = const Color(0xFFD8D4CA).withValues(alpha: 0.08)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8),
+    );
+
+    // Craters — dark floor + bright rim.
+    void crater(double nx, double ny, double nr) {
+      final p = Offset(c.dx + nx * r, c.dy + ny * r);
+      final cr = nr * r;
+      canvas.drawCircle(
+        p,
+        cr,
+        Paint()..color = const Color(0xFF4A4E56).withValues(alpha: 0.38),
+      );
+      canvas.drawArc(
+        Rect.fromCircle(center: p, radius: cr * 0.92),
+        0.15 * math.pi,
+        0.85 * math.pi,
+        false,
+        Paint()
+          ..color = const Color(0xFFFFFFF4).withValues(alpha: 0.55)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(1.0, cr * 0.18),
+      );
+    }
+
+    crater(0.42, 0.08, 0.055);
+    crater(-0.12, 0.10, 0.045);
+    crater(0.08, -0.12, 0.04);
+    crater(-0.38, -0.08, 0.05);
+    crater(0.22, 0.48, 0.07); // Tycho-ish
+    crater(-0.28, 0.42, 0.045);
+    crater(0.48, -0.22, 0.035);
+    crater(0.02, 0.22, 0.03);
+    crater(-0.48, 0.28, 0.032);
+    crater(0.32, -0.42, 0.028);
+
+    // Tycho rays
+    final tycho = Offset(c.dx + 0.22 * r, c.dy + 0.48 * r);
+    final ray = Paint()
+      ..color = const Color(0xFFFFFFF6).withValues(alpha: 0.18)
+      ..strokeWidth = math.max(1.0, r * 0.012)
+      ..strokeCap = StrokeCap.round;
+    for (var i = 0; i < 10; i++) {
+      final a = -0.9 + i * 0.22;
+      canvas.drawLine(
+        tycho,
+        Offset(
+          tycho.dx + math.cos(a) * r * 0.55,
+          tycho.dy + math.sin(a) * r * 0.55,
+        ),
+        ray,
+      );
+    }
+    canvas.drawCircle(
+      tycho,
+      r * 0.028,
+      Paint()..color = const Color(0xFFFFFFF6).withValues(alpha: 0.85),
+    );
+
+    // Cool night cast + limb ring.
+    canvas.drawCircle(
+      c,
+      r,
+      Paint()
+        ..shader = ui.Gradient.radial(
+          c,
+          r,
+          [
+            const Color(0x00081020),
+            const Color(0x66081020),
+          ],
+          const [0.62, 1.0],
+        ),
+    );
+
+    canvas.restore();
+
+    // Soft outer halo sits outside the clip.
+    canvas.drawCircle(
+      c,
+      r * 1.06,
+      Paint()
+        ..color = const Color(0x66C8D7F5)
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, r * 0.08)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = r * 0.04,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _MoonDiscPainter oldDelegate) => false;
 }
 
 /// Layered rocket art. [body]/[cape]/[hero] should be cached [Image] widgets.
@@ -1581,23 +1793,22 @@ class _EffectsPainter extends CustomPainter {
       }
     }
 
-    // Soft flashing moon halo (texture itself is a separate Image layer).
+    // Soft moon halo (texture itself is a separate Image layer).
     if (anim.moonEnabled && anim.moonRise > 0.02) {
       final mc = anim.moonCenter();
       final mr = anim.moonDiameter() * 0.5;
-      final flash = anim.moonFlash <= 0 ? 0.7 : anim.moonFlash;
-      final ha = 0.22 * anim.moonRise * flash;
+      final ha = 0.18 * anim.moonRise;
       _glowPaint.shader = ui.Gradient.radial(
         mc,
-        mr * 2.4,
+        mr * 2.2,
         [
           Color.fromRGBO(220, 235, 255, ha),
-          Color.fromRGBO(180, 205, 245, ha * 0.4),
+          Color.fromRGBO(180, 205, 245, ha * 0.45),
           const Color.fromRGBO(200, 215, 245, 0),
         ],
         const [0.35, 0.7, 1.0],
       );
-      canvas.drawCircle(mc, mr * 2.4, _glowPaint);
+      canvas.drawCircle(mc, mr * 2.2, _glowPaint);
       _glowPaint.shader = null;
     }
 

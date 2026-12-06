@@ -1,0 +1,64 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Remote – hold for verb list</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0A0C0E;color:#E8EEF4;font-family:Inter,system-ui,sans-serif;padding:30px}
+h1{font-size:13px;letter-spacing:.14em;color:#6A6E73;margin-bottom:6px}
+p.s{color:#959AA0;font-size:14.5px;margin-bottom:22px;line-height:21px;max-width:1300px}
+.row{display:flex;gap:28px;align-items:flex-start}
+.k{font-size:11px;font-weight:700;letter-spacing:.14em;color:#5A8EAB;margin-bottom:3px}
+.t{font-size:15.5px;font-weight:700;margin-bottom:10px}
+.card{position:relative;width:380px;height:500px;background:#14181C;border:1px solid rgba(255,255,255,.07);border-radius:14px;overflow:hidden}
+.tabs{display:flex;align-items:center;gap:2px;height:32px;padding:0 6px;border-bottom:1px solid rgba(255,255,255,.07)}
+.tab{flex:1;height:24px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:700;letter-spacing:.08em;color:#959AA0}
+.tab.on{background:#20313C;box-shadow:inset 0 0 0 1px #3A6076;color:#CFE7F3}
+.grid{padding:7px;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px}
+.pt{height:62px;border-radius:9px;background:#242B32;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.pt s{text-decoration:none;font-size:7.5px;font-weight:700;color:#959AA0;white-space:nowrap;overflow:hidden;max-width:100%;padding:0 2px}
+.pt b{font-size:19px;font-weight:800}
+.pt.held{background:#16232C;box-shadow:inset 0 0 0 1.5px #8FD3F5,0 0 14px rgba(90,200,250,.35);position:relative;z-index:3}
+.pt.held s{color:#9FC7DB}
+.scrim{position:absolute;inset:32px 0 0 0;background:rgba(6,8,10,.70);z-index:2}
+.pop{position:absolute;z-index:4;width:282px}
+.cats{display:flex;gap:4px;margin-bottom:6px}
+.cat{flex:1 1 auto;padding:0 6px;white-space:nowrap;height:26px;border-radius:7px;background:#161C21;display:flex;align-items:center;justify-content:center;font-size:9.5px;font-weight:700;letter-spacing:.08em;color:#7F8A93;position:relative}
+.cat:after{content:"";position:absolute;left:7px;right:7px;bottom:2px;height:1.5px;border-radius:2px;background:rgba(90,142,171,.45)}
+.cat.on{background:#16232C;color:#E6F6FF}
+.cat.on:after{height:2.5px;background:#8FD3F5;box-shadow:0 0 6px #5AC8FA}
+.cat.pen{flex:0 0 26px;color:#7FB4CF;font-size:11px}
+.cat.pen:after{display:none}
+.list{display:flex;flex-direction:column;gap:4px}
+.it{height:31px;border-radius:8px;background:#161C21;display:flex;align-items:center;padding:0 12px 0 16px;font-size:13.5px;font-weight:600;color:#C3CCD3;position:relative;white-space:nowrap}
+.it:before{content:"";position:absolute;left:5px;top:8px;bottom:8px;width:1.5px;border-radius:2px;background:rgba(90,142,171,.55)}
+.it .n{margin-left:auto;font-size:10px;font-weight:700;color:#4E5860}
+.it.hot{background:linear-gradient(90deg,rgba(90,200,250,.38),rgba(90,200,250,.06) 75%),#161C21;color:#fff;font-weight:700;font-size:14px}
+.it.hot:before{width:3px;left:4px;top:6px;bottom:6px;background:#BDEBFF;box-shadow:0 0 8px #5AC8FA}
+.it.hot .n{color:#9FC7DB}
+.hint{margin-top:7px;height:28px;border-radius:14px;background:#0E1215;border:1px solid rgba(90,142,171,.35);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600}
+.hint em{font-style:normal;color:#8FD3F5}
+.fing{position:absolute;z-index:5;width:30px;height:30px;border-radius:50%;background:rgba(255,255,255,.14);border:1.5px solid rgba(255,255,255,.5);transform:translate(-50%,-50%)}
+.notes{display:grid;grid-template-columns:repeat(3,1fr);gap:30px;margin-top:22px;width:1200px;font-size:13.5px;line-height:20px;color:#959AA0}
+.notes b{color:#E8EEF4;display:block;margin-bottom:3px}
+</style></head><body>
+<h1>FLOFILE REMOTE · HOLD A PLAYER FOR A VERB LIST</h1>
+<p class="s">Same idea as the wheel, as a straight list. Hold a player and a short list of verbs pops up next to the tile, in the HUD style: separate dark rows with a thin teal edge. Slide up or down to pick, slide onto the category strip on top to switch lists, let go to select.</p>
+<div class="row" id="row"></div>
+<div class="notes">
+<div><b>Where it opens</b>Right next to the held tile: beside it if there's room, otherwise above or below, always fully on screen. The held tile stays lit so you can see who you're captioning, and the list never covers it. Holding still and letting go pins the player, as today.</div>
+<div><b>Picking</b>Slide up or down. The row under your thumb lights up (teal glow from the left edge, bright edge bar) with a haptic tick on each row. You can slide past the end of the list and it keeps the nearest row. Let go to select the player and that verb.</div>
+<div><b>Categories</b>A strip of small separate pieces on top: In-game · Goals · Pre · Post · Goalie, with the active one lit. Slide up into the strip and across to switch, and the list below swaps. The pencil at the end opens the editor. Same categories as the wheel.</div>
+</div>
+<script>
+const P=[['Blankenburg',3],['Sissons',15],['MacEwen',19],['Paul',20],['McCabe',22],['Duhaime',24],['Raty',26],['Stecher',28],['Matthews',34],['Mermis',36],['Stolarz',41],['Raddysh',43],['Rielly',44],['Cowan',53],['Bobrovsky',72],['Blueger',73],['Joshua',81],['Marchenko',86],['Nylander',88],['Brisson',90],['Tavares',91],['McKenna',92],['Ekman-Larsson',95],['Roslovic',96]];
+const CATS={'In-game':['Shoots','Skates','Handles the Puck','Battles','Checks','Faceoff','Passes','Goes to the Net'],'Goals':['Scores','Celebrates a Goal','Shoots','Goes to the Net','Bench','Dejection','Looks On','Three Stars'],'Pre':[],'Post':[],'Goalie':[]};
+const tabs='<div class="tabs"><div class="tab on">TOR</div><div class="tab">⚡</div><div class="tab">FLA</div></div>';
+function card(cat,hot,catHot,finger,hint){
+ const grid=`<div class="grid">${P.map(([n,k])=>`<div class="pt ${k==26?'held':''}"><s>${n.toUpperCase()}</s><b>${k}</b></div>`).join('')}</div>`;
+ const cats=Object.keys(CATS).map(c=>`<div class="cat ${c===cat?'on':''}" ${c===catHot?'style="box-shadow:inset 0 0 0 1.5px #8FD3F5"':''}>${c.toUpperCase()}</div>`).join('')+'<div class="cat pen">✎</div>';
+ const list=CATS[cat].map((v,i)=>`<div class="it ${i===hot?'hot':''}">${v}</div>`).join('');
+ return `<div class="card">${tabs}${grid}<div class="scrim"></div><div class="pop" style="left:90px;top:44px"><div class="cats">${cats}</div><div class="list">${list}</div><div class="hint">${hint}</div></div>${finger?`<div class="fing" style="left:${finger[0]}px;top:${finger[1]}px"></div>`:''}</div>`;}
+const C=[['1 · HOLD RATY','List opens beside the tile',card('In-game',null,null,[50,162],'Slide to pick · up for categories')],
+['2 · SLIDE UP INTO THE STRIP','Switch to Goals',card('Goals',null,'Goals',[176,57],'<em>Goals</em>&nbsp;· slide back down to pick')],
+['3 · SLIDE DOWN, LET GO','Raty scores',card('Goals',0,null,[250,91],'Raty&nbsp;<em>scores</em>')]];
+document.getElementById('row').innerHTML=C.map(([k,t,h])=>`<div><div class="k">${k}</div><div class="t">${t}</div>${h}</div>`).join('');
+</script></body></html>

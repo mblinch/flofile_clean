@@ -1,0 +1,60 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Remote – hold for verb wheel</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--tx:#E8EEF4;--t2:#959AA0;--t3:#6A6E73;--acb:#5A8EAB;--acs:#20313C;--ace:#3A6076;--hair:rgba(255,255,255,.07)}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0A0C0E;color:var(--tx);font-family:Inter,system-ui,sans-serif;padding:30px}
+h1{font-size:13px;letter-spacing:.14em;color:var(--t3);margin-bottom:6px}
+p.s{color:var(--t2);font-size:14.5px;margin-bottom:22px;line-height:21px;max-width:1300px}
+.row{display:flex;gap:30px;align-items:flex-start}
+.col{width:380px}
+.k{font-size:11px;font-weight:700;letter-spacing:.14em;color:var(--acb);margin-bottom:3px}
+.t{font-size:15.5px;font-weight:700;margin-bottom:10px}
+.card{position:relative;width:380px;height:460px;background:#14181C;border:1px solid var(--hair);border-radius:14px;overflow:hidden}
+.tabs{display:flex;align-items:center;gap:2px;height:32px;padding:0 6px;border-bottom:1px solid var(--hair)}
+.tab{flex:1;height:24px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:700;letter-spacing:.08em;color:var(--t2)}
+.tab.on{background:var(--acs);box-shadow:inset 0 0 0 1px var(--ace);color:#CFE7F3}
+.grid{padding:7px;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px}
+.pt{height:58px;border-radius:9px;background:#242B32;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.pt s{text-decoration:none;font-size:7.5px;font-weight:700;color:var(--t2);white-space:nowrap;overflow:hidden;max-width:100%;padding:0 2px}
+.pt b{font-size:19px;font-weight:800}
+.scrim{position:absolute;inset:32px 0 0 0;background:rgba(6,8,10,.72);backdrop-filter:blur(2px)}
+svg.wheel{position:absolute;left:0;top:32px;width:380px;height:428px}
+.notes{width:330px;font-size:13.5px;line-height:20px;color:var(--t2)}
+.notes b{color:var(--tx);display:block;margin:14px 0 3px}.notes b:first-child{margin-top:0}
+</style></head><body>
+<h1>FLOFILE REMOTE · HOLD A PLAYER FOR THE VERB WHEEL</h1>
+<p class="s">Weapon-wheel style: hold a player tile and a ring of 8 fave verbs opens around your thumb. Slide toward one (you don't have to land on it exactly — direction is enough), let go, and both the player and the verb are set.</p>
+<div class="row" id="row"></div>
+<script>
+const P=[['Blankenburg',3],['Sissons',15],['MacEwen',19],['Paul',20],['McCabe',22],['Duhaime',24],['Raty',26],['Stecher',28],['Matthews',34],['Mermis',36],['Stolarz',41],['Raddysh',43],['Rielly',44],['Cowan',53],['Bobrovsky',72],['Blueger',73],['Joshua',81],['Marchenko',86],['Nylander',88],['Brisson',90],['Tavares',91],['McKenna',92],['Ekman-Larsson',95],['Roslovic',96]];
+const V=['Shoots','Scores','Celebrates a Goal','Skates','Goes to the Net','Battles','Handles the Puck','Faceoff'];
+const tabs='<div class="tabs"><div class="tab on">TOR</div><div class="tab">⚡</div><div class="tab">FLA</div></div>';
+const grid=`<div class="grid">${P.map(([n,k])=>`<div class="pt"><s>${n.toUpperCase()}</s><b>${k}</b></div>`).join('')}</div>`;
+function wedge(cx,cy,r0,r1,a0,a1){const p=(r,a)=>[cx+r*Math.sin(a),cy-r*Math.cos(a)];const [x0,y0]=p(r1,a0),[x1,y1]=p(r1,a1),[x2,y2]=p(r0,a1),[x3,y3]=p(r0,a0);
+ return `M${x0} ${y0} A${r1} ${r1} 0 0 1 ${x1} ${y1} L${x2} ${y2} A${r0} ${r0} 0 0 0 ${x3} ${y3} Z`}
+function wrapLabel(t){const w=t.split(' ');if(t.length<=10)return[t];const mid=Math.ceil(w.length/2);return[w.slice(0,mid).join(' '),w.slice(mid).join(' ')]}
+function wheel(hot,state){const cx=190,cy=200,r0=52,r1=150,n=8,gap=0.035;let s='';
+ for(let i=0;i<n;i++){const a0=(i-.5)*2*Math.PI/n+gap,a1=(i+.5)*2*Math.PI/n-gap;const h=i===hot;
+  s+=`<path d="${wedge(cx,cy,r0,r1,a0,a1)}" fill="${h?'rgba(90,142,171,.42)':'rgba(24,29,34,.92)'}" stroke="${h?'#7FB4CF':'rgba(255,255,255,.10)'}" stroke-width="${h?2:1}"/>`;
+  const am=i*2*Math.PI/n,lr=(r0+r1)/2+4,lx=cx+lr*Math.sin(am),ly=cy-lr*Math.cos(am);const L=wrapLabel(V[i]);
+  L.forEach((ln,j)=>{s+=`<text x="${lx}" y="${ly+(j-(L.length-1)/2)*15+4}" text-anchor="middle" font-family="Inter" font-size="${h?13.5:12.5}" font-weight="${h?700:600}" fill="${h?'#FFFFFF':'#C9D0D6'}">${ln}</text>`});}
+ // outer tick for hot
+ if(hot!=null){const a0=(hot-.5)*2*Math.PI/n+gap,a1=(hot+.5)*2*Math.PI/n-gap;s+=`<path d="${wedge(cx,cy,r1+3,r1+7,a0,a1)}" fill="#7FB4CF"/>`;
+  const am=hot*2*Math.PI/n;s+=`<line x1="${cx}" y1="${cy}" x2="${cx+118*Math.sin(am)}" y2="${cy-118*Math.cos(am)}" stroke="rgba(127,180,207,.8)" stroke-width="2"/><circle cx="${cx+118*Math.sin(am)}" cy="${cy-118*Math.cos(am)}" r="15" fill="rgba(255,255,255,.14)" stroke="rgba(255,255,255,.45)" stroke-width="1.5"/>`;}
+ // centre
+ s+=`<circle cx="${cx}" cy="${cy}" r="${r0-6}" fill="#101418" stroke="${hot==null?'#5A8EAB':'rgba(255,255,255,.12)'}" stroke-width="${hot==null?2:1}"/>`;
+ s+=`<text x="${cx}" y="${cy-14}" text-anchor="middle" font-family="Inter" font-size="8.5" font-weight="700" letter-spacing="1" fill="#9FC7DB">MATTHEWS</text><text x="${cx}" y="${cy+8}" text-anchor="middle" font-family="Inter" font-size="22" font-weight="800" fill="#fff">34</text>`;
+ s+=`<text x="${cx}" y="${cy+24}" text-anchor="middle" font-family="Inter" font-size="8.5" font-weight="600" fill="${hot==null?'#7FB4CF':'#6A6E73'}">${hot==null?'release = pin':''}</text>`;
+ // caption preview line
+ const verb=hot==null?'':V[hot].toLowerCase();
+ s+=`<rect x="30" y="${cy+168}" width="320" height="34" rx="10" fill="rgba(16,20,24,.95)" stroke="rgba(255,255,255,.08)"/>`;
+ s+=`<text x="190" y="${cy+189}" text-anchor="middle" font-family="Inter" font-size="12.5" font-weight="600" fill="#E8EEF4">${hot==null?'Hold still to pin · slide to pick a verb':`Matthews <tspan fill="#8EC8E6">${verb}</tspan>`}</text>`;
+ return `<svg class="wheel" viewBox="0 0 380 428">${s}</svg>`;}
+const cards=[['1 · HOLD','Wheel opens around the thumb',null],['2 · SLIDE','Direction picks the verb',1],['3 · SLIDE ON','Any wedge, live preview',2]];
+document.getElementById('row').innerHTML=cards.map(([k,t,h])=>`<div class="col"><div class="k">${k}</div><div class="t">${t}</div><div class="card">${tabs}${grid}<div class="scrim"></div>${wheel(h)}</div></div>`).join('');
+document.getElementById('row').insertAdjacentHTML('afterend',`<div class="notes" style="width:1200px;display:grid;grid-template-columns:repeat(3,1fr);gap:30px;margin-top:22px">
+<div><b>Hold</b>Hold a player for about a third of a second. A light tap of haptic, the grid dims and the wheel opens centred on the card, with the player in the middle. Holding still and letting go pins the player, exactly like today.</div>
+<div><b>Slide</b>Move your thumb out in any direction. The wedge in that direction lights up teal (you don't need to reach the words, past the centre ring is enough). A tick of haptic as you cross into each new wedge. A line under the wheel previews "Matthews scores".</div>
+<div><b>Let go</b>Release on a wedge: the player and that verb are both selected and the caption updates. Slide back into the centre and let go to cancel. The 8 verbs are the first 8 of the faves strip currently showing.</div></div>`);
+</script></body></html>

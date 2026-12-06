@@ -1,0 +1,76 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Remote – verb wheel styles</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0A0C0E;color:#E8EEF4;font-family:Inter,system-ui,sans-serif;padding:30px}
+h1{font-size:13px;letter-spacing:.14em;color:#6A6E73;margin-bottom:6px}
+p.s{color:#959AA0;font-size:14.5px;margin-bottom:22px;line-height:21px;max-width:1400px}
+.row{display:grid;grid-template-columns:repeat(1,370px);gap:30px}
+.k{font-size:11px;font-weight:700;letter-spacing:.14em;color:#5A8EAB;margin-bottom:3px}
+.t{font-size:15.5px;font-weight:700;margin-bottom:5px}
+.d{font-size:12.5px;line-height:18px;color:#959AA0;min-height:74px;margin-bottom:10px}
+.stage{width:370px;height:400px;border-radius:14px;background:#0F1316;border:1px solid rgba(255,255,255,.07);overflow:hidden}
+</style></head><body>
+<h1>FLOFILE REMOTE · VERB WHEEL · HUD RIM</h1>
+<p class="s">The HUD rim look with the separated pieces back: solid dark wedges and category segments with even gaps, and the glowing teal arc on each outer edge.</p>
+<div class="row" id="row"></div>
+<script>
+const D=Math.PI/180,pt=(cx,cy,r,a)=>[cx+r*Math.sin(a),cy-r*Math.cos(a)];
+function pw(cx,cy,r0,r1,a0,a1,half){const o0=Math.asin(Math.min(.99,half/r0)),o1=Math.asin(Math.min(.99,half/r1));const lg=(a1-a0)>Math.PI?1:0;
+ const [x0,y0]=pt(cx,cy,r1,a0+o1),[x1,y1]=pt(cx,cy,r1,a1-o1),[x2,y2]=pt(cx,cy,r0,a1-o0),[x3,y3]=pt(cx,cy,r0,a0+o0);
+ return `M${x0} ${y0} A${r1} ${r1} 0 ${lg} 1 ${x1} ${y1} L${x2} ${y2} A${r0} ${r0} 0 ${lg} 0 ${x3} ${y3} Z`}
+function arcP(cx,cy,r,a0,a1){const [x0,y0]=pt(cx,cy,r,a0),[x1,y1]=pt(cx,cy,r,a1);return `M${x0} ${y0} A${r} ${r} 0 0 1 ${x1} ${y1}`}
+const V=['Scores','Celebrates a Goal','Shoots','Goes to the Net','Bench','Dejection','Looks On','Three Stars'];
+const SPLIT={'Celebrates a Goal':['Celebrates','a Goal'],'Goes to the Net':['Goes to','the Net'],'Three Stars':['Three','Stars']};
+const CATS=['In-game','Goals','Pre','Post','Goalie'];
+const HOT=0,CUR='Goals';
+const ST={};
+function render(key,id,arcMode){const cx=185,cy=214,r0=46,r1=120,RA=128,R0=136,R1=160;let s=`<defs>
+ <filter id="g${id}" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="4"/></filter>
+ <radialGradient id="hf${id}" cx="${cx}" cy="${cy}" r="${r1}" gradientUnits="userSpaceOnUse"><stop offset=".35" stop-color="#5AC8FA" stop-opacity="0"/><stop offset="1" stop-color="#5AC8FA" stop-opacity=".38"/></radialGradient>
+ <radialGradient id="wf${id}" cx="${cx}" cy="${cy}" r="${r1}" gradientUnits="userSpaceOnUse"><stop offset=".35" stop-color="#5A8EAB" stop-opacity="0"/><stop offset="1" stop-color="#5A8EAB" stop-opacity=".10"/></radialGradient>
+ <radialGradient id="ws${id}" cx="${cx}" cy="${cy}" r="${r1}" gradientUnits="userSpaceOnUse"><stop offset=".35" stop-color="#5A8EAB" stop-opacity=".12"/><stop offset="1" stop-color="#7FB4CF" stop-opacity=".55"/></radialGradient>
+ </defs>`;
+ const n=V.length,start=-85,span=170,pen=15,segW=(span-pen)/CATS.length,gap=2;
+ const curI=CATS.indexOf(CUR);
+ // category ring
+ CATS.forEach((c,i)=>{const a0=(start+i*segW)*D,a1=a0+segW*D;const on=c===CUR;
+  if(key==='rim'){ // outer arc only
+   s+=`<path d="${pw(cx,cy,R0,R1,a0,a1,3)}" fill="${on?'#16232C':'#161C21'}"/>`;
+   s+=`<path d="${arcP(cx,cy,R1-2,a0+2*D,a1-2*D)}" fill="none" stroke="${on?'#8FD3F5':'rgba(90,142,171,.45)'}" stroke-width="${on?3:1.5}" stroke-linecap="round"/>`;
+   if(on)s+=`<path d="${arcP(cx,cy,R1-2,a0+1.2*D,a1-1.2*D)}" fill="none" stroke="#5AC8FA" stroke-width="5" opacity=".55" filter="url(#g${id})"/>`;
+  } else {
+   s+=`<path d="${pw(cx,cy,R0,R1,a0,a1,gap)}" fill="${on?'rgba(90,200,250,.10)':'#0E1215'}" stroke="${on?'#8FD3F5':'rgba(90,142,171,.30)'}" stroke-width="${on?1.5:1}"/>`;
+   if(on)s+=`<path d="${pw(cx,cy,R0,R1,a0,a1,gap)}" fill="none" stroke="#5AC8FA" stroke-width="3" opacity=".45" filter="url(#g${id})"/>`;}
+  s+=`<path id="a${id}${i}" d="${arcP(cx,cy,(R0+R1)/2-4,a0,a1)}" fill="none"/><text font-family="Inter" font-size="10" font-weight="${on?800:600}" letter-spacing=".9" fill="${on?'#E6F6FF':'#7F8A93'}"><textPath href="#a${id}${i}" startOffset="50%" text-anchor="middle">${c.toUpperCase()}</textPath></text>`;});
+ {const a0=(start+CATS.length*segW)*D,a1=a0+pen*D;const [px,py]=pt(cx,cy,(R0+R1)/2,(a0+a1)/2);
+  if(key!=='rim')s+=`<path d="${pw(cx,cy,R0,R1,a0,a1,gap)}" fill="#0E1215" stroke="rgba(90,142,171,.30)"/>`;
+  if(key==='rim')s+=`<path d="${pw(cx,cy,R0,R1,a0,a1,3)}" fill="#161C21"/>`;s+=`<path transform="translate(${px-6} ${py-6})" d="M2 10 L2 12 L4 12 L11 5 L9 3 Z" fill="none" stroke="#7FB4CF" stroke-width="1.4" stroke-linejoin="round"/>`;}
+ // ARC LINE between ring and wheel
+ if(arcMode==='plain'){const a0=start*D,a1=(start+span)*D;s+=`<path d="${arcP(cx,cy,RA,a0,a1)}" fill="none" stroke="rgba(127,180,207,.35)" stroke-width="1"/>`;}
+ // wedges
+ for(let i=0;i<n;i++){const a0=(i-.5)*2*Math.PI/n,a1=(i+.5)*2*Math.PI/n,h=i===HOT,am=i*2*Math.PI/n;
+  if(key==='rim'){
+   s+=`<path d="${pw(cx,cy,r0,r1,a0,a1,3)}" fill="#161C21"/>`;
+   if(h)s+=`<path d="${pw(cx,cy,r0,r1,a0,a1,3)}" fill="url(#hf${id})"/>`;
+   s+=`<path d="${arcP(cx,cy,r1-1.5,a0+2.5*D,a1-2.5*D)}" fill="none" stroke="${h?'#BDEBFF':'rgba(90,142,171,.55)'}" stroke-width="${h?3:1.5}" stroke-linecap="round"/>`;
+   if(h)s+=`<path d="${arcP(cx,cy,r1-1.5,a0+2.5*D,a1-2.5*D)}" fill="none" stroke="#5AC8FA" stroke-width="6" opacity=".6" filter="url(#g${id})"/>`;
+  } else if(key==='grad'){
+   if(h)s+=`<path d="${pw(cx,cy,r0,r1,a0,a1,gap)}" fill="none" stroke="#5AC8FA" stroke-width="4" opacity=".5" filter="url(#g${id})"/>`;
+   s+=`<path d="${pw(cx,cy,r0,r1,a0,a1,gap)}" fill="${h?`url(#hf${id})`:`url(#wf${id})`}" stroke="${h?'#BDEBFF':`url(#ws${id})`}" stroke-width="${h?1.6:1}"/>`;
+   if(h)s+=`<path d="${arcP(cx,cy,r1-1,a0+2*D,a1-2*D)}" fill="none" stroke="#E6F6FF" stroke-width="2.5" stroke-linecap="round"/>`;
+  } else { // duo
+   s+=`<path d="${pw(cx,cy,r0,r1,a0,a1,gap)}" fill="${h?'#163445':'#12171B'}" stroke="${h?'#8FD3F5':'rgba(255,255,255,.05)'}" stroke-width="${h?1.6:1}"/>`;
+   if(h)s+=`<path d="${pw(cx,cy,r0,r1,a0,a1,gap)}" fill="none" stroke="#5AC8FA" stroke-width="3" opacity=".5" filter="url(#g${id})"/>`;
+   s+=`<path d="${arcP(cx,cy,r1-4,a0+3*D,a1-3*D)}" fill="none" stroke="${h?'#8FD3F5':'rgba(90,142,171,.5)'}" stroke-width="1.4" stroke-linecap="round"/>`;
+  }
+  const [lx,ly]=pt(cx,cy,(r0+r1)/2+2,am);const L=SPLIT[V[i]]||[V[i]];
+  L.forEach((ln,j)=>s+=`<text x="${lx}" y="${ly+4+(j-(L.length-1)/2)*14}" text-anchor="middle" font-family="Inter" font-size="${h?13:12}" font-weight="${h?700:600}" fill="${h?'#FFFFFF':'#B7C1C9'}">${ln}</text>`);}
+ // centre
+ s+=`<circle cx="${cx}" cy="${cy}" r="${r0-7}" fill="#0B0E10" stroke="#8FD3F5" stroke-width="1.4"/><circle cx="${cx}" cy="${cy}" r="${r0-7}" fill="none" stroke="#5AC8FA" stroke-width="3" opacity=".4" filter="url(#g${id})"/>`;
+ s+=`<text x="${cx}" y="${cy-10}" text-anchor="middle" font-family="Inter" font-size="7.5" font-weight="700" letter-spacing="1" fill="#9FC7DB">MATTHEWS</text><text x="${cx}" y="${cy+10}" text-anchor="middle" font-family="Inter" font-size="21" font-weight="800" fill="#fff">34</text>`;
+ s+=`<rect x="55" y="${cy+150}" width="260" height="28" rx="14" fill="#0E1215" stroke="rgba(90,142,171,.35)"/><text x="185" y="${cy+168}" text-anchor="middle" font-family="Inter" font-size="12" font-weight="600" fill="#E8EEF4">Matthews <tspan fill="#8FD3F5">scores</tspan></text>`;
+ return `<svg viewBox="0 0 370 400" width="370" height="400">${s}</svg>`;}
+const O=[['rim','HUD RIM · SEPARATED PIECES','Every verb and category is its own dark piece with an even gap around it, and a glowing teal arc on its outer edge. The piece under your thumb fills with a teal glow rising from the edge. No arc line between the categories and the wheel.','none']];
+document.getElementById('row').innerHTML=O.map(([k,t,d,am],i)=>`<div><div class="k">${t.split(' · ')[0]}</div><div class="t">${t.split(' · ')[1].replace(' (RECOMMENDED)','')}${t.includes('RECOMMENDED')?' <span style="font-size:11px;color:#5A8EAB;letter-spacing:.1em">MY PICK</span>':''}</div><div class="d">${d}</div><div class="stage">${render(k,i,am)}</div></div>`).join('');
+</script></body></html>

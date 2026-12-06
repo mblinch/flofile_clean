@@ -1,13 +1,17 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io' show Platform;
 
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:universal_ble/universal_ble.dart';
 
+import '../auth_service.dart';
 import '../preferences_service.dart';
 import 'remote_protocol.dart';
+import 'wheel_categories.dart';
 
 class RemoteHostCandidate {
   const RemoteHostCandidate({
@@ -270,11 +274,27 @@ class BluetoothRemoteClient extends ChangeNotifier {
     }
   }
 
+  static const _deviceInfoChannel = MethodChannel('caption_writer/device_info');
+
   /// Best-effort friendly name for the phone/remote shown on the desktop host.
   Future<String> _localDeviceLabel() async {
+    String? prettify(String? raw) {
+      var name = (raw ?? '').trim();
+      if (name.isEmpty) return null;
+      name = name.replaceAll(
+        RegExp(r'\.local$', caseSensitive: false),
+        '',
+      );
+      if (name.contains('-') || name.contains('_')) {
+        name = name.replaceAll(RegExp(r'[-_]+'), ' ');
+      }
+      name = name.replaceAll(RegExp(r'\s+'), ' ').trim();
+      return name.isEmpty ? null : name;
+    }
+
     bool useful(String? raw) {
-      final name = (raw ?? '').trim();
-      if (name.isEmpty) return false;
+      final name = prettify(raw);
+      if (name == null) return false;
       final lower = name.toLowerCase();
       const junk = {
         'localhost',
@@ -292,33 +312,97 @@ class BluetoothRemoteClient extends ChangeNotifier {
       return true;
     }
 
+    Future<void> remember(String label) async {
+      try {
+        final prefs = await PreferencesService.getInstance();
+        await prefs.saveBluetoothRemoteDeviceLabel(label);
+      } catch (_) {}
+    }
+
+    String? fromPersonName(String? raw) {
+      final person = (raw ?? '').trim();
+      if (person.isEmpty) return null;
+      final first = person.split(RegExp(r'\s+')).first.trim();
+      if (first.isEmpty || first.length > 24) return null;
+      final possessive =
+          first.toLowerCase().endsWith('s') ? "$first'" : "$first's";
+      if (defaultTargetPlatform == TargetPlatform.iOS) {
+        return '$possessive iPhone';
+      }
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        return '$possessive phone';
+      }
+      return '$possessive device';
+    }
+
+    // 1) Native user-assigned name (iOS entitlement) / device_info_plus.
     try {
+      if (defaultTargetPlatform == TargetPlatform.iOS) {
+        final native = prettify(
+          await _deviceInfoChannel.invokeMethod<String>('getUserDeviceName'),
+        );
+        if (useful(native)) {
+          await remember(native!);
+          return native;
+        }
+      }
       final plugin = DeviceInfoPlugin();
       if (defaultTargetPlatform == TargetPlatform.iOS) {
         final ios = await plugin.iosInfo;
-        final name = ios.name.trim();
-        if (useful(name)) return name;
+        final name = prettify(ios.name);
+        if (useful(name)) {
+          await remember(name!);
+          return name;
+        }
       } else if (defaultTargetPlatform == TargetPlatform.android) {
         final android = await plugin.androidInfo;
-        final name = (android.name.trim().isNotEmpty
-                ? android.name
-                : android.model)
-            .trim();
-        if (useful(name)) return name;
-        if (android.model.trim().isNotEmpty) return android.model.trim();
+        final name = prettify(
+          android.name.trim().isNotEmpty ? android.name : android.model,
+        );
+        if (useful(name)) {
+          await remember(name!);
+          return name;
+        }
+        final model = prettify(android.model);
+        if (model != null && model.isNotEmpty) {
+          await remember(model);
+          return model;
+        }
       } else if (defaultTargetPlatform == TargetPlatform.macOS) {
         final mac = await plugin.macOsInfo;
-        final name = mac.computerName.trim();
-        if (useful(name)) return name;
+        final name = prettify(mac.computerName);
+        if (useful(name)) {
+          await remember(name!);
+          return name;
+        }
       }
     } catch (_) {}
 
+    // 2) Hostname — often "Marks-iPhone" when UIDevice name is locked down.
     try {
-      final host = Platform.localHostname.trim().replaceAll(
-        RegExp(r'\.local$', caseSensitive: false),
-        '',
-      );
-      if (useful(host)) return host;
+      final host = prettify(Platform.localHostname);
+      if (useful(host)) {
+        await remember(host!);
+        return host;
+      }
+    } catch (_) {}
+
+    // 3) Previously saved good label from this phone.
+    try {
+      final prefs = await PreferencesService.getInstance();
+      final remembered = prettify(await prefs.getBluetoothRemoteDeviceLabel());
+      if (useful(remembered)) return remembered!;
+    } catch (_) {}
+
+    // 4) Signed-in account → "Mark's iPhone".
+    try {
+      final user = AuthService.instance.currentUser;
+      final fromAuth = fromPersonName(user?.displayName) ??
+          fromPersonName(user?.email?.split('@').first);
+      if (useful(fromAuth)) {
+        await remember(fromAuth!);
+        return fromAuth;
+      }
     } catch (_) {}
 
     switch (defaultTargetPlatform) {
@@ -651,6 +735,17 @@ class BluetoothRemoteClient extends ChangeNotifier {
     session = session.copyWith(quickVerbs: keys);
     notifyListeners();
     return send(RemoteCommand.verbQuick(key));
+  }
+
+  Future<void> setWheelCategories(List<WheelCategory> categories) {
+    final cats = categories.take(6).toList(growable: false);
+    session = session.copyWith(wheelCategories: cats);
+    notifyListeners();
+    return send(
+      RemoteCommand.setWheelCategories(
+        jsonEncode(encodeWheelCategories(cats)),
+      ),
+    );
   }
 
   Future<void> clearCaption() => send(RemoteCommand.clear);

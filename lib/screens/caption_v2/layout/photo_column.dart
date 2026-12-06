@@ -516,10 +516,13 @@ class _PhotoCard extends StatelessWidget {
                           ),
                   ),
                   if (shown != null) ...[
+                    // Explicit width so the centered hit target stays on the
+                    // 40px arrow — not the full preview (blocks loupe hover).
                     Positioned(
                       left: 12,
                       top: 0,
                       bottom: 0,
+                      width: 40,
                       child: Center(
                         child: PhotoSaveArrow(
                           direction: AxisDirection.left,
@@ -531,6 +534,7 @@ class _PhotoCard extends StatelessWidget {
                       right: 12,
                       top: 0,
                       bottom: 0,
+                      width: 40,
                       child: Center(
                         child: PhotoSaveArrow(
                           direction: AxisDirection.right,
@@ -762,11 +766,15 @@ class _PhotoLoupePreviewState extends State<PhotoLoupePreview>
     _holdAnim.addListener(() {
       if (mounted) setState(() {});
     });
+    // Global route: ignores Stack overlays / ClickHandCursor stealing
+    // MouseRegion hover. Loupe follows the pointer whenever it's over us.
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_onGlobalPointer);
     _loadBytes();
   }
 
   @override
   void dispose() {
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_onGlobalPointer);
     _holdTimer?.cancel();
     _loupeOcrTimer?.cancel();
     _holdAnim.dispose();
@@ -774,6 +782,36 @@ class _PhotoLoupePreviewState extends State<PhotoLoupePreview>
   }
 
   JerseyOcrSuggestion? _verbAnchor;
+
+  void _onGlobalPointer(PointerEvent event) {
+    if (!mounted) return;
+    if (widget.editSession.cropping) return;
+
+    if (event is PointerHoverEvent) {
+      _hoverFromGlobal(event.position);
+      return;
+    }
+    if (event is PointerMoveEvent && _pointerDown) {
+      _hoverFromGlobal(event.position);
+      if (_holdAnim.value > 0) _scheduleLoupeOcr();
+      return;
+    }
+    if (event is PointerUpEvent || event is PointerCancelEvent) {
+      if (_pointerDown) _cancelHold();
+    }
+  }
+
+  void _hoverFromGlobal(Offset global) {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize || !box.attached) return;
+    final local = box.globalToLocal(global);
+    if ((Offset.zero & box.size).contains(local)) {
+      _setCursor(local);
+    } else if (!_pointerDown) {
+      _cancelHold();
+      _setCursor(null);
+    }
+  }
 
   @override
   void didUpdateWidget(covariant PhotoLoupePreview oldWidget) {
@@ -819,7 +857,6 @@ class _PhotoLoupePreviewState extends State<PhotoLoupePreview>
         !widget.editSession.cropFor(widget.path).isFull) {
       return;
     }
-    // MouseRegion.onHover often stops while a button is held; keep tracking.
     _setCursor(event.localPosition);
     if (_pointerDown && _holdAnim.value > 0) {
       _scheduleLoupeOcr();
@@ -981,14 +1018,10 @@ class _PhotoLoupePreviewState extends State<PhotoLoupePreview>
             (overImage || _pointerDown);
         final sampleAt = showLoupe ? _clampToRect(cursor, imageRect) : null;
 
+        // Hover position comes from the global pointer route (see initState).
+        // MouseRegion here is only for the zoom cursor chrome.
         return MouseRegion(
           cursor: SystemMouseCursors.zoomIn,
-          onHover: (event) => _setCursor(event.localPosition),
-          onExit: (_) {
-            if (_pointerDown) return;
-            _cancelHold();
-            _setCursor(null);
-          },
           child: Listener(
             onPointerDown: _onPointerDown,
             onPointerMove: _onPointerMove,

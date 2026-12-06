@@ -1097,13 +1097,6 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     if (mounted) setState(() {});
   }
 
-  void _toggleDesktopLayoutMode() {
-    final next = _desktopLayoutModeValue == DesktopLayoutMode.captioning
-        ? DesktopLayoutMode.bigPicture
-        : DesktopLayoutMode.captioning;
-    unawaited(_setDesktopLayoutMode(next));
-  }
-
   void _onRemoteOpenedFromPhone() {
     if (_phoneUi) return;
     unawaited(_enterBigPictureForRemote());
@@ -1155,26 +1148,6 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     unawaited(_enterBigPictureForRemote());
   }
 
-  bool _handleBigPictureShortcut(KeyEvent event) {
-    if (_phoneUi || event is! KeyDownEvent) return false;
-    if (_controller.sessionLoading || !_controller.sessionReady) return false;
-    if (captionV2FocusIsEditable()) return false;
-    if (_burstPopoverOpen ||
-        _burstSaveDialogOpen ||
-        _captionIptcDialogOpen ||
-        _serialBylinesPromptOpen) {
-      return false;
-    }
-    final keys = HardwareKeyboard.instance;
-    if (keys.isMetaPressed || keys.isControlPressed || keys.isAltPressed ||
-        keys.isShiftPressed) {
-      return false;
-    }
-    if (event.logicalKey != LogicalKeyboardKey.keyB) return false;
-    _toggleDesktopLayoutMode();
-    return true;
-  }
-
   Future<void> _setNativeJerseyShortcutsEnabled(bool enabled) async {
     if (defaultTargetPlatform != TargetPlatform.macOS) return;
     try {
@@ -1218,9 +1191,10 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     // key is consumed (avoids macOS beeps when focus is mid-rebuild).
     if (_handleFirebarEscape(event)) return true;
     if (_searchFocus.hasFocus && _handleFirebarMenuKey(event)) return true;
-    if (_handleBigPictureShortcut(event)) return true;
     if (_handleJerseySideChoiceKey(event)) return true;
     if (_handlePlayerCodeKey(event)) return true;
+    // Tab / Space outside the Shortcuts focus tree (same pattern as save).
+    if (_handleTeamColumnHardwareKey(event)) return true;
 
     if (_controller.searchOpen) return false;
     if (event is! KeyUpEvent || _jerseyBuffer.isEmpty) return false;
@@ -1705,6 +1679,66 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
         curve: Curves.easeOut,
       );
     }
+  }
+
+  /// Tab / ⇧Tab: Home ↔ Away. Space: Verbs.
+  ///
+  /// Hardware path so keys work when focus is outside the Shortcuts tree.
+  /// In Big Picture the remote also handles these and syncs via columnFocus.
+  bool _handleTeamColumnHardwareKey(KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return false;
+    if (_phoneUi) return false;
+    if (_controller.sessionLoading || !_controller.sessionReady) return false;
+    if (captionV2FocusIsEditable()) return false;
+    if (_controller.searchOpen || _searchFocus.hasFocus) return false;
+    if (_burstPopoverOpen ||
+        _burstSaveDialogOpen ||
+        _captionIptcDialogOpen ||
+        _serialBylinesPromptOpen) {
+      return false;
+    }
+    final keys = HardwareKeyboard.instance;
+    if (keys.isMetaPressed || keys.isControlPressed || keys.isAltPressed) {
+      return false;
+    }
+    final key = event.logicalKey;
+    final isTab = key == LogicalKeyboardKey.tab;
+    final isSpace = key == LogicalKeyboardKey.space;
+    if (!isTab && !isSpace) return false;
+    // HardwareKeyboard invokes every handler. In Big Picture the remote
+    // already toggles Home↔Away / Verbs — if we also set columnFocus, the
+    // remote listener follows it onto Verbs (autoAdvance / this Space path).
+    if (_desktopBigPicture) return true;
+    if (isTab) {
+      _cycleTeamColumnFocus(keys.isShiftPressed ? -1 : 1);
+      return true;
+    }
+    _focusVerbsColumn();
+    return true;
+  }
+
+  void _cycleTeamColumnFocus(int delta) {
+    final c = _controller;
+    if (c.singleTeamMode) {
+      const order = [0, 3];
+      var i = order.indexOf(c.columnFocus);
+      if (i < 0) i = 0;
+      _setColumnFocus(order[(i + delta + order.length) % order.length]);
+      return;
+    }
+    final int next;
+    if (c.columnFocus == 0) {
+      next = 2;
+    } else if (c.columnFocus == 2) {
+      next = 0;
+    } else {
+      next = delta > 0 ? 2 : 0;
+    }
+    _setColumnFocus(next);
+  }
+
+  void _focusVerbsColumn() {
+    _setColumnFocus(1);
   }
 
   void _openSearch() {
@@ -2728,8 +2762,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       final showJersey =
           c.sessionLoading && !landing && c.awaitingJerseyColors;
       // Continuous launch rocket paints under the hub — keep this pane clear
-      // through the moon-land finale so "Let's go!" doesn't sit on an opaque
-      // ground that hides the guy on the moon.
+      // through the moon-land finale so the landing isn't covered by chrome.
       final sharedRocket = FloLoadingRocket.hasActive;
       final clearBg =
           sharedRocket || FloLaunchRoot.hubStarfield.value || landing;
@@ -3055,22 +3088,21 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
               return null;
             },
           ),
-          CycleColumnIntent: CaptionV2GuardedAction<CycleColumnIntent>(
+          // Not guarded — must consume Tab/Space so WidgetsApp NextFocusIntent
+          // cannot walk Home → Verbs → Away (that looked like paging Verbs).
+          CycleColumnIntent: CallbackAction<CycleColumnIntent>(
             onInvoke: (intent) {
-              if (!c.singleTeamMode) {
-                const columns = 4;
-                _setColumnFocus(
-                  (c.columnFocus + intent.delta + columns) % columns,
-                );
-                return null;
-              }
-              // Home → verbs → thumbnails (skip away).
-              const order = [0, 1, 3];
-              var i = order.indexOf(c.columnFocus);
-              if (i < 0) i = 1;
-              final next =
-                  order[(i + intent.delta + order.length) % order.length];
-              _setColumnFocus(next);
+              if (captionV2FocusIsEditable()) return null;
+              if (_desktopBigPicture) return null;
+              _cycleTeamColumnFocus(intent.delta);
+              return null;
+            },
+          ),
+          FocusVerbsIntent: CallbackAction<FocusVerbsIntent>(
+            onInvoke: (intent) {
+              if (captionV2FocusIsEditable()) return null;
+              if (_phoneUi || _desktopBigPicture) return null;
+              _focusVerbsColumn();
               return null;
             },
           ),
@@ -3534,7 +3566,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       headerActions: FreeformPill(
         on: c.freeformMode,
         onTap: toggleFreeform,
-        height: 22,
+        height: 30,
       ),
       fullCaption: captionText,
       multiWriteCount: multiWriteCount,
@@ -3978,94 +4010,58 @@ class _UnifiedTitleBar extends StatelessWidget {
     final t = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
     final trafficInset =
         defaultTargetPlatform == TargetPlatform.macOS ? kFloTrafficLightInset : 12.0;
-    return ValueListenableBuilder<bool>(
-      valueListenable: AdminService.previewAsNonAdmin,
-      builder: (context, previewAsNonAdmin, _) {
-        final adminOn =
-            AdminService.isActuallyAdminSync() && !previewAsNonAdmin;
-        return AnimatedBuilder(
-          animation: controller,
-          builder: (context, _) {
-            final topInset = MediaQuery.viewPaddingOf(context).top;
-            return Material(
+    return AnimatedBuilder(
+      animation: controller,
+      builder: (context, _) {
+        final topInset = MediaQuery.viewPaddingOf(context).top;
+        return Material(
+          color: FfTokens.nocturneBg,
+          child: Container(
+            height: kFloUnifiedTitleBarHeight + topInset,
+            padding: EdgeInsets.only(top: topInset),
+            decoration: BoxDecoration(
               color: FfTokens.nocturneBg,
-              child: Container(
-                height: kFloUnifiedTitleBarHeight + topInset,
-                padding: EdgeInsets.only(top: topInset),
-                decoration: BoxDecoration(
-                  color: FfTokens.nocturneBg,
-                  border: Border(
-                    bottom: BorderSide(
-                      color: FfTokens.nocturneTx.withValues(alpha: 0.08),
-                    ),
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    SizedBox(width: trafficInset),
-                    Container(
-                      width: 1,
-                      height: 18,
-                      color: FfTokens.nocturneLn2,
-                    ),
-                    const SizedBox(width: 12),
-                    _TitleMatchup(controller: controller),
-                    const SizedBox(width: 14),
-                    _TitleGameInfoButton(controller: controller),
-                    const SizedBox(width: 12),
-                    Container(
-                      width: 1,
-                      height: 18,
-                      color: FfTokens.nocturneLn2,
-                    ),
-                    const SizedBox(width: 12),
-                    _TitleNewSessionButton(
-                      onTap: () => unawaited(_confirmNewSession(context)),
-                    ),
-                    Expanded(
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.translucent,
-                        onPanStart: (_) => unawaited(_startDrag()),
-                        child: const SizedBox.expand(),
-                      ),
-                    ),
-                    const _TitleRemoteReadyButton(),
-                    const SizedBox(width: 12),
-                    _TitleDesktopLayoutToggle(
-                      modeListenable: desktopLayoutMode,
-                      onChanged: onDesktopLayoutModeChanged,
-                    ),
-                    const SizedBox(width: 12),
-                    if (AdminService.isActuallyAdminSync()) ...[
-                      _TitleAdminToggle(adminOn: adminOn),
-                      if (adminOn) ...[
-                        const SizedBox(width: 12),
-                        _TitleViewportGroup(
-                          tokens: t,
-                          onToggleMobileLayout: onToggleMobileLayout,
-                        ),
-                      ],
-                      const SizedBox(width: 12),
-                      Container(
-                        width: 1,
-                        height: 18,
-                        color: FfTokens.nocturneLn2,
-                      ),
-                      const SizedBox(width: 12),
-                    ],
-                    _TitleAccountChip(
-                      tokens: t,
-                      controller: controller,
-                      onOpenSettings: () =>
-                          _TopChrome._openPreferences(context, controller),
-                      onAdminClosed: () => _onAdminClosed(context),
-                    ),
-                    const SizedBox(width: 10),
-                  ],
+              border: Border(
+                bottom: BorderSide(
+                  color: FfTokens.nocturneTx.withValues(alpha: 0.08),
                 ),
               ),
-            );
-          },
+            ),
+            child: Row(
+              children: [
+                SizedBox(width: trafficInset),
+                Container(
+                  width: 1,
+                  height: 18,
+                  color: FfTokens.nocturneLn2,
+                ),
+                const SizedBox(width: 12),
+                _TitleMatchup(controller: controller),
+                Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onPanStart: (_) => unawaited(_startDrag()),
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+                const _TitleRemoteReadyButton(),
+                const SizedBox(width: 12),
+                _TitleAccountChip(
+                  tokens: t,
+                  controller: controller,
+                  desktopLayoutMode: desktopLayoutMode,
+                  onDesktopLayoutModeChanged: onDesktopLayoutModeChanged,
+                  onToggleMobileLayout: onToggleMobileLayout,
+                  onNewSession: () =>
+                      unawaited(_confirmNewSession(context)),
+                  onOpenSettings: () =>
+                      _TopChrome._openPreferences(context, controller),
+                  onAdminClosed: () => _onAdminClosed(context),
+                ),
+                const SizedBox(width: 10),
+              ],
+            ),
+          ),
         );
       },
     );
@@ -4089,10 +4085,7 @@ class _TopChrome extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<bool>(
-      valueListenable: AdminService.previewAsNonAdmin,
-      builder: (context, _, __) => _buildChrome(context),
-    );
+    return _buildChrome(context);
   }
 
   Widget _buildChrome(BuildContext context) {
@@ -4106,105 +4099,63 @@ class _TopChrome extends StatelessWidget {
       return _buildSessionChrome(context, headerTitle);
     }
 
-    return ValueListenableBuilder<bool>(
-      valueListenable: AdminService.previewAsNonAdmin,
-      builder: (context, previewAsNonAdmin, _) {
-        final adminOn =
-            AdminService.isActuallyAdminSync() && !previewAsNonAdmin;
-        final topInset = MediaQuery.viewPaddingOf(context).top;
-        return Container(
-          height: kFloUnifiedTitleBarHeight + topInset,
-          padding: EdgeInsets.fromLTRB(trafficInset, topInset, 10, 0),
-          decoration: BoxDecoration(
-            color: FfTokens.nocturneBg,
-            border: Border(
-              bottom: BorderSide(
-                color: FfTokens.nocturneTx.withValues(alpha: 0.08),
+    final topInset = MediaQuery.viewPaddingOf(context).top;
+    return Container(
+      height: kFloUnifiedTitleBarHeight + topInset,
+      padding: EdgeInsets.fromLTRB(trafficInset, topInset, 10, 0),
+      decoration: BoxDecoration(
+        color: FfTokens.nocturneBg,
+        border: Border(
+          bottom: BorderSide(
+            color: FfTokens.nocturneTx.withValues(alpha: 0.08),
+          ),
+        ),
+      ),
+      child: Row(
+        children: [
+          if (c != null) ...[
+            Container(
+              width: 1,
+              height: 18,
+              color: FfTokens.nocturneLn2,
+            ),
+            const SizedBox(width: 12),
+            _TitleMatchup(controller: c),
+          ] else if (headerTitle != null && headerTitle.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(left: 4),
+              child: Text(
+                headerTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  height: 1,
+                  color: t.text,
+                ),
               ),
             ),
-          ),
-          child: Row(
-            children: [
-              if (c != null) ...[
-                Container(
-                  width: 1,
-                  height: 18,
-                  color: FfTokens.nocturneLn2,
-                ),
-                const SizedBox(width: 12),
-                _TitleMatchup(controller: c),
-                const SizedBox(width: 14),
-                _TitleGameInfoButton(controller: c),
-                const SizedBox(width: 12),
-                Container(
-                  width: 1,
-                  height: 18,
-                  color: FfTokens.nocturneLn2,
-                ),
-                if (onResetSession != null) ...[
-                  const SizedBox(width: 12),
-                  _TitleNewSessionButton(
-                    onTap: () async {
-                      final startNew = await showAppConfirmDialog(
-                        context: context,
-                        title: 'New session',
-                        message:
-                            'Leave this caption session and start a new one?',
-                        cancelLabel: 'Cancel',
-                        confirmLabel: 'New session',
-                      );
-                      if (startNew == true) onResetSession!();
-                    },
-                  ),
-                ],
-              ] else if (headerTitle != null && headerTitle.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(left: 4),
-                  child: Text(
-                    headerTitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontFamily: FfTokens.fontFamily,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      height: 1,
-                      color: t.text,
-                    ),
-                  ),
-                ),
-              const Spacer(),
-              if (c?.rostersLoading == true) ...[
-                SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: t.accent,
-                  ),
-                ),
-                const SizedBox(width: 12),
-              ],
-              if (AdminService.isActuallyAdminSync()) ...[
-                _TitleAdminToggle(adminOn: adminOn),
-                if (adminOn) ...[
-                  const SizedBox(width: 12),
-                  _TitleViewportGroup(
-                    tokens: t,
-                    onToggleMobileLayout: onToggleMobileLayout,
-                  ),
-                ],
-                const SizedBox(width: 12),
-                Container(
-                  width: 1,
-                  height: 18,
-                  color: FfTokens.nocturneLn2,
-                ),
-                const SizedBox(width: 12),
-              ],
-              if (c == null && onResetSession != null) ...[
-                _TitleNewSessionButton(
-                  onTap: () async {
+          const Spacer(),
+          if (c?.rostersLoading == true) ...[
+            SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: t.accent,
+              ),
+            ),
+            const SizedBox(width: 12),
+          ],
+          _TitleAccountChip(
+            tokens: t,
+            controller: c,
+            onToggleMobileLayout: onToggleMobileLayout,
+            onNewSession: onResetSession == null
+                ? null
+                : () async {
                     final startNew = await showAppConfirmDialog(
                       context: context,
                       title: 'New session',
@@ -4215,31 +4166,23 @@ class _TopChrome extends StatelessWidget {
                     );
                     if (startNew == true) onResetSession!();
                   },
-                ),
-                const SizedBox(width: 12),
-              ],
-              _TitleAccountChip(
-                tokens: t,
-                controller: c,
-                onOpenSettings: () => _openPreferences(context, c),
-                onAdminClosed: () async {
-                  final sport = c?.sport;
-                  if (sport != null &&
-                      sport.trim().isNotEmpty &&
-                      context.mounted) {
-                    await VerbAdminChoice.offer(
-                      context: context,
-                      sport: sport,
-                    );
-                  }
-                  await c?.reloadVerbCatalog();
-                  await c?.reloadCaptionStyle();
-                },
-              ),
-            ],
+            onOpenSettings: () => _openPreferences(context, c),
+            onAdminClosed: () async {
+              final sport = c?.sport;
+              if (sport != null &&
+                  sport.trim().isNotEmpty &&
+                  context.mounted) {
+                await VerbAdminChoice.offer(
+                  context: context,
+                  sport: sport,
+                );
+              }
+              await c?.reloadVerbCatalog();
+              await c?.reloadCaptionStyle();
+            },
           ),
-        );
-      },
+        ],
+      ),
     );
   }
 
@@ -4247,68 +4190,45 @@ class _TopChrome extends StatelessWidget {
     final t = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
     final trafficInset =
         defaultTargetPlatform == TargetPlatform.macOS ? kFloTrafficLightInset : 12.0;
-    return ValueListenableBuilder<bool>(
-      valueListenable: AdminService.previewAsNonAdmin,
-      builder: (context, previewAsNonAdmin, _) {
-        final adminOn =
-            AdminService.isActuallyAdminSync() && !previewAsNonAdmin;
-        final topInset = MediaQuery.viewPaddingOf(context).top;
-        return Container(
-          height: kFloUnifiedTitleBarHeight + topInset,
-          padding: EdgeInsets.fromLTRB(trafficInset, topInset, 10, 0),
-          decoration: BoxDecoration(
-            color: FfTokens.nocturneBg,
-            border: Border(
-              bottom: BorderSide(
-                color: FfTokens.nocturneTx.withValues(alpha: 0.08),
+    final topInset = MediaQuery.viewPaddingOf(context).top;
+    return Container(
+      height: kFloUnifiedTitleBarHeight + topInset,
+      padding: EdgeInsets.fromLTRB(trafficInset, topInset, 10, 0),
+      decoration: BoxDecoration(
+        color: FfTokens.nocturneBg,
+        border: Border(
+          bottom: BorderSide(
+            color: FfTokens.nocturneTx.withValues(alpha: 0.08),
+          ),
+        ),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              headerTitle ?? 'New session',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                height: 1,
+                color: FfTokens.sessionTx,
               ),
             ),
           ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  headerTitle ?? 'New session',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontFamily: FfTokens.fontFamily,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    height: 1,
-                    color: FfTokens.sessionTx,
-                  ),
-                ),
-              ),
-              const _TitleRemoteReadyButton(),
-              const SizedBox(width: 12),
-              if (AdminService.isActuallyAdminSync()) ...[
-                _TitleAdminToggle(adminOn: adminOn),
-                if (adminOn) ...[
-                  const SizedBox(width: 12),
-                  _TitleViewportGroup(
-                    tokens: t,
-                    onToggleMobileLayout: onToggleMobileLayout,
-                  ),
-                ],
-                const SizedBox(width: 12),
-                Container(
-                  width: 1,
-                  height: 18,
-                  color: FfTokens.nocturneLn2,
-                ),
-                const SizedBox(width: 12),
-              ],
-              _TitleAccountChip(
-                tokens: t,
-                controller: null,
-                onOpenSettings: () => _openPreferences(context, null),
-                onAdminClosed: () async {},
-              ),
-            ],
+          const _TitleRemoteReadyButton(),
+          const SizedBox(width: 12),
+          _TitleAccountChip(
+            tokens: t,
+            controller: null,
+            onToggleMobileLayout: onToggleMobileLayout,
+            onOpenSettings: () => _openPreferences(context, null),
+            onAdminClosed: () async {},
           ),
-        );
-      },
+        ],
+      ),
     );
   }
 
@@ -4439,7 +4359,7 @@ Future<void> _openGameGoogleSearch(CaptionV2Controller controller) async {
   }
 }
 
-/// Away / Home stacked matchup + date (variant A).
+/// Away @ Home matchup. Click the names or the glass to search Google.
 class _TitleMatchup extends StatelessWidget {
   const _TitleMatchup({required this.controller});
 
@@ -4451,6 +4371,9 @@ class _TitleMatchup extends StatelessWidget {
     final home = mlbTeamAbbreviation(controller.homeTeam);
     final awayLabel = away.isNotEmpty ? away : '—';
     final homeLabel = home.isNotEmpty ? home : '—';
+    final query = _gameGoogleSearchQuery(controller);
+    final enabled = query.isNotEmpty;
+    final glassColor = enabled ? FfTokens.nocturneT2 : FfTokens.nocturneT3;
 
     Widget teamStack(String micro, String code) {
       return Column(
@@ -4484,98 +4407,42 @@ class _TitleMatchup extends StatelessWidget {
       );
     }
 
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        teamStack('AWAY', awayLabel),
-        const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 6),
-          child: Text(
-            '@',
-            style: TextStyle(
-              fontFamily: FfTokens.fontFamily,
-              fontSize: 11,
-              fontWeight: FontWeight.w500,
-              height: 1,
-              color: FfTokens.nocturneT3,
-            ),
-          ),
-        ),
-        teamStack('HOME', homeLabel),
-      ],
-    );
-  }
-}
-
-/// Ghost "Game info" button — opens Google search in the browser.
-class _TitleGameInfoButton extends StatelessWidget {
-  const _TitleGameInfoButton({required this.controller});
-
-  final CaptionV2Controller controller;
-
-  @override
-  Widget build(BuildContext context) {
-    final query = _gameGoogleSearchQuery(controller);
-    final enabled = query.isNotEmpty;
-    final fg = enabled ? FfTokens.nocturneTx : FfTokens.nocturneT3;
-
     return Tooltip(
       message: enabled
           ? 'Search this game on Google'
           : 'Pick teams to search for game info',
       waitDuration: const Duration(milliseconds: 350),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: enabled
-              ? () => unawaited(_openGameGoogleSearch(controller))
-              : null,
-          borderRadius: BorderRadius.circular(5),
-          hoverColor: Colors.transparent,
-          child: Container(
-            height: 22,
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            decoration: BoxDecoration(
-              color: enabled ? FfTokens.nocturneHv : Colors.transparent,
-              borderRadius: BorderRadius.circular(5),
-              border: Border.all(
-                color: enabled ? FfTokens.nocturneLn : Colors.transparent,
+      child: _TitleHoverChip(
+        height: 28,
+        padding: const EdgeInsets.fromLTRB(4, 2, 6, 2),
+        onTap: enabled
+            ? () => unawaited(_openGameGoogleSearch(controller))
+            : () {},
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            teamStack('AWAY', awayLabel),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 6),
+              child: Text(
+                '@',
+                style: TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                  height: 1,
+                  color: FfTokens.nocturneT3,
+                ),
               ),
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                PhosphorIcon(
-                  PhosphorIconsRegular.magnifyingGlass,
-                  size: 12,
-                  color: fg,
-                ),
-                const SizedBox(width: 5),
-                Text(
-                  'Game info',
-                  style: TextStyle(
-                    fontFamily: FfTokens.fontFamily,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w500,
-                    height: 1,
-                    color: fg,
-                  ),
-                ),
-                if (enabled)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 4),
-                    child: Opacity(
-                      opacity: 0.8,
-                      child: PhosphorIcon(
-                        PhosphorIconsRegular.arrowSquareOut,
-                        size: 11,
-                        color: fg,
-                      ),
-                    ),
-                  ),
-              ],
+            teamStack('HOME', homeLabel),
+            const SizedBox(width: 8),
+            PhosphorIcon(
+              PhosphorIconsRegular.magnifyingGlass,
+              size: 13,
+              color: glassColor,
             ),
-          ),
+          ],
         ),
       ),
     );
@@ -4590,8 +4457,26 @@ class _TitleRemoteReadyButton extends StatefulWidget {
   State<_TitleRemoteReadyButton> createState() => _TitleRemoteReadyButtonState();
 }
 
-class _TitleRemoteReadyButtonState extends State<_TitleRemoteReadyButton> {
+class _TitleRemoteReadyButtonState extends State<_TitleRemoteReadyButton>
+    with SingleTickerProviderStateMixin {
   bool _busy = false;
+  bool _hover = false;
+  AnimationController? _pulse;
+
+  static const _accentBright = Color(0xFF5A8EAB);
+  static const _connectedIcon = Color(0xFFCFE7F3);
+  static const _waitingText = Color(0xFF8EC8E6);
+  static const _offDot = Color(0xFF5A636B);
+  static const _spinnerTrack = Color(0xFF3A434B);
+  static const _connectedTop = Color(0xFF1B2A33);
+  static const _connectedBottom = Color(0xFF152027);
+
+  AnimationController get _pulseController {
+    return _pulse ??= AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1600),
+    );
+  }
 
   @override
   void initState() {
@@ -4605,12 +4490,26 @@ class _TitleRemoteReadyButtonState extends State<_TitleRemoteReadyButton> {
 
   @override
   void dispose() {
+    _pulse?.dispose();
     BluetoothRemoteHost.instance.removeListener(_onHost);
     super.dispose();
   }
 
   void _onHost() {
     if (mounted) setState(() {});
+  }
+
+  void _syncPulse(bool waiting) {
+    final pulse = _pulseController;
+    if (waiting) {
+      if (!pulse.isAnimating) {
+        pulse.repeat(reverse: true);
+      }
+    } else if (pulse.isAnimating || pulse.value != 1.0) {
+      pulse
+        ..stop()
+        ..value = 1.0;
+    }
   }
 
   /// Turns remote on and starts advertising so the phone can find this Mac.
@@ -4641,97 +4540,195 @@ class _TitleRemoteReadyButtonState extends State<_TitleRemoteReadyButton> {
     final host = BluetoothRemoteHost.instance;
     final connected = host.isConnected;
     final ready = host.isListening || connected;
-    final deviceName = host.connectedDeviceLabel?.trim();
-    final label =
-        connected ? 'Remote - Connected' : 'Remote - Not connected';
+    final waiting = ready && !connected && !_busy;
+    final phoneLabel = host.connectedDeviceDisplayLabel;
     final tooltip = connected
-        ? (deviceName != null && deviceName.isNotEmpty
-            ? '$deviceName is connected'
-            : 'Phone remote is connected')
-        : 'Looking for your phone…';
-    final fg = ready || _busy ? FfTokens.nocturneAc : FfTokens.nocturneT2;
+        ? '$phoneLabel is connected'
+        : ready
+            ? 'Looking for your phone…'
+            : 'Tap to start remote mode';
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _syncPulse(waiting);
+    });
+
+    final Color iconColor;
+    final Color dotColor;
+    final Color stateColor;
+    final FontWeight stateWeight;
+    final String stateText;
+    if (_busy) {
+      iconColor = FfTokens.nocturneT2;
+      dotColor = _offDot;
+      stateColor = FfTokens.nocturneT3;
+      stateWeight = FontWeight.w600;
+      stateText = 'Starting…';
+    } else if (connected) {
+      iconColor = _connectedIcon;
+      dotColor = FfTokens.sessionOk;
+      stateColor = FfTokens.nocturneTx;
+      stateWeight = FontWeight.w600;
+      stateText = phoneLabel;
+    } else if (waiting) {
+      iconColor = _accentBright;
+      dotColor = _accentBright;
+      stateColor = _waitingText;
+      stateWeight = FontWeight.w600;
+      stateText = 'Waiting for phone';
+    } else {
+      iconColor = FfTokens.nocturneT2;
+      dotColor = _offDot;
+      stateColor = FfTokens.nocturneT2;
+      stateWeight = FontWeight.w600;
+      stateText = 'Off';
+    }
+
+    final pillFill = connected
+        ? null
+        : (_hover ? FfTokens.nocturneHv : FfTokens.nocturneEl);
+    final borderColor =
+        connected ? FfTokens.nocturneAccentEdge : FfTokens.nocturneLn;
+    final pillRingColor = connected
+        ? _connectedBottom
+        : (pillFill ?? FfTokens.nocturneEl);
+
     return Tooltip(
       message: tooltip,
       waitDuration: const Duration(milliseconds: 350),
-      child: _TitleHoverChip(
-        height: 22,
-        padding: const EdgeInsets.symmetric(horizontal: 7),
-        onTap: () {
-          if (!_busy) unawaited(_ensureLookingForPhone());
-        },
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (connected) ...[
-              Container(
-                width: 7,
-                height: 7,
-                decoration: const BoxDecoration(
-                  color: FfTokens.sessionOk,
-                  shape: BoxShape.circle,
-                ),
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: () {
+              if (!_busy) unawaited(_ensureLookingForPhone());
+            },
+            borderRadius: BorderRadius.circular(14),
+            hoverColor: Colors.transparent,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              height: 28,
+              padding: const EdgeInsets.fromLTRB(9, 0, 11, 0),
+              decoration: BoxDecoration(
+                color: pillFill,
+                gradient: connected
+                    ? const LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [_connectedTop, _connectedBottom],
+                      )
+                    : null,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: borderColor),
               ),
-              const SizedBox(width: 6),
-            ],
-            Icon(
-              PhosphorIconsRegular.bluetooth,
-              size: 12,
-              color: _busy ? FfTokens.nocturneT3 : fg,
-            ),
-            const SizedBox(width: 5),
-            Text(
-              label,
-              style: TextStyle(
-                fontFamily: FfTokens.fontFamily,
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                height: 1,
-                color: _busy ? FfTokens.nocturneT3 : fg,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: _busy
+                        ? const Center(
+                            child: SizedBox(
+                              width: 12,
+                              height: 12,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 1.5,
+                                color: _accentBright,
+                                backgroundColor: _spinnerTrack,
+                              ),
+                            ),
+                          )
+                        : Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Center(
+                                child: Icon(
+                                  PhosphorIconsRegular.deviceMobile,
+                                  size: 15,
+                                  color: iconColor,
+                                ),
+                              ),
+                              Positioned(
+                                right: -2,
+                                bottom: -1,
+                                child: AnimatedBuilder(
+                                  animation: _pulseController,
+                                  builder: (context, child) {
+                                    final opacity = waiting
+                                        ? (1.0 -
+                                            (0.45 * Curves.easeInOut.transform(
+                                              _pulseController.value,
+                                            )))
+                                        : 1.0;
+                                    return Opacity(
+                                      opacity: opacity,
+                                      child: child,
+                                    );
+                                  },
+                                  child: Container(
+                                    width: 7,
+                                    height: 7,
+                                    decoration: BoxDecoration(
+                                      color: dotColor,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: pillRingColor,
+                                        width: 1.5,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                  ),
+                  const SizedBox(width: 8),
+                  const Text(
+                    'Remote',
+                    style: TextStyle(
+                      fontFamily: FfTokens.fontFamily,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      height: 1,
+                      color: FfTokens.nocturneT2,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  const SizedBox(
+                    width: 1,
+                    height: 12,
+                    child: ColoredBox(color: FfTokens.nocturneLn),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    stateText,
+                    style: TextStyle(
+                      fontFamily: FfTokens.fontFamily,
+                      fontSize: 12,
+                      fontWeight: stateWeight,
+                      height: 1,
+                      color: stateColor,
+                    ),
+                  ),
+                  if (!_busy && !connected && !waiting) ...[
+                    const SizedBox(width: 2),
+                    const Text(
+                      'Turn on',
+                      style: TextStyle(
+                        fontFamily: FfTokens.fontFamily,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        height: 1,
+                        color: _waitingText,
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Mini Admin switch — only shown to real admin accounts.
-class _TitleAdminToggle extends StatelessWidget {
-  const _TitleAdminToggle({required this.adminOn});
-
-  final bool adminOn;
-
-  @override
-  Widget build(BuildContext context) {
-    final tooltip = adminOn
-        ? 'Admin mode on — turn off to preview as a regular user'
-        : 'Admin mode off — turn on to restore admin tools';
-    final labelColor = adminOn ? FfTokens.gold : FfTokens.nocturneT3;
-    return Tooltip(
-      message: tooltip,
-      waitDuration: const Duration(milliseconds: 350),
-      child: _TitleHoverChip(
-        height: 22,
-        padding: const EdgeInsets.fromLTRB(4, 0, 6, 0),
-        onTap: () => AdminService.setPreviewAsNonAdmin(adminOn),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _TitleMiniSwitch(on: adminOn),
-            const SizedBox(width: 5),
-            Text(
-              'ADMIN',
-              style: TextStyle(
-                fontFamily: FfTokens.fontFamily,
-                fontSize: 10,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 0.4,
-                height: 1,
-                color: labelColor,
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -4747,26 +4744,19 @@ class _TitleMiniSwitch extends StatelessWidget {
   Widget build(BuildContext context) {
     return AnimatedContainer(
       duration: const Duration(milliseconds: 150),
-      width: 22,
-      height: 12,
-      padding: const EdgeInsets.all(1),
+      width: 30,
+      height: 18,
       alignment: on ? Alignment.centerRight : Alignment.centerLeft,
+      padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
-        color: on
-            ? FfTokens.gold.withValues(alpha: 0.15)
-            : FfTokens.nocturneSunken,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(
-          color: on
-              ? FfTokens.gold.withValues(alpha: 0.5)
-              : FfTokens.nocturneLn2,
-        ),
+        color: on ? FfTokens.nocturneAc : const Color(0xFF2C343B),
+        borderRadius: BorderRadius.circular(10),
       ),
       child: Container(
-        width: 8,
-        height: 8,
+        width: 14,
+        height: 14,
         decoration: BoxDecoration(
-          color: on ? FfTokens.gold : FfTokens.nocturneT3,
+          color: on ? Colors.white : const Color(0xFF8C969F),
           shape: BoxShape.circle,
         ),
       ),
@@ -4774,261 +4764,230 @@ class _TitleMiniSwitch extends StatelessWidget {
   }
 }
 
-/// Segmented Fit · Desktop · Mobile — visible only while Admin is on.
-class _TitleViewportGroup extends StatelessWidget {
-  const _TitleViewportGroup({
-    required this.tokens,
-    this.onToggleMobileLayout,
-  });
-
-  final FfTokens tokens;
-  final VoidCallback? onToggleMobileLayout;
+/// Account-menu hairline between item groups.
+class _AccountMenuDivider extends StatelessWidget {
+  const _AccountMenuDivider();
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<bool>(
-      valueListenable: captionV2ForceMobilePreview,
-      builder: (context, mobileOn, _) {
-        return Container(
+    return const Padding(
+      padding: EdgeInsets.symmetric(vertical: 5, horizontal: 4),
+      child: SizedBox(
+        height: 1,
+        width: double.infinity,
+        child: ColoredBox(color: FfTokens.nocturneLn),
+      ),
+    );
+  }
+}
+
+class _AccountMenuKeycap extends StatelessWidget {
+  const _AccountMenuKeycap(this.label);
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.05),
+        borderRadius: BorderRadius.circular(5),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          fontFamily: FfTokens.fontFamily,
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          height: 1.1,
+          color: FfTokens.nocturneT3,
+        ),
+      ),
+    );
+  }
+}
+
+class _AccountMenuSegSwitch extends StatelessWidget {
+  const _AccountMenuSegSwitch({
+    required this.segments,
+    this.denseWell = false,
+  });
+
+  final List<_AccountMenuSeg> segments;
+  final bool denseWell;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: denseWell ? const Color(0xFF0F1316) : const Color(0xFF13171B),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: FfTokens.nocturneLn),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < segments.length; i++) ...[
+            if (i > 0) const SizedBox(width: 2),
+            _AccountMenuSegChip(segment: segments[i]),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _AccountMenuSeg {
+  const _AccountMenuSeg({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.icon,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final IconData? icon;
+}
+
+class _AccountMenuSegChip extends StatefulWidget {
+  const _AccountMenuSegChip({required this.segment});
+
+  final _AccountMenuSeg segment;
+
+  @override
+  State<_AccountMenuSegChip> createState() => _AccountMenuSegChipState();
+}
+
+class _AccountMenuSegChipState extends State<_AccountMenuSegChip> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final seg = widget.segment;
+    final on = seg.selected;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: seg.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
           height: 24,
-          padding: const EdgeInsets.all(1),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
           decoration: BoxDecoration(
-            color: FfTokens.nocturneEl,
+            color: on
+                ? FfTokens.nocturneAccentSoft
+                : (_hover ? FfTokens.nocturneHv : Colors.transparent),
             borderRadius: BorderRadius.circular(6),
-            border: Border.all(color: FfTokens.nocturneLn),
+            border: on
+                ? Border.all(color: FfTokens.nocturneAccentEdge)
+                : Border.all(color: Colors.transparent),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (defaultTargetPlatform == TargetPlatform.macOS) ...[
-                _TitleFitSizeButton(tokens: tokens),
-                const SizedBox(width: 1),
+              if (seg.icon != null) ...[
+                Icon(
+                  seg.icon,
+                  size: 12,
+                  color: on ? FfTokens.nocturneTx : FfTokens.nocturneT2,
+                ),
+                const SizedBox(width: 6),
               ],
-              _TitleViewportIconButton(
-                icon: PhosphorIconsRegular.desktop,
-                tooltip: 'Desktop',
-                selected: !mobileOn,
-                onTap: mobileOn ? onToggleMobileLayout : null,
-              ),
-              const SizedBox(width: 1),
-              _TitleViewportIconButton(
-                icon: PhosphorIconsRegular.deviceMobile,
-                tooltip: 'Mobile',
-                selected: mobileOn,
-                onTap: !mobileOn ? onToggleMobileLayout : null,
+              Text(
+                seg.label,
+                style: TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  height: 1,
+                  color: on ? FfTokens.nocturneTx : FfTokens.nocturneT2,
+                ),
               ),
             ],
           ),
-        );
-      },
-    );
-  }
-}
-
-class _TitleViewportIconButton extends StatefulWidget {
-  const _TitleViewportIconButton({
-    required this.icon,
-    required this.tooltip,
-    required this.selected,
-    this.onTap,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final bool selected;
-  final VoidCallback? onTap;
-
-  @override
-  State<_TitleViewportIconButton> createState() =>
-      _TitleViewportIconButtonState();
-}
-
-class _TitleViewportIconButtonState extends State<_TitleViewportIconButton> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final active = widget.selected;
-    final fg = active || _hover ? FfTokens.nocturneTx : FfTokens.nocturneT2;
-    return Tooltip(
-      message: widget.tooltip,
-      waitDuration: const Duration(milliseconds: 350),
-      child: MouseRegion(
-        onEnter: (_) => setState(() => _hover = true),
-        onExit: (_) => setState(() => _hover = false),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: widget.onTap,
-            borderRadius: BorderRadius.circular(5),
-            hoverColor: Colors.transparent,
-            child: Container(
-              height: 20,
-              constraints: const BoxConstraints(minWidth: 22),
-              padding: const EdgeInsets.symmetric(horizontal: 5),
-              decoration: BoxDecoration(
-                color: active
-                    ? FfTokens.nocturneAccentSoft
-                    : (_hover ? FfTokens.nocturneHv : Colors.transparent),
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Icon(widget.icon, size: 13, color: fg),
-            ),
-          ),
         ),
       ),
     );
   }
 }
 
-class _TitleFitSizeButton extends StatefulWidget {
-  const _TitleFitSizeButton({required this.tokens});
-
-  final FfTokens tokens;
-
-  @override
-  State<_TitleFitSizeButton> createState() => _TitleFitSizeButtonState();
-}
-
-class _TitleFitSizeButtonState extends State<_TitleFitSizeButton> {
-  final MenuController _menu = MenuController();
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = widget.tokens;
-    final sizeLabel = _windowSizeLabel(MediaQuery.sizeOf(context));
-    final open = _menu.isOpen;
-    final fg = open || _hover ? FfTokens.nocturneTx : FfTokens.nocturneT2;
-    return MenuAnchor(
-      controller: _menu,
-      alignmentOffset: const Offset(0, 6),
-      style: MenuStyle(
-        backgroundColor: const WidgetStatePropertyAll(FfTokens.nocturneSf),
-        surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
-        elevation: const WidgetStatePropertyAll(8),
-        padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(vertical: 6)),
-        shape: WidgetStatePropertyAll(
-          RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-            side: const BorderSide(color: FfTokens.nocturneLn2),
-          ),
-        ),
-      ),
-      builder: (context, controller, child) {
-        return Tooltip(
-          message: 'Window size',
-          waitDuration: const Duration(milliseconds: 350),
-          child: MouseRegion(
-            onEnter: (_) => setState(() => _hover = true),
-            onExit: (_) => setState(() => _hover = false),
-            child: Material(
-              color: Colors.transparent,
-              child: InkWell(
-                onTap: () {
-                  if (controller.isOpen) {
-                    controller.close();
-                  } else {
-                    controller.open();
-                  }
-                  setState(() {});
-                },
-                borderRadius: BorderRadius.circular(5),
-                hoverColor: Colors.transparent,
-                child: Container(
-                  height: 20,
-                  padding: const EdgeInsets.symmetric(horizontal: 5),
-                  decoration: BoxDecoration(
-                    color: open || _hover
-                        ? (open
-                            ? FfTokens.nocturneAccentSoft
-                            : FfTokens.nocturneHv)
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        PhosphorIconsRegular.cornersOut,
-                        size: 13,
-                        color: fg,
-                      ),
-                      const SizedBox(width: 2),
-                      Icon(
-                        PhosphorIconsRegular.caretDown,
-                        size: 9,
-                        color: fg.withValues(alpha: 0.7),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-      menuChildren: [
-        for (final option in _windowSizeOptions)
-          MenuItemButton(
-            onPressed: () {
-              _menu.close();
-              unawaited(_resizeWindow(context, option.$1));
-            },
-            child: Text(
-              option.$2,
-              style: TextStyle(
-                fontFamily: FfTokens.fontFamily,
-                fontSize: 13,
-                fontWeight:
-                    option.$2 == sizeLabel ? FontWeight.w600 : FontWeight.w500,
-                color: option.$2 == sizeLabel ? t.accent : t.text,
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-class _TitleNewSessionButton extends StatelessWidget {
-  const _TitleNewSessionButton({required this.onTap});
+class _AccountMenuNewSessionButton extends StatefulWidget {
+  const _AccountMenuNewSessionButton({required this.onTap});
 
   final VoidCallback onTap;
 
   @override
+  State<_AccountMenuNewSessionButton> createState() =>
+      _AccountMenuNewSessionButtonState();
+}
+
+class _AccountMenuNewSessionButtonState
+    extends State<_AccountMenuNewSessionButton> {
+  bool _hover = false;
+  bool _pressed = false;
+
+  static const _rest = LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: [Color(0xFF22343F), Color(0xFF16222A)],
+  );
+
+  static const _hoverGrad = LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: [Color(0xFF2A4050), Color(0xFF1A2A34)],
+  );
+
+  @override
   Widget build(BuildContext context) {
-    const fg = FfTokens.nocturneTx;
-    return Tooltip(
-      message: 'New session',
-      waitDuration: const Duration(milliseconds: 350),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(5),
-          hoverColor: Colors.transparent,
-          child: Container(
-            height: 22,
-            padding: const EdgeInsets.symmetric(horizontal: 6),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 2, 4, 6),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() {
+          _hover = false;
+          _pressed = false;
+        }),
+        child: GestureDetector(
+          onTapDown: (_) => setState(() => _pressed = true),
+          onTapUp: (_) => setState(() => _pressed = false),
+          onTapCancel: () => setState(() => _pressed = false),
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 100),
+            height: 36,
+            alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: FfTokens.nocturneHv,
-              borderRadius: BorderRadius.circular(5),
-              border: Border.all(color: FfTokens.nocturneLn),
+              gradient: _pressed || _hover ? _hoverGrad : _rest,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: FfTokens.nocturneAc),
             ),
             child: const Row(
+              mainAxisAlignment: MainAxisAlignment.center,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(PhosphorIconsRegular.plus, size: 12, color: fg),
-                SizedBox(width: 5),
+                Icon(
+                  PhosphorIconsBold.plus,
+                  size: 14,
+                  color: Color(0xFF9FC7DB),
+                ),
+                SizedBox(width: 8),
                 Text(
-                  'New session',
+                  'New session…',
                   style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w500,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
                     height: 1,
-                    color: fg,
+                    color: FfTokens.nocturneTx,
                   ),
                 ),
               ],
@@ -5097,12 +5056,20 @@ class _TitleAccountChip extends StatefulWidget {
     required this.onOpenSettings,
     required this.onAdminClosed,
     this.controller,
+    this.desktopLayoutMode,
+    this.onDesktopLayoutModeChanged,
+    this.onToggleMobileLayout,
+    this.onNewSession,
   });
 
   final FfTokens tokens;
   final CaptionV2Controller? controller;
   final VoidCallback onOpenSettings;
   final Future<void> Function() onAdminClosed;
+  final ValueListenable<DesktopLayoutMode>? desktopLayoutMode;
+  final ValueChanged<DesktopLayoutMode>? onDesktopLayoutModeChanged;
+  final VoidCallback? onToggleMobileLayout;
+  final VoidCallback? onNewSession;
 
   @override
   State<_TitleAccountChip> createState() => _TitleAccountChipState();
@@ -5111,6 +5078,35 @@ class _TitleAccountChip extends StatefulWidget {
 class _TitleAccountChipState extends State<_TitleAccountChip> {
   final MenuController _menu = MenuController();
   bool _hover = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.desktopLayoutMode?.addListener(_onMenuStateChanged);
+    AdminService.previewAsNonAdmin.addListener(_onMenuStateChanged);
+    captionV2ForceMobilePreview.addListener(_onMenuStateChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _TitleAccountChip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.desktopLayoutMode != widget.desktopLayoutMode) {
+      oldWidget.desktopLayoutMode?.removeListener(_onMenuStateChanged);
+      widget.desktopLayoutMode?.addListener(_onMenuStateChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.desktopLayoutMode?.removeListener(_onMenuStateChanged);
+    AdminService.previewAsNonAdmin.removeListener(_onMenuStateChanged);
+    captionV2ForceMobilePreview.removeListener(_onMenuStateChanged);
+    super.dispose();
+  }
+
+  void _onMenuStateChanged() {
+    if (mounted) setState(() {});
+  }
 
   String _initials(User? user) {
     final name = user?.displayName?.trim() ?? '';
@@ -5154,6 +5150,11 @@ class _TitleAccountChipState extends State<_TitleAccountChip> {
     final active = _hover || open;
     final ftpMode = widget.controller?.ftpModeEnabled ?? false;
     final mod = Platform.isMacOS ? '⌘' : 'Ctrl';
+    final actuallyAdmin = AdminService.isActuallyAdminSync();
+    final adminOn =
+        actuallyAdmin && !AdminService.previewAsNonAdmin.value;
+    final mobileOn = captionV2ForceMobilePreview.value;
+    final sizeLabel = _windowSizeLabel(MediaQuery.sizeOf(context));
 
     Widget avatar({double size = 22, double fontSize = 9.5}) {
       return SizedBox(
@@ -5176,9 +5177,9 @@ class _TitleAccountChipState extends State<_TitleAccountChip> {
                 style: TextStyle(
                   fontFamily: FfTokens.fontFamily,
                   fontSize: fontSize,
-                  fontWeight: FontWeight.w700,
+                  fontWeight: FontWeight.w800,
                   height: 1,
-                  color: FfTokens.nocturneTx,
+                  color: const Color(0xFFCFE7F3),
                 ),
               ),
             ),
@@ -5192,7 +5193,7 @@ class _TitleAccountChipState extends State<_TitleAccountChip> {
                     width: 7,
                     height: 7,
                     decoration: BoxDecoration(
-                      color: FfTokens.gold,
+                      color: FfTokens.accentHover,
                       shape: BoxShape.circle,
                       border: Border.all(
                         color: FfTokens.nocturneBg,
@@ -5209,55 +5210,60 @@ class _TitleAccountChipState extends State<_TitleAccountChip> {
 
     Widget menuItem({
       required String label,
+      required IconData icon,
       String? shortcut,
       Color? color,
+      Color? iconColor,
+      bool closeOnActivate = true,
+      Widget? trailing,
+      double height = 32,
+      double fontSize = 13.5,
       required VoidCallback onTap,
     }) {
+      final fg = color ?? FfTokens.nocturneTx;
+      final ic = iconColor ?? (color ?? FfTokens.nocturneT2);
       return MenuItemButton(
         onPressed: onTap,
+        closeOnActivate: closeOnActivate,
         style: ButtonStyle(
-          minimumSize: const WidgetStatePropertyAll(Size(0, 28)),
+          minimumSize: WidgetStatePropertyAll(Size(0, height)),
           padding: const WidgetStatePropertyAll(
             EdgeInsets.symmetric(horizontal: 8),
           ),
           shape: WidgetStatePropertyAll(
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
           ),
-          overlayColor: WidgetStatePropertyAll(
-            FfTokens.nocturneHv.withValues(alpha: 0.9),
-          ),
+          overlayColor: const WidgetStatePropertyAll(FfTokens.nocturneHv),
         ),
         child: SizedBox(
-          width: 220,
-          height: 28,
+          height: height,
           child: Row(
             children: [
+              Icon(icon, size: 16, color: ic),
+              const SizedBox(width: 10),
               Expanded(
                 child: Text(
                   label,
                   style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
-                    fontSize: 12.5,
+                    fontSize: fontSize,
                     fontWeight: FontWeight.w500,
-                    color: color ?? FfTokens.nocturneTx,
+                    color: fg,
                   ),
                 ),
               ),
-              if (shortcut != null)
-                Text(
-                  shortcut,
-                  style: const TextStyle(
-                    fontFamily: FfTokens.fontFamily,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w500,
-                    color: FfTokens.nocturneT3,
-                  ),
-                ),
+              if (shortcut != null) _AccountMenuKeycap(shortcut),
+              if (trailing != null) trailing,
             ],
           ),
         ),
       );
     }
+
+    final showLayout = widget.desktopLayoutMode != null &&
+        widget.onDesktopLayoutModeChanged != null;
+    final layoutMode = widget.desktopLayoutMode?.value;
+    final isVisual = layoutMode == DesktopLayoutMode.bigPicture;
 
     return MenuAnchor(
       controller: _menu,
@@ -5266,15 +5272,17 @@ class _TitleAccountChipState extends State<_TitleAccountChip> {
       style: const MenuStyle(
         backgroundColor: WidgetStatePropertyAll(FfTokens.nocturneSf),
         surfaceTintColor: WidgetStatePropertyAll(Colors.transparent),
-        elevation: WidgetStatePropertyAll(12),
-        padding: WidgetStatePropertyAll(EdgeInsets.all(5)),
+        elevation: WidgetStatePropertyAll(18),
+        padding: WidgetStatePropertyAll(EdgeInsets.all(6)),
+        minimumSize: WidgetStatePropertyAll(Size(296, 0)),
+        maximumSize: WidgetStatePropertyAll(Size(296, double.infinity)),
         shape: WidgetStatePropertyAll(
           RoundedRectangleBorder(
-            borderRadius: BorderRadius.all(Radius.circular(10)),
+            borderRadius: BorderRadius.all(Radius.circular(14)),
             side: BorderSide(color: FfTokens.nocturneLn2),
           ),
         ),
-        shadowColor: WidgetStatePropertyAll(Color(0x80000000)),
+        shadowColor: WidgetStatePropertyAll(FfTokens.sessionMenuShadow),
       ),
       builder: (context, controller, child) {
         return Tooltip(
@@ -5294,34 +5302,28 @@ class _TitleAccountChipState extends State<_TitleAccountChip> {
                   }
                   setState(() {});
                 },
-                borderRadius: BorderRadius.circular(13),
+                borderRadius: BorderRadius.circular(8),
                 hoverColor: Colors.transparent,
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 120),
-                  height: 26,
-                  padding: const EdgeInsets.fromLTRB(2, 0, 5, 0),
+                  width: 28,
+                  height: 28,
+                  alignment: Alignment.center,
                   decoration: BoxDecoration(
                     color: active ? FfTokens.nocturneHv : FfTokens.nocturneEl,
-                    borderRadius: BorderRadius.circular(13),
+                    borderRadius: BorderRadius.circular(8),
                     border: Border.all(
                       color: active
                           ? FfTokens.nocturneLn2
                           : FfTokens.nocturneLn,
                     ),
                   ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      avatar(),
-                      const SizedBox(width: 3),
-                      Icon(
-                        PhosphorIconsRegular.gearSix,
-                        size: 13,
-                        color: active
-                            ? FfTokens.nocturneTx
-                            : FfTokens.nocturneT2,
-                      ),
-                    ],
+                  child: Icon(
+                    PhosphorIconsRegular.gearSix,
+                    size: 16,
+                    color: active
+                        ? FfTokens.nocturneTx
+                        : FfTokens.nocturneT2,
                   ),
                 ),
               ),
@@ -5335,7 +5337,7 @@ class _TitleAccountChipState extends State<_TitleAccountChip> {
             padding: const EdgeInsets.fromLTRB(8, 8, 8, 10),
             child: Row(
               children: [
-                avatar(size: 28, fontSize: 10.5),
+                avatar(size: 34, fontSize: 11.5),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
@@ -5348,7 +5350,7 @@ class _TitleAccountChipState extends State<_TitleAccountChip> {
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           fontFamily: FfTokens.fontFamily,
-                          fontSize: 12.5,
+                          fontSize: 13.5,
                           fontWeight: FontWeight.w600,
                           color: FfTokens.nocturneTx,
                         ),
@@ -5359,7 +5361,7 @@ class _TitleAccountChipState extends State<_TitleAccountChip> {
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           fontFamily: FfTokens.fontFamily,
-                          fontSize: 11,
+                          fontSize: 11.5,
                           fontWeight: FontWeight.w500,
                           color: FfTokens.nocturneT2,
                         ),
@@ -5367,30 +5369,61 @@ class _TitleAccountChipState extends State<_TitleAccountChip> {
                     ],
                   ),
                 ),
-                const Text(
-                  'Synced',
-                  style: TextStyle(
-                    fontFamily: FfTokens.fontFamily,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w600,
-                    color: FfTokens.sessionOk,
+                Container(
+                  padding:
+                      const EdgeInsets.fromLTRB(7, 3, 8, 3),
+                  decoration: BoxDecoration(
+                    color: FfTokens.sessionOk.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        width: 6,
+                        height: 6,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: FfTokens.sessionOk,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ),
+                      SizedBox(width: 5),
+                      Text(
+                        'Synced',
+                        style: TextStyle(
+                          fontFamily: FfTokens.fontFamily,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          height: 1,
+                          color: FfTokens.sessionOk,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
             ),
           ),
-        if (signedIn)
-          const Padding(
-            padding: EdgeInsets.only(bottom: 4),
-            child: Divider(height: 1, thickness: 1, color: FfTokens.nocturneLn),
+        if (widget.onNewSession != null)
+          _AccountMenuNewSessionButton(
+            onTap: () {
+              _menu.close();
+              widget.onNewSession!();
+            },
           ),
+        if (signedIn || widget.onNewSession != null)
+          const _AccountMenuDivider(),
         menuItem(
           label: 'Settings…',
+          icon: PhosphorIconsRegular.gearSix,
           shortcut: '$mod,',
           onTap: widget.onOpenSettings,
         ),
         menuItem(
           label: 'Account & billing…',
+          icon: PhosphorIconsRegular.creditCard,
           onTap: () => unawaited(
             _TopChrome._openPreferences(
               context,
@@ -5400,35 +5433,226 @@ class _TitleAccountChipState extends State<_TitleAccountChip> {
           ),
         ),
         menuItem(
-          label: 'Report a problem…',
-          onTap: () => unawaited(
-            showBugReportDialog(context, screen: 'caption_v2'),
-          ),
-        ),
-        menuItem(
           label: 'Keyboard shortcuts',
+          icon: PhosphorIconsRegular.keyboard,
           shortcut: '?',
           onTap: () => unawaited(
             showCaptionV2ShortcutsDialog(context, ftpMode: ftpMode),
           ),
         ),
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: 4, horizontal: 2),
-          child: Divider(height: 1, thickness: 1, color: FfTokens.nocturneLn),
+        menuItem(
+          label: 'Report a problem…',
+          icon: PhosphorIconsRegular.bug,
+          onTap: () => unawaited(
+            showBugReportDialog(context, screen: 'caption_v2'),
+          ),
         ),
+        if (showLayout) ...[
+          const _AccountMenuDivider(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 4, 8, 6),
+            child: Row(
+              children: [
+                const Icon(
+                  PhosphorIconsRegular.layout,
+                  size: 16,
+                  color: FfTokens.nocturneT2,
+                ),
+                const SizedBox(width: 10),
+                const Text(
+                  'Layout',
+                  style: TextStyle(
+                    fontFamily: FfTokens.fontFamily,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w500,
+                    color: FfTokens.nocturneTx,
+                  ),
+                ),
+                const Spacer(),
+                _AccountMenuSegSwitch(
+                  segments: [
+                    _AccountMenuSeg(
+                      label: 'Info',
+                      selected: !isVisual,
+                      onTap: () => widget.onDesktopLayoutModeChanged!(
+                        DesktopLayoutMode.captioning,
+                      ),
+                    ),
+                    _AccountMenuSeg(
+                      label: 'Visual',
+                      selected: isVisual,
+                      onTap: () => widget.onDesktopLayoutModeChanged!(
+                        DesktopLayoutMode.bigPicture,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+        if (actuallyAdmin) ...[
+          const _AccountMenuDivider(),
+          menuItem(
+            label: 'Admin mode',
+            icon: adminOn
+                ? PhosphorIconsFill.shieldCheck
+                : PhosphorIconsRegular.shieldCheck,
+            iconColor:
+                adminOn ? FfTokens.accentHover : FfTokens.nocturneT2,
+            closeOnActivate: false,
+            trailing: _TitleMiniSwitch(on: adminOn),
+            onTap: () => AdminService.setPreviewAsNonAdmin(adminOn),
+          ),
+          if (adminOn)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 2, 4, 4),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: const Color(0xFF13171B),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: FfTokens.nocturneLn),
+                ),
+                padding: const EdgeInsets.all(4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    menuItem(
+                      label: 'Admin tools…',
+                      icon: PhosphorIconsRegular.wrench,
+                      height: 30,
+                      fontSize: 13,
+                      onTap: () => unawaited(
+                        AdminScreen.open(
+                          context,
+                          onClosed: widget.onAdminClosed,
+                        ),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 5,
+                      ),
+                      child: Row(
+                        children: [
+                          const SizedBox(
+                            width: 58,
+                            child: Text(
+                              'PREVIEW',
+                              style: TextStyle(
+                                fontFamily: FfTokens.fontFamily,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.13 * 10.5,
+                                color: FfTokens.nocturneT3,
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.centerRight,
+                              child: _AccountMenuSegSwitch(
+                                denseWell: true,
+                                segments: [
+                                  _AccountMenuSeg(
+                                    label: 'Desktop',
+                                    icon: PhosphorIconsRegular.desktop,
+                                    selected: !mobileOn,
+                                    onTap: () {
+                                      if (mobileOn) {
+                                        widget.onToggleMobileLayout
+                                            ?.call();
+                                      }
+                                    },
+                                  ),
+                                  _AccountMenuSeg(
+                                    label: 'Mobile',
+                                    icon:
+                                        PhosphorIconsRegular.deviceMobile,
+                                    selected: mobileOn,
+                                    onTap: () {
+                                      if (!mobileOn) {
+                                        widget.onToggleMobileLayout
+                                            ?.call();
+                                      }
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (defaultTargetPlatform == TargetPlatform.macOS)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 5,
+                        ),
+                        child: Row(
+                          children: [
+                            const SizedBox(
+                              width: 58,
+                              child: Text(
+                                'WINDOW',
+                                style: TextStyle(
+                                  fontFamily: FfTokens.fontFamily,
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.13 * 10.5,
+                                  color: FfTokens.nocturneT3,
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: Align(
+                                alignment: Alignment.centerRight,
+                                child: _AccountMenuSegSwitch(
+                                  denseWell: true,
+                                  segments: [
+                                    for (final option
+                                        in _windowSizeOptions)
+                                      _AccountMenuSeg(
+                                        label: option.$1.split('x').first,
+                                        selected: option.$2 == sizeLabel,
+                                        onTap: () => unawaited(
+                                          _resizeWindow(
+                                            context,
+                                            option.$1,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+        const _AccountMenuDivider(),
         if (signedIn) ...[
           menuItem(
             label: 'Switch account',
+            icon: PhosphorIconsRegular.arrowsLeftRight,
             onTap: () => unawaited(_switchAccount()),
           ),
           menuItem(
             label: 'Sign out',
+            icon: PhosphorIconsRegular.signOut,
             color: FfTokens.danger,
             onTap: () => unawaited(AuthService.instance.signOut()),
           ),
         ] else
           menuItem(
             label: 'Sign in',
+            icon: PhosphorIconsRegular.signIn,
             onTap: () => unawaited(AuthService.instance.signInWithGoogle()),
           ),
       ],
@@ -5696,102 +5920,6 @@ class _MobileThumbsOverlayState extends State<_MobileThumbsOverlay> {
   }
 }
 
-
-class _TitleDesktopLayoutToggle extends StatelessWidget {
-  const _TitleDesktopLayoutToggle({
-    required this.modeListenable,
-    required this.onChanged,
-  });
-
-  final ValueListenable<DesktopLayoutMode> modeListenable;
-  final ValueChanged<DesktopLayoutMode> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return ValueListenableBuilder<DesktopLayoutMode>(
-      valueListenable: modeListenable,
-      builder: (context, mode, _) {
-        Widget segment({
-          required String label,
-          required IconData icon,
-          required DesktopLayoutMode value,
-        }) {
-          final selected = mode == value;
-          return Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: selected ? null : () => onChanged(value),
-              borderRadius: BorderRadius.circular(6),
-              hoverColor: Colors.transparent,
-              child: Container(
-                height: 26,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                decoration: BoxDecoration(
-                  color: selected
-                      ? FfTokens.nocturneAccentSoft
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(6),
-                  border: selected
-                      ? Border.all(color: FfTokens.nocturneAccentEdge)
-                      : null,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      icon,
-                      size: 14,
-                      color: selected
-                          ? FfTokens.nocturneTx
-                          : FfTokens.nocturneT2,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      label,
-                      style: TextStyle(
-                        fontFamily: FfTokens.fontFamily,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: selected
-                            ? FfTokens.nocturneTx
-                            : FfTokens.nocturneT2,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          );
-        }
-
-        return Container(
-          height: 30,
-          padding: const EdgeInsets.all(2),
-          decoration: BoxDecoration(
-            color: FfTokens.nocturneEl,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: FfTokens.nocturneLn),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              segment(
-                label: 'Captioning',
-                icon: PhosphorIconsRegular.squaresFour,
-                value: DesktopLayoutMode.captioning,
-              ),
-              segment(
-                label: 'Big Picture',
-                icon: PhosphorIconsRegular.frameCorners,
-                value: DesktopLayoutMode.bigPicture,
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-}
 
 class _BigPictureWorkspace extends StatefulWidget {
   const _BigPictureWorkspace({
@@ -6146,6 +6274,8 @@ class _BigPictureWorkspaceState extends State<_BigPictureWorkspace> {
                       ),
                   child: Stack(
                     children: [
+                      // Photo first so its MouseRegion owns hover (captioning
+                      // path). Chrome above uses IgnorePointer / tight targets.
                       Positioned.fill(
                         child: path == null
                             ? const Center(
@@ -6158,9 +6288,7 @@ class _BigPictureWorkspaceState extends State<_BigPictureWorkspace> {
                             : ClipRRect(
                                 borderRadius: BorderRadius.circular(3),
                                 child: PhotoLoupePreview(
-                                  key: ValueKey(
-                                    'big-picture-$path-${c.imageContentStamp(path)}',
-                                  ),
+                                  key: ValueKey('big-picture-$path'),
                                   path: path,
                                   version: c.imageContentStamp(path),
                                   tokens: widget.tokens,
@@ -6183,19 +6311,23 @@ class _BigPictureWorkspaceState extends State<_BigPictureWorkspace> {
                         Positioned(
                           left: 0,
                           top: 0,
-                          child: _BigPicturePill(
-                            icon: PhosphorIconsRegular.clock,
-                            label: _shotInfo(),
-                            mutedIcon: true,
+                          child: IgnorePointer(
+                            child: _BigPicturePill(
+                              icon: PhosphorIconsRegular.clock,
+                              label: _shotInfo(),
+                              mutedIcon: true,
+                            ),
                           ),
                         ),
                       Positioned(
                         right: 0,
                         top: 0,
-                        child: _BigPicturePill(
-                          label: current >= 0
-                              ? '${current + 1} / ${c.imagePaths.length}'
-                              : '0 / 0',
+                        child: IgnorePointer(
+                          child: _BigPicturePill(
+                            label: current >= 0
+                                ? '${current + 1} / ${c.imagePaths.length}'
+                                : '0 / 0',
+                          ),
                         ),
                       ),
                       if (widget.onPrevious != null)
@@ -6203,7 +6335,9 @@ class _BigPictureWorkspaceState extends State<_BigPictureWorkspace> {
                           left: 0,
                           top: 0,
                           bottom: 0,
-                          child: Center(
+                          width: 44,
+                          child: Align(
+                            alignment: Alignment.centerLeft,
                             child: _BigPictureNavButton(
                               icon: PhosphorIconsRegular.caretLeft,
                               onTap: widget.onPrevious!,
@@ -6215,7 +6349,9 @@ class _BigPictureWorkspaceState extends State<_BigPictureWorkspace> {
                           right: 0,
                           top: 0,
                           bottom: 0,
-                          child: Center(
+                          width: 44,
+                          child: Align(
+                            alignment: Alignment.centerRight,
                             child: _BigPictureNavButton(
                               icon: PhosphorIconsRegular.caretRight,
                               onTap: widget.onNext!,
@@ -7537,31 +7673,6 @@ class _SessionLoadingPane extends StatefulWidget {
 }
 
 class _SessionLoadingPaneState extends State<_SessionLoadingPane> {
-  bool _cheer = false;
-  Timer? _cheerTimer;
-
-  @override
-  void didUpdateWidget(covariant _SessionLoadingPane oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.depart && !oldWidget.depart) {
-      _cheerTimer?.cancel();
-      _cheer = false;
-      _cheerTimer = Timer(FloLoadingRocket.landCheerDelay, () {
-        if (!mounted) return;
-        setState(() => _cheer = true);
-      });
-    } else if (!widget.depart && oldWidget.depart) {
-      _cheerTimer?.cancel();
-      if (_cheer) setState(() => _cheer = false);
-    }
-  }
-
-  @override
-  void dispose() {
-    _cheerTimer?.cancel();
-    super.dispose();
-  }
-
   @override
   Widget build(BuildContext context) {
     final tokens = widget.tokens;
@@ -7583,62 +7694,44 @@ class _SessionLoadingPaneState extends State<_SessionLoadingPane> {
             padding: EdgeInsets.fromLTRB(24, 0, 24, 32 + bottomPad),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 360),
-              child: AnimatedSwitcher(
+              child: AnimatedOpacity(
+                opacity: widget.depart ? 0 : 1,
                 duration: const Duration(milliseconds: 280),
-                switchInCurve: Curves.easeOutCubic,
-                switchOutCurve: Curves.easeInCubic,
-                child: _cheer
-                    ? Text(
-                        key: const ValueKey('cheer'),
-                        'Let\'s go!',
-                        textAlign: TextAlign.center,
-                        style: tokens.labelStyle.copyWith(
-                          fontSize: 28,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.4,
-                          color: tokens.text,
-                        ),
-                      )
-                    : AnimatedOpacity(
-                        key: const ValueKey('status'),
-                        opacity: widget.depart ? 0 : 1,
-                        duration: const Duration(milliseconds: 280),
-                        curve: Curves.easeOutCubic,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              'Preparing session',
-                              textAlign: TextAlign.center,
-                              style: tokens.labelStyle.copyWith(
-                                fontSize: tokens.textSizeBody,
-                                color: tokens.text,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              widget.label,
-                              textAlign: TextAlign.center,
-                              style: tokens.secondaryLabelStyle.copyWith(
-                                color: tokens.textSecondary,
-                              ),
-                            ),
-                            if (widget.onStop != null) ...[
-                              const SizedBox(height: 16),
-                              TextButton(
-                                onPressed: widget.onStop,
-                                child: Text(
-                                  'Stop',
-                                  style: tokens.metaStyle.copyWith(
-                                    color: tokens.text,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ],
+                curve: Curves.easeOutCubic,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Preparing session',
+                      textAlign: TextAlign.center,
+                      style: tokens.labelStyle.copyWith(
+                        fontSize: tokens.textSizeBody,
+                        color: tokens.text,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      widget.label,
+                      textAlign: TextAlign.center,
+                      style: tokens.secondaryLabelStyle.copyWith(
+                        color: tokens.textSecondary,
+                      ),
+                    ),
+                    if (widget.onStop != null) ...[
+                      const SizedBox(height: 16),
+                      TextButton(
+                        onPressed: widget.onStop,
+                        child: Text(
+                          'Stop',
+                          style: tokens.metaStyle.copyWith(
+                            color: tokens.text,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
+                    ],
+                  ],
+                ),
               ),
             ),
           ),

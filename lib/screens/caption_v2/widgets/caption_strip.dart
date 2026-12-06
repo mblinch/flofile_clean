@@ -324,9 +324,9 @@ class CaptionStrip extends StatelessWidget {
       fontSize: captionSize,
       fontWeight: FontWeight.w400,
       color: const Color(0xFFE2E7EC),
-      height: 1.42,
+      height: 1.45,
     );
-    final lineHeight = captionSize * 1.42;
+    final lineHeight = captionSize * 1.45;
     final textChild = onCaptionChanged != null
         ? _CaptionEditor(
             value: fullCaption ?? '',
@@ -739,9 +739,23 @@ class _CaptionEditorState extends State<_CaptionEditor> {
   void didUpdateWidget(covariant _CaptionEditor oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.value != widget.value && _controller.text != widget.value) {
+      // Keep the caret where the user left it while editing. Jumping to the
+      // end on every external rewrite (freeform matchup sync, etc.) is jarring.
+      final previous = _controller.selection;
+      final max = widget.value.length;
+      final TextSelection nextSelection;
+      if (_focusNode.hasFocus && previous.isValid) {
+        nextSelection = TextSelection(
+          baseOffset: previous.baseOffset.clamp(0, max),
+          extentOffset: previous.extentOffset.clamp(0, max),
+          affinity: previous.affinity,
+        );
+      } else {
+        nextSelection = TextSelection.collapsed(offset: max);
+      }
       _controller.value = TextEditingValue(
         text: widget.value,
-        selection: TextSelection.collapsed(offset: widget.value.length),
+        selection: nextSelection,
       );
     }
     if (oldWidget.captionFocusRequest != widget.captionFocusRequest &&
@@ -773,7 +787,7 @@ class _CaptionEditorState extends State<_CaptionEditor> {
       fontSize: widget.fontSize,
       fontWeight: FontWeight.w400,
       color: const Color(0xFFE2E7EC),
-      height: 1.42,
+      height: 1.45,
     );
     final text = _controller.text;
 
@@ -1016,12 +1030,20 @@ TextSpan _captionAnnotatedSpan(
     ..clear()
     ..addAll(glued);
 
-  List<InlineSpan> piece(String phrase, {String? tip, TextStyle? style}) {
+  List<InlineSpan> piece(
+    String phrase, {
+    String? tip,
+    TextStyle? style,
+    bool underlineOnHover = false,
+    Color? underlineColor,
+  }) {
     return _captionFlowingPieces(
       phrase,
       base: style ?? base,
       tip: interactiveTips ? tip : null,
       tokens: tokens,
+      underlineOnHover: underlineOnHover,
+      underlineColor: underlineColor,
     );
   }
 
@@ -1039,39 +1061,26 @@ TextSpan _captionAnnotatedSpan(
     final TextStyle style;
     if (range.verb) {
       style = base.copyWith(color: verbColor);
-      final pin = pinnedVerbPhrase?.trim() ?? '';
-      if (pin.isNotEmpty &&
-          phrase.toLowerCase() == pin.toLowerCase()) {
-        children.add(
-          const WidgetSpan(
-            alignment: PlaceholderAlignment.middle,
-            child: Padding(
-              padding: EdgeInsets.only(right: 4),
-              child: PhosphorIcon(
-                PhosphorIconsFill.pushPin,
-                size: 11,
-                color: FfTokens.accentHover,
-              ),
-            ),
-          ),
-        );
-      }
     } else if (range.firebar) {
       style = base.copyWith(color: firebarColor);
     } else if (range.fill != null) {
       style = base.copyWith(
         backgroundColor: range.fill!.withValues(alpha: 0.32),
       );
-    } else if (range.tip != null) {
-      style = base.copyWith(
-        decoration: TextDecoration.underline,
-        decorationColor: provenanceColor.withValues(alpha: 0.55),
-        decorationThickness: 1,
-      );
     } else {
+      // Match underlines/tints only while hovering (see [_ProvenanceTip]).
       style = base;
     }
-    children.addAll(piece(phrase, tip: range.tip, style: style));
+    children.addAll(piece(
+      phrase,
+      tip: range.tip,
+      style: style,
+      underlineOnHover: range.tip != null &&
+          !range.verb &&
+          !range.firebar &&
+          range.fill == null,
+      underlineColor: provenanceColor,
+    ));
     cursor = range.end;
   }
   if (cursor < text.length) {
@@ -1093,10 +1102,12 @@ List<InlineSpan> _captionFlowingPieces(
   required TextStyle base,
   required FfTokens tokens,
   String? tip,
+  bool underlineOnHover = false,
+  Color? underlineColor,
 }) {
   final shown = _captionWithoutDisplayGaps(phrase);
   final hover = tip?.trim() ?? '';
-  if (hover.isEmpty || shown.isEmpty) {
+  if ((hover.isEmpty && !underlineOnHover) || shown.isEmpty) {
     return [TextSpan(text: shown, style: base)];
   }
   final spans = <InlineSpan>[];
@@ -1112,6 +1123,8 @@ List<InlineSpan> _captionFlowingPieces(
       child: _ProvenanceTip(
         tip: hover,
         tokens: tokens,
+        underlineOnHover: underlineOnHover,
+        underlineColor: underlineColor,
         child: Text(
           part,
           softWrap: false,
@@ -1124,24 +1137,67 @@ List<InlineSpan> _captionFlowingPieces(
 }
 
 /// Dark, compact hover card for caption field provenance.
-class _ProvenanceTip extends StatelessWidget {
+class _ProvenanceTip extends StatefulWidget {
   const _ProvenanceTip({
     required this.tip,
     required this.tokens,
     required this.child,
+    this.underlineOnHover = false,
+    this.underlineColor,
   });
 
   final String tip;
   final FfTokens tokens;
   final Widget child;
+  final bool underlineOnHover;
+  final Color? underlineColor;
+
+  @override
+  State<_ProvenanceTip> createState() => _ProvenanceTipState();
+}
+
+class _ProvenanceTipState extends State<_ProvenanceTip> {
+  bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
+    final tip = widget.tip.trim();
     final lines = tip
         .split('\n')
         .map((e) => e.trim())
         .where((e) => e.isNotEmpty)
         .toList(growable: false);
+
+    Widget body = widget.child;
+    if (widget.underlineOnHover && widget.child is Text) {
+      final text = widget.child as Text;
+      final base = text.style;
+      body = Text(
+        text.data ?? '',
+        softWrap: text.softWrap,
+        style: (base ?? const TextStyle()).copyWith(
+          decoration: _hovered ? TextDecoration.underline : TextDecoration.none,
+          decorationColor: (widget.underlineColor ?? widget.tokens.accent)
+              .withValues(alpha: 0.55),
+          decorationThickness: 1,
+          color: _hovered && widget.underlineColor != null
+              ? Color.lerp(
+                  base?.color ?? const Color(0xFFE2E7EC),
+                  widget.underlineColor,
+                  0.35,
+                )
+              : base?.color,
+        ),
+      );
+    }
+
+    body = MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: body,
+    );
+
+    if (lines.isEmpty) return body;
 
     return Tooltip(
       waitDuration: const Duration(milliseconds: 280),
@@ -1156,9 +1212,9 @@ class _ProvenanceTip extends StatelessWidget {
             constraints: const BoxConstraints(maxWidth: 260),
             padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
             decoration: BoxDecoration(
-              color: tokens.elevated,
+              color: widget.tokens.elevated,
               borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: tokens.divider),
+              border: Border.all(color: widget.tokens.divider),
               boxShadow: [
                 BoxShadow(
                   color: Colors.black.withValues(alpha: 0.35),
@@ -1178,20 +1234,20 @@ class _ProvenanceTip extends StatelessWidget {
                     fontSize: 9.5,
                     fontWeight: FontWeight.w600,
                     letterSpacing: 0.9,
-                    color: tokens.textTertiary,
+                    color: widget.tokens.textTertiary,
                   ),
                 ),
                 const SizedBox(height: 5),
                 for (var i = 0; i < lines.length; i++) ...[
                   if (i > 0) const SizedBox(height: 3),
-                  _ProvenanceTipLine(line: lines[i], tokens: tokens),
+                  _ProvenanceTipLine(line: lines[i], tokens: widget.tokens),
                 ],
               ],
             ),
           ),
         ),
       ),
-      child: child,
+      child: body,
     );
   }
 }
@@ -1303,7 +1359,7 @@ class _CaptionPanelState extends State<_CaptionPanel> {
   static const _chip = Color(0xFF1E242A);
   static const _hairline = Color(0x12FFFFFF); // rgba(255,255,255,.07)
   static const _barWash = Color(0x08FFFFFF);
-  static const _captionLabel = Color(0xFF959AA0);
+  static const _captionMuted = Color(0xFF6A6E73); // Firebar placeholder grey
   static const _multiAlert = Color(0xFFF5D000);
   /// Match Big Picture / remote caption card.
   static const _radius = 14.0;
@@ -1347,9 +1403,9 @@ class _CaptionPanelState extends State<_CaptionPanel> {
             : 'Applying to these $n photos')
         .toUpperCase();
     final sizeStepper = AaTextSizeControl(
-      height: 22,
-      segmentWidth: 24,
-      radius: 6,
+      height: 26,
+      segmentWidth: 26,
+      radius: 7,
       fillColor: _chip,
       canSmaller: _captionSize > PreferencesService.captionTextSizeMin,
       canLarger: _captionSize < PreferencesService.captionTextSizeMax,
@@ -1357,53 +1413,66 @@ class _CaptionPanelState extends State<_CaptionPanel> {
       onLarger: () => _stepCaptionSize(1),
     );
 
-    final headerLabel = Text(
-      multi ? multiLabel : 'CAPTION',
-      maxLines: 1,
-      softWrap: false,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        fontFamily: FfTokens.fontFamily,
-        fontSize: 10.5,
-        fontWeight: FontWeight.w700,
-        letterSpacing: multi ? 0.84 : 1.47,
-        height: 1,
-        color: multi ? _multiAlert : _captionLabel,
-      ),
-    );
-
-    final styleButton = widget.onTap == null
-        ? null
+    // Title matches Firebar idle text: accent pencil + muted sentence-case label.
+    // The pencil opens caption style (same action as the old right-side chip).
+    final title = multi
+        ? Text(
+            multiLabel,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontFamily: FfTokens.fontFamily,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.84,
+              height: 1,
+              color: _multiAlert,
+            ),
+          )
         : MouseRegion(
+            cursor: widget.onTap == null
+                ? SystemMouseCursors.basic
+                : SystemMouseCursors.click,
             onEnter: (_) => setState(() => _styleHovered = true),
             onExit: (_) => setState(() => _styleHovered = false),
             child: Tooltip(
               message: 'Edit caption structure',
               waitDuration: const Duration(milliseconds: 280),
-              child: Material(
-                color: _chip,
-                borderRadius: BorderRadius.circular(6),
-                child: InkWell(
-                  onTap: widget.onTap,
-                  borderRadius: BorderRadius.circular(6),
-                  child: SizedBox(
-                    height: 22,
-                    width: 22,
-                    child: Icon(
+              child: GestureDetector(
+                onTap: widget.onTap,
+                behavior: HitTestBehavior.opaque,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    PhosphorIcon(
                       PhosphorIconsRegular.pencilSimple,
-                      size: 12,
+                      size: 15,
                       color: _styleHovered
                           ? const Color(0xFFE8EEF4)
-                          : _captionLabel,
+                          : FfTokens.accentHover,
                     ),
-                  ),
+                    const SizedBox(width: 8),
+                    const Text(
+                      'Caption',
+                      maxLines: 1,
+                      softWrap: false,
+                      style: TextStyle(
+                        fontFamily: FfTokens.fontFamily,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w400,
+                        height: 1,
+                        color: _captionMuted,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
           );
 
     final body = Padding(
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 20),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -1417,9 +1486,9 @@ class _CaptionPanelState extends State<_CaptionPanel> {
                     softWrap: false,
                     style: TextStyle(
                       fontFamily: FfTokens.fontFamily,
-                      fontSize: 10,
+                      fontSize: 10.5,
                       fontWeight: FontWeight.w700,
-                      letterSpacing: 1.4,
+                      letterSpacing: 1.47,
                       height: 1,
                       color: Color(0xFF6A6E73),
                     ),
@@ -1440,8 +1509,8 @@ class _CaptionPanelState extends State<_CaptionPanel> {
     );
 
     final headerBar = Container(
-      height: 32,
-      padding: const EdgeInsets.fromLTRB(14, 0, 8, 0),
+      height: 38,
+      padding: const EdgeInsets.fromLTRB(16, 0, 10, 0),
       decoration: BoxDecoration(
         color: multi ? _multiAlert.withValues(alpha: 0.07) : _barWash,
         border: Border(
@@ -1455,20 +1524,13 @@ class _CaptionPanelState extends State<_CaptionPanel> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Flexible(
-            child: Row(
-              children: [
-                Flexible(child: headerLabel),
-                const SizedBox(width: 8),
-                sizeStepper,
-                if (styleButton != null) ...[
-                  const SizedBox(width: 6),
-                  styleButton,
-                ],
-              ],
-            ),
-          ),
-          if (widget.headerActions != null) widget.headerActions!,
+          Flexible(child: title),
+          const Spacer(),
+          sizeStepper,
+          if (widget.headerActions != null) ...[
+            const SizedBox(width: 8),
+            widget.headerActions!,
+          ],
         ],
       ),
     );
@@ -1726,9 +1788,9 @@ class _InningCardState extends State<_InningCard> {
 
     final footer = widget.cardFooter;
     return Container(
-      height: 32,
+      height: footer ? 42 : 32,
       padding: footer
-          ? const EdgeInsets.fromLTRB(14, 0, 6, 0)
+          ? const EdgeInsets.fromLTRB(16, 0, 10, 0)
           : const EdgeInsets.fromLTRB(2, 0, 2, 0),
       decoration: BoxDecoration(
         color: footer
@@ -1766,9 +1828,9 @@ class _InningCardState extends State<_InningCard> {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontFamily: FfTokens.fontFamily,
-                      fontSize: footer ? 10 : 11,
-                      fontWeight: footer ? FontWeight.w700 : FontWeight.w600,
-                      letterSpacing: footer ? 1.4 : 0.8,
+                      fontSize: footer ? 10.5 : 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: footer ? 1.47 : 0.8,
                       height: 1,
                       color: timingOn
                           ? const Color(0xFF6A6E73)
@@ -1798,16 +1860,16 @@ class _InningCardState extends State<_InningCard> {
               widget.onGettyEditorsNoteChanged != null) ...[
             const SizedBox(width: 10),
             Text(
-              'ADD EDITORS NOTE',
+              footer ? "EDITOR'S NOTE" : 'ADD EDITORS NOTE',
               maxLines: 1,
               softWrap: false,
               style: TextStyle(
                 fontFamily: FfTokens.fontFamily,
-                fontWeight: FontWeight.w500,
-                fontSize: 10,
-                letterSpacing: 0.15,
+                fontWeight: FontWeight.w700,
+                fontSize: footer ? 10.5 : 10,
+                letterSpacing: footer ? 1.47 : 0.15,
                 height: 1,
-                color: t.textTertiary,
+                color: const Color(0xFF6A6E73),
               ),
             ),
             const SizedBox(width: 6),

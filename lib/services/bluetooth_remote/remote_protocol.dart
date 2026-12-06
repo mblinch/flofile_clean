@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'wheel_categories.dart';
+
 /// FloFile Bluetooth remote GATT UUIDs and JSON message codec.
 ///
 /// Phone (central) writes commands to [rxCharacteristicUuid].
@@ -214,6 +216,7 @@ class RemoteSessionState {
     this.personality = '',
     this.captionHistory = const [],
     this.quickVerbs = const [],
+    this.wheelCategories = const [],
   });
 
   final List<RemotePlayerInfo> home;
@@ -298,6 +301,9 @@ class RemoteSessionState {
 
   /// User-curated quick-use verb keys (newest first, max 12).
   final List<String> quickVerbs;
+
+  /// Verb-wheel categories (max 6), synced phone ↔ Mac.
+  final List<WheelCategory> wheelCategories;
 
   int get resolvedRegulationCount {
     final explicit = regulationCount;
@@ -389,6 +395,7 @@ class RemoteSessionState {
     String? personality,
     List<RemoteCaptionHistoryEntry>? captionHistory,
     List<String>? quickVerbs,
+    List<WheelCategory>? wheelCategories,
   }) =>
       RemoteSessionState(
         home: home ?? this.home,
@@ -441,6 +448,7 @@ class RemoteSessionState {
         personality: personality ?? this.personality,
         captionHistory: captionHistory ?? this.captionHistory,
         quickVerbs: quickVerbs ?? this.quickVerbs,
+        wheelCategories: wheelCategories ?? this.wheelCategories,
       );
 
   RemoteSessionState copyWithHostName(String name) => copyWith(hostName: name);
@@ -455,7 +463,8 @@ class RemoteSessionState {
       '${awayStaff.map((e) => e.code).join(',')}|'
       '${verbs.map((e) => '${e.key}:${e.favorite ? 1 : 0}').join(',')}|'
       '${verbHistory.join(',')}|'
-      '${quickVerbs.join(',')}';
+      '${quickVerbs.join(',')}|'
+      '${wheelCategories.map((e) => '${e.id}:${e.name}:${e.verbKeys.join('+')}').join(';')}';
 
   /// Small live-update payload (no roster/verb lists).
   Map<String, dynamic> toPatchJson() => {
@@ -496,6 +505,7 @@ class RemoteSessionState {
         'personality': personality,
         'captionHistory': captionHistory.map((e) => e.toJson()).toList(),
         'quickVerbs': quickVerbs,
+        'wheelCategories': encodeWheelCategories(wheelCategories),
       };
 
   /// Merge a [toPatchJson] / `t:patch` message into this session.
@@ -696,6 +706,9 @@ class RemoteSessionState {
         ];
       }(),
       quickVerbs: stringList('quickVerbs', quickVerbs),
+      wheelCategories: json.containsKey('wheelCategories')
+          ? decodeWheelCategories(json['wheelCategories'])
+          : wheelCategories,
     );
   }
 
@@ -745,6 +758,7 @@ class RemoteSessionState {
         'personality': personality,
         'captionHistory': captionHistory.map((e) => e.toJson()).toList(),
         'quickVerbs': quickVerbs,
+        'wheelCategories': encodeWheelCategories(wheelCategories),
       };
 
   factory RemoteSessionState.fromJson(Map<String, dynamic> json) {
@@ -853,6 +867,7 @@ class RemoteSessionState {
         ];
       }(),
       quickVerbs: stringList(json['quickVerbs']),
+      wheelCategories: decodeWheelCategories(json['wheelCategories']),
     );
   }
 }
@@ -876,6 +891,9 @@ enum RemoteCommandOp {
 
   /// Toggle quick-use strip membership for a catalog verb.
   verbQuick,
+
+  /// Replace verb-wheel categories (`text` = JSON array).
+  wheelCategories,
   clear,
   copy,
   paste,
@@ -1027,6 +1045,9 @@ class RemoteCommand {
 
   static RemoteCommand verbQuick(String key) =>
       RemoteCommand(op: RemoteCommandOp.verbQuick, verbKey: key);
+
+  static RemoteCommand setWheelCategories(String jsonText) =>
+      RemoteCommand(op: RemoteCommandOp.wheelCategories, text: jsonText);
 
   static const clear = RemoteCommand(op: RemoteCommandOp.clear);
   static const copy = RemoteCommand(op: RemoteCommandOp.copy);

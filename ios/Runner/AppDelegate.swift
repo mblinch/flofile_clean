@@ -39,6 +39,19 @@ import UIKit
     }
     incomingFilesChannel = channel
     flushPendingIncomingFiles()
+
+    // User-assigned device name (needs Runner.entitlements capability).
+    let deviceChannel = FlutterMethodChannel(
+      name: "caption_writer/device_info",
+      binaryMessenger: messenger
+    )
+    deviceChannel.setMethodCallHandler { call, result in
+      if call.method == "getUserDeviceName" {
+        result(UIDevice.current.name)
+        return
+      }
+      result(FlutterMethodNotImplemented)
+    }
   }
 
   override func application(

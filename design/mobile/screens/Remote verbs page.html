@@ -1,0 +1,62 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Remote – verbs page</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+<style>
+:root{--tx:#E8EEF4;--t2:#959AA0;--t3:#6A6E73;--acb:#5A8EAB;--acs:#20313C;--ace:#3A6076;--hair:rgba(255,255,255,.07)}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0A0C0E;color:var(--tx);font-family:Inter,system-ui,sans-serif;padding:30px}
+h1{font-size:13px;letter-spacing:.14em;color:var(--t3);margin-bottom:6px}
+p.s{color:var(--t2);font-size:14.5px;margin-bottom:22px;line-height:21px;max-width:1150px}
+.row{display:flex;gap:34px;align-items:flex-start}
+.col{width:363px}
+.k{font-size:11px;font-weight:700;letter-spacing:.14em;color:var(--acb);margin-bottom:3px}
+.t{font-size:15.5px;font-weight:700;margin-bottom:10px}
+.card{background:#14181C;border:1px solid var(--hair);border-radius:14px;overflow:hidden}
+.tabs{display:flex;align-items:center;gap:2px;height:34px;padding:0 6px;border-bottom:1px solid var(--hair);background:rgba(255,255,255,.03)}
+.tab{flex:1;height:26px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;letter-spacing:.08em;color:var(--t2)}
+.tab.on{background:var(--acs);box-shadow:inset 0 0 0 1px var(--ace);color:#CFE7F3}
+.pins{display:flex;gap:2px;height:30px;padding:0 6px;border-bottom:1px solid var(--hair);background:rgba(90,142,171,.05)}
+.pc{flex:1;display:flex;align-items:center;justify-content:center;min-width:0}
+.chip{height:22px;padding:0 5px 0 7px;border-radius:6px;background:var(--acs);box-shadow:inset 0 0 0 1px var(--ace);display:flex;align-items:center;gap:4px;font-size:11.5px;font-weight:600;color:#CFE7F3;white-space:nowrap;max-width:100%;overflow:hidden}
+.chip i{font-size:10px;color:#7FB4CF}
+.chip em{font-style:normal;color:#7FB4CF;font-weight:700}
+.chip .x{font-size:8.5px;color:#7FB4CF;margin-left:2px;opacity:.9}
+.list{padding:4px 0}
+.r{display:flex;align-items:flex-start;padding:2px 8px 2px 0}
+.r:nth-child(even){background:rgba(255,255,255,.035)}
+.L{width:28px;flex:none;text-align:center;font-size:14px;line-height:25px;color:#fff;font-weight:800;text-shadow:0 0 8px rgba(255,255,255,.45),0 0 2px rgba(255,255,255,.6)}
+.ws{display:flex;flex-wrap:wrap;align-items:center}
+.g{display:inline-flex;align-items:center;white-space:nowrap}
+.w{font-size:13.5px;font-weight:500;color:#DDE3E8;padding:2.5px 5px;line-height:20px;border-radius:6px}
+.w.fav{color:#8EC8E6;font-weight:600}
+.w.sel{background:var(--acs);box-shadow:inset 0 0 0 1px var(--acb);color:#CFE7F3}
+.w.pin{box-shadow:inset 0 0 0 1px var(--ace)}
+.dt{color:#3E464D;font-weight:700;font-size:11px}
+.cust{display:flex;align-items:center;gap:8px;padding:8px 10px;border-top:1px solid var(--hair)}
+.cust b{font-size:10px;font-weight:700;letter-spacing:.14em;color:var(--t3)}
+.cust span{flex:1;height:30px;border-radius:8px;background:rgba(255,255,255,.03);border:1px solid var(--hair)}
+.notes{width:330px;font-size:13.5px;line-height:20px;color:var(--t2)}
+.notes b{color:var(--tx);display:block;margin:14px 0 3px}.notes b:first-child{margin-top:0}
+</style></head><body>
+<h1>FLOFILE REMOTE · VERBS PAGE</h1>
+<p class="s">One full-width A–Z list (faves shown in teal, no separate faves strip), plus a slim pin row under the tabs so the pinned player and pinned verb are always visible. Shown with Matthews 34 and Skates pinned, and Goes to the Net selected.</p>
+<div class="row" id="row"></div>
+<script>
+const G={A:['Arrivals'],B:['Battles','Bench','Blocks'],C:['Celebrates a Goal','Checks','Clears','Comes Off the Ice'],D:['Defends','Dejection'],F:['Faceoff','Fights'],G:['Goes to the Net','Guards the Net'],H:['Hallway','Handles the Puck','Hops the Boards'],L:['Locker Room','Looks On'],N:['National Anthem'],P:['Passes','Player Introductions','Player Intros','Post Game Loss','Post Game Win'],S:['Saves','Scores','Shoots','Skates','Speaks','Stands in Net','Stretching'],T:['Takes the Ice','Three Stars'],W:['Walks to the Ice','Warm Ups']};
+const FAV=['Celebrates a Goal','Goes to the Net','Guards the Net','Hallway','Handles the Puck','Locker Room','Looks On','Player Introductions','Post Game Win','Saves','Scores','Shoots'];
+const SEL='Goes to the Net';
+const list=(pin)=>Object.entries(G).map(([L,ws])=>`<div class="r"><div class="L">${L}</div><div class="ws">${ws.map((w,i)=>`<span class="g"><span class="w ${FAV.includes(w)?'fav':''} ${w==SEL?'sel':''} ${pin&&w==pin?'pin':''}">${w}</span>${i<ws.length-1?'<span class="dt">·</span>':''}</span>`).join('')}</div></div>`).join('');
+const tabs='<div class="tabs"><div class="tab">TOR</div><div class="tab on"><i class="ph ph-lightning"></i></div><div class="tab">FLA</div></div>';
+const chip=(t,n)=>`<span class="chip"><i class="ph-fill ph-push-pin"></i>${n?`<em>${n}</em>`:''}${t}<span class="x">✕</span></span>`;
+const pins=(h,v,a)=>`<div class="pins"><div class="pc">${h}</div><div class="pc">${v}</div><div class="pc">${a}</div></div>`;
+const cust='<div class="cust"><b>CUSTOM</b><span></span></div>';
+const cards=[
+['PLAYER + VERB PINNED','Pin row under the tabs',tabs+pins(chip(' Matthews','34'),chip('Skates'),'')+`<div class="list">${list('Skates')}</div>`+cust],
+['NOTHING PINNED','Pin row hides',tabs+`<div class="list">${list(null)}</div>`+cust]];
+document.getElementById('row').innerHTML=cards.map(([k,t,h])=>`<div class="col"><div class="k">${k}</div><div class="t">${t}</div><div class="card">${h}</div></div>`).join('')+`<div class="notes">
+<b>Pin row</b>A slim row under the tabs, lined up with them: the pinned home player under TOR, the pinned verb under the middle tab, a pinned away player under FLA. It shows on every page and hides when nothing is pinned. ✕ unpins; tapping a pin jumps to its tab.
+<b>One full-width list</b>Each letter is one full-width row with your white glowing letters and alternating shading, so most letters fit on one line. If it runs a little past the screen, the list scrolls.
+<b>Faves</b>No faves strip on this page. Faves show in bright teal in their A–Z spot.
+<b>Selected and pinned</b>Selected verb: teal fill. Pinned verb: teal outline in the list, plus its chip in the pin row.
+</div>`;
+</script></body></html>

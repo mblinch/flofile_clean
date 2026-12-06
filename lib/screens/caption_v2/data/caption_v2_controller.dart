@@ -45,6 +45,7 @@ import '../../../services/mlb_api_service.dart';
 import '../../../services/mlb_inning_feature_gate.dart';
 import '../../../services/mlb_inning_from_timestamp_service.dart';
 import '../../../services/preferences_service.dart';
+import '../../../services/bluetooth_remote/wheel_categories.dart';
 import '../../../services/roster_history_service.dart';
 import '../../../services/camera_serial_service.dart';
 import '../../../services/admin_service.dart';
@@ -643,6 +644,9 @@ class CaptionV2Controller extends ChangeNotifier {
   /// User-curated quick-use verb keys for the remote strip (newest first, max 12).
   List<String> quickVerbKeys = [];
   static const int quickVerbLimit = 12;
+
+  /// Verb-wheel categories for the remote hold-to-pick UI (max 6).
+  List<WheelCategory> wheelCategories = [];
 
   /// Faint caption preview while searching or burst-remembering a verb.
   String? verbGhostPreview;
@@ -4341,6 +4345,7 @@ class CaptionV2Controller extends ChangeNotifier {
     verbIndexShowHistory = await _prefs!.getVerbIndexShowHistory();
     verbIndexHistory = await _prefs!.getVerbIndexHistory();
     quickVerbKeys = await _prefs!.getQuickVerbs(sport: sport);
+    await _loadWheelCategories();
     _verbUsageCounts = await _prefs!.getVerbUsageCountsForSport(sport);
     await _loadVerbCatalog();
     await _loadFavoritePlayers();
@@ -4626,6 +4631,7 @@ class CaptionV2Controller extends ChangeNotifier {
     await reloadApplicationModes();
     await _loadVerbCatalog();
     quickVerbKeys = await _prefs?.getQuickVerbs(sport: sport) ?? const [];
+    await _loadWheelCategories();
     await _loadFavoritePlayers();
     await _loadCaptionStyleCatalog();
 
@@ -8761,6 +8767,38 @@ class CaptionV2Controller extends ChangeNotifier {
   }
 
   bool isQuickVerb(String key) => quickVerbKeys.contains(key);
+
+  Future<void> _loadWheelCategories() async {
+    final prefs = _prefs;
+    if (prefs == null) {
+      wheelCategories = defaultWheelCategoriesForSport(
+        sport,
+        quickVerbKeys: quickVerbKeys,
+      );
+      return;
+    }
+    final raw = await prefs.getWheelCategories(sport: sport);
+    if (raw.isEmpty) {
+      wheelCategories = defaultWheelCategoriesForSport(
+        sport,
+        quickVerbKeys: quickVerbKeys,
+      );
+      return;
+    }
+    wheelCategories = decodeWheelCategories(raw);
+  }
+
+  /// Persist verb-wheel categories (remote editor / prefs).
+  Future<void> saveWheelCategories(List<WheelCategory> categories) async {
+    final prefs = _prefs;
+    if (prefs == null) return;
+    wheelCategories = categories.take(6).toList(growable: false);
+    await prefs.saveWheelCategories(
+      encodeWheelCategories(wheelCategories),
+      sport: sport,
+    );
+    notifyListeners();
+  }
 
   /// Right-click on remote / Big Picture: add or remove a quick-use verb.
   Future<void> toggleQuickVerb(String verb) async {

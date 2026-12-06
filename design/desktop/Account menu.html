@@ -1,0 +1,94 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>FloFile – account menu</title>
+<script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+<style>
+:root{--bg:#0B0E10;--menu:#1A1F24;--well:#13171B;--hair:#2A3138;--hv:#242B32;--tx:#E6EAEE;--t2:#9AA4AD;--t3:#6B757E;--acc:#4A7A96;--acb:#5A8EAB;--acs:#20313C;--ace:#3A6076;--ok:#6CCB8A;--bad:#E07A6E}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);font-family:Inter,-apple-system,"SF Pro Text",system-ui,sans-serif;color:var(--tx);padding:34px 40px 44px;-webkit-font-smoothing:antialiased}
+h1{font-size:13px;letter-spacing:.14em;color:#8C969F;font-weight:700}
+p.s{color:var(--t2);font-size:14px;line-height:1.55;margin:8px 0 26px;max-width:860px}
+.row{display:flex;gap:40px;align-items:flex-start}
+.cap{font-size:11px;letter-spacing:.14em;color:var(--t3);font-weight:700;margin-bottom:10px}
+.menu{width:296px;background:var(--menu);border:1px solid var(--hair);border-radius:14px;padding:6px;box-shadow:0 18px 50px rgba(0,0,0,.55)}
+.hd{display:flex;align-items:center;gap:10px;padding:8px 8px 10px}
+.av{width:34px;height:34px;border-radius:50%;background:#2A4250;border:1px solid var(--ace);display:grid;place-items:center;font-size:11.5px;font-weight:800;color:#CFE7F3;flex:none}
+.who{flex:1;min-width:0}.who b{display:block;font-size:13.5px;font-weight:650}.who span{display:block;font-size:11.5px;color:var(--t2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sync{display:flex;align-items:center;gap:5px;font-size:10.5px;font-weight:600;color:var(--ok);background:rgba(108,203,138,.08);border-radius:20px;padding:3px 8px 3px 7px}
+.sync i{width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.ns{margin:2px 4px 6px;height:36px;border-radius:10px;background:linear-gradient(180deg,#22343F,#16222A);border:1px solid #4A7A96;display:flex;align-items:center;justify-content:center;gap:8px;font-size:13.5px;font-weight:700;color:var(--tx)}
+.ns i{font-size:14px;color:#9FC7DB}
+.dv{height:1px;background:var(--hair);margin:5px 4px}
+.it{height:32px;display:flex;align-items:center;gap:10px;padding:0 8px;border-radius:8px;font-size:13.5px;color:var(--tx)}
+.it>i{font-size:16px;color:var(--t2);width:18px;text-align:center}
+.it.hv{background:var(--hv)}
+.it .sp{flex:1}
+.k{font-size:11px;color:var(--t3);font-weight:600;background:rgba(255,255,255,.05);border-radius:5px;padding:2px 6px}
+.lab{font-size:10.5px;letter-spacing:.13em;font-weight:700;color:var(--t3)}
+.seg{display:flex;background:var(--well);border:1px solid var(--hair);border-radius:8px;padding:2px;gap:2px}
+.seg span{height:24px;padding:0 10px;border-radius:6px;display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--t2)}
+.seg span.on{background:var(--acs);box-shadow:inset 0 0 0 1px var(--ace);color:var(--tx)}
+.seg em{font-style:normal;font-size:10px;color:var(--t3)}
+.lay{display:flex;align-items:center;gap:10px;padding:4px 8px 6px}
+.sw{width:30px;height:18px;border-radius:10px;background:#2C343B;position:relative;flex:none}
+.sw::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#8C969F}
+.sw.on{background:var(--acc)}.sw.on::after{left:14px;background:#fff}
+.well{margin:2px 4px 4px;background:var(--well);border:1px solid var(--hair);border-radius:10px;padding:4px}
+.well .it{height:30px;font-size:13px}
+.wr{display:flex;align-items:center;gap:8px;padding:5px 6px}
+.wr .lab{width:58px}
+.well .seg{background:#0F1316}
+.red{color:var(--bad)}.red>i{color:var(--bad)}
+.notes{display:grid;grid-template-columns:repeat(3,1fr);gap:26px;margin-top:34px;max-width:1000px}
+.notes b{display:block;font-size:14px;margin-bottom:6px}.notes div{font-size:13px;line-height:1.55;color:var(--t2)}
+</style></head><body>
+<h1>FLOFILE DESKTOP · ACCOUNT MENU</h1>
+<p class="s">Same items, grouped so it reads at a glance: icons on every row, the layout and preview choices become small segmented switches instead of long tick lists, and admin options sit in their own tucked-in panel only when Admin mode is on.</p>
+<div class="row">
+
+<div><div class="cap">ADMIN MODE OFF</div>
+<div class="menu">
+ <div class="hd"><div class="av">MB</div><div class="who"><b>Mark B.</b><span>dev@flofilecaptions.com</span></div><div class="sync"><i></i>Synced</div></div>
+ <div class="ns"><i class="ph-bold ph-plus"></i>New session…</div>
+ <div class="dv"></div>
+ <div class="it hv"><i class="ph ph-gear-six"></i>Settings…<div class="sp"></div><span class="k">⌘,</span></div>
+ <div class="it"><i class="ph ph-credit-card"></i>Account &amp; billing…</div>
+ <div class="it"><i class="ph ph-keyboard"></i>Keyboard shortcuts<div class="sp"></div><span class="k">?</span></div>
+ <div class="it"><i class="ph ph-bug"></i>Report a problem…</div>
+ <div class="dv"></div>
+ <div class="lay"><i class="ph ph-layout" style="font-size:16px;color:var(--t2);width:18px;text-align:center"></i><span style="font-size:13.5px">Layout</span><div class="sp" style="flex:1"></div><div class="seg"><span>Info</span><span class="on">Visual <em>B</em></span></div></div>
+ <div class="dv"></div>
+ <div class="it"><i class="ph ph-shield-check"></i>Admin mode<div class="sp"></div><div class="sw"></div></div>
+ <div class="dv"></div>
+ <div class="it"><i class="ph ph-arrows-left-right"></i>Switch account</div>
+ <div class="it red"><i class="ph ph-sign-out"></i>Sign out</div>
+</div></div>
+
+<div><div class="cap">ADMIN MODE ON</div>
+<div class="menu">
+ <div class="hd"><div class="av">MB</div><div class="who"><b>Mark B.</b><span>dev@flofilecaptions.com</span></div><div class="sync"><i></i>Synced</div></div>
+ <div class="ns"><i class="ph-bold ph-plus"></i>New session…</div>
+ <div class="dv"></div>
+ <div class="it"><i class="ph ph-gear-six"></i>Settings…<div class="sp"></div><span class="k">⌘,</span></div>
+ <div class="it"><i class="ph ph-credit-card"></i>Account &amp; billing…</div>
+ <div class="it"><i class="ph ph-keyboard"></i>Keyboard shortcuts<div class="sp"></div><span class="k">?</span></div>
+ <div class="it"><i class="ph ph-bug"></i>Report a problem…</div>
+ <div class="dv"></div>
+ <div class="lay"><i class="ph ph-layout" style="font-size:16px;color:var(--t2);width:18px;text-align:center"></i><span style="font-size:13.5px">Layout</span><div class="sp" style="flex:1"></div><div class="seg"><span>Info</span><span class="on">Visual <em>B</em></span></div></div>
+ <div class="dv"></div>
+ <div class="it"><i class="ph-fill ph-shield-check" style="color:var(--acb)"></i>Admin mode<div class="sp"></div><div class="sw on"></div></div>
+ <div class="well">
+  <div class="it hv"><i class="ph ph-wrench"></i>Admin tools…</div>
+  <div class="wr"><span class="lab">PREVIEW</span><div class="seg"><span class="on"><i class="ph ph-desktop"></i>Desktop</span><span><i class="ph ph-device-mobile"></i>Mobile</span></div></div>
+  <div class="wr"><span class="lab">WINDOW</span><div class="seg"><span>1280</span><span class="on">1400</span><span>1600</span></div></div>
+ </div>
+ <div class="dv"></div>
+ <div class="it"><i class="ph ph-arrows-left-right"></i>Switch account</div>
+ <div class="it red"><i class="ph ph-sign-out"></i>Sign out</div>
+</div></div>
+
+</div>
+<div class="notes">
+<div><b>Calmer header</b>Bigger avatar with the name and email. Synced is a small green pill with a dot, not loose text, so it reads as status.</div>
+<div><b>Switches, not tick lists</b>Info / Visual is one segmented switch on a Layout row (B still toggles). New session is a full-width button right under your name, in the same style as the main Save button. Desktop / Mobile and the three window sizes become two small switches.</div>
+<div><b>Admin tucked away</b>Admin mode uses the teal accent, not gold. When it's on, its tools sit in an inset panel under the switch, so they can't be mistaken for normal menu items. Switch account and Sign out (soft red) close the menu.</div>
+</div>
+</body></html>

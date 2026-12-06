@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
 import '../../screens/caption_v2/data/caption_v2_controller.dart';
 import 'bluetooth_remote_host.dart';
 import 'remote_protocol.dart';
+import 'wheel_categories.dart';
 
 /// In-process remote that drives [CaptionV2Controller] without BLE.
 ///
@@ -205,6 +207,17 @@ class LocalRemoteFacade extends ChangeNotifier {
     session = session.copyWith(quickVerbs: keys);
     notifyListeners();
     return _apply(RemoteCommand.verbQuick(key));
+  }
+
+  Future<void> setWheelCategories(List<WheelCategory> categories) {
+    final cats = categories.take(6).toList(growable: false);
+    session = session.copyWith(wheelCategories: cats);
+    notifyListeners();
+    return _apply(
+      RemoteCommand.setWheelCategories(
+        jsonEncode(encodeWheelCategories(cats)),
+      ),
+    );
   }
 
   Future<void> clearCaption() => _apply(RemoteCommand.clear);

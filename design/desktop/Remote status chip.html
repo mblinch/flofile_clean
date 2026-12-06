@@ -1,0 +1,64 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>FloFile – remote status chip</title>
+<script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+<style>
+:root{--bg:#0B0E10;--bar:#111518;--chip:#1A1F24;--hair:#2A3138;--hv:#242B32;--tx:#E6EAEE;--t2:#9AA4AD;--t3:#6B757E;--acc:#4A7A96;--acb:#5A8EAB;--acs:#20313C;--ace:#3A6076;--ok:#6CCB8A}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);font-family:Inter,-apple-system,"SF Pro Text",system-ui,sans-serif;color:var(--tx);padding:34px 40px 44px;-webkit-font-smoothing:antialiased}
+h1{font-size:13px;letter-spacing:.14em;color:#8C969F;font-weight:700}
+p.s{color:var(--t2);font-size:14px;line-height:1.55;margin:8px 0 26px;max-width:900px}
+.cap{font-size:11px;letter-spacing:.14em;color:var(--t3);font-weight:700;margin:22px 0 8px}
+.tb{width:1000px;height:46px;background:var(--bar);border:1px solid #1C2126;border-radius:12px 12px 0 0;display:flex;align-items:center;gap:12px;padding:0 10px 0 16px}
+.dots{display:flex;gap:8px}.dots i{width:12px;height:12px;border-radius:50%;background:#3A4047}
+.vs{display:flex;align-items:flex-end;gap:8px;margin-left:14px}.vs small{display:block;font-size:8.5px;letter-spacing:.12em;color:var(--t3);font-weight:700}.vs b{font-size:14px;font-weight:800}
+.ns{height:28px;padding:0 10px;border-radius:7px;background:var(--chip);border:1px solid var(--hair);display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600}
+.sp{flex:1}
+.gear{width:30px;height:30px;border-radius:8px;background:var(--chip);border:1px solid var(--hair);display:grid;place-items:center;color:var(--t2);font-size:16px}
+/* chip */
+.rc{height:28px;display:flex;align-items:center;gap:8px;padding:0 11px 0 9px;border-radius:14px;background:var(--chip);border:1px solid var(--hair);font-size:12px;white-space:nowrap}
+.ic{position:relative;width:16px;height:16px;display:grid;place-items:center;font-size:15px;color:var(--t2)}
+.ic .d{position:absolute;right:-2px;bottom:-1px;width:7px;height:7px;border-radius:50%;border:1.5px solid var(--chip)}
+.rc .k{color:var(--t2);font-weight:600}
+.rc .sep{width:1px;height:12px;background:var(--hair)}
+.rc .v{font-weight:650;color:var(--tx)}
+.rc.on{background:linear-gradient(180deg,#1B2A33,#152027);border-color:var(--ace)}
+.rc.on .ic{color:#CFE7F3}.rc.on .d{background:var(--ok)}
+.rc.wait .ic{color:var(--acb)}.rc.wait .d{background:var(--acb);animation:p 1.6s ease-in-out infinite}
+.rc.wait .v{color:#8EC8E6;font-weight:600}
+.rc.off .d{background:#5A636B}.rc.off .v{color:var(--t2);font-weight:600}
+.rc.off .go{color:#8EC8E6;font-weight:650;margin-left:2px}
+.rc.busy .v{color:var(--t3)}
+.spin{width:12px;height:12px;border-radius:50%;border:1.5px solid #3A434B;border-top-color:var(--acb);animation:r .9s linear infinite}
+@keyframes p{0%,100%{opacity:1;box-shadow:0 0 0 0 rgba(90,142,171,.5)}50%{opacity:.55;box-shadow:0 0 0 4px rgba(90,142,171,0)}}
+@keyframes r{to{transform:rotate(360deg)}}
+.pop{width:260px;margin:8px 0 0 676px;background:#1A1F24;border:1px solid var(--hair);border-radius:12px;padding:12px;box-shadow:0 14px 40px rgba(0,0,0,.5)}
+.pop .t{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:650}.pop .t i{color:#CFE7F3;font-size:16px}
+.pop .m{font-size:12px;color:var(--t2);margin:4px 0 10px 24px}
+.pop .b{display:flex;gap:6px}.pop .b span{flex:1;height:28px;border-radius:7px;background:#242B32;display:grid;place-items:center;font-size:12px;font-weight:600;color:#C9D0D6}
+.notes{display:grid;grid-template-columns:repeat(3,1fr);gap:26px;margin-top:34px;max-width:1000px}
+.notes b{display:block;font-size:14px;margin-bottom:6px}.notes div{font-size:13px;line-height:1.55;color:var(--t2)}
+</style></head><body>
+<h1>FLOFILE DESKTOP · REMOTE STATUS CHIP</h1>
+<p class="s">"Remote mode - ready - Phone" becomes one tidy pill: a phone icon with a status dot, the word Remote, a hairline, then the state. Same height as New session, so the title bar lines up.</p>
+
+<div class="cap">CONNECTED</div>
+<div class="tb"><div class="dots"><i></i><i></i><i></i></div><div class="vs"><div><small>AWAY</small><b>FLA</b></div><span style="color:var(--t3);font-size:13px">@</span><div><small>HOME</small><b>TOR</b></div></div><div class="ns"><i class="ph ph-plus"></i>New session</div><div class="sp"></div>
+<div class="rc on"><span class="ic"><i class="ph ph-device-mobile"></i><span class="d"></span></span><span class="k">Remote</span><span class="sep"></span><span class="v">Mark's iPhone</span></div><div class="gear"><i class="ph ph-gear-six"></i></div></div>
+
+<div class="cap">LOOKING FOR PHONE (READY)</div>
+<div class="tb"><div class="dots"><i></i><i></i><i></i></div><div class="vs"><div><small>AWAY</small><b>FLA</b></div><span style="color:var(--t3);font-size:13px">@</span><div><small>HOME</small><b>TOR</b></div></div><div class="ns"><i class="ph ph-plus"></i>New session</div><div class="sp"></div>
+<div class="rc wait"><span class="ic"><i class="ph ph-device-mobile"></i><span class="d"></span></span><span class="k">Remote</span><span class="sep"></span><span class="v">Waiting for phone</span></div><div class="gear"><i class="ph ph-gear-six"></i></div></div>
+
+<div class="cap">OFF / NOT CONNECTED</div>
+<div class="tb"><div class="dots"><i></i><i></i><i></i></div><div class="vs"><div><small>AWAY</small><b>FLA</b></div><span style="color:var(--t3);font-size:13px">@</span><div><small>HOME</small><b>TOR</b></div></div><div class="ns"><i class="ph ph-plus"></i>New session</div><div class="sp"></div>
+<div class="rc off"><span class="ic"><i class="ph ph-device-mobile"></i><span class="d"></span></span><span class="k">Remote</span><span class="sep"></span><span class="v">Off</span><span class="go">Turn on</span></div><div class="gear"><i class="ph ph-gear-six"></i></div></div>
+
+<div class="cap">STARTING</div>
+<div class="tb"><div class="dots"><i></i><i></i><i></i></div><div class="vs"><div><small>AWAY</small><b>FLA</b></div><span style="color:var(--t3);font-size:13px">@</span><div><small>HOME</small><b>TOR</b></div></div><div class="ns"><i class="ph ph-plus"></i>New session</div><div class="sp"></div>
+<div class="rc busy"><span class="ic"><span class="spin"></span></span><span class="k">Remote</span><span class="sep"></span><span class="v">Starting…</span></div><div class="gear"><i class="ph ph-gear-six"></i></div></div>
+
+<div class="notes">
+<div><b>One pill, two parts</b>"Remote" stays put in grey. After a thin divider comes the state: the phone's name, Waiting for phone, Off or Starting…. No dashes, no repeated "ready".</div>
+<div><b>Status in the dot</b>The dot on the phone icon carries the state: green when connected, a slow teal pulse while waiting, grey when off. When connected, the pill gets a faint teal fill and border.</div>
+<div><b>Same height, same tap</b>28 px, the same as New session. Tapping still starts remote mode as now. The tooltip on hover still says "Mark's iPhone is connected" or "Looking for your phone…".</div>
+</div>
+</body></html>

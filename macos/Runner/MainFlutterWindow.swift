@@ -29,6 +29,8 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
+    // Default (in-key-window) drops hover moves; the photo loupe tracks the cursor.
+    flutterViewController.mouseTrackingMode = FlutterMouseTrackingMode(rawValue: 3)!
     self.flutterViewController = flutterViewController
     // Match Nocturne so the window is dark until the FloFile splash paints.
     let boot = NSColor(srgbRed: 16.0 / 255.0, green: 19.0 / 255.0, blue: 21.0 / 255.0, alpha: 1)

@@ -5,13 +5,14 @@ import 'package:flutter/rendering.dart';
 
 /// Shows the pointing-hand cursor over clickable controls.
 ///
-/// Material uses an arrow for buttons on desktop. This sits above the app and
+/// Material uses an arrow for buttons on desktop. This wraps the app and
 /// switches to a hand when the control under the pointer accepts a tap.
 /// Text, resize, grab, and other explicit cursors stay as they are.
 ///
-/// On iOS/Android this is a no-op — the full-screen translucent [MouseRegion]
-/// steals hit-test participation and prevents the soft keyboard from attaching
-/// to [TextField]s.
+/// Intentionally a parent [MouseRegion], not a Stack overlay. A full-screen
+/// translucent overlay steals hover from widgets underneath (photo loupe).
+///
+/// On iOS/Android this is a no-op.
 class ClickHandCursor extends StatefulWidget {
   const ClickHandCursor({super.key, required this.child});
 
@@ -84,19 +85,11 @@ class _ClickHandCursorState extends State<ClickHandCursor> {
     if (_isTouchPrimaryPlatform) {
       return widget.child;
     }
-    return Stack(
-      fit: StackFit.passthrough,
-      children: [
-        widget.child,
-        Positioned.fill(
-          child: MouseRegion(
-            cursor: _cursor,
-            hitTestBehavior: HitTestBehavior.translucent,
-            onHover: _onHover,
-            onExit: (_) => _clearCursor(),
-          ),
-        ),
-      ],
+    return MouseRegion(
+      cursor: _cursor,
+      onHover: _onHover,
+      onExit: (_) => _clearCursor(),
+      child: widget.child,
     );
   }
 }
