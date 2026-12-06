@@ -162,6 +162,9 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
   bool _sessionHadRocket = false;
   /// Hold the loading pane after load ends so the rocket can fly off.
   bool _sessionRocketDeparting = false;
+
+  /// Set when the moon-land finale hands off; the workspace fades in once.
+  bool _revealFromLand = false;
   final ValueNotifier<DesktopLayoutMode> _desktopLayoutMode =
       ValueNotifier(DesktopLayoutMode.captioning);
   _BigPictureBrowseScope _bigPictureScope = _BigPictureBrowseScope.all;
@@ -501,6 +504,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
         FloLoadingRocket.beginSessionLand(onDone: () {
           if (!mounted) return;
           setState(() {
+            _revealFromLand = true;
             _sessionRocketDeparting = false;
             _sessionHadRocket = false;
           });
@@ -2998,7 +3002,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       );
     }
 
-    return Shortcuts(
+    final workspace = Shortcuts(
         shortcuts: buildCaptionV2Shortcuts(),
         child: Actions(
         actions: <Type, Action<Intent>>{
@@ -3166,6 +3170,14 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
         ),
       ),
     );
+    // Moon-land handoff: fade the workspace up out of the black dive.
+    final fadeIn = _revealFromLand;
+    if (fadeIn) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _revealFromLand = false;
+      });
+    }
+    return _LandReveal(fadeIn: fadeIn, child: workspace);
   }
 
   Widget _onGround(FfTokens t, Widget child) {
@@ -8162,4 +8174,49 @@ class _GateButton extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Fades the session workspace in once when it first mounts after the
+/// moon-land finale (after the dive into black space).
+class _LandReveal extends StatefulWidget {
+  const _LandReveal({required this.fadeIn, required this.child});
+
+  final bool fadeIn;
+  final Widget child;
+
+  @override
+  State<_LandReveal> createState() => _LandRevealState();
+}
+
+class _LandRevealState extends State<_LandReveal>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _fade = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1800),
+    value: widget.fadeIn ? 0 : 1,
+  );
+  late final Animation<double> _opacity =
+      CurvedAnimation(parent: _fade, curve: Curves.easeInOut);
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.fadeIn) {
+      // Let the workspace's heavy first frames (thumbnails, rosters) land
+      // while still invisible, then fade up smoothly.
+      Future<void>.delayed(const Duration(milliseconds: 220), () {
+        if (mounted) _fade.forward();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _fade.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      FadeTransition(opacity: _opacity, child: widget.child);
 }

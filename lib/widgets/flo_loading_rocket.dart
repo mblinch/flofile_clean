@@ -73,12 +73,16 @@ class FloLoadingRocket extends StatefulWidget {
   static const double _bootHeroScale = 0.72;
 
   /// Session finale: fly off → moon pops → hero lands → hand off.
-  static const Duration landDuration = Duration(milliseconds: 3400);
+  static const Duration landDuration = Duration(milliseconds: 5000);
 
   /// Land timeline beats (fractions of [landDuration]).
-  static const double _landFlyEnd = 0.22;
-  static const double _landMoonEnd = 0.34;
-  static const double _landTouchEnd = 0.52;
+  static const double _landFlyEnd = 0.15;
+  static const double _landMoonEnd = 0.317;
+  static const double _landTouchEnd = 0.51;
+
+  /// Camera dives into empty space from here to the end of the land.
+  static const double _landZoomStart = 0.8;
+
 
   /// Cruise star speed after lift-off (before / during early exit).
   static const double _cruiseSpeed = 1.0;
@@ -149,6 +153,9 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
   bool _sessionCruise = false;
   VoidCallback? _sessionLandDone;
 
+  /// Seconds the dark post-land zoom has been held after departure.
+  double _landZoomHold = 0;
+
   /// After hub handoff / hot reload, schedule the first floater pass soon.
   bool _hubFloaterPrimed = false;
 
@@ -156,6 +163,9 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
   Widget? _rocketBody;
   Widget? _rocketCape;
   Widget? _rocketHero;
+
+  /// Moon-landing pose: same hero with both boots flat on the ground.
+  Widget? _rocketHeroStanding;
   Widget? _moonLayer;
   double _cachedLayerW = -1;
   double _cachedLayerH = -1;
@@ -180,6 +190,7 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
       // Moon stays off until the land finale; landMode arms the exit path.
       _anim.moonEnabled = true;
       _anim.moonRise = 0;
+      _anim.landZoom = 0;
       _anim.landMode = true;
       // Boot splash uses ~42vmin; session pane is shorter (title chrome) so
       // keep the ship smaller or it reads as zoomed-in / cropped.
@@ -213,6 +224,7 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
       'assets/images/loading_rocket.png',
       'assets/images/loading_cape.png',
       'assets/images/loading_hero.png',
+      'assets/images/loading_hero_standing.png',
     ]) {
       precacheImage(AssetImage(asset), context);
     }
@@ -264,6 +276,7 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     _anim.compactHero = true;
     _anim.moonEnabled = false;
     _anim.moonRise = 0;
+    _anim.landZoom = 0;
     _anim.landMode = false;
     _anim.landT = 0;
     _anim.showShipBody = true;
@@ -306,6 +319,7 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     _anim.moonEnabled = true;
     _anim.landMode = true;
     _anim.moonRise = 0;
+    _anim.landZoom = 0;
     _anim.landT = 0;
     _anim.showShipBody = true;
     _anim.soloHero = false;
@@ -330,6 +344,7 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
       _anim.compactHero = true;
       // Fresh beat: ship flies out, then moon pops, then little guy lands.
       _anim.moonRise = 0;
+      _anim.landZoom = 0;
       _anim.showShipBody = true;
       _anim.soloHero = false;
       _anim.celebrate = false;
@@ -368,6 +383,7 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     _anim.capeBillow = 1;
     _anim.glowFlicker = 1;
     _anim.moonRise = 0;
+    _anim.landZoom = 0;
     _anim.landT = 0;
     _anim.rocketScale = 1;
     _anim.parkBlend = 0;
@@ -375,6 +391,7 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     _anim.soloHero = false;
     _anim.celebrate = false;
     _anim.puffs.clear();
+    _anim.smoke.clear();
     _anim.shooting.clear();
     _anim.shootingCooldown = 5.0;
     _anim.floaterActive = false;
@@ -410,6 +427,7 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     _anim.rocketScale = FloLoadingRocket.parkScale;
     _anim.rocketVisible = true;
     _anim.puffs.clear();
+    _anim.smoke.clear();
     _anim.shakeX = 0;
     _anim.shakeY = 0;
     _anim.glowFlicker = 0.55;
@@ -438,6 +456,7 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     _anim.rocketVisible = false;
     _anim.parkBlend = 0;
     _anim.puffs.clear();
+    _anim.smoke.clear();
     _anim.shakeX = 0;
     _anim.shakeY = 0;
     _anim.capeAngle = 0;
@@ -480,6 +499,7 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
       _anim.celebrate = false;
       _anim.rocketVisible = true;
       _anim.moonRise = 0;
+      _anim.landZoom = 0;
       return;
     }
 
@@ -504,11 +524,36 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     }
 
     _anim.celebrate = true;
+
+    // Final beat: dive into the moon, then hand off to the app.
+    final zoomStart = FloLoadingRocket._landZoomStart;
+    final z = _clamp01((exitT - zoomStart) / (1 - zoomStart));
+    _anim.landZoom = z;
+    if (z <= 0) {
+      _anim.landFocusStar = null;
+    } else if (_anim.landFocusStar == null) {
+      // Aim just beside a bright star in the empty upper-left, so it rushes
+      // past the camera and we end in black.
+      final size = _anim.size;
+      final target = Offset(size.width * 0.28, size.height * 0.3);
+      _Star? best;
+      var bestD = double.infinity;
+      for (final st in _anim.stars) {
+        if (st.z < 0.6) continue;
+        final d = (Offset(st.x, st.y) - target).distanceSquared;
+        if (d < bestD) {
+          bestD = d;
+          best = st;
+        }
+      }
+      _anim.landFocusStar = best;
+    }
   }
 
   void _pauseHeavyWork() {
     _heavyPaused = true;
     _anim.puffs.clear();
+    _anim.smoke.clear();
     _anim.shooting.clear();
     _anim.floaterActive = false;
     _anim.floaterOpacity = 0;
@@ -668,8 +713,10 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     _anim.earthR = short * 0.72;
     _anim.earthX = size.width * 0.02;
     _anim.earthY = size.height * 1.02;
-    _anim.earthS = 0.85;
+    // Fast enough that Earth clears the frame ~2.5 s after lift-off.
+    _anim.earthS = 1.5;
     _anim.puffs.clear();
+    _anim.smoke.clear();
     _syncPoseFromT();
   }
 
@@ -701,7 +748,7 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
       _anim.space = _easeInOut(_clamp01((_anim.t - 0.9) / 2.2));
     }
     if (!_departing && !_departed) {
-      _anim.speed = _lerp(0.2, FloLoadingRocket._cruiseSpeed,
+      _anim.speed = _lerp(0.0, FloLoadingRocket._cruiseSpeed,
           _clamp01((_anim.t - 0.9) / 2.2));
     }
   }
@@ -729,6 +776,7 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     _rocketBody = layer('assets/images/loading_rocket.png');
     _rocketCape = layer('assets/images/loading_cape.png');
     _rocketHero = layer('assets/images/loading_hero.png');
+    _rocketHeroStanding = layer('assets/images/loading_hero_standing.png');
   }
 
   void _ensureMoon(double size) {
@@ -741,6 +789,72 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
       height: size,
       child: const CustomPaint(painter: _MoonDiscPainter()),
     );
+  }
+
+  /// Boot take-off only: ignition flame + pad smoke rolling along the
+  /// ground. Smoke rides with Earth as it slides out of frame.
+  void _tickLaunch(double t, double frame, double earthDx, double earthDy) {
+    final boot = !widget.cruiseOnly &&
+        !_sessionCruise &&
+        !_departing &&
+        !_departed &&
+        !_parking &&
+        !_parked &&
+        !_reduceMotion;
+
+    _anim.launchFlame = boot
+        ? _clamp01((t - 0.25) / 0.45) * (1 - 0.75 * _clamp01((t - 2.2) / 1.4))
+        : 0;
+
+    final smoke = _anim.smoke;
+    final r = _anim.earthR;
+    final canSpawn = boot && !_heavyPaused && !_anim.earthGone && r > 0;
+    if (canSpawn && t > 0.3 && t < 2.4 && smoke.length < 80) {
+      final rng = _anim.rng;
+      // Heaviest at ignition / first metres of climb, then tapering.
+      final rate = (t < 1.4 ? 3.0 : _lerp(3.0, 0.0, (t - 1.4) / 1.0)) * frame;
+      final n = rate.floor() + (rng.nextDouble() < rate % 1 ? 1 : 0);
+      final scale = _anim.rocketWidth > 0 ? _anim.rocketWidth / 240 : 1.0;
+      // Pad deck on Earth's rim (same geometry as the drawn pad).
+      final bx = _anim.earthX + 0.7071 * r * 1.03;
+      final by = _anim.earthY - 0.7071 * r * 1.03;
+      for (var i = 0; i < n; i++) {
+        // Roll out along the surface (tangent ±), lifting slightly.
+        final side = rng.nextBool() ? 1.0 : -1.0;
+        final along = (1.6 + rng.nextDouble() * 2.6) * scale;
+        final up = (0.2 + rng.nextDouble() * 0.7) * scale;
+        smoke.add(
+          _Puff(
+            x: bx + (rng.nextDouble() - 0.5) * 14 * scale,
+            y: by + (rng.nextDouble() - 0.5) * 14 * scale,
+            vx: side * 0.7071 * along + 0.7071 * up,
+            vy: side * 0.7071 * along - 0.7071 * up,
+            r: (10 + rng.nextDouble() * 10) * scale,
+            life: 1,
+          ),
+        );
+      }
+    }
+
+    if (smoke.isNotEmpty) {
+      final drag = math.pow(0.965, frame).toDouble();
+      var i = 0;
+      while (i < smoke.length) {
+        final p = smoke[i];
+        p.vx *= drag;
+        p.vy *= drag;
+        p.x += p.vx * frame + earthDx;
+        p.y += p.vy * frame + earthDy;
+        p.r += 0.55 * frame;
+        p.life -= 0.0075 * frame;
+        if (p.life <= 0) {
+          smoke[i] = smoke.last;
+          smoke.removeLast();
+        } else {
+          i++;
+        }
+      }
+    }
   }
 
   void _onTick(Duration elapsed) {
@@ -778,7 +892,16 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
       space = 1;
     }
     _anim.space = space;
-    if (space >= 0.98) _anim.earthGone = true;
+    // Earth leaves by sliding out of frame (no fade): retire it only once
+    // its halo is fully past the bottom-left edge.
+    if (!_anim.earthGone && _anim.earthR > 0) {
+      final halo = _anim.earthR * 1.2;
+      if (_anim.earthY - halo > size.height ||
+          _anim.earthX + halo < 0 ||
+          t > 9) {
+        _anim.earthGone = true;
+      }
+    }
 
     // Moon is session-land only — never during cold-start boot / hub park.
     // Rise is driven by [_syncLandPhases], not an ambient tick.
@@ -788,6 +911,15 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
       _anim.moonEnabled = false;
       _anim.moonRise = 0;
       _anim.moonFlash = 0;
+      // Hold the post-land black until the app has fully faded up over it,
+      // then restore the field for whatever shows next (hub, next load).
+      if (_anim.landZoom > 0) {
+        _landZoomHold += dt;
+        if (_landZoomHold > 2.6) {
+          _landZoomHold = 0;
+          _anim.landZoom = 0;
+        }
+      }
     }
 
     // Dim the field when the big ship is on screen so the rocket reads first.
@@ -807,7 +939,8 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     _anim.starDim = _lerp(1.0, 0.36, dimAmount);
 
     // Speed: cruise while flying; idle when parked / after land fly-out.
-    final cruise = _lerp(0.2, FloLoadingRocket._cruiseSpeed,
+    // Zero before lift-off so Earth (and the pad on it) holds still.
+    final cruise = _lerp(0.0, FloLoadingRocket._cruiseSpeed,
         _clamp01((t - 0.9) / 2.2));
     final idle = FloLoadingRocket._cruiseSpeed * FloLoadingRocket._idleSpeedFrac;
     final wantCruise = _sessionCruise ||
@@ -837,10 +970,16 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
       _wrapStar(s, size);
     }
 
+    var earthDx = 0.0;
+    var earthDy = 0.0;
     if (!_anim.earthGone && _anim.earthR > 0) {
-      _anim.earthX += dx * speed * _anim.earthS * 10 * frame;
-      _anim.earthY += dy * speed * _anim.earthS * 10 * frame;
+      earthDx = dx * speed * _anim.earthS * 10 * frame;
+      earthDy = dy * speed * _anim.earthS * 10 * frame;
+      _anim.earthX += earthDx;
+      _anim.earthY += earthDy;
     }
+
+    _tickLaunch(t, frame, earthDx, earthDy);
 
     // Hub / parked: sparse shooting stars. No floater — tiny corner rocket owns it.
     final hubStars = (_parked || _parking || (_departed && !_sessionCruise)) &&
@@ -972,14 +1111,16 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
         _anim.shakeX = 0;
         _anim.shakeY = 0;
       } else if (!_departing) {
-        final shakeAmp =
-            t < 1.6 ? (1 - _clamp01((t - 0.9) / 0.7)) * 2.0 : 0.0;
-        _anim.shakeX = (rng.nextDouble() - 0.5) * 2 * shakeAmp;
-        _anim.shakeY = (rng.nextDouble() - 0.5) * 2 * shakeAmp;
+        // Ignition rumble on the pad: smooth (sine) so it never jitters.
+        final shakeAmp = t < 1.6
+            ? _clamp01(t / 0.3) * (1 - _clamp01((t - 0.9) / 0.7)) * 1.6
+            : 0.0;
+        _anim.shakeX = math.sin(t * 41) * shakeAmp;
+        _anim.shakeY = math.sin(t * 53 + 1.3) * shakeAmp * 0.7;
       } else if (flyingOut) {
-        final amp = (1 - _exitT / FloLoadingRocket._landFlyEnd) * 1.6;
-        _anim.shakeX = (rng.nextDouble() - 0.5) * 2 * amp;
-        _anim.shakeY = (rng.nextDouble() - 0.5) * 2 * amp;
+        final amp = (1 - _exitT / FloLoadingRocket._landFlyEnd) * 1.2;
+        _anim.shakeX = math.sin(t * 41) * amp;
+        _anim.shakeY = math.sin(t * 53 + 1.3) * amp * 0.7;
       } else {
         _anim.shakeX = 0;
         _anim.shakeY = 0;
@@ -997,20 +1138,21 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
       // Glow radius follows baked visual [rocketWidth] — no extra park dim.
       _anim.glowFlicker = (!flyingOut && landing)
           ? 0
-          : (0.85 + rng.nextDouble() * 0.3) *
+          : (1.0 + 0.09 * math.sin(t * 19) + 0.05 * math.sin(t * 31 + 0.8)) *
               (flyingOut
                   ? (1 - _clamp01(_exitT / FloLoadingRocket._landFlyEnd))
                   : (parkedPose ? 0.7 : 1.0));
 
       // Cape: cruise flutter, then big celebration flaps once landed.
       if (celebrating) {
-        final wind = math.sin(t * 14) * 28 +
-            math.sin(t * 22 + 0.7) * 16 +
-            math.sin(t * 31 + 1.8) * 9;
+        // Proud stance: long, rolling waves rather than frantic flaps.
+        final wind = math.sin(t * 4.6) * 20 +
+            math.sin(t * 7.9 + 0.7) * 9 +
+            math.sin(t * 12.3 + 1.8) * 3.5;
         _anim.capeAngle = wind * math.pi / 180;
-        _anim.capeBillow = 1.12 +
-            math.sin(t * 16) * 0.22 +
-            math.sin(t * 27 + 1.1) * 0.12;
+        _anim.capeBillow = 1.16 +
+            math.sin(t * 5.3) * 0.14 +
+            math.sin(t * 9.1 + 1.1) * 0.06;
       } else {
         final wind = math.sin(t * 7.2) * 18 +
             math.sin(t * 12.8 + 0.9) * 11 +
@@ -1110,7 +1252,7 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
           }
 
           // FloLaunchRoot hosts this above MaterialApp — set textDirection.
-          return Stack(
+          final scene = Stack(
             fit: StackFit.expand,
             clipBehavior: Clip.none,
             textDirection: TextDirection.ltr,
@@ -1186,7 +1328,7 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
                         return const SizedBox.shrink();
                       }
                       final billow = _anim.capeBillow;
-                      return Stack(
+                      final art = Stack(
                         fit: StackFit.expand,
                         clipBehavior: Clip.none,
                         textDirection: TextDirection.ltr,
@@ -1209,14 +1351,66 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
                               child: _rocketCape!,
                             ),
                           ),
-                          _rocketHero!,
+                          // Off the ship (moon finale) he stands flat-footed.
+                          if (_anim.showShipBody)
+                            _rocketHero!
+                          else
+                            _rocketHeroStanding!,
                         ],
+                      );
+                      if (_anim.heroSpin == 0) return art;
+                      return Transform.rotate(
+                        angle: _anim.heroSpin,
+                        alignment: _RocketStack.heroPivot,
+                        filterQuality: FilterQuality.low,
+                        child: art,
                       );
                     },
                   ),
                 ),
               ),
             ],
+          );
+          // Land finale: camera dives into an empty patch of space (upper
+          // left, away from the moon) — moon and hero slide out of frame,
+          // the field fades to black, then the app fades up on top.
+          return ListenableBuilder(
+            listenable: _anim,
+            builder: (context, child) {
+              final z = _anim.landZoom;
+              if (z <= 0) return child!;
+              final st = _anim.landFocusStar;
+              // Slightly down-right of the star: it streaks off up-left as
+              // we push through into the black beside it.
+              final focus = st != null
+                  ? Offset(st.x + 16, st.y + 12)
+                  : Offset(size.width * 0.2, size.height * 0.24);
+              // Constant-rate dive: moon clears the frame by z≈0.6, then the
+              // empty field fades to black before the app comes up.
+              final scale = math.pow(14.0, z).toDouble();
+              final dark = _easeInOut(_clamp01((z - 0.45) / 0.4));
+              if (dark >= 1) return const SizedBox.shrink();
+              // Darken with a flat overlay (cheap) instead of Opacity, which
+              // would re-layer the whole scene every frame.
+              return Stack(
+                fit: StackFit.expand,
+                textDirection: TextDirection.ltr,
+                children: [
+                  Transform(
+                    transform: Matrix4.identity()
+                      ..translateByDouble(focus.dx, focus.dy, 0, 1)
+                      ..scaleByDouble(scale, scale, 1, 1)
+                      ..translateByDouble(-focus.dx, -focus.dy, 0, 1),
+                    child: child,
+                  ),
+                  if (dark > 0)
+                    ColoredBox(
+                      color: const Color(0xFF0B0E10).withValues(alpha: dark),
+                    ),
+                ],
+              );
+            },
+            child: scene,
           );
         },
       ),
@@ -1231,6 +1425,12 @@ class _RocketAnim extends ChangeNotifier {
   final math.Random rng = math.Random();
   final List<_Star> stars = <_Star>[];
   final List<_Puff> puffs = <_Puff>[];
+
+  /// Pad smoke billowing along the ground at ignition / lift-off.
+  final List<_Puff> smoke = <_Puff>[];
+
+  /// 0..1 launch flame strength (boot take-off only).
+  double launchFlame = 0;
   final List<_ShootingStar> shooting = <_ShootingStar>[];
   /// Seconds until the next hub shooting star may spawn.
   double shootingCooldown = 5.0;
@@ -1264,6 +1464,12 @@ class _RocketAnim extends ChangeNotifier {
 
   /// Session load: moon under the rocket for a landing beat.
   bool moonEnabled = false;
+
+  /// 0..1 camera dive into dark space at the end of the land.
+  double landZoom = 0;
+
+  /// Star the camera dives just past (picked when the zoom starts).
+  _Star? landFocusStar;
   bool landMode = false;
   double moonRise = 0;
   /// Kept for callers; land opacity uses [moonRise] directly.
@@ -1293,6 +1499,9 @@ class _RocketAnim extends ChangeNotifier {
   double glowFlicker = 1;
   double capeAngle = 0;
   double capeBillow = 1;
+
+  /// Hero tumble during the moon drop (radians, 0 = upright).
+  double heroSpin = 0;
   Offset nozzle = Offset.zero;
   double rocketLeft = 0;
   double rocketTop = 0;
@@ -1337,19 +1546,30 @@ class _RocketAnim extends ChangeNotifier {
   Offset moonCenter() {
     final d = moonDiameter();
     final rise = _easeOutCubic(moonRise.clamp(0.0, 1.0));
-    // Compact session: park moon mid-low so the little guy reads on top.
-    final restY = compactHero ? size.height * 0.62 : size.height * 0.78;
+    // Rise to mid-frame; nudge down a touch so moon + standing hero read as
+    // one centred group.
+    final restY = size.height * 0.5 + d * 0.18;
     final startY = size.height + d * 0.55;
     return Offset(size.width * 0.50, _lerp(startY, restY, rise));
   }
 
-  /// Where the guy stands once landed (feet on the moon rim).
-  Offset heroLandPad(double frameH) {
+  /// Hero's feet in the standing art (asset px): both boots bottom ~y468,
+  /// centred ~x540.
+  static const Offset _heroFeetAsset = Offset(540, 468);
+
+  /// Frame centre that puts the hero's feet on the moon's top rim at
+  /// [scale] (the landed rocketScale).
+  Offset heroLandPad(double frameH, [double scale = 1.12]) {
     final c = moonCenter();
     final r = moonDiameter() * 0.5;
-    // Hero art lives in the upper third of the stacked PNG; park feet on rim.
-    // Landed scale is larger — nudge up so feet stay on the disc.
-    return Offset(c.dx + r * 0.02, c.dy - r - frameH * 0.02);
+    final visH = frameH * scale;
+    final visW = visH * FloLoadingRocket._assetW / FloLoadingRocket._assetH;
+    final fx = (_heroFeetAsset.dx / FloLoadingRocket._assetW - 0.5) * visW;
+    final fy = (_heroFeetAsset.dy / FloLoadingRocket._assetH - 0.5) * visH;
+    // Feet are centred over the moon's top; sink 2px so the boots read as
+    // planted rather than hovering.
+    final rimY = c.dy - r + 2;
+    return Offset(c.dx - fx, rimY - fy);
   }
 
   /// Tiny park target. On phone: centred under the hub gear (SafeArea +
@@ -1387,6 +1607,28 @@ class _RocketAnim extends ChangeNotifier {
     );
   }
 
+  /// Ship centre while it stands on the launch pad: nozzle resting on the
+  /// pad deck drawn by [_EffectsPainter._drawLaunchPad] on Earth's
+  /// upper-right rim (Earth's seeded pose — it holds still until lift-off).
+  Offset _padCenter(double frameW, double frameH) {
+    final short = math.min(size.width, size.height);
+    final r = short * 0.72;
+    final ex = size.width * 0.02;
+    final ey = size.height * 1.02;
+    // 45° up-right matches the ship's baked tilt; deck top ≈ 1.028r.
+    final rim = Offset(ex + r * 0.7071 * 1.03, ey - r * 0.7071 * 1.03);
+    final nozzleDx =
+        (FloLoadingRocket._nozzleAsset.dx / FloLoadingRocket._assetW - 0.5) *
+            frameW;
+    final nozzleDy =
+        (FloLoadingRocket._nozzleAsset.dy / FloLoadingRocket._assetH - 0.5) *
+            frameH;
+    return Offset(rim.dx - nozzleDx, rim.dy - nozzleDy);
+  }
+
+  static final double landDurationSec =
+      FloLoadingRocket.landDuration.inMicroseconds / 1e6;
+
   Rect computeRocketRect({
     required double shakeX,
     required double shakeY,
@@ -1397,15 +1639,16 @@ class _RocketAnim extends ChangeNotifier {
     final t = this.t;
 
     final lift = _easeInOut(_clamp01((t - 0.9) / 1.7));
-    final bx = _lerp(-size.width * 0.16, 0, lift);
-    // Cruise at true viewport centre (status copy sits below in the pane).
-    const cruiseY = 0.0;
-    final by = _lerp(size.height * 0.30, cruiseY, lift);
+    // Session / cruise rockets skip the pad and start at centre.
+    final pad = compactHero || earthGone
+        ? Offset(size.width / 2, size.height / 2)
+        : _padCenter(frameW, frameH);
     final bob = math.sin(t * 2.2) * (compactHero ? 3.0 : 6.0) * _clamp01(t - 2.6);
     final sway = math.sin(t * 1.3) * (compactHero ? 2.0 : 4.0) * _clamp01(t - 2.6);
 
-    var cx = size.width / 2 + bx + sway + shakeX;
-    var cy = size.height / 2 + by + bob + shakeY;
+    // Cruise at true viewport centre (status copy sits below in the pane).
+    var cx = _lerp(pad.dx, size.width / 2, lift) + sway + shakeX;
+    var cy = _lerp(pad.dy, size.height / 2, lift) + bob + shakeY;
     // Keep the cruise ship fully inside the pane (no edge crop).
     if (compactHero && exitT <= 0 && parkBlend < 0.02) {
       final halfW = frameW * 0.5;
@@ -1426,6 +1669,7 @@ class _RocketAnim extends ChangeNotifier {
       rocketScale = scale;
     }
 
+    heroSpin = 0;
     if (exitT > 0 && landMode) {
       final flyEnd = FloLoadingRocket._landFlyEnd;
       final moonEnd = FloLoadingRocket._landMoonEnd;
@@ -1446,32 +1690,31 @@ class _RocketAnim extends ChangeNotifier {
         cy = -frameH * 0.55;
         rocketScale = 0.92;
       } else if (exitT < touchEnd) {
-        // 3) Guy drops onto the moon — bigger than the cruise ship.
-        final drop =
-            _easeInOut(_clamp01((exitT - moonEnd) / (touchEnd - moonEnd)));
+        // 3) Guy falls from the top, tumbling through two flips, and
+        //    straightens up just before his feet hit the moon.
+        final raw = _clamp01((exitT - moonEnd) / (touchEnd - moonEnd));
         final pad = heroLandPad(frameH);
         final startY = -frameH * 0.55;
-        cx = pad.dx + shakeX * (1 - drop);
-        cy = _lerp(startY, pad.dy, drop) + shakeY * (1 - drop);
-        // Grow into a clear on-moon size, soft squash on touchdown.
-        var scale = _lerp(0.92, 1.12, drop);
-        if (drop > 0.82) {
-          final squash = math.sin(((drop - 0.82) / 0.18) * math.pi);
-          scale *= 1 - 0.07 * squash;
-          cy += 6 * squash;
-        }
-        rocketScale = scale;
+        // Gravity: accelerate into the moon.
+        final fall = raw * raw;
+        cx = pad.dx;
+        cy = _lerp(startY, pad.dy, fall);
+        // Two full forward flips, decelerating to upright at touchdown.
+        heroSpin = math.pi * 4 * math.pow(1 - _clamp01(raw / 0.9), 1.6);
+        rocketScale = _lerp(0.92, 1.12, raw);
       } else {
-        // 4) Cheer on the moon while holding the lens — hold before handoff.
-        final cele = _clamp01((exitT - touchEnd) / (1 - touchEnd));
-        final pad = heroLandPad(frameH);
-        final hop = math.sin(cele * math.pi * 5.0) *
-            18 *
-            math.exp(-cele * 1.15);
-        final lean = math.sin(cele * math.pi * 2.6) * 4;
-        cx = pad.dx + lean;
-        cy = pad.dy - hop.abs();
-        rocketScale = 1.12 + 0.06 * math.sin(cele * math.pi * 5.0).abs();
+        // 4) Landed: squash on impact, then stand tall and proud, camera
+        //    ready, cape flowing (cape motion lives in the tick).
+        final after = (exitT - touchEnd) * landDurationSec;
+        final squash = after < 0.22 ? math.sin(after / 0.22 * math.pi) : 0.0;
+        final breathe = after > 0.3 ? math.sin((after - 0.3) * 2.4) : 0.0;
+        heroSpin = 0;
+        rocketScale = 1.12 * (1 - 0.08 * squash) * (1 + 0.012 * breathe);
+        // Re-solve the pad at the live scale so the feet stay planted while
+        // he squashes and breathes.
+        final pad = heroLandPad(frameH, rocketScale);
+        cx = pad.dx;
+        cy = pad.dy;
       }
     } else if (exitT > 0) {
       // Boot exit: ease-in up-right off frame.
@@ -1488,7 +1731,8 @@ class _RocketAnim extends ChangeNotifier {
   }
 }
 
-/// Readable near-side moon for the session-land beat.
+/// Clean flat moon for the session-land beat — matches the flat hero art:
+/// soft lit sphere, a crisp shadow crescent, a handful of tidy craters.
 class _MoonDiscPainter extends CustomPainter {
   const _MoonDiscPainter();
 
@@ -1501,134 +1745,57 @@ class _MoonDiscPainter extends CustomPainter {
     canvas.save();
     canvas.clipPath(Path()..addOval(Rect.fromCircle(center: c, radius: r)));
 
-    // Lit sphere — pale lunar body with cool limb.
-    final body = Paint()
-      ..shader = ui.Gradient.radial(
-        c.translate(-r * 0.28, -r * 0.34),
-        r * 1.15,
-        const [
-          Color(0xFFF4F1E8),
-          Color(0xFFD8D4CA),
-          Color(0xFFA8A59C),
-          Color(0xFF7A7872),
-        ],
-        const [0.0, 0.42, 0.78, 1.0],
-      );
-    canvas.drawCircle(c, r, body);
-
-    // Classic near-side maria (man-in-the-moon).
-    final mare = Paint()..color = const Color(0xFF6A6E78).withValues(alpha: 0.42);
-    void blob(double nx, double ny, double rx, double ry) {
-      canvas.drawOval(
-        Rect.fromCenter(
-          center: Offset(c.dx + nx * r, c.dy + ny * r),
-          width: rx * r * 2,
-          height: ry * r * 2,
-        ),
-        mare,
-      );
-    }
-
-    blob(-0.28, -0.30, 0.34, 0.26); // Imbrium
-    blob(0.18, -0.26, 0.28, 0.24); // Serenitatis
-    blob(0.36, -0.02, 0.26, 0.22); // Tranquillitatis
-    blob(-0.42, 0.06, 0.24, 0.36); // Procellarum
-    blob(-0.06, 0.34, 0.22, 0.14); // Nubium
-    blob(0.22, 0.34, 0.16, 0.12); // Nectaris
-    blob(-0.08, -0.48, 0.36, 0.12); // Frigoris brow
-
-    // Soften maria edges.
-    canvas.drawCircle(
-      c,
-      r,
-      Paint()
-        ..color = const Color(0xFFD8D4CA).withValues(alpha: 0.08)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8),
-    );
-
-    // Craters — dark floor + bright rim.
-    void crater(double nx, double ny, double nr) {
-      final p = Offset(c.dx + nx * r, c.dy + ny * r);
-      final cr = nr * r;
-      canvas.drawCircle(
-        p,
-        cr,
-        Paint()..color = const Color(0xFF4A4E56).withValues(alpha: 0.38),
-      );
-      canvas.drawArc(
-        Rect.fromCircle(center: p, radius: cr * 0.92),
-        0.15 * math.pi,
-        0.85 * math.pi,
-        false,
-        Paint()
-          ..color = const Color(0xFFFFFFF4).withValues(alpha: 0.55)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = math.max(1.0, cr * 0.18),
-      );
-    }
-
-    crater(0.42, 0.08, 0.055);
-    crater(-0.12, 0.10, 0.045);
-    crater(0.08, -0.12, 0.04);
-    crater(-0.38, -0.08, 0.05);
-    crater(0.22, 0.48, 0.07); // Tycho-ish
-    crater(-0.28, 0.42, 0.045);
-    crater(0.48, -0.22, 0.035);
-    crater(0.02, 0.22, 0.03);
-    crater(-0.48, 0.28, 0.032);
-    crater(0.32, -0.42, 0.028);
-
-    // Tycho rays
-    final tycho = Offset(c.dx + 0.22 * r, c.dy + 0.48 * r);
-    final ray = Paint()
-      ..color = const Color(0xFFFFFFF6).withValues(alpha: 0.18)
-      ..strokeWidth = math.max(1.0, r * 0.012)
-      ..strokeCap = StrokeCap.round;
-    for (var i = 0; i < 10; i++) {
-      final a = -0.9 + i * 0.22;
-      canvas.drawLine(
-        tycho,
-        Offset(
-          tycho.dx + math.cos(a) * r * 0.55,
-          tycho.dy + math.sin(a) * r * 0.55,
-        ),
-        ray,
-      );
-    }
-    canvas.drawCircle(
-      tycho,
-      r * 0.028,
-      Paint()..color = const Color(0xFFFFFFF6).withValues(alpha: 0.85),
-    );
-
-    // Cool night cast + limb ring.
+    // Body: cool pale grey with a gentle top-left light.
     canvas.drawCircle(
       c,
       r,
       Paint()
         ..shader = ui.Gradient.radial(
-          c,
-          r,
-          [
-            const Color(0x00081020),
-            const Color(0x66081020),
-          ],
-          const [0.62, 1.0],
+          c.translate(-r * 0.35, -r * 0.4),
+          r * 1.6,
+          const [Color(0xFFE6ECEE), Color(0xFFC9D3D7), Color(0xFFAEBBC1)],
+          const [0.0, 0.55, 1.0],
         ),
     );
 
-    canvas.restore();
-
-    // Soft outer halo sits outside the clip.
-    canvas.drawCircle(
-      c,
-      r * 1.06,
-      Paint()
-        ..color = const Color(0x66C8D7F5)
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, r * 0.08)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = r * 0.04,
+    // Shadow crescent on the lower-right limb (offset circle difference).
+    final shade = Path.combine(
+      PathOperation.difference,
+      Path()..addOval(Rect.fromCircle(center: c, radius: r)),
+      Path()
+        ..addOval(Rect.fromCircle(
+          center: c.translate(-r * 0.16, -r * 0.14),
+          radius: r * 0.98,
+        )),
     );
+    canvas.drawPath(shade, Paint()..color = const Color(0x3D2C4A58));
+
+    // Craters: flat floor + a darker lower-right lip for depth.
+    void crater(double nx, double ny, double nr) {
+      final p = Offset(c.dx + nx * r, c.dy + ny * r);
+      final cr = nr * r;
+      canvas.drawCircle(p, cr, Paint()..color = const Color(0xFFB4C1C7));
+      canvas.drawArc(
+        Rect.fromCircle(center: p, radius: cr),
+        -0.25 * math.pi,
+        math.pi,
+        false,
+        Paint()
+          ..color = const Color(0xFF94A5AD)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(1.0, cr * 0.22),
+      );
+    }
+
+    crater(-0.38, -0.30, 0.16);
+    crater(0.30, -0.08, 0.11);
+    crater(-0.10, 0.36, 0.13);
+    crater(0.44, 0.42, 0.07);
+    crater(-0.55, 0.22, 0.06);
+    crater(0.08, -0.52, 0.06);
+    crater(0.12, 0.08, 0.045);
+
+    canvas.restore();
   }
 
   @override
@@ -1654,6 +1821,13 @@ class _RocketStack extends StatelessWidget {
   final Widget body;
   final Widget cape;
   final Widget hero;
+
+  /// Roughly the little guy's centre in the stacked art (tumble pivot).
+  static final Alignment heroPivot = Alignment(
+    FloLoadingRocket._capePivotAsset.dx / FloLoadingRocket._assetW * 2 - 1,
+    (FloLoadingRocket._capePivotAsset.dy + 60) / FloLoadingRocket._assetH * 2 -
+        1,
+  );
 
   static final Alignment capePivot = Alignment(
     FloLoadingRocket._capePivotAsset.dx / FloLoadingRocket._assetW * 2 - 1,
@@ -1706,6 +1880,68 @@ class _EffectsPainter extends CustomPainter {
   final Paint _earthAtm = Paint()..style = PaintingStyle.stroke;
   final Paint _puffPaint = Paint()..style = PaintingStyle.fill;
   final Paint _glowPaint = Paint();
+  final Paint _smokePaint = Paint()..style = PaintingStyle.fill;
+  final Paint _flamePaint = Paint()..style = PaintingStyle.fill;
+
+  /// Teardrop flame out of the nozzle, pointing down-left (opposite the
+  /// ship's 45° heading); smooth sine flicker, no per-frame randomness.
+  void _drawLaunchFlame(
+      Canvas canvas, Offset nozzle, double shipW, double k, double t) {
+    final flick = 1 + 0.12 * math.sin(t * 27) + 0.07 * math.sin(t * 43 + 1.1);
+    final len = shipW * 0.55 * k * flick;
+    final wid = shipW * 0.11 * (0.7 + 0.3 * k);
+    canvas.save();
+    canvas.translate(nozzle.dx, nozzle.dy);
+    // Local +x points along the exhaust (down-left).
+    canvas.rotate(math.atan2(0.7071, -0.7071));
+    Path tear(double l, double w) => Path()
+      ..moveTo(-w * 0.2, -w * 0.5)
+      ..quadraticBezierTo(l * 0.45, -w * 0.62, l, 0)
+      ..quadraticBezierTo(l * 0.45, w * 0.62, -w * 0.2, w * 0.5)
+      ..close();
+    _flamePaint.shader = ui.Gradient.linear(
+      Offset.zero,
+      Offset(len, 0),
+      [
+        Color.fromRGBO(255, 150, 60, 0.85 * k),
+        Color.fromRGBO(232, 90, 40, 0.55 * k),
+        const Color.fromRGBO(200, 60, 30, 0),
+      ],
+      const [0.0, 0.55, 1.0],
+    );
+    canvas.drawPath(tear(len, wid * 1.5), _flamePaint);
+    _flamePaint.shader = ui.Gradient.linear(
+      Offset.zero,
+      Offset(len * 0.6, 0),
+      [
+        Color.fromRGBO(255, 252, 230, 0.95 * k),
+        Color.fromRGBO(255, 210, 110, 0.7 * k),
+        const Color.fromRGBO(255, 170, 70, 0),
+      ],
+      const [0.0, 0.5, 1.0],
+    );
+    canvas.drawPath(tear(len * 0.6, wid * 0.8), _flamePaint);
+    _flamePaint.shader = null;
+    canvas.restore();
+  }
+  final Paint _starGlowPaint = Paint()..style = PaintingStyle.fill;
+  final Paint _sparklePaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round;
+
+  /// Real-sky star colours — mostly cool white/blue, a few warm giants.
+  static const List<Color> _starTints = [
+    Color(0xFFC8DAFF),
+    Color(0xFFBFD4FF),
+    Color(0xFFD6E4FF),
+    Color(0xFFE8EEFF),
+    Color(0xFFF4F6FF),
+    Color(0xFFB4CCFF),
+    Color(0xFFDCE8FF),
+    Color(0xFFFFF4E6),
+    Color(0xFFFFE2C2),
+    Color(0xFFFFD0A8),
+  ];
 
   static const double _dx = -0.7071;
   static const double _dy = 0.7071;
@@ -1721,10 +1957,36 @@ class _EffectsPainter extends CustomPainter {
     final speed = anim.speed;
 
     // Earth bottom-left on takeoff, then stars take over.
-    final earthA =
-        anim.earthGone ? 0.0 : math.pow(1 - space, 1.25).toDouble();
+    // Fully opaque until it slides out of frame (see earthGone in _onTick).
+    final earthA = anim.earthGone ? 0.0 : 1.0;
     if (earthA >= 0.02 && anim.earthR > 0) {
       _drawEarth(canvas, anim.earthX, anim.earthY, anim.earthR, earthA);
+    }
+
+    // Launch pad smoke — soft grey billows, warm-lit while fresh.
+    for (final p in anim.smoke) {
+      final a = math.pow(p.life, 1.4).toDouble();
+      if (a <= 0.02) continue;
+      final warm = _clamp01((p.life - 0.8) / 0.2);
+      final rC = _lerp(205, 255, warm).round();
+      final gC = _lerp(208, 170, warm).round();
+      final bC = _lerp(214, 110, warm).round();
+      _smokePaint.shader = ui.Gradient.radial(
+        Offset(p.x, p.y),
+        p.r,
+        [
+          Color.fromRGBO(rC, gC, bC, a * 0.55),
+          Color.fromRGBO(rC, gC, bC, a * 0.22),
+          Color.fromRGBO(rC, gC, bC, 0),
+        ],
+        const [0.0, 0.55, 1.0],
+      );
+      canvas.drawCircle(Offset(p.x, p.y), p.r, _smokePaint);
+    }
+    _smokePaint.shader = null;
+
+    if (anim.launchFlame > 0.01 && anim.rocketVisible && anim.rocketWidth > 0) {
+      _drawLaunchFlame(canvas, anim.nozzle, anim.rocketWidth, anim.launchFlame, t);
     }
 
     // Stars come in quickly after lift-off — right into space.
@@ -1741,20 +2003,38 @@ class _EffectsPainter extends CustomPainter {
     if (starVis > 0.01) {
       final dim = anim.starDim.clamp(0.15, 1.0);
       for (final s in anim.stars) {
+        // Small/far stars twinkle harder; near ones hold steadier.
+        final twAmp = 0.25 + 0.2 * (1 - s.z);
         final a = starVis *
             dim *
-            (0.35 + 0.65 * s.z) *
-            (0.75 + 0.25 * math.sin(t * 3 + s.tw));
+            (0.42 + 0.58 * s.z) *
+            ((1 - twAmp) + twAmp * math.sin(t * (2.2 + s.tw * 0.4) + s.tw));
         if (a <= 0.01) continue;
-        final color = Color.fromRGBO(140, 175, 215, a);
+        final tint = _starTints[((s.tw * 997).floor()) % _starTints.length];
+        final color = tint.withValues(alpha: a);
         final len = streakAmt * (2 + speed * s.z * s.z * 20);
         if (len < 2.4) {
+          final c = Offset(s.x, s.y);
+          if (s.z > 0.8) {
+            _starGlowPaint.color = tint.withValues(alpha: a * 0.14);
+            canvas.drawCircle(c, s.z * 4.5, _starGlowPaint);
+          }
           _starDotPaint.color = color;
           canvas.drawCircle(
-            Offset(s.x, s.y),
+            c,
             math.max(0.85, s.z * 1.15),
             _starDotPaint,
           );
+          if (s.z > 0.94 && a > 0.35) {
+            final arm = s.z * 6.5 * (0.7 + 0.3 * a);
+            _sparklePaint
+              ..color = tint.withValues(alpha: a * 0.4)
+              ..strokeWidth = 0.7;
+            canvas.drawLine(
+                c.translate(-arm, 0), c.translate(arm, 0), _sparklePaint);
+            canvas.drawLine(
+                c.translate(0, -arm), c.translate(0, arm), _sparklePaint);
+          }
         } else {
           _starPaint
             ..color = color
@@ -1810,31 +2090,63 @@ class _EffectsPainter extends CustomPainter {
     if (anim.moonEnabled && anim.moonRise > 0.02) {
       final mc = anim.moonCenter();
       final mr = anim.moonDiameter() * 0.5;
-      final ha = 0.18 * anim.moonRise;
+      // Faint rim light only — just enough to lift it off the dark sky.
+      final ha = 0.07 * anim.moonRise;
       _glowPaint.shader = ui.Gradient.radial(
         mc,
-        mr * 2.2,
+        mr * 1.35,
         [
-          Color.fromRGBO(220, 235, 255, ha),
-          Color.fromRGBO(180, 205, 245, ha * 0.45),
-          const Color.fromRGBO(200, 215, 245, 0),
+          Color.fromRGBO(200, 225, 235, ha),
+          Color.fromRGBO(200, 225, 235, ha),
+          const Color.fromRGBO(200, 225, 235, 0),
         ],
-        const [0.35, 0.7, 1.0],
+        const [0.0, 0.74, 1.0],
       );
-      canvas.drawCircle(mc, mr * 2.2, _glowPaint);
+      canvas.drawCircle(mc, mr * 1.35, _glowPaint);
       _glowPaint.shader = null;
     }
 
+    // Exhaust: soft-edged smoke, additive fire near the nozzle.
     for (final p in anim.puffs) {
-      final hot = p.life > 0.8;
-      if (hot) {
+      final c = Offset(p.x, p.y);
+      if (p.life > 0.8) {
+        final heat = _clamp01((p.life - 0.8) / 0.2);
         final g = _lerp(150, 240, p.life).round();
-        _puffPaint.color = Color.fromRGBO(255, g, 120, p.life * 0.55);
+        final rr = p.r * 1.4;
+        _puffPaint
+          ..blendMode = BlendMode.plus
+          ..shader = ui.Gradient.radial(
+            c,
+            rr,
+            [
+              Color.fromRGBO(255, 248, 225, 0.15 + 0.5 * heat),
+              Color.fromRGBO(255, g, 110, p.life * 0.42),
+              const Color.fromRGBO(255, 120, 60, 0),
+            ],
+            const [0.0, 0.4, 1.0],
+          );
+        canvas.drawCircle(c, rr, _puffPaint);
       } else {
-        _puffPaint.color = Color.fromRGBO(160, 182, 204, p.life * 0.45);
+        final rr = p.r * 1.3;
+        final sa = p.life * 0.4;
+        _puffPaint
+          ..blendMode = BlendMode.srcOver
+          ..shader = ui.Gradient.radial(
+            c,
+            rr,
+            [
+              Color.fromRGBO(190, 204, 222, sa),
+              Color.fromRGBO(150, 170, 196, sa * 0.5),
+              const Color.fromRGBO(150, 170, 196, 0),
+            ],
+            const [0.0, 0.5, 1.0],
+          );
+        canvas.drawCircle(c, rr, _puffPaint);
       }
-      canvas.drawCircle(Offset(p.x, p.y), p.r, _puffPaint);
     }
+    _puffPaint
+      ..shader = null
+      ..blendMode = BlendMode.srcOver;
 
     if (anim.rocketVisible && anim.rocketWidth > 0) {
       final glowR = 70 * (anim.rocketWidth / 512) * 4 * anim.glowFlicker;
@@ -1857,8 +2169,29 @@ class _EffectsPainter extends CustomPainter {
       }
       _glowPaint.shader = _glowShader;
       canvas.drawCircle(nozzle, glowR, _glowPaint);
+
+      // White-hot core so the engine reads as fire, not a blur.
+      final coreR = glowR * 0.24;
+      if (coreR > 1) {
+        _glowPaint
+          ..blendMode = BlendMode.plus
+          ..shader = ui.Gradient.radial(
+            nozzle,
+            coreR,
+            const [
+              Color.fromRGBO(255, 255, 245, 0.85),
+              Color.fromRGBO(255, 205, 140, 0.4),
+              Color.fromRGBO(255, 150, 80, 0),
+            ],
+            const [0.0, 0.4, 1.0],
+          );
+        canvas.drawCircle(nozzle, coreR, _glowPaint);
+        _glowPaint.blendMode = BlendMode.srcOver;
+      }
+      _glowPaint.shader = null;
     }
   }
+
 
   void _drawEarth(Canvas canvas, double cx, double cy, double r, double a) {
     final center = Offset(cx, cy);
@@ -1932,10 +2265,56 @@ class _EffectsPainter extends CustomPainter {
     land(center.translate(-r * 0.2, -r * 0.22), r * 0.32, r * 0.18, desert);
     land(center.translate(r * 0.3, r * 0.05), r * 0.22, r * 0.14, brown);
 
+    // Launch-site coast under the pad (upper-right rim, where the ship
+    // stands) so lift-off reads as leaving solid ground.
+    const padDir = Offset(_padDirX, _padDirY);
+    land(center + padDir * (r * 0.86), r * 0.5, r * 0.42, green);
+    land(center + padDir * (r * 0.93), r * 0.3, r * 0.24, forest);
+
     // Polar ice — muted so it doesn't flash as a white blob.
     final ice = Color.fromRGBO(200, 220, 235, a * 0.55);
     land(center.translate(0, -r * 0.82), r * 0.55, r * 0.22, ice);
     land(center.translate(r * 0.06, r * 0.85), r * 0.42, r * 0.18, ice);
+
+    // Cloud wisps — soft white bands break up the oval continents.
+    _earthLand
+      ..shader = null
+      ..color = Color.fromRGBO(245, 250, 255, a * 0.34)
+      ..maskFilter = MaskFilter.blur(BlurStyle.normal, r * 0.018);
+    const clouds = <List<double>>[
+      [-0.38, -0.46, 0.70, 0.07],
+      [0.08, -0.30, 0.55, 0.06],
+      [0.32, 0.18, 0.62, 0.07],
+      [-0.22, 0.20, 0.46, 0.05],
+      [0.02, 0.56, 0.66, 0.06],
+      [-0.50, 0.02, 0.34, 0.05],
+    ];
+    for (final cl in clouds) {
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: center.translate(r * cl[0], r * cl[1]),
+          width: r * cl[2],
+          height: r * cl[3],
+        ),
+        _earthLand,
+      );
+    }
+    _earthLand.maskFilter = null;
+
+    // Sun glint on the lit ocean.
+    final glintC = center.translate(-r * 0.4, -r * 0.42);
+    _earthOcean.shader = ui.Gradient.radial(
+      glintC,
+      r * 0.55,
+      [
+        Color.fromRGBO(255, 255, 255, a * 0.22),
+        Color.fromRGBO(200, 230, 255, a * 0.06),
+        const Color.fromRGBO(200, 230, 255, 0),
+      ],
+      const [0.0, 0.4, 1.0],
+    );
+    canvas.drawCircle(glintC, r * 0.55, _earthOcean);
+    _earthOcean.shader = null;
 
     // Night-side softener.
     final night = ui.Gradient.linear(
@@ -1951,6 +2330,70 @@ class _EffectsPainter extends CustomPainter {
     canvas.drawCircle(center, r, _earthOcean);
     _earthOcean.shader = null;
 
+    canvas.restore();
+
+    _drawLaunchPad(canvas, center, r, a);
+  }
+
+  /// Unit direction from Earth's centre to the launch pad (45° up-right).
+  static const double _padDirX = 0.7071;
+  static const double _padDirY = -0.7071;
+
+  /// Small concrete pad + gantry on Earth's rim; the ship's nozzle rests on
+  /// its deck ([_RocketAnim._padCenter] uses the same geometry).
+  void _drawLaunchPad(Canvas canvas, Offset center, double r, double a) {
+    const dir = Offset(_padDirX, _padDirY);
+    final base = center + dir * r;
+    canvas.save();
+    canvas.translate(base.dx, base.dy);
+    // Rotate so +x runs along the surface and -y points out to space.
+    canvas.rotate(math.atan2(_padDirY, _padDirX) + math.pi / 2);
+    final deckW = r * 0.2;
+    final deckH = r * 0.028;
+    // Grassy mound the deck sits in.
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: Offset(0, deckH * 0.2),
+        width: deckW * 1.25,
+        height: deckH * 2.2,
+      ),
+      Paint()..color = Color.fromRGBO(48, 110, 55, a * 0.95),
+    );
+    // Concrete deck with a lit top edge.
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(-deckW / 2, -deckH, deckW, deckH),
+        Radius.circular(deckH * 0.35),
+      ),
+      Paint()..color = Color.fromRGBO(150, 158, 168, a),
+    );
+    canvas.drawRect(
+      Rect.fromLTWH(-deckW / 2, -deckH, deckW, deckH * 0.28),
+      Paint()..color = Color.fromRGBO(190, 198, 208, a),
+    );
+    // Lattice gantry tower beside the ship.
+    final towerX = -deckW * 0.36;
+    final towerH = r * 0.17;
+    final tw = r * 0.022;
+    final steel = Paint()
+      ..color = Color.fromRGBO(120, 128, 140, a)
+      ..strokeWidth = math.max(1.0, r * 0.007)
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(
+        Offset(towerX - tw, -deckH), Offset(towerX - tw, -deckH - towerH), steel);
+    canvas.drawLine(
+        Offset(towerX + tw, -deckH), Offset(towerX + tw, -deckH - towerH), steel);
+    for (var i = 0; i < 5; i++) {
+      final y0 = -deckH - towerH * i / 5;
+      final y1 = -deckH - towerH * (i + 1) / 5;
+      canvas.drawLine(Offset(towerX - tw, y0), Offset(towerX + tw, y1), steel);
+    }
+    // Warning beacon on top (app orange).
+    canvas.drawCircle(
+      Offset(towerX, -deckH - towerH - r * 0.006),
+      r * 0.007,
+      Paint()..color = Color.fromRGBO(232, 118, 58, a),
+    );
     canvas.restore();
   }
 
@@ -2008,8 +2451,8 @@ class _Puff {
 
   double x;
   double y;
-  final double vx;
-  final double vy;
+  double vx;
+  double vy;
   double r;
   double life;
 }
