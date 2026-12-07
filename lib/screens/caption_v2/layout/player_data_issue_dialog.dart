@@ -6,6 +6,7 @@ import '../../../services/mlb_api_service.dart';
 import '../../../services/roster_issue_report_service.dart';
 import '../../../theme/ff_tokens.dart';
 import '../../../widgets/app_styled_dialogs.dart';
+import '../../../widgets/top_toast.dart';
 
 /// Result from [showPlayerDataIssueDialog].
 class PlayerDataIssueDialogResult {
@@ -82,7 +83,7 @@ Future<void> submitPlayerDataIssueReport({
       message = 'Could not send report';
       break;
   }
-  ScaffoldMessenger.of(context).showSnackBar(
+  ScaffoldMessenger.of(context).showTopSnackBar(
     SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
   );
 }

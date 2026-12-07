@@ -5,6 +5,7 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import '../../../theme/ff_tokens.dart';
 import '../../../widgets/oriented_file_preview.dart';
 import '../data/caption_v2_controller.dart';
+import '../../../widgets/top_toast.dart';
 
 Future<void> showFtpActiveDialog(
   BuildContext context,
@@ -44,7 +45,7 @@ class _FtpActiveSheet extends StatelessWidget {
   void _focus(BuildContext context, String path) {
     final index = controller.imagePaths.indexOf(path);
     if (index < 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         const SnackBar(content: Text('That image is not in this session')),
       );
       return;
@@ -100,6 +101,34 @@ class _FtpActiveSheet extends StatelessWidget {
                       ],
                     ),
                   ),
+                  if (controller.transmitting)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: TextButton.icon(
+                        onPressed: controller.ftpStopping
+                            ? null
+                            : () {
+                                controller.cancelFtp();
+                                Navigator.of(context).pop();
+                              },
+                        style: TextButton.styleFrom(
+                          foregroundColor: FfTokens.danger,
+                          backgroundColor: FfTokens.dangerBg,
+                          side: const BorderSide(color: FfTokens.dangerBorder),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                        icon: const PhosphorIcon(
+                          PhosphorIconsBold.stop,
+                          size: 14,
+                        ),
+                        label: Text(
+                          controller.ftpStopping ? 'Stopping…' : 'Stop upload',
+                        ),
+                      ),
+                    ),
                   IconButton(
                     tooltip: 'Close',
                     onPressed: () => Navigator.of(context).pop(),
@@ -129,6 +158,9 @@ class _FtpActiveSheet extends StatelessWidget {
                           row: row,
                           tokens: tokens,
                           onOpen: () => _focus(context, row.path),
+                          onRemove: row.sending
+                              ? null
+                              : () => controller.removeQueuedFtp(row.path),
                         );
                       },
                     ),
@@ -157,16 +189,19 @@ class _ActiveFileRow extends StatelessWidget {
     required this.row,
     required this.tokens,
     required this.onOpen,
+    this.onRemove,
   });
 
   final _ActiveRow row;
   final FfTokens tokens;
   final VoidCallback onOpen;
 
+  /// Takes a waiting photo out of the queue.
+  final VoidCallback? onRemove;
+
   @override
   Widget build(BuildContext context) {
-    final percent =
-        '${((row.progress ?? 0).clamp(0.0, 1.0) * 100).round()}%';
+    final percent = '${((row.progress ?? 0).clamp(0.0, 1.0) * 100).round()}%';
     final detail = row.sending ? 'Sending · $percent' : 'Waiting';
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -193,9 +228,8 @@ class _ActiveFileRow extends StatelessWidget {
                   ? PhosphorIconsRegular.cloudArrowUp
                   : PhosphorIconsRegular.clock,
               size: 16,
-              color: row.sending
-                  ? const Color(0xFF3DDC84)
-                  : tokens.textSecondary,
+              color:
+                  row.sending ? const Color(0xFF3DDC84) : tokens.textSecondary,
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -217,6 +251,16 @@ class _ActiveFileRow extends StatelessWidget {
                 ],
               ),
             ),
+            if (onRemove != null)
+              IconButton(
+                tooltip: 'Remove from queue',
+                onPressed: onRemove,
+                icon: PhosphorIcon(
+                  PhosphorIconsRegular.x,
+                  size: 16,
+                  color: tokens.textSecondary,
+                ),
+              ),
           ],
         ),
       ),

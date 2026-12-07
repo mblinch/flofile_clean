@@ -179,6 +179,14 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
         return
       }
 
+      if call.method == "toggleZoom" {
+        // Title-bar double-click: maximize to the screen's visible frame, or
+        // restore the previous size if already zoomed.
+        self.zoom(nil)
+        result(nil)
+        return
+      }
+
       guard call.method == "setContentSize",
             let args = call.arguments as? [String: Any],
             let width = (args["width"] as? NSNumber)?.doubleValue,

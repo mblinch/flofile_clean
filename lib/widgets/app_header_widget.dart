@@ -18,6 +18,7 @@ import 'admin_mode_toggle.dart';
 import 'flo_chrome_header.dart';
 import 'admin_screen.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
+import 'top_toast.dart';
 
 /// Accent for compact checkboxes (matches Preferences / FTP blue).
 const Color _kHeaderPrefsBlue = Color(0xFF0052CC);
@@ -890,7 +891,7 @@ class _AppHeaderWidgetState extends State<AppHeaderWidget> {
         print('DEBUG: File selector returned: $dirPath');
       } catch (filePickerError) {
         print('ERROR in FilePicker: $filePickerError');
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           SnackBar(content: Text('Error selecting folder: $filePickerError')),
         );
         return;
@@ -907,7 +908,7 @@ class _AppHeaderWidgetState extends State<AppHeaderWidget> {
       print('ERROR in _pickFolder: $e');
       print('Stack trace: $stackTrace');
       // Show error to user
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text('Error selecting folder: $e'),
           backgroundColor: Colors.red,
@@ -929,7 +930,7 @@ class _AppHeaderWidgetState extends State<AppHeaderWidget> {
     } catch (e, stackTrace) {
       print('ERROR in _listImageFiles: $e');
       print('Stack trace: $stackTrace');
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text('Error listing images: $e'),
           backgroundColor: Colors.red,
@@ -995,7 +996,7 @@ class _AppHeaderWidgetState extends State<AppHeaderWidget> {
         }
 
         // Show success message
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           SnackBar(
             content: Text('Loaded ${files.length} images from folder'),
             duration: const Duration(seconds: 2),
@@ -1004,7 +1005,7 @@ class _AppHeaderWidgetState extends State<AppHeaderWidget> {
       } catch (e, stackTrace) {
         print('ERROR in image loading: $e');
         print('Stack trace: $stackTrace');
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           SnackBar(
             content: Text('Error loading images: $e'),
             backgroundColor: Colors.red,

@@ -20,6 +20,7 @@ import UIKit
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let messenger = engineBridge.applicationRegistrar.messenger()
     CardVolumePicker.shared.register(messenger: messenger)
+    CameraIngest.shared.register(messenger: messenger)
     let channel = FlutterMethodChannel(
       name: "caption_writer/incoming_files",
       binaryMessenger: messenger

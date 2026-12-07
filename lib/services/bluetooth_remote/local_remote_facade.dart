@@ -101,6 +101,9 @@ class LocalRemoteFacade extends ChangeNotifier {
   Future<void> connect(dynamic host, {required String pin}) async {}
   Future<void> disconnect() async {}
   Future<void> notifyRemoteOpen() async {}
+
+  /// Local Big Picture remote is the mirror — it never drives the view.
+  Future<void> sendView(RemoteViewState view) async {}
   Future<void> shutdown() async {}
 
   String? get pinnedPlayerCodeOrNull {

@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:async';
 import 'dart:io';
 
@@ -53,17 +54,27 @@ const double _kActionChipHeight = 28;
 const double _kToolIconSize = 28;
 
 /// Icon-only tool cluster width (4×28 + pad) — Refresh lives in the FTP menu.
-const double _kToolsIconsWidth = 120;
+const double _kToolsIconsWidth = 134; // icon + small word under each
 
 /// Icon+label tool cluster (Copy/Paste/Paste last/History).
 const double _kToolsLabeledWidth = 268;
 
+/// Widest the tool cluster stretches to (~140pt per button); past this the
+/// extra room stays as a gap before the FTP info box.
+const double _kToolsMaxWidth = 560;
+
 /// Approx widths used when deciding whether labels fit with Burst reserved.
-const double _kApproxSavePrevWidth = 72;
-const double _kApproxSaveNextWidth = 130; // Save + ⌘↵ keycap + caret
+const double _kApproxSavePrevWidth = 84; // « + "Save"
+const double _kApproxSaveNextWidth = 96; // "Save" + »
 const double _kApproxBurstWidth = 148; // lightning + Burst + ⌘B keycap + count
-const double _kApproxFtpWidth = 155;
+const double _kApproxFtpWidth = 185;
+// FTP button while sending (progress + stop), full and compact.
+const double _kApproxFtpSendingWidth = 256;
+const double _kApproxFtpSendingCompactWidth = 161;
+// Below this bar width the sending button uses its short label.
+const double _kFtpSendingCompactBelow = 1000;
 const double _kApproxFtpHistoryWidth = 40;
+const double _kApproxFtpInfoWidth = 170; // two-line FTP info box
 const double _kApproxThumbsWidth = 48;
 const double _kActionBarPad = 10;
 const double _kActionGap = 8;
@@ -87,11 +98,11 @@ const Color _kHistoryRest = Color(0xFFD8DEE4);
 String get _modKey =>
     defaultTargetPlatform == TargetPlatform.macOS ? '⌘' : 'Ctrl';
 
-String get _saveNextShortcut => '$_modKey ↵';
+String get _saveNextShortcut => '$_modKey S';
 String get _savePrevShortcut => '$_modKey ⇧ ↵';
 String get _saveToBurstShortcut => '$_modKey B';
 String get _pasteLastShortcut => '$_modKey ⇧ V';
-String get _ftpShortcut => '$_modKey U';
+String get _ftpShortcut => '$_modKey E';
 
 /// True when the tool cluster can show text labels without colliding once
 /// Burst pops in (burst width is always reserved when orange actions are
@@ -102,6 +113,8 @@ bool _canShowToolLabels({
   required bool showTransmit,
   required bool hasThumbs,
   required bool hideOrangeActions,
+  bool hasFtpInfo = false,
+  bool sending = false,
 }) {
   // Layout: [thumbs?] prev · tools · [next?] [burst?] · spacer · [ftp?] [hist?]
   // Compare leftover with icon tools against the extra labeled tools need.
@@ -114,7 +127,20 @@ bool _canShowToolLabels({
   }
   if (hasThumbs) fixed += _kApproxThumbsWidth + _kActionGap;
   if (showTransmit && !hideOrangeActions) {
-    fixed += _kActionGap + _kApproxFtpWidth + _kActionGap + _kApproxFtpHistoryWidth;
+    fixed +=
+        _kActionGap + _kApproxFtpWidth + _kActionGap + _kApproxFtpHistoryWidth;
+    // Only count the wider sending button while it is actually showing.
+    if (sending) {
+      final sendingWidth = width < _kFtpSendingCompactBelow
+          ? _kApproxFtpSendingCompactWidth
+          : _kApproxFtpSendingWidth;
+      if (sendingWidth > _kApproxFtpWidth) {
+        fixed += sendingWidth - _kApproxFtpWidth;
+      }
+    }
+    // Keep the FTP info box at least at its smallest size (it grows into
+    // whatever the labels leave free).
+    if (hasFtpInfo) fixed += _kApproxFtpInfoWidth + _kActionGap;
   }
   final leftoverWithIcons = width - fixed - _kToolsIconsWidth;
   final extraForLabels = _kToolsLabeledWidth - _kToolsIconsWidth;
@@ -150,6 +176,8 @@ class CaptionV2ActionRow extends StatelessWidget {
     this.ftpBatchIndex = 0,
     this.ftpBatchTotal = 0,
     this.onFtpCancel,
+    this.ftpStopping = false,
+    this.ftpInfo,
     this.captionHistory = const [],
     this.onCaptionHistorySelect,
     this.onRefresh,
@@ -192,7 +220,7 @@ class CaptionV2ActionRow extends StatelessWidget {
   /// Opens the live list of files on the wire and waiting behind them.
   final VoidCallback? onFtpProgress;
 
-  /// 0.0–1.0 while an upload is running. Shown to the right of the FTP button.
+  /// 0.0–1.0 for the whole batch while an upload runs. Fills the FTP button.
   final double? ftpProgress;
   final bool ftpActive;
 
@@ -206,6 +234,12 @@ class CaptionV2ActionRow extends StatelessWidget {
   final int ftpBatchIndex;
   final int ftpBatchTotal;
   final VoidCallback? onFtpCancel;
+
+  /// Stop was pressed; the upload is winding down.
+  final bool ftpStopping;
+
+  /// Always-on FTP summary shown left of the FTP button.
+  final FtpInfoSummary? ftpInfo;
 
   /// Last 5 user-built captions (newest first) for the history dropdown.
   final List<CaptionHistoryEntry> captionHistory;
@@ -246,31 +280,43 @@ class CaptionV2ActionRow extends StatelessWidget {
             burstPaths.length > 1 &&
             onSaveToBurst != null;
         final showShortcuts = !singleRow && width > 720;
-        // Reserve burst even when it is not currently showing so labels do not
-        // disappear the moment Save to Burst pops onto a multi-frame photo.
+        // The info box lives in the row's free space and hides itself when
+        // it does not fit; tool labels give way to it first.
+        final showFtpInfo = ftpInfo != null &&
+            showTransmit &&
+            !hideOrangeActions &&
+            !singleRow &&
+            width > 720;
+        // Fill the room that is actually free; when Burst or the sending
+        // button appears and space runs out, tools drop to the stacked
+        // icon-over-word style (words stay visible).
         final showToolLabels = !singleRow &&
             _canShowToolLabels(
               width: width,
-              reserveBurst: !hideOrangeActions,
+              reserveBurst: showBurst,
+              sending: showTransmit && !hideOrangeActions && ftpActive,
               showTransmit: showTransmit,
               hasThumbs: onThumbs != null,
               hideOrangeActions: hideOrangeActions,
+              hasFtpInfo: showFtpInfo,
             );
         final prev = _SavePrevButton(
           tooltip: 'Save & previous (${_savePrevShortcut})',
           onPressed: onSavePrevious,
         );
-        final tools = _ToolGroup(
-          onCopy: onCopy,
-          onPaste: onPaste,
-          onPasteLast: onPastePrevious,
-          pasteEnabled: pasteEnabled,
-          pasteLastShortcut: _pasteLastShortcut,
-          captionHistory: captionHistory,
-          onCaptionHistorySelect: onCaptionHistorySelect,
-          onRefresh: onRefresh,
-          showLabels: showToolLabels,
-        );
+        Widget toolsFor(bool labels, {double? width}) => _ToolGroup(
+              onCopy: onCopy,
+              onPaste: onPaste,
+              onPasteLast: onPastePrevious,
+              pasteEnabled: pasteEnabled,
+              pasteLastShortcut: _pasteLastShortcut,
+              captionHistory: captionHistory,
+              onCaptionHistorySelect: onCaptionHistorySelect,
+              onRefresh: onRefresh,
+              showLabels: labels,
+              width: width,
+            );
+        final tools = toolsFor(showToolLabels);
         final next = hideOrangeActions
             ? null
             : _SaveNextButton(
@@ -324,8 +370,23 @@ class CaptionV2ActionRow extends StatelessWidget {
           ],
         ];
 
+        // While sending, the FTP button itself becomes the progress bar and
+        // carries a stop button; the separate text track and thumb go away.
+        final sending = showTransmit && !hideOrangeActions && ftpActive;
+        final info = showFtpInfo ? ftpInfo : null;
         final trailing = <Widget>[
-          if (showTransmit && !hideOrangeActions) ...[
+          if (sending)
+            _FtpSendingButton(
+              progress: ftpProgress ?? 0,
+              batchIndex: ftpBatchIndex,
+              batchTotal: ftpBatchTotal,
+              stopping: ftpStopping,
+              compact: singleRow || width < _kFtpSendingCompactBelow,
+              thumbPath: ftpThumbPath,
+              onOpen: openActive,
+              onStop: onFtpCancel,
+            )
+          else if (showTransmit && !hideOrangeActions) ...[
             _FtpGroup(
               narrow: false,
               label: transmitLabel,
@@ -336,30 +397,79 @@ class CaptionV2ActionRow extends StatelessWidget {
               shortcut: showShortcuts ? _ftpShortcut : null,
             ),
           ],
-          if (!singleRow &&
-              ftpActive &&
-              ftpThumbPath != null &&
-              ftpThumbPath!.trim().isNotEmpty) ...[
-            const SizedBox(width: 8),
-            _FtpUploadPreview(
-              path: ftpThumbPath!.trim(),
-              onTap: openActive,
-            ),
-          ],
         ];
 
         // Prefer one row with FTP right-aligned; wrap when narrow.
         // Do not FittedBox-scale the left cluster — that made Save/tools
         // look tiny next to full-size FTP on the right.
         final useRow = width > 720 && !singleRow;
+        // Row mode measures the real free space between Save‹ and FTP, so
+        // tool labels show whenever they actually fit (the info box then
+        // shrinks into what is left, down to its smallest size).
+        Widget infoSlot() => info == null
+            ? const SizedBox.shrink()
+            : Align(
+                alignment: Alignment.centerRight,
+                child: _FtpInfoFit(info: info),
+              );
+        final middle = LayoutBuilder(
+          builder: (context, box) {
+            // Smallest the info box can be without clipping its counts.
+            final infoMin = info == null
+                ? 0.0
+                : _FtpInfoFit.minWidth(info, MediaQuery.textScalerOf(context));
+            final need = _kToolsLabeledWidth +
+                (next != null ? _kActionGap + _kApproxSaveNextWidth : 0) +
+                (burst != null ? _kActionGap + _kApproxBurstWidth : 0) +
+                (info != null ? _kActionGap + infoMin : _kMinActionSpacer);
+            final labels = box.maxWidth >= need;
+            // Wide windows: stretch the tools into the gap, leaving the info
+            // box its full natural width (counts + History chip).
+            double? toolsWidth;
+            if (labels) {
+              final infoNatural = info == null
+                  ? _kMinActionSpacer
+                  : _kActionGap +
+                      _FtpInfoFit.naturalWidth(
+                          info, MediaQuery.textScalerOf(context));
+              final others = need -
+                  _kToolsLabeledWidth -
+                  (info != null ? _kActionGap + infoMin : _kMinActionSpacer);
+              final spare = box.maxWidth - others - infoNatural;
+              if (spare > _kToolsLabeledWidth) {
+                toolsWidth = math.min(spare, _kToolsMaxWidth);
+              }
+            }
+            return Row(
+              children: [
+                toolsFor(labels, width: toolsWidth),
+                if (next != null) ...[
+                  const SizedBox(width: 8),
+                  next,
+                ],
+                if (burst != null) ...[
+                  const SizedBox(width: 8),
+                  burst,
+                ],
+                const SizedBox(width: 8),
+                Expanded(child: infoSlot()),
+              ],
+            );
+          },
+        );
         final child = useRow
             ? Row(
                 children: [
-                  ...leading,
+                  if (thumbs != null) ...[
+                    thumbs,
+                    const SizedBox(width: 8),
+                  ],
+                  prev,
                   const SizedBox(width: 8),
-                  const Spacer(),
+                  Expanded(child: middle),
+                  if (info != null) const SizedBox(width: 8),
                   ...trailing,
-                  if (ftpActive && progress != null) ...[
+                  if (ftpActive && !sending && progress != null) ...[
                     const SizedBox(width: 8),
                     Flexible(child: progress),
                   ],
@@ -372,7 +482,7 @@ class CaptionV2ActionRow extends StatelessWidget {
                 children: [
                   ...leading,
                   ...trailing,
-                  if (!singleRow && ftpActive && progress != null)
+                  if (!singleRow && ftpActive && !sending && progress != null)
                     SizedBox(width: 120, child: progress),
                 ],
               );
@@ -516,7 +626,8 @@ class _MobileDockBar extends StatelessWidget {
                       fontFamily: FfTokens.fontFamily,
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
-                      color: hovered ? FfTokens.nocturneTx : FfTokens.nocturneT2,
+                      color:
+                          hovered ? FfTokens.nocturneTx : FfTokens.nocturneT2,
                     ),
                   ),
                 ],
@@ -965,8 +1076,7 @@ class _BurstFilmstripPopover extends StatelessWidget {
     final cols = n <= 0 ? 0 : (n < maxCols ? n : maxCols);
     final rows = n <= 0 ? 0 : ((n + maxCols - 1) ~/ maxCols);
     final visibleRows = rows < maxVisibleRows ? rows : maxVisibleRows;
-    final gridNaturalWidth =
-        cols <= 0 ? 0.0 : cols * cell + (cols - 1) * gap;
+    final gridNaturalWidth = cols <= 0 ? 0.0 : cols * cell + (cols - 1) * gap;
     final maxByScreen = MediaQuery.sizeOf(context).width - 48;
     final stripWidth =
         gridNaturalWidth <= maxByScreen ? gridNaturalWidth : maxByScreen;
@@ -974,8 +1084,7 @@ class _BurstFilmstripPopover extends StatelessWidget {
         visibleRows <= 0 ? 0.0 : visibleRows * cell + (visibleRows - 1) * gap;
     final scroll = rows > maxVisibleRows;
     // Padding + border both inset content; omit either and the strip overflows.
-    final panelWidth =
-        stripWidth + panelPad * 2 + panelBorder * 2;
+    final panelWidth = stripWidth + panelPad * 2 + panelBorder * 2;
     final saveLabel = saveCount <= 0
         ? 'Save'
         : 'Save · $saveCount frame${saveCount == 1 ? '' : 's'}';
@@ -1178,9 +1287,8 @@ class _GhostChip extends StatelessWidget {
         return Container(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
           decoration: BoxDecoration(
-            color: hovered || pressed
-                ? FfTokens.nocturneHv
-                : Colors.transparent,
+            color:
+                hovered || pressed ? FfTokens.nocturneHv : Colors.transparent,
             borderRadius: BorderRadius.circular(5),
           ),
           child: Text(
@@ -1416,9 +1524,7 @@ class _BurstFrameThumbState extends State<_BurstFrameThumb> {
           : (widget.onTap != null
               ? SystemMouseCursors.click
               : SystemMouseCursors.basic),
-      onHover: _loupeArmed
-          ? (event) => _setCursor(event.localPosition)
-          : null,
+      onHover: _loupeArmed ? (event) => _setCursor(event.localPosition) : null,
       onExit: (_) => _setCursor(null),
       child: widget.onTap == null
           ? cell
@@ -1525,11 +1631,11 @@ class _SavePrevButton extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(PhosphorIconsBold.caretLeft, size: 13, color: ink),
+              Icon(PhosphorIconsBold.caretDoubleLeft, size: 14, color: ink),
               const SizedBox(width: 6),
               Text(
                 'Save',
-                style: _barLabel(ink, size: 14, weight: FontWeight.w700),
+                style: _barLabel(ink, size: 13, weight: FontWeight.w700),
               ),
             ],
           ),
@@ -1576,14 +1682,13 @@ class _SaveNextButton extends StatelessWidget {
             children: [
               Text(
                 'Save',
-                style: _barLabel(Colors.white, size: 13, weight: FontWeight.w700),
+                style:
+                    _barLabel(Colors.white, size: 13, weight: FontWeight.w700),
               ),
-              const SizedBox(width: 7),
-              _ShortcutKeycap(label: _saveNextShortcut),
               const SizedBox(width: 6),
               const Icon(
-                PhosphorIconsBold.caretRight,
-                size: 13,
+                PhosphorIconsBold.caretDoubleRight,
+                size: 14,
                 color: Colors.white,
               ),
             ],
@@ -1633,7 +1738,11 @@ class _ToolGroup extends StatelessWidget {
     this.onCaptionHistorySelect,
     this.onRefresh,
     this.showLabels = false,
+    this.width,
   });
+
+  /// When set, the cluster is this wide and its buttons share it evenly.
+  final double? width;
 
   final VoidCallback? onCopy;
   final VoidCallback? onPaste;
@@ -1642,13 +1751,17 @@ class _ToolGroup extends StatelessWidget {
   final String pasteLastShortcut;
   final List<CaptionHistoryEntry> captionHistory;
   final ValueChanged<CaptionHistoryEntry>? onCaptionHistorySelect;
+
   /// Kept for API compat — Refresh moved into the FTP target menu.
   final VoidCallback? onRefresh;
   final bool showLabels;
 
   @override
   Widget build(BuildContext context) {
+    final stretch = width != null;
+    Widget cell(Widget child) => stretch ? Expanded(child: child) : child;
     return Container(
+      width: width,
       height: _kActionRowHeight,
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
       decoration: BoxDecoration(
@@ -1657,31 +1770,37 @@ class _ToolGroup extends StatelessWidget {
         border: Border.all(color: _kActionHairline),
       ),
       child: Row(
-        mainAxisSize: MainAxisSize.min,
+        mainAxisSize: stretch ? MainAxisSize.max : MainAxisSize.min,
         children: [
-          _ToolIconButton(
-            icon: PhosphorIconsRegular.copy,
-            label: showLabels ? 'Copy' : null,
-            tooltip: 'Copy caption',
-            onPressed: onCopy,
-          ),
-          _ToolIconButton(
-            icon: PhosphorIconsRegular.clipboardText,
-            label: showLabels ? 'Paste' : null,
-            tooltip: 'Paste caption',
-            onPressed: pasteEnabled ? onPaste : null,
-          ),
-          _ToolIconButton(
-            icon: PhosphorIconsRegular.arrowBendDownLeft,
-            label: showLabels ? 'Paste last' : null,
-            tooltip: 'Paste last caption ($pasteLastShortcut)',
-            onPressed: onPasteLast,
-          ),
-          _CaptionHistoryButton(
-            entries: captionHistory,
-            onSelect: onCaptionHistorySelect,
-            showLabel: showLabels,
-          ),
+          for (final b in <Widget>[
+            _ToolIconButton(
+              icon: PhosphorIconsRegular.copy,
+              label: 'Copy',
+              stacked: !showLabels,
+              tooltip: 'Copy caption',
+              onPressed: onCopy,
+            ),
+            _ToolIconButton(
+              icon: PhosphorIconsRegular.clipboardText,
+              label: 'Paste',
+              stacked: !showLabels,
+              tooltip: 'Paste caption',
+              onPressed: pasteEnabled ? onPaste : null,
+            ),
+            _ToolIconButton(
+              icon: PhosphorIconsRegular.arrowBendDownLeft,
+              label: showLabels ? 'Paste last' : 'Last',
+              stacked: !showLabels,
+              tooltip: 'Paste last caption ($pasteLastShortcut)',
+              onPressed: onPasteLast,
+            ),
+            _CaptionHistoryButton(
+              entries: captionHistory,
+              onSelect: onCaptionHistorySelect,
+              showLabel: showLabels,
+            ),
+          ])
+            cell(b),
         ],
       ),
     );
@@ -1695,10 +1814,14 @@ class _ToolIconButton extends StatelessWidget {
     required this.onPressed,
     this.label,
     this.selected = false,
+    this.stacked = false,
   });
 
   final IconData icon;
   final String? label;
+
+  /// Narrow docks: small word under the icon instead of beside it.
+  final bool stacked;
   final String tooltip;
   final VoidCallback? onPressed;
   final bool selected;
@@ -1715,26 +1838,32 @@ class _ToolIconButton extends StatelessWidget {
         final fg = active ? FfTokens.nocturneTx : FfTokens.nocturneT2;
         return Container(
           width: labeled ? null : _kToolIconSize,
+          constraints: stacked && labeled
+              ? const BoxConstraints(minWidth: _kToolIconSize)
+              : null,
           height: _kToolIconSize,
           padding: labeled
-              ? const EdgeInsets.symmetric(horizontal: 6)
+              ? EdgeInsets.symmetric(horizontal: stacked ? 3 : 6)
               : EdgeInsets.zero,
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: active ? FfTokens.nocturneHv : Colors.transparent,
             borderRadius: BorderRadius.circular(6),
           ),
-          child: labeled
-              ? Row(
+          child: labeled && stacked
+              ? Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(icon, size: 14, color: fg),
-                    const SizedBox(width: 4),
+                    Icon(icon, size: 13, color: fg),
+                    const SizedBox(height: 1),
                     Text(
                       label!,
+                      maxLines: 1,
+                      softWrap: false,
                       style: TextStyle(
                         fontFamily: FfTokens.fontFamily,
-                        fontSize: 11.5,
+                        fontSize: 8.5,
                         fontWeight: FontWeight.w600,
                         color: fg,
                         height: 1,
@@ -1742,7 +1871,25 @@ class _ToolIconButton extends StatelessWidget {
                     ),
                   ],
                 )
-              : Icon(icon, size: 15, color: fg),
+              : labeled
+                  ? Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(icon, size: 14, color: fg),
+                        const SizedBox(width: 4),
+                        Text(
+                          label!,
+                          style: TextStyle(
+                            fontFamily: FfTokens.fontFamily,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: fg,
+                            height: 1,
+                          ),
+                        ),
+                      ],
+                    )
+                  : Icon(icon, size: 15, color: fg),
         );
       },
     );
@@ -1770,6 +1917,7 @@ class _CaptionHistoryButtonState extends State<_CaptionHistoryButton> {
   final FocusNode _focus = FocusNode(debugLabel: 'CaptionHistory');
   final GlobalKey _buttonKey = GlobalKey();
   int _keyboardIndex = -1;
+
   /// Row whose full-size preview was just closed — kept lit so the user can
   /// apply that caption next.
   int _viewedIndex = -1;
@@ -1944,7 +2092,8 @@ class _CaptionHistoryButtonState extends State<_CaptionHistoryButton> {
           key: _buttonKey,
           child: _ToolIconButton(
             icon: PhosphorIconsRegular.clockCounterClockwise,
-            label: widget.showLabel ? 'History' : null,
+            label: 'History',
+            stacked: !widget.showLabel,
             tooltip: 'Caption history',
             selected: open,
             onPressed: widget.onSelect == null ? null : _toggle,
@@ -2141,7 +2290,8 @@ class _CaptionHistoryLiftParentData extends ContainerBoxParentData<RenderBox> {}
 class _RenderCaptionHistoryLiftColumn extends RenderBox
     with
         ContainerRenderObjectMixin<RenderBox, _CaptionHistoryLiftParentData>,
-        RenderBoxContainerDefaultsMixin<RenderBox, _CaptionHistoryLiftParentData> {
+        RenderBoxContainerDefaultsMixin<RenderBox,
+            _CaptionHistoryLiftParentData> {
   _RenderCaptionHistoryLiftColumn({required int liftIndex})
       : _liftIndex = liftIndex;
 
@@ -2221,8 +2371,7 @@ class _RenderCaptionHistoryLiftColumn extends RenderBox
     }
     for (final i in order) {
       final candidate = children[i];
-      final parentData =
-          candidate.parentData! as _CaptionHistoryLiftParentData;
+      final parentData = candidate.parentData! as _CaptionHistoryLiftParentData;
       final hit = result.addWithPaintOffset(
         offset: parentData.offset,
         position: position,
@@ -2312,9 +2461,8 @@ class _CaptionHistoryRow extends StatelessWidget {
                       ? FfTokens.nocturneSunken
                       : Colors.transparent,
               borderRadius: BorderRadius.circular(7),
-              border: viewed
-                  ? Border.all(color: const Color(0x664A7A96))
-                  : null,
+              border:
+                  viewed ? Border.all(color: const Color(0x664A7A96)) : null,
             ),
             child: Stack(
               clipBehavior: Clip.none,
@@ -2341,8 +2489,9 @@ class _CaptionHistoryRow extends StatelessWidget {
                           fontFamily: FfTokens.fontFamily,
                           fontSize: 10.5,
                           fontWeight: FontWeight.w600,
-                          color:
-                              viewed ? FfTokens.nocturneTx : FfTokens.nocturneT3,
+                          color: viewed
+                              ? FfTokens.nocturneTx
+                              : FfTokens.nocturneT3,
                           height: 1,
                         ),
                       ),
@@ -2481,11 +2630,19 @@ class _CaptionHistoryThumb extends StatefulWidget {
 
 class _CaptionHistoryThumbState extends State<_CaptionHistoryThumb> {
   bool _hover = false;
+  // existsSync is a blocking stat — cache per path so hover/parent rebuilds
+  // don't hit the filesystem on the UI thread every frame.
+  String? _existsPath;
+  bool _existsCached = false;
 
   @override
   Widget build(BuildContext context) {
     final filePath = widget.path?.trim() ?? '';
-    final exists = filePath.isNotEmpty && File(filePath).existsSync();
+    if (filePath != _existsPath) {
+      _existsPath = filePath;
+      _existsCached = filePath.isNotEmpty && File(filePath).existsSync();
+    }
+    final exists = _existsCached;
     final canZoom = exists && widget.onOpenZoom != null;
     final ring = widget.highlighted
         ? FfTokens.nocturneAc
@@ -2585,8 +2742,7 @@ class _CaptionHistoryThumbState extends State<_CaptionHistoryThumb> {
         child: Transform.scale(
           scale: _hover ? _CaptionHistoryThumb._previewScale : 1,
           alignment: Alignment.center,
-          filterQuality:
-              _hover ? FilterQuality.medium : FilterQuality.none,
+          filterQuality: _hover ? FilterQuality.medium : FilterQuality.none,
           child: tile,
         ),
       ),
@@ -2629,35 +2785,6 @@ class _FtpGroup extends StatelessWidget {
       children: [
         if (narrow) Expanded(child: send) else send,
       ],
-    );
-  }
-}
-
-class _FtpUploadPreview extends StatelessWidget {
-  const _FtpUploadPreview({required this.path, this.onTap});
-
-  final String path;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final thumb = ClipRRect(
-      borderRadius: BorderRadius.circular(8),
-      child: SizedBox(
-        width: _kActionChipHeight,
-        height: _kActionChipHeight,
-        child: OrientedFilePreview(
-          path: path,
-          fit: BoxFit.cover,
-          cacheWidth: 120,
-          filterQuality: FilterQuality.medium,
-        ),
-      ),
-    );
-    if (onTap == null) return thumb;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(onTap: onTap, child: thumb),
     );
   }
 }
@@ -2745,6 +2872,455 @@ class _FtpProgressTrack extends StatelessWidget {
   }
 }
 
+/// FTP button while an upload runs: fills left to right with batch progress,
+/// reads "Sending 2 of 5 · 42%", and has a stop button attached on the right.
+/// Numbers for the FTP info box beside the FTP button.
+class FtpInfoSummary {
+  const FtpInfoSummary({
+    required this.profile,
+    required this.sent,
+    required this.toSend,
+    required this.failed,
+    this.onTap,
+  });
+
+  /// FTP profile name, or empty when none is set up.
+  final String profile;
+  final int sent;
+
+  /// Captioned but not sent yet.
+  final int toSend;
+
+  /// Failed in the last batch and not resent yet.
+  final int failed;
+
+  /// Opens the FTP history.
+  final VoidCallback? onTap;
+}
+
+/// Two-line FTP summary: destination on top, counts below.
+/// Shows the info box only when the space it is given can hold it.
+class _FtpInfoFit extends StatelessWidget {
+  const _FtpInfoFit({required this.info});
+
+  final FtpInfoSummary info;
+
+  /// Box width with the full profile, counts and the full History chip.
+  static double naturalWidth(FtpInfoSummary info, TextScaler scaler) {
+    final text = _FtpInfoBox.textWidth(info, scaler);
+    // Matches build(): 12 pad + text + 10 gap + 84 chip + 5 pad + 2 border.
+    return 12 + text + 10 + 84 + 5 + 2;
+  }
+
+  /// Narrowest box that still shows the profile start and all counts.
+  static double minWidth(FtpInfoSummary info, TextScaler scaler) {
+    // Profile may shrink to "FTP: Pho…" (~64pt); counts never clip.
+    final text = _FtpInfoBox.textWidth(info, scaler, maxProfile: 64);
+    return math.max(_kApproxFtpInfoWidth, 12 + text + 12 + 2);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, box) {
+        if (box.maxWidth < minWidth(info, MediaQuery.textScalerOf(context))) {
+          return const SizedBox.shrink();
+        }
+        // History button: icon + word when there is room, icon alone when
+        // tight, dropped last (the whole panel still opens history).
+        // Measured, so the counts are never squeezed to make room for it.
+        final text =
+            _FtpInfoBox.textWidth(info, MediaQuery.textScalerOf(context));
+        // 12 left pad + text + 10 gap + chip + 5 right pad (+2 border).
+        final room = box.maxWidth - 12 - text - 10 - 5 - 2;
+        final history = info.onTap == null
+            ? _FtpHistoryButtonSize.none
+            : room >= 84
+                ? _FtpHistoryButtonSize.full
+                : room >= 28
+                    ? _FtpHistoryButtonSize.icon
+                    : _FtpHistoryButtonSize.none;
+        return _FtpInfoBox(info: info, history: history);
+      },
+    );
+  }
+}
+
+enum _FtpHistoryButtonSize { none, icon, full }
+
+class _FtpInfoBox extends StatelessWidget {
+  const _FtpInfoBox({
+    required this.info,
+    this.history = _FtpHistoryButtonSize.none,
+  });
+
+  final FtpInfoSummary info;
+  final _FtpHistoryButtonSize history;
+
+  @override
+  Widget build(BuildContext context) {
+    final hasProfile = info.profile.trim().isNotEmpty;
+    return _build(hasProfile, _countsSpan(info));
+  }
+
+  static TextStyle _style(Color color, {FontWeight weight = FontWeight.w500}) =>
+      TextStyle(
+        fontFamily: FfTokens.fontFamily,
+        fontSize: 12,
+        fontWeight: weight,
+        color: color,
+        height: 1.1,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      );
+
+  static String _profileText(FtpInfoSummary info) =>
+      info.profile.trim().isNotEmpty ? info.profile.trim() : 'No profile';
+
+  /// "FTP:" quiet, profile name bright.
+  static TextSpan _profileSpan(FtpInfoSummary info) {
+    final hasProfile = info.profile.trim().isNotEmpty;
+    return TextSpan(children: [
+      TextSpan(
+        text: 'FTP: ',
+        style: _style(FfTokens.nocturneT3, weight: FontWeight.w600),
+      ),
+      TextSpan(
+        text: _profileText(info),
+        style: _style(
+          hasProfile ? FfTokens.nocturneTx : FfTokens.nocturneT2,
+          weight: FontWeight.w600,
+        ),
+      ),
+    ]);
+  }
+
+  /// Natural width of the panel's widest line.
+  static double textWidth(
+    FtpInfoSummary info,
+    TextScaler scaler, {
+    double? maxProfile,
+  }) {
+    double w(InlineSpan span) {
+      final p = TextPainter(
+        text: span,
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+        textScaler: scaler,
+      )..layout();
+      final width = p.width;
+      p.dispose();
+      return width;
+    }
+
+    final profile = w(_profileSpan(info));
+    final counts = w(_countsSpan(info));
+    // One line: profile, divider (10 + 1 + 10), counts. [maxProfile] caps the
+    // profile part for the smallest useful box (profile ellipsizes first).
+    final shownProfile =
+        maxProfile == null ? profile : math.min(profile, maxProfile);
+    return (shownProfile + 21 + counts).ceilToDouble() + 1;
+  }
+
+  static TextSpan _countsSpan(FtpInfoSummary info) {
+    TextStyle style(Color color, {FontWeight weight = FontWeight.w500}) =>
+        _style(color, weight: weight);
+    // Numbers bright, words quiet: one color, no traffic lights.
+    InlineSpan count(int n, String word) => TextSpan(children: [
+          TextSpan(
+            text: '$n',
+            style: style(FfTokens.nocturneTx, weight: FontWeight.w600),
+          ),
+          TextSpan(text: ' $word', style: style(FfTokens.nocturneT3)),
+        ]);
+    final sep = TextSpan(text: '  ·  ', style: style(FfTokens.nocturneT3));
+    final counts = <InlineSpan>[
+      count(info.sent, 'sent'),
+      sep,
+      count(info.toSend, 'to send'),
+      if (info.failed > 0) ...[
+        sep,
+        // A failure is the one thing worth color.
+        TextSpan(
+          text: '${info.failed} failed',
+          style: style(FfTokens.danger, weight: FontWeight.w600),
+        ),
+      ],
+    ];
+    return TextSpan(children: counts);
+  }
+
+  Widget _build(bool hasProfile, TextSpan counts) {
+    TextStyle style(Color color, {FontWeight weight = FontWeight.w500}) =>
+        _style(color, weight: weight);
+    return _BarTap(
+      tooltip: 'View FTP history',
+      semanticLabel: 'FTP info',
+      enabled: info.onTap != null,
+      dimWhenDisabled: false,
+      onTap: info.onTap,
+      builder: (hovered, pressed) {
+        return Container(
+          height: _kActionRowHeight,
+          padding: EdgeInsets.fromLTRB(
+              12, 0, history == _FtpHistoryButtonSize.none ? 12 : 5, 0),
+          decoration: BoxDecoration(
+            color: hovered ? FfTokens.nocturneSunken : _kActionSecondaryBg,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: _kActionHairline),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Profile gives way (ellipsis) before the counts do.
+              Flexible(
+                child: Text.rich(
+                  _profileSpan(info),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              Container(
+                width: 1,
+                height: 14,
+                margin: const EdgeInsets.symmetric(horizontal: 10),
+                color: _kActionHairline,
+              ),
+              Text.rich(counts, maxLines: 1, softWrap: false),
+              if (history != _FtpHistoryButtonSize.none) ...[
+                const SizedBox(width: 10),
+                _FtpHistoryChip(
+                  showLabel: history == _FtpHistoryButtonSize.full,
+                  lit: hovered,
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// The "History" button inside the FTP info panel. Visual only: the whole
+/// panel is the tap target, so hovering anywhere lights it.
+class _FtpHistoryChip extends StatelessWidget {
+  const _FtpHistoryChip({required this.showLabel, required this.lit});
+
+  final bool showLabel;
+  final bool lit;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = lit ? FfTokens.nocturneTx : FfTokens.nocturneT2;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 120),
+      height: 26,
+      padding: EdgeInsets.symmetric(horizontal: showLabel ? 8 : 6),
+      decoration: BoxDecoration(
+        color: lit ? FfTokens.nocturneBg : FfTokens.nocturneSunken,
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(color: _kActionHairline),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            PhosphorIconsRegular.clockCounterClockwise,
+            size: 14,
+            color: color,
+            semanticLabel: showLabel ? null : 'View history',
+          ),
+          if (showLabel) ...[
+            const SizedBox(width: 5),
+            Text(
+              'History',
+              style: TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: color,
+                height: 1.1,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _FtpSendingButton extends StatelessWidget {
+  const _FtpSendingButton({
+    required this.progress,
+    required this.batchIndex,
+    required this.batchTotal,
+    required this.stopping,
+    required this.compact,
+    this.thumbPath,
+    this.onOpen,
+    this.onStop,
+  });
+
+  /// Photo on the wire right now; shown at the left of the button.
+  final String? thumbPath;
+
+  final double progress;
+  final int batchIndex;
+  final int batchTotal;
+  final bool stopping;
+  final bool compact;
+  final VoidCallback? onOpen;
+  final VoidCallback? onStop;
+
+  static const _fill = Color(0xFF2F5670);
+  static const _fillEdge = Color(0xFF4A7A96);
+
+  bool get _hasThumb => !stopping && (thumbPath?.trim().isNotEmpty ?? false);
+
+  String get _label {
+    if (stopping) return 'Stopping…';
+    final pct = '${(progress.clamp(0.0, 1.0) * 100).round()}%';
+    if (batchTotal > 1 && batchIndex > 0) {
+      return compact
+          ? '$batchIndex/$batchTotal · $pct'
+          : 'Sending $batchIndex of $batchTotal · $pct';
+    }
+    return compact ? pct : 'Sending · $pct';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final value = stopping ? 0.0 : progress.clamp(0.0, 1.0);
+    final body = _BarTap(
+      tooltip: 'Show upload queue',
+      semanticLabel: 'FTP upload progress',
+      enabled: onOpen != null,
+      dimWhenDisabled: false,
+      onTap: onOpen,
+      builder: (hovered, pressed) {
+        return Container(
+          width: (compact ? 116 : 212) + (_hasThumb ? 6 : 0),
+          height: _kActionRowHeight,
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            color: hovered ? FfTokens.nocturneSunken : _kActionSecondaryBg,
+            borderRadius:
+                const BorderRadius.horizontal(left: Radius.circular(10)),
+            border: Border.all(color: _kActionHairline),
+          ),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween(end: value),
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOut,
+                  builder: (context, v, _) => FractionallySizedBox(
+                    widthFactor: v,
+                    heightFactor: 1,
+                    child: const DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: _fill,
+                        border: Border(
+                          right: BorderSide(color: _fillEdge, width: 1.5),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: EdgeInsets.fromLTRB(_hasThumb ? 4 : 12, 0, 12, 0),
+                child: Row(
+                  children: [
+                    if (_hasThumb) ...[
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(6),
+                        child: SizedBox(
+                          width: 26,
+                          height: 26,
+                          child: OrientedFilePreview(
+                            path: thumbPath!.trim(),
+                            fit: BoxFit.cover,
+                            cacheWidth: 96,
+                            filterQuality: FilterQuality.medium,
+                          ),
+                        ),
+                      ),
+                    ] else
+                      Icon(
+                        stopping
+                            ? PhosphorIconsRegular.hourglassMedium
+                            : PhosphorIconsRegular.rocketLaunch,
+                        size: 15,
+                        color: FfTokens.nocturneTx,
+                      ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        _label,
+                        maxLines: 1,
+                        softWrap: false,
+                        overflow: TextOverflow.ellipsis,
+                        style: _barLabel(
+                          FfTokens.nocturneTx,
+                          size: 13,
+                          weight: FontWeight.w600,
+                        ).copyWith(
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    final stop = _BarTap(
+      tooltip: stopping ? 'Stopping…' : 'Stop upload',
+      semanticLabel: 'Stop upload',
+      enabled: onStop != null && !stopping,
+      onTap: onStop,
+      builder: (hovered, pressed) {
+        return Container(
+          width: _kActionRowHeight,
+          height: _kActionRowHeight,
+          decoration: BoxDecoration(
+            color: hovered ? FfTokens.dangerBg : _kActionSecondaryBg,
+            borderRadius:
+                const BorderRadius.horizontal(right: Radius.circular(10)),
+            border: Border(
+              top: BorderSide(
+                color: hovered ? FfTokens.dangerBorder : _kActionHairline,
+              ),
+              right: BorderSide(
+                color: hovered ? FfTokens.dangerBorder : _kActionHairline,
+              ),
+              bottom: BorderSide(
+                color: hovered ? FfTokens.dangerBorder : _kActionHairline,
+              ),
+            ),
+          ),
+          child: const Icon(
+            PhosphorIconsBold.x,
+            size: 14,
+            color: FfTokens.danger,
+          ),
+        );
+      },
+    );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [body, stop],
+    );
+  }
+}
+
 class _FtpSendButton extends StatelessWidget {
   const _FtpSendButton({
     required this.label,
@@ -2768,7 +3344,8 @@ class _FtpSendButton extends StatelessWidget {
     final trimmed = label.trim();
     final lower = trimmed.toLowerCase();
     if (lower == 'ftp') return '';
-    if (lower.startsWith('ftp:')) return trimmed.substring(4).trim();
+    // The profile name lives in the FTP info box now.
+    if (lower.startsWith('ftp:')) return '';
     if (lower.startsWith('ftp ')) return trimmed.substring(4).trim();
     return trimmed;
   }
@@ -2827,9 +3404,8 @@ class _FtpSendButton extends StatelessWidget {
                 }
               : null),
       builder: (hovered, pressed) {
-        final bg = hovered || pressed
-            ? FfTokens.nocturneSunken
-            : _kActionSecondaryBg;
+        final bg =
+            hovered || pressed ? FfTokens.nocturneSunken : _kActionSecondaryBg;
         final shell = _BarShell(
           height: _kActionRowHeight,
           width: expand ? double.infinity : null,
@@ -2844,9 +3420,18 @@ class _FtpSendButton extends StatelessWidget {
             mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
             children: [
               const Icon(
-                PhosphorIconsRegular.cloudArrowUp,
+                PhosphorIconsRegular.rocketLaunch,
                 size: 15,
                 color: FfTokens.nocturneT2,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                'FTP',
+                style: _barLabel(
+                  FfTokens.nocturneTx,
+                  size: 13,
+                  weight: FontWeight.w600,
+                ),
               ),
               if (status.isNotEmpty) ...[
                 const SizedBox(width: 6),
@@ -2857,20 +3442,10 @@ class _FtpSendButton extends StatelessWidget {
                     softWrap: false,
                     overflow: TextOverflow.ellipsis,
                     style: _barLabel(
-                      FfTokens.nocturneTx,
+                      FfTokens.nocturneT2,
                       size: 13,
-                      weight: FontWeight.w600,
+                      weight: FontWeight.w500,
                     ),
-                  ),
-                ),
-              ] else ...[
-                const SizedBox(width: 6),
-                Text(
-                  'FTP',
-                  style: _barLabel(
-                    FfTokens.nocturneTx,
-                    size: 13,
-                    weight: FontWeight.w600,
                   ),
                 ),
               ],
@@ -2900,6 +3475,7 @@ class _BarTap extends StatefulWidget {
   });
 
   final String tooltip;
+
   /// VoiceOver / test label. Defaults to [tooltip].
   final String? semanticLabel;
   final bool enabled;
@@ -2948,8 +3524,7 @@ class _BarTapState extends State<_BarTap> {
             child: GestureDetector(
               onTapDown:
                   enabled ? (_) => setState(() => _pressed = true) : null,
-              onTapUp:
-                  enabled ? (_) => setState(() => _pressed = false) : null,
+              onTapUp: enabled ? (_) => setState(() => _pressed = false) : null,
               onTapCancel:
                   enabled ? () => setState(() => _pressed = false) : null,
               onTap: enabled ? widget.onTap : null,
@@ -3290,75 +3865,76 @@ class _UtilityButtonState extends State<_UtilityButton> {
       enabled: enabled,
       label: widget.label,
       child: MouseRegion(
-      cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
-      onEnter: enabled ? (_) => setState(() => _hovered = true) : null,
-      onExit: enabled
-          ? (_) => setState(() {
-                _hovered = false;
-                _pressed = false;
-              })
-          : null,
-      child: GestureDetector(
-        onTapDown: enabled ? (_) => setState(() => _pressed = true) : null,
-        onTapUp: enabled
-            ? (_) {
-                setState(() => _pressed = false);
-                widget.onPressed?.call();
-              }
+        cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+        onEnter: enabled ? (_) => setState(() => _hovered = true) : null,
+        onExit: enabled
+            ? (_) => setState(() {
+                  _hovered = false;
+                  _pressed = false;
+                })
             : null,
-        onTapCancel: enabled ? () => setState(() => _pressed = false) : null,
-        child: AnimatedOpacity(
-          duration: const Duration(milliseconds: 120),
-          opacity: enabled || !dimWhenDisabled ? 1 : 0.55,
-          child: AnimatedContainer(
+        child: GestureDetector(
+          onTapDown: enabled ? (_) => setState(() => _pressed = true) : null,
+          onTapUp: enabled
+              ? (_) {
+                  setState(() => _pressed = false);
+                  widget.onPressed?.call();
+                }
+              : null,
+          onTapCancel: enabled ? () => setState(() => _pressed = false) : null,
+          child: AnimatedOpacity(
             duration: const Duration(milliseconds: 120),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(6),
-              gradient: gradient,
-              border: Border.all(color: border),
-              boxShadow: enabled ? FfTokens.accentButtonGlow(glowColor) : null,
-            ),
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            alignment: Alignment.center,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              mainAxisSize: MainAxisSize.max,
-              children: [
-                Flexible(
-                  child: Text(
-                    widget.label,
-                    maxLines: 1,
-                    softWrap: false,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontFamily: FfTokens.fontFamily,
-                      fontSize: 11.5,
-                      letterSpacing: -0.2,
-                      fontWeight: primary ? FontWeight.w600 : FontWeight.w500,
-                      color: fg,
-                      height: 1,
-                      shadows: enabled ? _textGlow(glowColor) : null,
+            opacity: enabled || !dimWhenDisabled ? 1 : 0.55,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(6),
+                gradient: gradient,
+                border: Border.all(color: border),
+                boxShadow:
+                    enabled ? FfTokens.accentButtonGlow(glowColor) : null,
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              alignment: Alignment.center,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.max,
+                children: [
+                  Flexible(
+                    child: Text(
+                      widget.label,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontFamily: FfTokens.fontFamily,
+                        fontSize: 11.5,
+                        letterSpacing: -0.2,
+                        fontWeight: primary ? FontWeight.w600 : FontWeight.w500,
+                        color: fg,
+                        height: 1,
+                        shadows: enabled ? _textGlow(glowColor) : null,
+                      ),
                     ),
                   ),
-                ),
-                if (widget.hint != null) ...[
-                  const SizedBox(width: 4),
-                  Text(
-                    widget.hint!,
-                    softWrap: false,
-                    style: tokens.keyHintStyle.copyWith(
-                      fontSize: 10,
-                      color: Colors.white.withValues(alpha: 0.85),
-                      shadows: enabled ? _textGlow(glowColor) : null,
+                  if (widget.hint != null) ...[
+                    const SizedBox(width: 4),
+                    Text(
+                      widget.hint!,
+                      softWrap: false,
+                      style: tokens.keyHintStyle.copyWith(
+                        fontSize: 10,
+                        color: Colors.white.withValues(alpha: 0.85),
+                        shadows: enabled ? _textGlow(glowColor) : null,
+                      ),
                     ),
-                  ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),
-      ),
       ),
     );
   }
@@ -3447,81 +4023,81 @@ class _OutlinedActionButtonState extends State<_OutlinedActionButton> {
       enabled: enabled,
       label: widget.label,
       child: Opacity(
-      opacity: emphasized ? 1 : (enabled ? 1 : 0.55),
-      child: MouseRegion(
-        cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
-        onEnter: enabled ? (_) => setState(() => _hovered = true) : null,
-        onExit: enabled ? (_) => setState(() => _hovered = false) : null,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(FfTokens.radiusChip),
-            boxShadow: glow,
-          ),
-          child: Material(
-            color: fill,
-            borderRadius: BorderRadius.circular(FfTokens.radiusChip),
-            child: InkWell(
-              onTap: enabled ? widget.onPressed : null,
+        opacity: emphasized ? 1 : (enabled ? 1 : 0.55),
+        child: MouseRegion(
+          cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+          onEnter: enabled ? (_) => setState(() => _hovered = true) : null,
+          onExit: enabled ? (_) => setState(() => _hovered = false) : null,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(FfTokens.radiusChip),
-              child: Container(
-                constraints:
-                    BoxConstraints(minHeight: widget.minHeight, minWidth: 0),
-                padding: EdgeInsets.symmetric(
-                  horizontal: emphasized ? 16 : 14,
-                  vertical: 5,
-                ),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(FfTokens.radiusChip),
-                  border: Border.all(color: borderColor, width: 1.5),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      widget.label,
-                      softWrap: false,
-                      overflow: TextOverflow.ellipsis,
-                      style: tokens.labelStyle.copyWith(
-                        color: textColor,
-                        fontWeight: emphasized ? FontWeight.w600 : null,
-                        shadows: enabled
-                            ? [
-                                Shadow(
-                                  color: glowColor.withValues(alpha: 0.55),
-                                  blurRadius: 7,
-                                ),
-                              ]
-                            : null,
-                      ),
-                    ),
-                    if (widget.hint != null) ...[
-                      const SizedBox(width: 8),
+              boxShadow: glow,
+            ),
+            child: Material(
+              color: fill,
+              borderRadius: BorderRadius.circular(FfTokens.radiusChip),
+              child: InkWell(
+                onTap: enabled ? widget.onPressed : null,
+                borderRadius: BorderRadius.circular(FfTokens.radiusChip),
+                child: Container(
+                  constraints:
+                      BoxConstraints(minHeight: widget.minHeight, minWidth: 0),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: emphasized ? 16 : 14,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(FfTokens.radiusChip),
+                    border: Border.all(color: borderColor, width: 1.5),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
                       Text(
-                        widget.hint!,
+                        widget.label,
                         softWrap: false,
-                        style: tokens.keyHintStyle.copyWith(
-                          color: emphasized
-                              ? Colors.white.withValues(alpha: 0.78)
-                              : null,
+                        overflow: TextOverflow.ellipsis,
+                        style: tokens.labelStyle.copyWith(
+                          color: textColor,
+                          fontWeight: emphasized ? FontWeight.w600 : null,
                           shadows: enabled
                               ? [
                                   Shadow(
-                                    color: glowColor.withValues(alpha: 0.4),
-                                    blurRadius: 5,
+                                    color: glowColor.withValues(alpha: 0.55),
+                                    blurRadius: 7,
                                   ),
                                 ]
                               : null,
                         ),
                       ),
+                      if (widget.hint != null) ...[
+                        const SizedBox(width: 8),
+                        Text(
+                          widget.hint!,
+                          softWrap: false,
+                          style: tokens.keyHintStyle.copyWith(
+                            color: emphasized
+                                ? Colors.white.withValues(alpha: 0.78)
+                                : null,
+                            shadows: enabled
+                                ? [
+                                    Shadow(
+                                      color: glowColor.withValues(alpha: 0.4),
+                                      blurRadius: 5,
+                                    ),
+                                  ]
+                                : null,
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
             ),
           ),
         ),
-      ),
       ),
     );
   }

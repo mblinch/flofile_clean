@@ -5,7 +5,8 @@ import '../../../caption_style/caption_text_normalize.dart';
 import '../../../theme/ff_tokens.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
-/// Tap target that runs [onCmdTap] for Cmd-click and [onTap] otherwise.
+/// Tap target that runs [onCmdTap] for Cmd-click or a long press, and
+/// [onTap] otherwise.
 ///
 /// Cmd is read on pointer-down. By the time [onTap] fires the key is often
 /// already up, so that later tap is skipped when the down event pinned.
@@ -59,6 +60,7 @@ class _CmdClickState extends State<CmdClick> {
         onTap: _onTap,
         onTapCancel: _onTapCancel,
         onSecondaryTapDown: widget.onSecondaryTapDown,
+        onLongPress: widget.onCmdTap,
         mouseCursor: SystemMouseCursors.click,
         hoverColor: Colors.transparent,
         child: widget.child,
@@ -70,6 +72,7 @@ class _CmdClickState extends State<CmdClick> {
       onTap: _onTap,
       onTapCancel: _onTapCancel,
       onSecondaryTapDown: widget.onSecondaryTapDown,
+      onLongPress: widget.onCmdTap,
       child: widget.child,
     );
   }

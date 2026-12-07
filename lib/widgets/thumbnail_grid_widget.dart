@@ -13,6 +13,7 @@ import 'caption_fields_widget.dart' show CustomButton;
 import 'thumbnail_popup_dialog.dart';
 import 'oriented_file_preview.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
+import 'top_toast.dart';
 
 class ThumbnailGridWidget extends StatefulWidget {
   final List<String> imagePaths;
@@ -1359,7 +1360,7 @@ class ThumbnailGridWidgetState extends State<ThumbnailGridWidget> {
 
           // Show success message
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
+            ScaffoldMessenger.of(context).showTopSnackBar(
               SnackBar(
                 content: Text('Metadata pasted to $selectedCount images'),
                 backgroundColor: Colors.green,
@@ -1405,7 +1406,7 @@ class ThumbnailGridWidgetState extends State<ThumbnailGridWidget> {
 
     // Show success message
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text('Added $selectedCount images to FTP queue'),
           backgroundColor: Colors.blue,
@@ -1525,7 +1526,7 @@ class ThumbnailGridWidgetState extends State<ThumbnailGridWidget> {
 
     // Show success message
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text(
             deletedCount == 1
@@ -1751,7 +1752,7 @@ class ThumbnailGridWidgetState extends State<ThumbnailGridWidget> {
       final oldFile = File(oldPath);
       if (!await oldFile.exists()) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
+          ScaffoldMessenger.of(context).showTopSnackBar(
             const SnackBar(
               content: Text('File not found'),
               backgroundColor: Colors.red,
@@ -1769,7 +1770,7 @@ class ThumbnailGridWidgetState extends State<ThumbnailGridWidget> {
       // Check if new filename already exists
       if (await newFile.exists()) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
+          ScaffoldMessenger.of(context).showTopSnackBar(
             SnackBar(
               content: Text('File "$newFileName" already exists'),
               backgroundColor: Colors.red,
@@ -1785,7 +1786,7 @@ class ThumbnailGridWidgetState extends State<ThumbnailGridWidget> {
 
       // Show success message
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           SnackBar(
             content: Text('Renamed to: $newFileName'),
             backgroundColor: Colors.green,
@@ -1799,7 +1800,7 @@ class ThumbnailGridWidgetState extends State<ThumbnailGridWidget> {
       print('Successfully renamed: $oldPath -> $newPath');
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           SnackBar(
             content: Text('Error renaming file: $e'),
             backgroundColor: Colors.red,
@@ -1816,7 +1817,7 @@ class ThumbnailGridWidgetState extends State<ThumbnailGridWidget> {
       await deleteImageFromDisk(imagePath);
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           SnackBar(
             content: Text(
               'Moved ${p.basename(imagePath)} to the ${trashBinLabel()}',
@@ -1831,7 +1832,7 @@ class ThumbnailGridWidgetState extends State<ThumbnailGridWidget> {
       print('Successfully moved to trash: $imagePath');
     } on FileSystemException catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           SnackBar(
             content: Text(
               e.message == 'File not found'
@@ -1846,7 +1847,7 @@ class ThumbnailGridWidgetState extends State<ThumbnailGridWidget> {
       print('Error deleting file: $e');
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           SnackBar(
             content: Text('Error deleting file: $e'),
             backgroundColor: Colors.red,

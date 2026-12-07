@@ -25,6 +25,7 @@ import 'services/incoming_files_service.dart';
 import 'services/mac_menu_bridge.dart';
 import 'widgets/app_auth_shell.dart';
 import 'widgets/click_hand_cursor.dart';
+import 'widgets/top_toast.dart';
 import 'widgets/flo_boot_splash.dart';
 import 'widgets/preferences_dialog.dart';
 import 'widgets/update_available_dialog.dart';
@@ -297,7 +298,7 @@ class _MyAppState extends State<MyApp> {
           // through the mobile hub after the rocket departs.
           color: Colors.transparent,
           builder: (context, child) => ClickHandCursor(
-            child: child ?? const SizedBox.shrink(),
+            child: TopToastHost(child: child ?? const SizedBox.shrink()),
           ),
           scrollBehavior: const FloScrollBehavior(),
           themeMode: kUseCaptionV2 ? ThemeMode.dark : ThemeMode.light,

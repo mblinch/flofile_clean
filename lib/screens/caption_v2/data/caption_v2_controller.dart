@@ -165,6 +165,44 @@ enum PlayerInputSource {
   typed,
 }
 
+/// Actions that also have a keyboard shortcut. Using one with the mouse
+/// shows its shortcut in the title bar ([CaptionV2Controller.noteMouseAction]).
+enum ShortcutTip {
+  saveNext,
+  savePrevious,
+  pasteLast,
+  saveToBurst,
+  ftp,
+  firebar,
+  crop,
+  cropSwap,
+  iptc,
+  verbFaves,
+  pin,
+}
+
+/// What the next tap pins while pin mode is on (header 📌 button).
+/// How the title-bar tip pill is dressed.
+enum HeaderTipKind { shortcut, phoneConnected, phoneDisconnected }
+
+enum PinModeTarget { homePlayer, awayPlayer, verb }
+
+/// One-off coaching message the screen shows as a snackbar. [id] changes on
+/// every new tip so the same text can show twice.
+class CaptionV2Tip {
+  const CaptionV2Tip({
+    required this.id,
+    required this.message,
+    this.actionLabel,
+    this.onAction,
+  });
+
+  final int id;
+  final String message;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+}
+
 class RosterHit {
   const RosterHit({
     required this.player,
@@ -555,6 +593,7 @@ class _FtpSendJob {
     required this.port,
     required this.remoteDir,
     required this.passive,
+    required this.tls,
     required this.renameAs,
     required this.duplicateFolder,
     required this.profileName,
@@ -567,6 +606,7 @@ class _FtpSendJob {
   final int port;
   final String remoteDir;
   final bool passive;
+  final FtpTls tls;
   final String renameAs;
   final String duplicateFolder;
   final String profileName;
@@ -589,15 +629,12 @@ class CaptionV2Controller extends ChangeNotifier {
   PreferencesService? _prefs;
   EffectiveVerbRepository? _verbRepository;
   EffectiveVerbCatalog _verbCatalog = EffectiveVerbCatalog.factory('baseball');
-
   /// Bumps on each editor preview so a disk reload cannot paint over a newer save.
   int _verbPreviewToken = 0;
   VerbSortMode verbSortMode = VerbSortMode.alphabetical;
-
   /// How many verb categories can stay open at once.
   /// 0 is none, [verbCascadeAll] is every category.
   int verbCascadeLimit = 1;
-
   static const int verbCascadeNone = 0;
   static const int verbCascadeAll = 99;
 
@@ -619,7 +656,6 @@ class CaptionV2Controller extends ChangeNotifier {
 
   /// Verb Index type size in px. Gear stepper moves by 1. Fit uses 0.1px.
   double verbIndexFontSize = verbIndexFontSizeDefault;
-
   /// Last auto-fit size. aA stepping pauses here so you can return to Fit.
   double? verbIndexFitFontSize;
 
@@ -627,13 +663,16 @@ class CaptionV2Controller extends ChangeNotifier {
   bool verbIndexSortByCategory = false;
 
   bool verbIndexShowSuggestions = true;
+
   /// Legacy: true when filter mode is Faves (kept for older call sites).
   bool get verbIndexFavoritesOnly =>
       verbIndexFilterMode == VerbIndexFilterMode.faves;
   VerbIndexFilterMode verbIndexFilterMode = VerbIndexFilterMode.all;
+
   /// When true, Faves / Most used hide non-matches instead of greying them.
   bool verbIndexHideOthers = false;
   bool verbIndexShowHistory = true;
+
   /// How many history verbs to show (1–5). Full store keeps last 10.
   int verbIndexHistoryLimit = 5;
   static const int verbIndexHistoryLimitMax = 5;
@@ -657,6 +696,7 @@ class CaptionV2Controller extends ChangeNotifier {
 
   static const double verbFontBasePx = 13.5;
   static const double verbFontStepPx = 0.5;
+
   /// About −3px … +6px around the default, matching the old 80%–140% span.
   static const int verbFontStepMin = -6;
   static const int verbFontStepMax = 12;
@@ -846,7 +886,6 @@ class CaptionV2Controller extends ChangeNotifier {
   /// frame. Never auto-enabled from classification, and never carried onto
   /// the next frame after Save.
   bool freeformMode = false;
-
   /// User-typed freeform lead (primary colour). Empty → placeholder in UI.
   String freeformLead = '';
 
@@ -886,6 +925,7 @@ class CaptionV2Controller extends ChangeNotifier {
   String? celebrationType;
   String? pinnedVerb;
   RosterHit? pinnedPlayer;
+
   /// Sport-scoped favorite player keys (Firebase via PreferencesService).
   Set<String> _favoritePlayerKeys = {};
   String? verbCategory = 'Offense';
@@ -903,27 +943,22 @@ class CaptionV2Controller extends ChangeNotifier {
   /// Pictures that should press their saved clicks when that frame is opened.
   final Set<String> _restoreClicksOnOpen = {};
   int rbi = 0;
-
   /// Running-verb base: `1B`, `2B`, `3B`, `Home`, or null.
   String? selectedBase;
   int inning = 2;
   bool preGame = false;
   bool postGame = false;
-
   /// True when this game offered a game-date roster that differs from today.
   bool rosterHistoryCanSwitch = false;
 
   /// True when the session is showing the roster from the game date.
   bool usingGameDateRoster = false;
-
   bool _homeRosterPasted = false;
   bool _awayRosterPasted = false;
   String? _rosterHistoryGameDate;
   bool _rosterHistoryApplied = false;
-
   /// Basketball/WNBA half selection (`1H` / `2H`); null = use quarter/OT via [inning].
   String? timingHalf;
-
   /// Basketball/WNBA period bar. True shows quarters; false shows halves.
   bool timingByQuarter = false;
 
@@ -937,7 +972,6 @@ class CaptionV2Controller extends ChangeNotifier {
       currentPath != null && mlbTimestampMatchedPath == currentPath;
 
   final List<LastUsedCombo> lastUsed = [];
-
   // --- Frames ---
   List<String> imagePaths = [];
   int currentIndex = 0;
@@ -946,20 +980,28 @@ class CaptionV2Controller extends ChangeNotifier {
   final Set<String> captionedImages = {};
   final Set<String> sentImages = {};
   final Set<String> selectedImagePaths = {};
+
   /// Paths copied in by [ingestFromCard] (mobile "New from card" status).
   final Set<String> cardIngestedImages = {};
+
   /// Pick flags (rated / tagged / locked) keyed by session path.
   final Map<String, JpegPickFlags> pickFlagsByPath = {};
   bool cardIngestBusy = false;
   String? cardIngestStatus;
+  /// Camera name when the last ingest read a USB camera (null for a card).
+  String? cardIngestSourceName;
+
   /// Live counts while [cardIngestBusy] (copied / matched during scan).
   int cardIngestScanned = 0;
   int cardIngestMatched = 0;
   int cardIngestCopied = 0;
+
   /// Locked photos shown on the ingest screen (copying, copied, or skipped).
   final List<CardIngestItem> cardIngestItems = [];
+
   /// New picks from the last card ingest the user hasn't opened yet.
   int cardIngestUnseen = 0;
+
   /// Paths copied by the most recent card ingest (for jumping to first new).
   List<String> cardIngestLastCopied = [];
   bool burstDetectionEnabled = false;
@@ -973,6 +1015,7 @@ class CaptionV2Controller extends ChangeNotifier {
   Timer? _folderPollTimer;
   int _folderWatchGeneration = 0;
   int _previewWarmGeneration = 0;
+
   /// Independent of [_previewWarmGeneration] so flipping frames doesn't cancel
   /// the full-folder thumb preload.
   int _thumbWarmGeneration = 0;
@@ -987,6 +1030,7 @@ class CaptionV2Controller extends ChangeNotifier {
     previewWarmMaxWidth = maxWidth;
     _schedulePreviewWarmup();
   }
+
   String? _watchedFolder;
   final Set<String> _pendingIngest = {};
   final Map<String, int> _imageContentStamp = {};
@@ -1037,12 +1081,10 @@ class CaptionV2Controller extends ChangeNotifier {
     jerseySuggestions = _matchJerseyOcrHits(jerseyOcrHits);
     notifyListeners();
   }
-
   /// Eyedropper swatches. Compared to the torso colour on each OCR hit so
   /// two dark kits (navy vs black) can still be told apart.
   ui.Color? homeJerseySwatch;
   ui.Color? awayJerseySwatch;
-
   /// Store a colour the user sampled from a jersey, and say which bench it is.
   void setJerseySwatch({required bool isHome, required ui.Color color}) {
     if (isHome) {
@@ -1070,11 +1112,9 @@ class CaptionV2Controller extends ChangeNotifier {
     jerseySuggestions = _matchJerseyOcrHits(jerseyOcrHits);
     notifyListeners();
   }
-
   static double _swatchLuma(ui.Color color) {
     return 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b;
   }
-
   /// 0 = same colour, 1 = opposite.
   static double _jerseyColorDistance(ui.Color sample, ui.Color swatch) {
     final dr = sample.r - swatch.r;
@@ -1088,6 +1128,7 @@ class CaptionV2Controller extends ChangeNotifier {
   /// Raw OCR tokens from the last scan (numbers + names).
   List<JerseyOcrHit> jerseyOcrHits = const [];
   bool jerseyOcrBusy = false;
+
   /// Frame-scan generation; bumped on frame change / full rescan.
   int _jerseyOcrToken = 0;
   /// Loupe-scan generation; a newer loupe position cancels the older one
@@ -1096,9 +1137,11 @@ class CaptionV2Controller extends ChangeNotifier {
   int _jerseyOcrInflight = 0;
   Timer? _jerseyOcrTimer;
   final Map<String, List<JerseyOcrHit>> _jerseyOcrCache = {};
+
   /// Full-frame reads keyed by path, ignoring mtime. Metadata/IPTC writes
   /// must not force another Vision pass when the user changes frames.
   final Map<String, List<JerseyOcrHit>> _jerseyOcrByPath = {};
+
   /// Full-frame results for every image in the session can live here, so a
   /// pre-scanned folder never evicts itself (hit lists are tiny).
   static const int _jerseyOcrCacheMax = 1200;
@@ -1132,6 +1175,7 @@ class CaptionV2Controller extends ChangeNotifier {
 
   /// When false, FTP buttons/shortcuts/menu items are hidden.
   bool ftpModeEnabled = true;
+
   /// When false, FTP uploads keep the original file name.
   bool fileRenamingEnabled = true;
 
@@ -2328,7 +2372,6 @@ class CaptionV2Controller extends ChangeNotifier {
     final first = _normalizeFirebarText(player.firstName);
     final last = _normalizeFirebarText(playerLastName(player));
     final jersey = (player.jerseyNumber ?? '').trim().toLowerCase();
-
     if (jersey == query) return 0;
     if (jersey.startsWith(query)) return 1;
     if (last == query) return 2;
@@ -2377,6 +2420,7 @@ class CaptionV2Controller extends ChangeNotifier {
     if (selected > 1) return 'FTP $selected';
     return 'FTP';
   }
+
   int queuedCount = 0;
   String? lastSentLabel;
   bool transmitting = false;
@@ -2452,6 +2496,9 @@ class CaptionV2Controller extends ChangeNotifier {
 
   FtpCancelToken? _ftpCancelToken;
   bool _ftpUserCancelled = false;
+
+  /// Stop was pressed and the current upload is winding down.
+  bool get ftpStopping => _ftpUserCancelled && transmitting;
 
   bool ftpUploadingPath(String? path) =>
       path != null && ftpActiveProgress.containsKey(path);
@@ -2541,7 +2588,6 @@ class CaptionV2Controller extends ChangeNotifier {
     unawaited(_persistSaved());
     notifyListeners();
   }
-
   /// Apply classification / Freeform restore for the open frame.
   void _applyOpenFrameCaptionPolicy() {
     final path = currentPath;
@@ -2591,6 +2637,7 @@ class CaptionV2Controller extends ChangeNotifier {
       imagePaths.where((p) => frameStateFor(p) == FrameState.sent).length;
   int get savedNotSentCount =>
       imagePaths.where((p) => frameStateFor(p) == FrameState.saved).length;
+
   int get todoCount =>
       imagePaths.where((p) => frameStateFor(p) == FrameState.todo).length;
 
@@ -4620,7 +4667,7 @@ class CaptionV2Controller extends ChangeNotifier {
     _rosterHistoryGameDate = null;
     _rosterHistoryApplied = false;
     sessionLoading = true;
-    sessionLoadingLabel = 'Loading rosters…';
+    sessionLoadingLabel = 'Loading team rosters…';
     sessionReady = false;
     _resetSessionLoadProgress();
     _beginLoadStage(0.0, 0.10);
@@ -4640,7 +4687,7 @@ class CaptionV2Controller extends ChangeNotifier {
       awayOverride: singleTeamMode ? const <Player>[] : awayRosterOverride,
     );
     _setLoadStageFraction(1.0);
-    sessionLoadingLabel = 'Loading images…';
+    sessionLoadingLabel = 'Opening the photo folder…';
     notifyListeners();
     await loadFolder(folderPath);
     await _checkSerialBylinesBeforeSession();
@@ -4679,7 +4726,7 @@ class CaptionV2Controller extends ChangeNotifier {
     // 2) Current + neighbor main previews. Cap wait so a slow decode can't
     // hang session open (and the Bluetooth remote) forever.
     _beginLoadStage(0.82, 0.92);
-    _setSessionLoadingLabel('Preparing preview…');
+    _setSessionLoadingLabel('Getting the first photo ready…');
     final previewGen = ++_previewWarmGeneration;
     try {
       await _warmPreviews(previewGen).timeout(const Duration(seconds: 8));
@@ -4716,7 +4763,7 @@ class CaptionV2Controller extends ChangeNotifier {
     if (!jerseyOcrEnabled || singleTeamMode || imagePaths.isEmpty) return;
     if (generation != sessionGeneration || !sessionLoading) return;
     awaitingJerseyColors = true;
-    _setSessionLoadingLabel('Pick jersey colours');
+    _setSessionLoadingLabel('Pick each team’s jersey colour to continue');
     final gate = Completer<void>();
     _jerseyColorGate = gate;
     notifyListeners();
@@ -4751,10 +4798,9 @@ class CaptionV2Controller extends ChangeNotifier {
       ...paths.sublist(0, index),
     ];
     final thumbGen = ++_thumbWarmGeneration;
-    final budget = ordered.length < _loadThumbBudget
-        ? ordered.length
-        : _loadThumbBudget;
-    _setSessionLoadingLabel('Warming thumbnails 0/$budget…');
+    final budget =
+        ordered.length < _loadThumbBudget ? ordered.length : _loadThumbBudget;
+    _setSessionLoadingLabel('Building thumbnails…');
     _setLoadStageFraction(0);
 
     if (generation != sessionGeneration ||
@@ -4781,7 +4827,7 @@ class CaptionV2Controller extends ChangeNotifier {
           return;
         }
         _setLoadStageFraction(total == 0 ? 1.0 : done / total);
-        _setSessionLoadingLabel('Warming thumbnails $done/$total…');
+        _setSessionLoadingLabel('Building thumbnails · $done of $total');
       },
     );
   }
@@ -4805,7 +4851,7 @@ class CaptionV2Controller extends ChangeNotifier {
       }
       final path = currentPath;
       if (path == null) return;
-      _setSessionLoadingLabel('Text recognition…');
+      _setSessionLoadingLabel('Reading jersey numbers…');
 
       int mtimeMs = 0;
       try {
@@ -5581,19 +5627,27 @@ class CaptionV2Controller extends ChangeNotifier {
     if (cardIngestBusy) return null;
 
     cardIngestBusy = true;
-    cardIngestStatus = 'Opening Files…';
+    cardIngestStatus = 'Looking for a camera or card…';
     cardIngestScanned = 0;
     cardIngestMatched = 0;
     cardIngestCopied = 0;
     cardIngestItems.clear();
+    cardIngestSourceName = null;
     notifyListeners();
 
     try {
       final result = await CardIngestService.ingestAttachedCard(
         destFolder: folder,
         forcePicker: forcePicker,
+        onCamera: (name) {
+          cardIngestSourceName = name;
+          cardIngestStatus = 'Reading locked photos on $name…';
+          notifyListeners();
+        },
         onVolumeReady: () {
-          cardIngestStatus = 'Reading locked photos…';
+          if (cardIngestSourceName == null) {
+            cardIngestStatus = 'Reading locked photos…';
+          }
           notifyListeners();
         },
         onItem: (item) {
@@ -5745,7 +5799,7 @@ class CaptionV2Controller extends ChangeNotifier {
     captionHistory.clear();
     if (blockingLoad) {
       sessionLoading = true;
-      sessionLoadingLabel = 'Loading images…';
+      sessionLoadingLabel = 'Opening the photo folder…';
       _resetSessionLoadProgress();
       _beginLoadStage(0.0, 0.25);
     } else if (startupLoad) {
@@ -5766,7 +5820,7 @@ class CaptionV2Controller extends ChangeNotifier {
         currentIndex = 0;
         return;
       }
-      _setSessionLoadingLabel('Scanning photo folder…');
+      _setSessionLoadingLabel('Finding photos in the folder…');
       final listed = await _listSessionImages(dirPath);
       if (generation != _folderWatchGeneration) return;
       final ready = <String>[];
@@ -5884,7 +5938,7 @@ class CaptionV2Controller extends ChangeNotifier {
     }
 
     _setSessionLoadingLabel(
-      'Reading capture times 0/${imagePaths.length}…',
+      'Sorting ${imagePaths.length} photos by capture time…',
     );
     await _loadCaptureTimes();
     bumpMeta();
@@ -5895,7 +5949,7 @@ class CaptionV2Controller extends ChangeNotifier {
     currentIndex = 0;
     notifyListeners();
 
-    _setSessionLoadingLabel('Checking saved & uploaded status…');
+    _setSessionLoadingLabel('Checking what’s already captioned and sent…');
     final floMeta =
         await FloCaptionMark.readMeta(List<String>.from(imagePaths));
     bumpMeta();
@@ -5918,11 +5972,11 @@ class CaptionV2Controller extends ChangeNotifier {
     await _applyIptcTemplateOnImportIfEnabled();
     if (generation != _folderWatchGeneration) return;
 
-    _setSessionLoadingLabel('Checking folder captions…');
+    _setSessionLoadingLabel('Reading existing captions…');
     await _classifyFolderCaptions(paths: List<String>.from(imagePaths));
     if (generation != _folderWatchGeneration) return;
 
-    _setSessionLoadingLabel('Loading photo details…');
+    _setSessionLoadingLabel('Reading photo details…');
     await _refreshFrameIptc();
     bumpMeta();
     _applyOpenFrameCaptionPolicy();
@@ -6192,6 +6246,8 @@ class CaptionV2Controller extends ChangeNotifier {
     await OrientedImageBytes.prefetchAll(
       jobs,
       isCurrent: () => gen == _previewWarmGeneration,
+      // Jump ahead of the whole-folder thumb warm so the next frame is ready.
+      priority: true,
     );
   }
 
@@ -6334,6 +6390,9 @@ class CaptionV2Controller extends ChangeNotifier {
       final listed = await _listSessionImages(folder);
       final current = currentPath;
       removed = await _dropImagesMissingFrom(listed);
+      // O(1) membership: `imagePaths.contains` per listed file was O(n²) on
+      // the UI isolate every 2s poll (thousands of photos → visible jank).
+      final known = imagePaths.toSet();
       var currentChanged = false;
       const batchSize = 32;
       for (var start = 0; start < listed.length; start += batchSize) {
@@ -6353,9 +6412,10 @@ class CaptionV2Controller extends ChangeNotifier {
           final path = entry.key;
           final stat = entry.value;
           if (stat == null) continue;
-          if (!imagePaths.contains(path)) {
+          if (!known.contains(path) && !imagePaths.contains(path)) {
             if (!await isImageFileComplete(path)) continue;
             await _insertCompletedImage(path);
+            known.add(path);
             _rememberFileSig(path, stat);
             added++;
             continue;
@@ -6682,7 +6742,7 @@ class CaptionV2Controller extends ChangeNotifier {
       final fillGaps = await _prefs!.getIptcFillGapsOnly();
       var i = 0;
       for (final path in imagePaths) {
-        final label = 'Writing IPTC template ${i + 1}/$total…';
+        final label = 'Applying your IPTC template · ${i + 1} of $total';
         if (sessionLoading) {
           _setSessionLoadingLabel(label);
         } else {
@@ -6779,7 +6839,8 @@ class CaptionV2Controller extends ChangeNotifier {
         } catch (_) {}
       }
       // Count only after the chunk finishes — never preview the next half.
-      _setSessionLoadingLabel('Reading capture times $end/$total…');
+      _setSessionLoadingLabel(
+          'Sorting photos by capture time · $end of $total');
     }
     // Re-sort by capture time when available.
     _sortImagePathsByCapture();
@@ -7115,6 +7176,10 @@ class CaptionV2Controller extends ChangeNotifier {
     String? recognitionDetail,
     bool advanceTab = true,
   }) {
+    if (source == PlayerInputSource.user &&
+        _consumePinModePlayer(player, isHome: isHome)) {
+      return;
+    }
     captionSelectionStarted = true;
     _clearTeamPlayersSubject();
     final hadVerb = hasVerbSelection;
@@ -7910,7 +7975,16 @@ class CaptionV2Controller extends ChangeNotifier {
                 payload.caption) ??
             '');
     final clicks = payload.clicks;
-    final applied = clicks != null && applyCaptionClicks(clicks);
+    var applied = clicks != null && applyCaptionClicks(clicks);
+    // Buttons alone may not rebuild the copied text (e.g. the source frame
+    // was showing its file caption, so only a pinned verb came along). Then
+    // this frame kept its own file caption and Paste looked like a no-op —
+    // fall back to the copied words.
+    if (applied &&
+        payload.caption.trim().isNotEmpty &&
+        (showsFileCaption || displayedCaption.trim().isEmpty)) {
+      applied = false;
+    }
     if (!applied) {
       manualCaptionOverride =
           CaptionTransferPayload.captionForDestinationPhotographer(
@@ -7964,6 +8038,8 @@ class CaptionV2Controller extends ChangeNotifier {
   CaptionClickSnapshot? clicksForTransfer(String path) {
     if (path == currentPath) {
       if (manualCaptionOverride != null) return null;
+      // Showing the file's caption: the live buttons don't describe it.
+      if (showsFileCaption) return null;
       return captionClicksForTransfer() ?? _clicksByPath[path];
     }
     return _clicksByPath[path];
@@ -8451,6 +8527,7 @@ class CaptionV2Controller extends ChangeNotifier {
   }
 
   void selectVerb(String verb) {
+    if (consumePinModeVerb(verb)) return;
     captionSelectionStarted = true;
     if (statusMessage == incompleteCaptionWarning ||
         statusMessage == missingPhotographerWarning) {
@@ -8677,13 +8754,17 @@ class CaptionV2Controller extends ChangeNotifier {
     setCustomVerbPhrase(lastCustomVerbPhrase);
   }
 
-  void toggleVerbPin(String verb) {
+  /// [fromMenu]: pinned via the header 📌, a context menu or a pin button —
+  /// show the ⌘-Click / long-press hint. Otherwise it was ⌘-Click or a long
+  /// press, so the user knows the shortcut: stop hinting it.
+  void toggleVerbPin(String verb, {bool fromMenu = false}) {
     if (pinnedVerb == verb) {
       pinnedVerb = null;
       notifyListeners();
       return;
     }
     pinnedVerb = verb;
+    fromMenu ? _notePinByMouse(verb: true) : noteShortcutUsed(ShortcutTip.pin);
     // Catalog pin replaces a custom pin; keep the custom text for "last used".
     if (customVerbPhrase.trim().isNotEmpty) {
       lastCustomVerbPhrase = customVerbPhrase.trim();
@@ -8710,13 +8791,18 @@ class CaptionV2Controller extends ChangeNotifier {
     notifyListeners();
   }
 
-  void togglePlayerPin(Player player, {required bool isHome}) {
+  void togglePlayerPin(
+    Player player, {
+    required bool isHome,
+    bool fromMenu = false,
+  }) {
     if (isPlayerPinned(player, isHome: isHome)) {
       pinnedPlayer = null;
       notifyListeners();
       return;
     }
     pinnedPlayer = RosterHit(player: player, isHome: isHome);
+    fromMenu ? _notePinByMouse(verb: false) : noteShortcutUsed(ShortcutTip.pin);
     // Pinning also selects that player for the current frame, but selecting a
     // *different* player later must leave [pinnedPlayer] untouched.
     if (!isPlayerSelected(player, isHome: isHome)) {
@@ -8730,6 +8816,253 @@ class CaptionV2Controller extends ChangeNotifier {
     if (pinnedPlayer == null) return;
     pinnedPlayer = null;
     notifyListeners();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Pin mode (header 📌) + pin coaching tips
+  // ---------------------------------------------------------------------------
+
+  /// Non-null while the user is choosing what to pin; the next player / verb
+  /// tap pins instead of selecting.
+  PinModeTarget? pinMode;
+
+  /// Latest coaching tip for the screen to show (see [CaptionV2Tip]).
+  CaptionV2Tip? pendingTip;
+  int _tipSeq = 0;
+
+  /// Contextual tip for the title bar (e.g. right after pinning). Text uses
+  /// `[[…]]` around shortcut keys so the bar can draw them as keycaps.
+  /// [headerTipId] bumps on every new tip; the bar shows it for a while,
+  /// then falls back to its rotating shortcut tips.
+  String? headerTip;
+  int headerTipId = 0;
+  HeaderTipKind headerTipKind = HeaderTipKind.shortcut;
+
+  /// Prefs key per tip; -1 once the user has used that shortcut.
+  static String get _mod =>
+      defaultTargetPlatform == TargetPlatform.macOS ? '⌘' : 'Ctrl+';
+
+  /// Title-bar text: just the hint label and the keys, no explanation —
+  /// the user just did the action, so they know what it is.
+  static String _shortcutTipText(ShortcutTip tip) {
+    final m = _mod;
+    final keys = switch (tip) {
+      ShortcutTip.saveNext => '${m}S',
+      ShortcutTip.savePrevious => '$m⇧↵',
+      ShortcutTip.pasteLast => '$m⇧V',
+      ShortcutTip.saveToBurst => '${m}B',
+      ShortcutTip.ftp => '${m}E',
+      ShortcutTip.firebar => '${m}K',
+      ShortcutTip.crop => 'C',
+      ShortcutTip.cropSwap => 'X',
+      ShortcutTip.iptc => 'I',
+      ShortcutTip.verbFaves => 'F',
+      ShortcutTip.pin => '$m-Click]] or [[Long press',
+    };
+    return 'Shortcut hint: [[$keys]]';
+  }
+
+  /// The user did [tip]'s action with the mouse: name its shortcut in the
+  /// title bar, every time.
+  void noteMouseAction(ShortcutTip tip, {String? text}) {
+    // Phones / tablets have no keyboard shortcuts to teach.
+    if (defaultTargetPlatform == TargetPlatform.iOS ||
+        defaultTargetPlatform == TargetPlatform.android) {
+      return;
+    }
+    _showHeaderTip(text ?? _shortcutTipText(tip));
+  }
+
+  /// The user pressed [tip]'s shortcut. Hints show on every mouse use
+  /// regardless, so nothing is recorded.
+  void noteShortcutUsed(ShortcutTip tip) {}
+
+  /// "Shortcut hint: To pin a player, ⌘-Click or Long press".
+  void _notePinByMouse({required bool verb}) {
+    noteMouseAction(
+      ShortcutTip.pin,
+      text: 'Shortcut hint: To pin a ${verb ? 'verb' : 'player'}, '
+          '[[$_mod-Click]] or [[Long press]]',
+    );
+  }
+
+  /// Phone remote status in the title bar ("iPhone connected").
+  void showHeaderNotice(String text, HeaderTipKind kind) {
+    headerTip = text;
+    headerTipKind = kind;
+    headerTipId++;
+    notifyListeners();
+  }
+
+  void _showHeaderTip(String text) {
+    headerTipKind = HeaderTipKind.shortcut;
+    headerTip = text;
+    headerTipId++;
+    notifyListeners();
+  }
+
+  static const String _pinTipPrefsKey = 'caption_v2_pin_tips_shown';
+
+  /// Repeat-pick nudge shows at most this many times per install.
+  static const int _maxRepeatPinTips = 3;
+
+  /// Consecutive saved frames that must share a verb / player for the nudge.
+  static const int _repeatPinThreshold = 3;
+
+  String? _repeatVerbKey;
+  int _repeatVerbRun = 0;
+  String? _repeatPlayerKey;
+  int _repeatPlayerRun = 0;
+  RosterHit? _repeatPlayerHit;
+
+  /// Kinds of repeat nudge already shown this session (one each).
+  final Set<String> _repeatTipShownThisSession = {};
+
+  bool get pinModeActive => pinMode != null;
+
+  bool isPinModeFor(PinModeTarget target) => pinMode == target;
+
+  /// Header 📌 tap. Tapping the same header again cancels.
+  void togglePinMode(PinModeTarget target) {
+    final wasOn = pinMode != null;
+    pinMode = pinMode == target ? null : target;
+    if (wasOn && pinMode == null) dismissHeaderTip();
+    notifyListeners();
+    // Teach the faster way the moment they reach for the 📌 button.
+    if (pinMode != null) {
+      _notePinByMouse(verb: pinMode == PinModeTarget.verb);
+    }
+  }
+
+  void cancelPinMode() {
+    if (pinMode == null) return;
+    pinMode = null;
+    // Clear the "To pin a player…" hint too, so nothing still reads as pinning.
+    dismissHeaderTip();
+    notifyListeners();
+  }
+
+  /// Hides the title-bar tip now (e.g. Esc out of pin mode).
+  void dismissHeaderTip() {
+    if (headerTip == null) return;
+    headerTip = null;
+    headerTipId++;
+    notifyListeners();
+  }
+
+  void _showTip(
+    String message, {
+    String? actionLabel,
+    VoidCallback? onAction,
+  }) {
+    pendingTip = CaptionV2Tip(
+      id: ++_tipSeq,
+      message: message,
+      actionLabel: actionLabel,
+      onAction: onAction,
+    );
+    notifyListeners();
+  }
+
+  /// Pin mode: a player tap pins (instead of selecting). Returns true when
+  /// the tap was consumed.
+  bool _consumePinModePlayer(Player player, {required bool isHome}) {
+    final mode = pinMode;
+    if (mode != PinModeTarget.homePlayer && mode != PinModeTarget.awayPlayer) {
+      return false;
+    }
+    pinMode = null;
+    if (!isPlayerPinned(player, isHome: isHome)) {
+      togglePlayerPin(player, isHome: isHome, fromMenu: true);
+    } else {
+      notifyListeners();
+    }
+    return true;
+  }
+
+  /// Pin mode: a verb tap pins (instead of selecting / toggling off).
+  bool consumePinModeVerb(String verb) {
+    if (pinMode != PinModeTarget.verb) return false;
+    pinMode = null;
+    if (!isVerbPinned(verb)) {
+      toggleVerbPin(verb, fromMenu: true);
+    } else {
+      notifyListeners();
+    }
+    return true;
+  }
+
+  /// After a caption save: count runs of the same verb / single player and
+  /// suggest pinning once a run hits [_repeatPinThreshold].
+  void _trackRepeatPicksForPinTip() {
+    final verb = selectedVerb?.trim();
+    if (verb != null && verb.isNotEmpty && !isVerbPinned(verb)) {
+      _repeatVerbRun = verb == _repeatVerbKey ? _repeatVerbRun + 1 : 1;
+      _repeatVerbKey = verb;
+    } else {
+      _repeatVerbKey = null;
+      _repeatVerbRun = 0;
+    }
+
+    final rows = selectedPlayers;
+    if (rows.length == 1 &&
+        !isPlayerPinned(rows.first.player, isHome: rows.first.isHome)) {
+      final hit =
+          RosterHit(player: rows.first.player, isHome: rows.first.isHome);
+      final key = '${hit.isHome ? 'H' : 'A'}|${hit.player.jerseyNumber ?? ''}'
+          '|${hit.player.fullName}';
+      _repeatPlayerRun = key == _repeatPlayerKey ? _repeatPlayerRun + 1 : 1;
+      _repeatPlayerKey = key;
+      _repeatPlayerHit = hit;
+    } else {
+      _repeatPlayerKey = null;
+      _repeatPlayerRun = 0;
+      _repeatPlayerHit = null;
+    }
+
+    if (_repeatVerbRun >= _repeatPinThreshold &&
+        !_repeatTipShownThisSession.contains('verb')) {
+      final key = _repeatVerbKey!;
+      final label = verbDefinition(key)?.label ?? key;
+      unawaited(_maybeShowRepeatTip(
+        kind: 'verb',
+        message: 'Using “$label” on every photo? Pin it and it stays on as '
+            'you move through the shoot.',
+        actionLabel: 'Pin “$label”',
+        onAction: () {
+          if (!isVerbPinned(key)) toggleVerbPin(key);
+        },
+      ));
+    } else if (_repeatPlayerRun >= _repeatPinThreshold &&
+        !_repeatTipShownThisSession.contains('player')) {
+      final hit = _repeatPlayerHit!;
+      final name = hit.player.displayName;
+      unawaited(_maybeShowRepeatTip(
+        kind: 'player',
+        message: 'Shooting $name a lot? Pin them and they stay selected as '
+            'you move through the shoot.',
+        actionLabel: 'Pin $name',
+        onAction: () {
+          if (!isPlayerPinned(hit.player, isHome: hit.isHome)) {
+            togglePlayerPin(hit.player, isHome: hit.isHome);
+          }
+        },
+      ));
+    }
+  }
+
+  Future<void> _maybeShowRepeatTip({
+    required String kind,
+    required String message,
+    required String actionLabel,
+    required VoidCallback onAction,
+  }) async {
+    _repeatTipShownThisSession.add(kind);
+    final prefs = await SharedPreferences.getInstance();
+    final shown = prefs.getInt(_pinTipPrefsKey) ?? 0;
+    if (shown >= _maxRepeatPinTips) return;
+    await prefs.setInt(_pinTipPrefsKey, shown + 1);
+    _showTip(message, actionLabel: actionLabel, onAction: onAction);
   }
 
   void _stashCustomVerbIfNeeded() {
@@ -9324,6 +9657,7 @@ class CaptionV2Controller extends ChangeNotifier {
   }
 
   void bumpInning(int delta) {
+    _cancelPendingMlbTimestamp();
     final max = timingMaxInning;
     inning = (inning + delta).clamp(1, max);
     if (delta != 0) {
@@ -9337,6 +9671,7 @@ class CaptionV2Controller extends ChangeNotifier {
   }
 
   void setInning(int value) {
+    _cancelPendingMlbTimestamp();
     final max = timingMaxInning;
     final next = value.clamp(1, max);
     if (next == inning && timingHalf == null && !preGame && !postGame) {
@@ -9353,6 +9688,7 @@ class CaptionV2Controller extends ChangeNotifier {
   }
 
   void setTimingHalf(String half) {
+    _cancelPendingMlbTimestamp();
     if (!supportsTimingHalves) return;
     final normalized = half.trim().toUpperCase();
     if (normalized != '1H' && normalized != '2H') return;
@@ -9371,6 +9707,7 @@ class CaptionV2Controller extends ChangeNotifier {
   }
 
   void setTimingByQuarter(bool quarters) {
+    _cancelPendingMlbTimestamp();
     if (!supportsTimingHalves) return;
     timingByQuarter = quarters;
     if (quarters) {
@@ -9419,6 +9756,7 @@ class CaptionV2Controller extends ChangeNotifier {
   }
 
   void setPre(bool v) {
+    _cancelPendingMlbTimestamp();
     preGame = v;
     _clearManualCaptionUnlessFreeformFrozen();
     if (v) {
@@ -9430,6 +9768,7 @@ class CaptionV2Controller extends ChangeNotifier {
   }
 
   void setPost(bool v) {
+    _cancelPendingMlbTimestamp();
     postGame = v;
     _clearManualCaptionUnlessFreeformFrozen();
     if (v) {
@@ -9441,11 +9780,20 @@ class CaptionV2Controller extends ChangeNotifier {
   }
 
   void activateInning() {
+    _cancelPendingMlbTimestamp();
     if (!preGame && !postGame) return;
     preGame = false;
     postGame = false;
     mlbTimestampMatchedPath = null;
     notifyListeners();
+  }
+
+  /// A manual time-of-game choice wins over an MLB clock lookup still in
+  /// flight; otherwise the lookup lands later and flips the period back.
+  void _cancelPendingMlbTimestamp() {
+    if (!mlbTimestampLoading) return;
+    _mlbTimestampToken++;
+    mlbTimestampLoading = false;
   }
 
   Future<void> toggleMlbTimestamp() async {
@@ -11076,7 +11424,7 @@ class CaptionV2Controller extends ChangeNotifier {
       _prepareFirebarCelebrationOptions(verb);
     } else {
       // Leave the field open so another jersey can be added after the verb.
-      // Save stays on ⌘↵ / ⌘S / Shift+Enter; FTP on ⌘U.
+      // Save stays on ⌘S / ⌘↵ / Shift+Enter; FTP on ⌘E / ⌘U.
       _clearFirebarOptions();
       return;
     }
@@ -13161,7 +13509,7 @@ class CaptionV2Controller extends ChangeNotifier {
       _deferSerialBylinesUi = false;
       return;
     }
-    _setSessionLoadingLabel('Checking camera serials…');
+    _setSessionLoadingLabel('Matching cameras to photographers…');
     final unknown = await _unknownSerialsForPaths(imagePaths);
     _deferSerialBylinesUi = false;
     if (unknown.isEmpty) return;
@@ -13179,7 +13527,7 @@ class CaptionV2Controller extends ChangeNotifier {
       if (!gate.isCompleted) gate.complete();
       return;
     }
-    _setSessionLoadingLabel('Assign camera serials…');
+    _setSessionLoadingLabel('New camera found — choose who shot with it');
     await gate.future;
   }
 
@@ -14045,6 +14393,7 @@ class CaptionV2Controller extends ChangeNotifier {
         if (used != null && used.isNotEmpty) {
           rememberVerbIndexPick(used);
         }
+        _trackRepeatPicksForPinTip();
         final historySnap = captionHistorySnapshot(
           imagePath: succeeded.isNotEmpty ? succeeded.first : currentPath,
         );
@@ -14506,6 +14855,7 @@ class CaptionV2Controller extends ChangeNotifier {
     final port = int.tryParse(profile['port']?.toString() ?? '') ?? 21;
     final remoteDir = profile['remotePath']?.toString() ?? '/';
     final passive = profile['passiveMode'] != false;
+    final tls = FtpTls.fromProfile(profile['tls']);
     final renameAs = profile['renameAs']?.toString() ?? '';
     final duplicateFolder = profile['duplicateFolder']?.toString() ?? '';
 
@@ -14548,6 +14898,7 @@ class CaptionV2Controller extends ChangeNotifier {
           port: port,
           remoteDir: remoteDir,
           passive: passive,
+          tls: tls,
           renameAs: renameAs,
           duplicateFolder: duplicateFolder,
           profileName: profileName ?? '',
@@ -14767,6 +15118,7 @@ class CaptionV2Controller extends ChangeNotifier {
         remoteFilePath: remote,
         port: job.port,
         passiveMode: job.passive,
+        tls: job.tls,
         cancelToken: _ftpCancelToken,
         onProgress: (status, progress, progressError) {
           if (ftpPreviewPath != path) return;

@@ -17,6 +17,7 @@ import 'desktop_drum_picker.dart';
 import 'duplicate_jersey_dialog.dart';
 import 'player_data_issue_dialog.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
+import '../../../widgets/top_toast.dart';
 
 enum RosterViewMode { classic, wheel, infinite }
 
@@ -144,7 +145,7 @@ class _RosterColumnState extends State<RosterColumn> {
       return;
     }
     if (action == 'pin') {
-      c.togglePlayerPin(player, isHome: widget.isHome);
+      c.togglePlayerPin(player, isHome: widget.isHome, fromMenu: true);
       return;
     }
     if (action == 'google') {
@@ -171,7 +172,7 @@ class _RosterColumnState extends State<RosterColumn> {
       jerseyNumber: result.jersey,
     );
     if (error != null && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(content: Text(error), duration: const Duration(seconds: 2)),
       );
     }
@@ -277,7 +278,7 @@ class _RosterColumnState extends State<RosterColumn> {
                             jerseyNumber: result.jersey,
                           );
                           if (error != null && mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
+                            ScaffoldMessenger.of(context).showTopSnackBar(
                               SnackBar(
                                 content: Text(error),
                                 duration: const Duration(seconds: 2),
@@ -379,6 +380,7 @@ class _RosterColumnState extends State<RosterColumn> {
                           onPinTap: () => c.togglePlayerPin(
                                 pl,
                                 isHome: widget.isHome,
+                                fromMenu: true,
                               ),
                           onGoogleTap: () => openPlayerGoogleSearch(
                                 fullName: pl.fullName,

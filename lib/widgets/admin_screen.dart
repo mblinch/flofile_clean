@@ -33,6 +33,7 @@ import 'verb_edit_plural_field.dart';
 import 'verb_edit_sub_options_section.dart';
 import 'caption_layout_builder_dialog.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
+import 'top_toast.dart';
 
 enum _AdminSection {
   verbs,
@@ -60,7 +61,7 @@ class AdminScreen extends StatefulWidget {
     final isAdmin = await AdminService.isCurrentUserAdmin();
     if (!context.mounted) return;
     if (!isAdmin) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         const SnackBar(content: Text('Admin access required.')),
       );
       return;
@@ -462,7 +463,7 @@ class _AdminScreenState extends State<AdminScreen> {
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(content: Text('Could not open Google search: $e')),
       );
     }
@@ -879,7 +880,7 @@ class _AdminScreenState extends State<AdminScreen> {
       // Clear immediately so X after Publish default does not warn; the editor
       // also reports 0, but that path was post-frame and easy to race.
       setState(() => _verbPendingBySport.remove(_verbSport));
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text(
             successLabel == null
@@ -892,7 +893,7 @@ class _AdminScreenState extends State<AdminScreen> {
       return true;
     } catch (e) {
       if (!mounted) return false;
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text('Failed to write defaults: $e'),
           backgroundColor: Colors.red,
@@ -917,7 +918,7 @@ class _AdminScreenState extends State<AdminScreen> {
         return options is! List || options.isEmpty;
       });
       if (empty) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           SnackBar(
             content: Text(
               'Publish blocked: “$label” has a modifier group with no options.',
@@ -997,7 +998,7 @@ class _AdminScreenState extends State<AdminScreen> {
     }
     if (invalid.isNotEmpty) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text(
             'Publish blocked: modifier groups need at least one option '
@@ -1027,7 +1028,7 @@ class _AdminScreenState extends State<AdminScreen> {
         );
       }
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text(
             allSports
@@ -1039,7 +1040,7 @@ class _AdminScreenState extends State<AdminScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
             content: Text('Publish failed: $e'), backgroundColor: Colors.red),
       );
@@ -1124,7 +1125,7 @@ class _AdminScreenState extends State<AdminScreen> {
         _markSportPublished(_captionWire, _captionSport);
       }
       setState(() => _captionDirty = _captionPendingCount > 0);
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text(
             allWires
@@ -1137,7 +1138,7 @@ class _AdminScreenState extends State<AdminScreen> {
       return true;
     } catch (e) {
       if (!mounted) return false;
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
             content: Text('Publish failed: $e'), backgroundColor: Colors.red),
       );
@@ -1324,7 +1325,7 @@ class _AdminScreenState extends State<AdminScreen> {
     }
     setState(() => _setActiveVerbBundle(bundle));
     if (result.recordAsDefault && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text(
             'Recorded "${result.row.label}" as a default for $_verbSport. '
@@ -1379,7 +1380,7 @@ class _AdminScreenState extends State<AdminScreen> {
     }
     setState(() => _setActiveVerbBundle(bundle));
     if (result.recordAsDefault && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text(
             'Recorded "${result.row.label}" as a default for $_verbSport. '
@@ -1726,7 +1727,7 @@ class _AdminScreenState extends State<AdminScreen> {
       bundle['verbOverrides'] = overrides;
     }
     setState(() => _setActiveVerbBundle(bundle));
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context).showTopSnackBar(
       SnackBar(
         content: Text(
           'Recorded "${row.label}" as a default for $_verbSport. '

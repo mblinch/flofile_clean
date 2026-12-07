@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../../services/bluetooth_remote/bluetooth_remote_client.dart';
+import '../../../services/bluetooth_remote/bluetooth_remote_host.dart';
 import '../../../services/bluetooth_remote/local_remote_facade.dart';
 import '../../../services/bluetooth_remote/remote_protocol.dart';
 import '../../../services/bluetooth_remote/wheel_categories.dart';
@@ -20,6 +21,7 @@ import '../widgets/aa_text_size_control.dart';
 import '../widgets/freeform_pill.dart';
 import 'mobile_design.dart';
 import 'mobile_phone_frame.dart';
+import '../../../widgets/top_toast.dart';
 
 /// Phone Bluetooth remote — also opens locally on desktop Big Picture.
 class MobileBluetoothRemotePage extends StatefulWidget {
@@ -80,8 +82,8 @@ class MobileBluetoothRemotePage extends StatefulWidget {
       barrierColor: Colors.transparent,
       pageBuilder: (ctx, animation, secondaryAnimation) {
         final size = MediaQuery.sizeOf(ctx);
-        final anchor = globalPosition ??
-            Offset(size.width / 2, size.height / 2);
+        final anchor =
+            globalPosition ?? Offset(size.width / 2, size.height / 2);
         final left = (anchor.dx - phoneW / 2)
             .clamp(8.0, math.max(8.0, size.width - phoneW - 8))
             .toDouble();
@@ -151,23 +153,28 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
   static const _playerGap = 5.0;
   static const _rosterCols = 7;
   static const _rosterTileHMin = 30.0;
+
   /// Jersey-range label + glowing rule above each roster row (matches captioning).
   static const _rangeLabelH = 15.0;
   static const _contentPad = 12.0;
+
   /// Near-black behind the grey cards and bottom dock.
   static const _panelBg = FfTokens.nocturneDeep;
+
   /// rgba(255,255,255,.07)
   static const _hairline = Color(0x12FFFFFF);
+
   /// White at 3% over a grey card (header / period / tabs).
   static const _barWash = Color(0x08FFFFFF);
+
   /// Player / verb / ALSO chips — one step lighter than the card.
   static const _rosterChip = Color(0xFF242B32);
   static const _selectedLabel = Color(0xFFCFE7F3);
   static const _selectedName = Color(0xFF9FC7DB);
   static const _verbTabPin = Color(0xFF7FB4CF);
-  static const double _captionBoxMinH = 110;
+  static const double _captionBoxMinH = 90;
   static const double _captionBoxMaxH = 320;
-  static const double _captionBoxDefaultH = 168;
+  static const double _captionBoxDefaultH = 140;
 
   late final dynamic _client;
   LocalRemoteFacade? _localFacade;
@@ -177,12 +184,37 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
   final _pageFocus = FocusNode(debugLabel: 'remoteMainPages');
   final _customVerbCtrl = TextEditingController();
   final _customVerbFocus = FocusNode(debugLabel: 'remoteCustomVerb');
+
   /// Team body is only Home/Away. Verbs is a separate overlay, never a
   /// middle page — Tab/wheel cannot land on it.
   bool _awayTeam = false;
   bool _showingVerbs = false;
   int get _mainPage => _showingVerbs ? 1 : (_awayTeam ? 2 : 0);
+
+  /// Tabs (0 home · 1 verbs · 2 away) showing favourites only (★ toggle).
+  final Set<int> _favesOnly = {};
+
+  void _toggleFaves(int page) => _tap(() => setState(() {
+        if (!_favesOnly.remove(page)) _favesOnly.add(page);
+      }));
+
+  /// Team roster honouring that tab's ★ favourites filter.
+  List<RemotePlayerInfo> _teamPlayers(RemoteSessionState s, bool isHome) {
+    final all = isHome ? s.home : s.away;
+    if (!_favesOnly.contains(isHome ? 0 : 2)) return all;
+    return all.where((p) => p.favorite).toList();
+  }
+
   Timer? _statusTicker;
+
+  /// Big Picture: Space/Tab uses so the hint strip can retire learned keys.
+  Map<String, int> _keyHintUses = const {};
+  bool _keyHintsLoaded = false;
+
+  /// Key whose hint keycap is briefly lit after a press.
+  String? _litKey;
+  Timer? _litKeyTimer;
+  bool _lastTickStale = false;
   Timer? _captionSendTimer;
   Timer? _customVerbSendTimer;
   DateTime? _lastWheelPageSwitch;
@@ -197,16 +229,20 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
   bool _showPinEntry = false;
   _FootballUnit _homeUnit = _FootballUnit.off;
   _FootballUnit _awayUnit = _FootballUnit.off;
+
   /// Set true to re-enable hold/double-tap verb wheel + list popover.
   /// Implementation is kept below; UI wiring is gated on this flag.
   static const bool _holdVerbPickerEnabled = false;
 
   /// Hold-for-verb wheel over the roster card body.
   _VerbWheelSession? _verbWheel;
+
   /// Hold-for-verb list popover (alternate to the wheel).
   _VerbListSession? _verbList;
+
   /// `wheel` (default) or `list` — hold verb picker UI.
   String _holdVerbUi = 'wheel';
+
   /// 320 ms hold-to-open on a player tile (design trigger).
   Timer? _playerHoldTimer;
   int? _holdPointerId;
@@ -214,9 +250,11 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
   double _holdTravel = 0;
   RemotePlayerInfo? _holdPlayer;
   Rect? _holdTileRect;
+
   /// Double-tap also opens the picker (does not pin on release).
   String? _lastPlayerTapCode;
   DateTime? _lastPlayerTapAt;
+
   /// Double-tap a verb → jump to the roster still missing a player.
   String? _lastVerbTapKey;
   DateTime? _lastVerbTapAt;
@@ -227,6 +265,48 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
   PreferencesService? _prefs;
 
   bool get _isLocal => widget.localController != null;
+
+  /// Last view sent to the desktop (phone) so only changes go over BLE.
+  RemoteViewState? _lastSentView;
+  bool _viewSendScheduled = false;
+
+  RemoteViewState get _currentView => RemoteViewState(
+        awayTeam: _awayTeam,
+        showingVerbs: _showingVerbs,
+        homeUnit: _homeUnit.name,
+        awayUnit: _awayUnit.name,
+      );
+
+  /// Phone: after each build, push the visible page to the desktop when it
+  /// changed so the Big Picture remote shows the same tab.
+  void _scheduleViewSync() {
+    if (_isLocal || _viewSendScheduled) return;
+    _viewSendScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _viewSendScheduled = false;
+      if (!mounted || !_client.isPairedLive) return;
+      final view = _currentView;
+      if (view == _lastSentView) return;
+      _lastSentView = view;
+      unawaited(_client.sendView(view));
+    });
+  }
+
+  /// Desktop Big Picture: follow the phone's page while a phone is driving.
+  void _onPhoneViewChanged() {
+    final view = BluetoothRemoteHost.instance.remoteView.value;
+    if (view == null || !mounted) return;
+    _FootballUnit unit(String name) => _FootballUnit.values.firstWhere(
+          (u) => u.name == name,
+          orElse: () => _FootballUnit.off,
+        );
+    setState(() {
+      _awayTeam = view.awayTeam;
+      _showingVerbs = view.showingVerbs;
+      _homeUnit = unit(view.homeUnit);
+      _awayUnit = unit(view.awayUnit);
+    });
+  }
 
   @override
   void initState() {
@@ -246,10 +326,20 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     // focus is outside this subtree (Shortcuts alone miss those presses).
     HardwareKeyboard.instance.addHandler(_handleHardwareTeamKeys);
     widget.localController?.addListener(_onLocalControllerChanged);
+    if (local != null) {
+      BluetoothRemoteHost.instance.remoteView.addListener(_onPhoneViewChanged);
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => _onPhoneViewChanged());
+    }
+    // Only the stale-state header depends on wall-clock time: rebuild the
+    // whole remote only when that flips, not every second.
     _statusTicker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted || _captionFocus.hasFocus || _customVerbFocus.hasFocus) {
         return;
       }
+      final stale = _isStateStale();
+      if (stale == _lastTickStale) return;
+      _lastTickStale = stale;
       setState(() {});
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -286,8 +376,11 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     final captionH = await prefs.getBluetoothRemoteCaptionHeight();
     final holdUi = await prefs.getBluetoothRemoteHoldVerbUi();
     if (_isLocal) {
+      final hintUses = await prefs.getBigPictureKeyHintUses();
       if (!mounted) return;
       setState(() {
+        _keyHintUses = hintUses;
+        _keyHintsLoaded = true;
         _prefs = prefs;
         _pairingLoaded = true;
         _showPinEntry = false;
@@ -356,6 +449,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     WidgetsBinding.instance.removeObserver(this);
     _cancelPlayerHold();
     _statusTicker?.cancel();
+    _litKeyTimer?.cancel();
     _client.removeListener(_onClient);
     _localFacade?.dispose();
     // Hub may resume presence watch after pop; leave the live pair alone.
@@ -368,6 +462,10 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     _customVerbFocus.dispose();
     HardwareKeyboard.instance.removeHandler(_handleHardwareTeamKeys);
     widget.localController?.removeListener(_onLocalControllerChanged);
+    if (_isLocal) {
+      BluetoothRemoteHost.instance.remoteView
+          .removeListener(_onPhoneViewChanged);
+    }
     _pageFocus.dispose();
     _captionCtrl.dispose();
     _customVerbCtrl.dispose();
@@ -396,14 +494,152 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
         _customEditorOpen;
     if (isTab) {
       if (!typing) {
+        if (_canCycleMainPages && event is KeyDownEvent) _noteKeyUsed('tab');
         _cycleTeams(HardwareKeyboard.instance.isShiftPressed ? -1 : 1);
       }
       return true;
     }
     if (typing) return false;
     if (_verbWheel != null || _verbList != null) return true;
+    if (_canCycleMainPages && _mainPage != 1 && event is KeyDownEvent) {
+      _noteKeyUsed('space');
+    }
     _goToVerbsPage();
     return true;
+  }
+
+  /// Saved use-count meaning "user tapped Hide". Preferences → Big Picture
+  /// keyboard hints → Show again clears it.
+  static const _keyHintHiddenMark = 999;
+
+  /// Light the hint keycap briefly so the user sees which shortcut fired.
+  void _noteKeyUsed(String key) {
+    if (!_isLocal) return;
+    _litKeyTimer?.cancel();
+    setState(() => _litKey = key);
+    _litKeyTimer = Timer(const Duration(milliseconds: 900), () {
+      if (mounted) setState(() => _litKey = null);
+    });
+  }
+
+  bool _keyHintVisible(String key) =>
+      (_keyHintUses[key] ?? 0) < _keyHintHiddenMark;
+
+  void _hideKeyHints() {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _keyHintUses = {
+        for (final k in PreferencesService.keyHintKeys) k: _keyHintHiddenMark,
+      };
+    });
+    final prefs = _prefs;
+    if (prefs == null) return;
+    for (final k in PreferencesService.keyHintKeys) {
+      unawaited(prefs.saveBigPictureKeyHintUses(k, _keyHintHiddenMark));
+    }
+  }
+
+  /// Big Picture: one quiet line above TOR · ⚡ · FLA that only shows the
+  /// keys that do something right now, and retires each once learned.
+  Widget _keyHintStrip(RemoteSessionState s) {
+    final hints = <Widget>[
+      if (_keyHintVisible('tab'))
+        _KeyHint(
+          keyLabel: 'Tab',
+          action: 'to cycle between teams',
+          lit: _litKey == 'tab',
+        ),
+      if (_keyHintVisible('space'))
+        _KeyHint(
+          keyLabel: 'Space bar',
+          action: 'to go to verbs',
+          lit: _litKey == 'space',
+        ),
+    ];
+    final show = _keyHintsLoaded && hints.isNotEmpty;
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOut,
+      alignment: Alignment.topCenter,
+      child: !show
+          ? const SizedBox(width: double.infinity, height: 0)
+          : Container(
+              height: 24,
+              alignment: Alignment.center,
+              decoration: const BoxDecoration(
+                border: Border(bottom: BorderSide(color: _hairline)),
+              ),
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Padding(
+                        padding: EdgeInsets.only(right: 10),
+                        child: Text(
+                          'Speed shortcuts:',
+                          style: TextStyle(
+                            fontFamily: MobileDesign.font,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.3,
+                            color: Color(0xFFB4B9BE),
+                          ),
+                        ),
+                      ),
+                      for (var i = 0; i < hints.length; i++) ...[
+                        if (i > 0)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 10),
+                            child: Text(
+                              '·',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: Color(0xFF4A4F55),
+                              ),
+                            ),
+                          ),
+                        hints[i],
+                      ],
+                    ],
+                  ),
+                  Positioned(
+                    right: 6,
+                    top: 0,
+                    bottom: 0,
+                    child: Center(
+                      child: Tooltip(
+                        message: 'Hide shortcut hints\n'
+                            '(Preferences → Big Picture keyboard hints to show again)',
+                        child: InkWell(
+                          onTap: _hideKeyHints,
+                          canRequestFocus: false,
+                          borderRadius: BorderRadius.circular(4),
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 2,
+                            ),
+                            child: Text(
+                              'Hide',
+                              style: TextStyle(
+                                fontFamily: MobileDesign.font,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: 0.3,
+                                color: Color(0xFF6A6E73),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+    );
   }
 
   void _goToVerbsPage() {
@@ -568,7 +804,8 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     if (!mounted) return;
     _syncCaptionFromSession();
     _syncCustomVerbFromSession();
-    if (_captionFocus.hasFocus || _customVerbFocus.hasFocus) return;
+    // Always redraw: period / players / verbs must track the desktop even
+    // while a text field has focus (the syncs above already protect typing).
     setState(() {});
     if (_client.authed && _rememberedPin == null) {
       final pin = _pinCtrl.text.trim();
@@ -584,6 +821,8 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
       _notifyRemoteOpenIfReady();
     } else if (!_client.isPairedLive) {
       _remoteOpenNotified = false;
+      // Resend the page on the next pair so the desktop matches at once.
+      _lastSentView = null;
     }
   }
 
@@ -615,7 +854,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
         : (host.pinHint ?? _rememberedPin ?? '');
     if (pin.length != 4) {
       setState(() => _showPinEntry = true);
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         const SnackBar(
           content: Text('Enter the 4-digit PIN shown on the desktop'),
           behavior: SnackBarBehavior.floating,
@@ -641,7 +880,9 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
 
   Future<void> _tapAsync(Future<void> Function() action) async {
     _dismissKeyboard();
-    await HapticFeedback.selectionClick();
+    // Fire-and-forget: awaiting the platform haptic call delayed every
+    // remote command by a platform-channel round trip.
+    unawaited(HapticFeedback.selectionClick());
     await action();
   }
 
@@ -700,9 +941,8 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
       return _RemoteHeaderState(
         label: _recognizedHostLabel,
         dot: _isStateStale() ? MobileDesign.gold : MobileDesign.ok,
-        ring: _isStateStale()
-            ? const Color(0x26E8C547)
-            : const Color(0x267FD6A0),
+        ring:
+            _isStateStale() ? const Color(0x26E8C547) : const Color(0x267FD6A0),
       );
     }
     final status = (_client.status ?? '').toLowerCase();
@@ -731,13 +971,13 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
 
   @override
   Widget build(BuildContext context) {
+    _scheduleViewSync();
     final s = _client.session;
     final linked = _isLocal || (_client.connected && _client.authed);
     // Keep buttons hidden until desktop reports sessionReady (rosters/verbs
     // alone are not enough — they arrive mid-load while the Mac rocket runs).
-    final waitingSession = !_isLocal &&
-        linked &&
-        (_isSessionLoading(s) || !_isSessionReady(s));
+    final waitingSession =
+        !_isLocal && linked && (_isSessionLoading(s) || !_isSessionReady(s));
     // Pairing + desktop session prep reuse the rocket + photographer loader.
     if (!_isLocal && (_isPairingInFlight || waitingSession)) {
       return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -930,73 +1170,65 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     final frameText = s.frameCount <= 0
         ? '0 / 0'
         : '${(s.frameIndex + 1).clamp(1, s.frameCount)} / ${s.frameCount}';
+    // Single-line header (title · status) — thin so the verb buttons get
+    // the height.
     return Container(
       color: MobileDesign.panel,
-      height: 48,
-      padding: const EdgeInsets.fromLTRB(4, 0, 8, 0),
+      height: 36,
+      padding: const EdgeInsets.fromLTRB(0, 0, 6, 0),
       child: Row(
         children: [
           IconButton(
             tooltip: 'Back',
             onPressed: () => Navigator.of(context).maybePop(),
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 36, height: 36),
             icon: const Icon(
               PhosphorIconsRegular.caretLeft,
               size: 18,
               color: MobileDesign.textSecondary,
             ),
           ),
-          Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Remote',
-                  style: TextStyle(
-                    fontFamily: MobileDesign.font,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                    color: MobileDesign.text,
-                  ),
-                ),
-                const SizedBox(height: 1),
-                Row(
-                  children: [
-                    Container(
-                      width: 7,
-                      height: 7,
-                      decoration: BoxDecoration(
-                        color: state.dot,
-                        shape: BoxShape.circle,
-                        boxShadow: [
-                          BoxShadow(
-                            color: state.ring,
-                            blurRadius: 0,
-                            spreadRadius: 3,
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 7),
-                    Expanded(
-                      child: Text(
-                        state.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontFamily: MobileDesign.font,
-                          fontSize: 11,
-                          color: MobileDesign.textSecondary,
-                        ),
-                      ),
-                    ),
-                  ],
+          const Text(
+            'Remote',
+            style: TextStyle(
+              fontFamily: MobileDesign.font,
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: MobileDesign.text,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(
+              color: state.dot,
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: state.ring,
+                  blurRadius: 0,
+                  spreadRadius: 3,
                 ),
               ],
             ),
           ),
+          const SizedBox(width: 7),
+          Expanded(
+            child: Text(
+              state.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontFamily: MobileDesign.font,
+                fontSize: 12,
+                color: MobileDesign.textSecondary,
+              ),
+            ),
+          ),
           Container(
-            height: 30,
+            height: 26,
             padding: const EdgeInsets.symmetric(horizontal: 10),
             decoration: BoxDecoration(
               color: MobileDesign.chip,
@@ -1057,8 +1289,8 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
                 ),
               ],
               child: const SizedBox(
-                width: 34,
-                height: 34,
+                width: 32,
+                height: 32,
                 child: Icon(
                   PhosphorIconsBold.dotsThree,
                   size: 18,
@@ -1146,22 +1378,22 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
                     // Roster card owns TOR · VERBS · FLA + ALSO.
                     // Use Listener (not GestureDetector) so long-press pin
                     // on player/verb tiles isn't stolen by a parent tap arena.
-                      Expanded(
-                        child: ExcludeFocusTraversal(
-                          child: Listener(
-                            behavior: HitTestBehavior.translucent,
-                            onPointerDown: (_) {
-                              _dismissKeyboard();
-                              if (!_pageFocus.hasFocus) {
-                                _pageFocus.requestFocus();
-                              }
-                            },
-                            child: _rosterCard(s),
-                          ),
+                    Expanded(
+                      child: ExcludeFocusTraversal(
+                        child: Listener(
+                          behavior: HitTestBehavior.translucent,
+                          onPointerDown: (_) {
+                            _dismissKeyboard();
+                            if (!_pageFocus.hasFocus) {
+                              _pageFocus.requestFocus();
+                            }
+                          },
+                          child: _rosterCard(s),
                         ),
                       ),
+                    ),
                     // Tight gap — custom field sits just above the dock.
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 4),
                   ],
                 ),
               ),
@@ -1188,28 +1420,40 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (_isLocal) _keyHintStrip(s),
           _mainSwitch(s),
           Expanded(
             child: Stack(
               fit: StackFit.expand,
               children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _pinnedStrip(s),
-                    Expanded(
-                      child: _showingVerbs
-                          ? _verbsScreen(s)
-                          : IndexedStack(
-                              index: _awayTeam ? 1 : 0,
-                              sizing: StackFit.expand,
-                              children: [
-                                _rosterScreen(s, isHome: true),
-                                _rosterScreen(s, isHome: false),
-                              ],
-                            ),
-                    ),
-                  ],
+                // Touch swipe: home ← → verbs ← → away (was a PageView).
+                GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  supportedDevices: const {
+                    PointerDeviceKind.touch,
+                    PointerDeviceKind.stylus,
+                  },
+                  onHorizontalDragStart: (_) => _swipeDx = 0,
+                  onHorizontalDragUpdate: (d) => _swipeDx += d.delta.dx,
+                  onHorizontalDragEnd: (d) =>
+                      _onMainSwipe(d.primaryVelocity ?? 0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        child: _showingVerbs
+                            ? _verbsScreen(s)
+                            : IndexedStack(
+                                index: _awayTeam ? 1 : 0,
+                                sizing: StackFit.expand,
+                                children: [
+                                  _rosterScreen(s, isHome: true),
+                                  _rosterScreen(s, isHome: false),
+                                ],
+                              ),
+                      ),
+                    ],
+                  ),
                 ),
                 // Steal wheel for Home↔Away (nested scrollables would eat it).
                 Positioned.fill(
@@ -1476,8 +1720,8 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     if (p == null || origin == null) return;
     if (_verbWheel != null || _verbList != null) return;
     final travel = _holdTravel;
-    final tileRect = _holdTileRect ??
-        Rect.fromCenter(center: origin, width: 48, height: 56);
+    final tileRect =
+        _holdTileRect ?? Rect.fromCenter(center: origin, width: 48, height: 56);
     _playerHoldTimer = null;
     _lastPlayerTapAt = null;
     _openVerbPicker(
@@ -1534,12 +1778,10 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
       }
 
       final center = wheel.centerGlobal;
-      final dist = center == null
-          ? 0.0
-          : (wheel.currentGlobal - center).distance;
+      final dist =
+          center == null ? 0.0 : (wheel.currentGlobal - center).distance;
       final scale = wheel.scale;
-      final dismissR =
-          (_HudVerbWheelPainter.outerR + 10 + 26 + 8) * scale;
+      final dismissR = (_HudVerbWheelPainter.outerR + 10 + 26 + 8) * scale;
       final outer = _HudVerbWheelPainter.outerR * scale;
       final inner = _HudVerbWheelPainter.innerR * scale;
 
@@ -1556,9 +1798,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
           return;
         }
         if (dist >= inner && dist <= outer + 4 * scale) {
-          final n = wheel.emptyAddWedge
-              ? 1
-              : math.max(3, wheel.verbs.length);
+          final n = wheel.emptyAddWedge ? 1 : math.max(3, wheel.verbs.length);
           if (n > 0) {
             final delta = wheel.currentGlobal - center;
             var idx = _verbWheelIndexForDelta(delta, n);
@@ -1633,9 +1873,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     wheel.fingerOnBar = false;
     wheel.fingerOnPencil = false;
     int? hot;
-    final n = wheel.emptyAddWedge
-        ? 1
-        : math.max(3, wheel.verbs.length);
+    final n = wheel.emptyAddWedge ? 1 : math.max(3, wheel.verbs.length);
     // Require travel so a still hold-finger (often far from wheel centre)
     // can still release to pin without lighting a wedge.
     if (wheel.maxTravel > 12 &&
@@ -1952,7 +2190,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
       padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final teamPlayers = isHome ? s.home : s.away;
+          final teamPlayers = _teamPlayers(s, isHome);
           final unit = isHome ? _homeUnit : _awayUnit;
           final filtered = _filterPlayersForUnit(teamPlayers, unit);
           final rosterPlayers = filtered.isEmpty ? teamPlayers : filtered;
@@ -1962,14 +2200,12 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
           const alsoGap = 6.0;
           const alsoRowH = 30.0;
           const alsoBottomPad = 10.0;
-          final gridWidth = (constraints.maxWidth -
-                  (showRail ? railReserve : 0.0))
-              .clamp(0.0, double.infinity);
-          final gridHeight = (constraints.maxHeight -
-                  alsoGap -
-                  alsoRowH -
-                  alsoBottomPad)
-              .clamp(0.0, double.infinity);
+          final gridWidth =
+              (constraints.maxWidth - (showRail ? railReserve : 0.0))
+                  .clamp(0.0, double.infinity);
+          final gridHeight =
+              (constraints.maxHeight - alsoGap - alsoRowH - alsoBottomPad)
+                  .clamp(0.0, double.infinity);
 
           // Pick columns closest to square, then stretch tile height so the
           // filled rows always consume the full roster area (no empty gap).
@@ -1979,12 +2215,10 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
           for (var cols = 4; cols <= 8; cols++) {
             final rows = ((count + cols - 1) ~/ cols).clamp(1, 99);
             if (gridWidth <= 0 || gridHeight <= 0) break;
-            final tileW =
-                (gridWidth - (cols - 1) * _playerGap) / cols;
-            final tileH = (gridHeight -
-                    rows * _rangeLabelH -
-                    (rows - 1) * _playerGap) /
-                rows;
+            final tileW = (gridWidth - (cols - 1) * _playerGap) / cols;
+            final tileH =
+                (gridHeight - rows * _rangeLabelH - (rows - 1) * _playerGap) /
+                    rows;
             if (tileW < _rosterTileHMin || tileH < _rosterTileHMin) {
               continue;
             }
@@ -1995,19 +2229,16 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
               bestCols = cols;
             }
           }
-          final rows =
-              ((count + bestCols - 1) ~/ bestCols).clamp(1, 99);
+          final rows = ((count + bestCols - 1) ~/ bestCols).clamp(1, 99);
           // Scroll only when min-size tiles can't fit; otherwise fill height.
-          final minContentH = rows * (_rosterTileHMin + _rangeLabelH) +
-              (rows - 1) * _playerGap;
+          final minContentH =
+              rows * (_rosterTileHMin + _rangeLabelH) + (rows - 1) * _playerGap;
           final needsScroll = minContentH > gridHeight + 0.5;
           final tileHeight = needsScroll
               ? _rosterTileHMin
               : math.max(
                   _rosterTileHMin,
-                  (gridHeight -
-                          rows * _rangeLabelH -
-                          (rows - 1) * _playerGap) /
+                  (gridHeight - rows * _rangeLabelH - (rows - 1) * _playerGap) /
                       rows,
                 );
           return Column(
@@ -2156,6 +2387,23 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
       _verbWheel == null &&
       _verbList == null;
 
+  double _swipeDx = 0;
+
+  /// Horizontal swipe on the card body steps one page: left → next.
+  void _onMainSwipe(double velocity) {
+    final dx = _swipeDx;
+    _swipeDx = 0;
+    if (!_canCycleMainPages) return;
+    final flung = velocity.abs() > 300;
+    if (!flung && dx.abs() < 60) return;
+    final dir = (flung ? velocity : dx) < 0 ? 1 : -1;
+    final next = _mainPage + dir;
+    if (next < 0 || next > 2) return;
+    HapticFeedback.selectionClick();
+    _goToMainPage(next);
+    widget.localController?.setColumnFocus(next);
+  }
+
   /// Tab / mouse wheel: Home ↔ Away. Leaves Verbs back to the last team.
   void _cycleTeams([int delta = 1]) {
     if (!_canCycleMainPages) return;
@@ -2249,26 +2497,23 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
         s.home.where((p) => s.selectedCodes.contains(p.code)).length;
     final awaySelected =
         s.away.where((p) => s.selectedCodes.contains(p.code)).length;
-    final verbSelected = (s.selectedVerb ?? '').trim().isNotEmpty ||
-        _customVerbActive(s);
-    final editRosters =
-        _isLocal ? widget.onEditRosters : null;
+    final verbSelected =
+        (s.selectedVerb ?? '').trim().isNotEmpty || _customVerbActive(s);
+    final editRosters = _isLocal ? widget.onEditRosters : null;
     final editVerbs = _isLocal ? widget.onEditVerbs : null;
-    final homeAbbr = s.homeAbbr.trim().isEmpty
-        ? 'HOME'
-        : s.homeAbbr.trim().toUpperCase();
-    final awayAbbr = s.awayAbbr.trim().isEmpty
-        ? 'AWAY'
-        : s.awayAbbr.trim().toUpperCase();
+    final homeAbbr =
+        s.homeAbbr.trim().isEmpty ? 'HOME' : s.homeAbbr.trim().toUpperCase();
+    final awayAbbr =
+        s.awayAbbr.trim().isEmpty ? 'AWAY' : s.awayAbbr.trim().toUpperCase();
 
     // Tab bar matches the period footer: wash, hairline, no track.
-    // Pins live in [_pinnedStrip] under the tabs (home · verb · away).
+    // Pins sit inside their tab (home player · verb · away player).
+    final pins = _tabPins(s);
     // ExcludeFocus: otherwise keyboard Tab focus-walks Home→Verbs→Away.
-    // Big Picture: keycaps on the tabs so Tab/Space are visible at the control.
-    final showKeys = _isLocal;
+    // Big Picture key hints live in [_keyHintStrip], not on the tabs.
     return ExcludeFocus(
       child: Container(
-        height: showKeys ? 42 : 32,
+        height: _isLocal ? 38 : 36,
         padding: const EdgeInsets.symmetric(horizontal: 6),
         decoration: const BoxDecoration(
           color: _barWash,
@@ -2282,7 +2527,9 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
                 selected: _mainPage == 0,
                 badgeCount: _mainPage == 0 ? 0 : homeSelected,
                 showPin: false,
-                shortcut: showKeys ? 'tab' : null,
+                pin: pins.home,
+                favesOn: _favesOnly.contains(0),
+                onToggleFaves: () => _toggleFaves(0),
                 onTap: () => _tap(() {
                   _goToMainPage(0);
                   widget.localController?.setColumnFocus(0);
@@ -2299,8 +2546,10 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
                 selected: _mainPage == 1,
                 badgeCount: 0,
                 showPin: false,
+                pin: pins.verb,
+                favesOn: _favesOnly.contains(1),
+                onToggleFaves: () => _toggleFaves(1),
                 showVerbDot: _mainPage != 1 && verbSelected,
-                shortcut: showKeys ? 'space' : null,
                 onTap: () => _tap(() {
                   _goToMainPage(1);
                   widget.localController?.setColumnFocus(1);
@@ -2316,7 +2565,9 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
                 selected: _mainPage == 2,
                 badgeCount: _mainPage == 2 ? 0 : awaySelected,
                 showPin: false,
-                shortcut: showKeys ? 'tab' : null,
+                pin: pins.away,
+                favesOn: _favesOnly.contains(2),
+                onToggleFaves: () => _toggleFaves(2),
                 onTap: () => _tap(() {
                   _goToMainPage(2);
                   widget.localController?.setColumnFocus(2);
@@ -2331,8 +2582,23 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     );
   }
 
-  /// Pin row under TOR · ⚡ · FLA — home player · verb · away player.
-  Widget _pinnedStrip(RemoteSessionState s) {
+  Widget _noFavesHint(String text) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Text(
+            text,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontFamily: MobileDesign.font,
+              fontSize: 13,
+              color: MobileDesign.textSecondary,
+            ),
+          ),
+        ),
+      );
+
+  /// Pins shown inside the TOR · ⚡ · FLA tabs: home player, verb, away.
+  ({Widget? home, Widget? verb, Widget? away}) _tabPins(RemoteSessionState s) {
     final pinnedPlayer = _pinnedPlayerOf(s);
     final pinnedCode = (s.pinnedPlayerCode ?? '').trim();
     final homeCodes = {for (final p in s.home) p.code};
@@ -2346,89 +2612,33 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     final homePlayer = playerIsHome ? pinnedPlayer : null;
     final awayPlayer = playerIsAway ? pinnedPlayer : null;
     final pinnedVerbLabel = _pinnedVerbLabelOf(s);
-    final hasPins = homePlayer != null ||
-        (playerIsHome && pinnedCode.isNotEmpty) ||
-        awayPlayer != null ||
-        (playerIsAway && pinnedCode.isNotEmpty) ||
-        pinnedVerbLabel != null;
 
-    Widget cell({required Widget? chip}) {
-      return Expanded(
-        child: chip == null
-            ? const SizedBox.shrink()
-            : Align(
-                alignment: Alignment.center,
-                child: SizedBox(
-                  width: double.infinity,
-                  child: chip,
-                ),
-              ),
-      );
-    }
+    Widget playerPin(RemotePlayerInfo p) => _TabPin(
+          large: !_isLocal,
+          jersey: p.jersey.trim(),
+          label: _playerSurname(p.name),
+          onUnpin: () => unawaited(_tapAsync(() {
+            if (p.code.isEmpty) return Future<void>.value();
+            return _client.togglePlayerPin(p.code);
+          })),
+        );
 
-    return AnimatedSize(
-      duration: const Duration(milliseconds: 150),
-      curve: Curves.easeOut,
-      alignment: Alignment.topCenter,
-      child: !hasPins
-          ? const SizedBox(width: double.infinity, height: 0)
-          : Container(
-              height: 30,
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              decoration: const BoxDecoration(
-                color: Color(0x0D5A8EAB), // rgba(90,142,171,.05)
-                border: Border(bottom: BorderSide(color: _hairline)),
-              ),
-              child: Row(
-                children: [
-                  cell(
-                    chip: homePlayer != null
-                        ? _PinnedUnderTabChip(
-                            jersey: homePlayer.jersey.trim(),
-                            label: _playerSurname(homePlayer.name),
-                            onTap: () => _tap(() => _goToMainPage(0)),
-                            onUnpin: () => unawaited(_tapAsync(() {
-                              final code = homePlayer.code;
-                              if (code.isEmpty) return Future<void>.value();
-                              return _client.togglePlayerPin(code);
-                            })),
-                          )
-                        : null,
-                  ),
-                  const SizedBox(width: 2),
-                  cell(
-                    chip: pinnedVerbLabel != null
-                        ? _PinnedUnderTabChip(
-                            label: pinnedVerbLabel,
-                            onTap: () => _tap(() => _goToMainPage(1)),
-                            onUnpin: () => unawaited(_tapAsync(() {
-                              if (s.customVerbPinned) {
-                                return _client.toggleCustomVerbPin();
-                              }
-                              final key = (s.pinnedVerb ?? '').trim();
-                              if (key.isEmpty) return Future<void>.value();
-                              return _client.toggleVerbPin(key);
-                            })),
-                          )
-                        : null,
-                  ),
-                  const SizedBox(width: 2),
-                  cell(
-                    chip: awayPlayer != null
-                        ? _PinnedUnderTabChip(
-                            jersey: awayPlayer.jersey.trim(),
-                            label: _playerSurname(awayPlayer.name),
-                            onTap: () => _tap(() => _goToMainPage(2)),
-                            onUnpin: () => unawaited(_tapAsync(() {
-                              final code = awayPlayer.code;
-                              if (code.isEmpty) return Future<void>.value();
-                              return _client.togglePlayerPin(code);
-                            })),
-                          )
-                        : null,
-                  ),
-                ],
-              ),
+    return (
+      home: homePlayer == null ? null : playerPin(homePlayer),
+      away: awayPlayer == null ? null : playerPin(awayPlayer),
+      verb: pinnedVerbLabel == null
+          ? null
+          : _TabPin(
+              large: !_isLocal,
+              label: pinnedVerbLabel,
+              onUnpin: () => unawaited(_tapAsync(() {
+                if (s.customVerbPinned) {
+                  return _client.toggleCustomVerbPin();
+                }
+                final key = (s.pinnedVerb ?? '').trim();
+                if (key.isEmpty) return Future<void>.value();
+                return _client.toggleVerbPin(key);
+              })),
             ),
     );
   }
@@ -2443,142 +2653,174 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     bool showVerbDot = false,
     VoidCallback? onEdit,
     String? editTooltip,
-    String? shortcut,
+    Widget? pin,
+    bool favesOn = false,
+    VoidCallback? onToggleFaves,
   }) {
     final ink = selected ? const Color(0xFFE8EEF4) : const Color(0xFF959AA0);
-    final hasKeys = shortcut != null;
-    return Material(
-      color: selected ? MobileDesign.accentSoft : Colors.transparent,
-      borderRadius: BorderRadius.circular(6),
-      child: InkWell(
-        onTap: onTap,
-        canRequestFocus: false,
+    return _HoverBuilder(
+      builder: (hovered) => Material(
+        color: selected ? MobileDesign.accentSoft : Colors.transparent,
         borderRadius: BorderRadius.circular(6),
-        child: Container(
-          height: hasKeys ? 36 : 24,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(6),
-            border: selected
-                ? Border.all(color: MobileDesign.accentEdge)
-                : null,
-          ),
-          child: Stack(
-            children: [
-              // Label stays centred; pencil is absolutely positioned.
-              Center(
-                child: Padding(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: onEdit != null ? 30 : 6,
-                  ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (showPin) ...[
-                        const Icon(
-                          PhosphorIconsFill.pushPin,
-                          size: 11,
-                          color: _verbTabPin,
+        child: InkWell(
+          onTap: onTap,
+          canRequestFocus: false,
+          borderRadius: BorderRadius.circular(6),
+          child: Container(
+            height: _isLocal ? 30 : 34,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(6),
+              border:
+                  selected ? Border.all(color: MobileDesign.accentEdge) : null,
+            ),
+            child: Stack(
+              children: [
+                // Label stays centred; pencil is absolutely positioned.
+                Center(
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                      left: onToggleFaves != null ? 28 : 6,
+                      right: onEdit != null ? 30 : 6,
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (showPin) ...[
+                              const Icon(
+                                PhosphorIconsFill.pushPin,
+                                size: 11,
+                                color: _verbTabPin,
+                              ),
+                              const SizedBox(width: 4),
+                            ],
+                            if (titleIcon != null) ...[
+                              Icon(
+                                titleIcon,
+                                size: _isLocal ? 15 : 20,
+                                color:
+                                    selected ? MobileDesign.accentBright : ink,
+                              ),
+                              if (title.isNotEmpty) const SizedBox(width: 4),
+                            ],
+                            if (title.isNotEmpty)
+                              Flexible(
+                                child: Text(
+                                  title,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontFamily: MobileDesign.font,
+                                    fontSize:
+                                        showPin ? 11.5 : (_isLocal ? 12.5 : 16),
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: showPin ? 0.2 : 1.08,
+                                    color: ink,
+                                  ),
+                                ),
+                              ),
+                            if (badgeCount > 0) ...[
+                              const SizedBox(width: 5),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 1,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: MobileDesign.accentBright,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  '$badgeCount',
+                                  style: const TextStyle(
+                                    fontFamily: MobileDesign.font,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF0E181F),
+                                  ),
+                                ),
+                              ),
+                            ],
+                            if (showVerbDot) ...[
+                              const SizedBox(width: 5),
+                              Container(
+                                width: 6,
+                                height: 6,
+                                decoration: const BoxDecoration(
+                                  color: MobileDesign.accentBright,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                            ],
+                            if (pin != null) ...[
+                              const SizedBox(width: 6),
+                              Flexible(flex: 3, child: pin),
+                            ],
+                          ],
                         ),
-                        const SizedBox(width: 4),
                       ],
-                      if (titleIcon != null) ...[
-                        Icon(
-                          titleIcon,
-                          size: 15,
-                          color: selected
-                              ? MobileDesign.accentBright
-                              : ink,
-                        ),
-                        if (title.isNotEmpty) const SizedBox(width: 4),
-                      ],
-                      if (title.isNotEmpty)
-                        Flexible(
-                          child: Text(
-                            title,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontFamily: MobileDesign.font,
-                              fontSize: showPin ? 11.5 : 12.5,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: showPin ? 0.2 : 1.08,
-                              color: ink,
-                            ),
-                          ),
-                        ),
-                      if (badgeCount > 0) ...[
-                        const SizedBox(width: 5),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 5,
-                            vertical: 1,
-                          ),
-                          decoration: BoxDecoration(
-                            color: MobileDesign.accentBright,
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            '$badgeCount',
-                            style: const TextStyle(
-                              fontFamily: MobileDesign.font,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFF0E181F),
-                            ),
-                          ),
-                        ),
-                      ],
-                      if (showVerbDot) ...[
-                        const SizedBox(width: 5),
-                        Container(
-                          width: 6,
-                          height: 6,
-                          decoration: const BoxDecoration(
-                            color: MobileDesign.accentBright,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                      ],
-                    ],
-                      ),
-                      if (shortcut != null) ...[
-                        const SizedBox(height: 1),
-                        _RemoteKbd(shortcut, lit: selected),
-                      ],
-                    ],
+                    ),
                   ),
                 ),
-              ),
-              if (onEdit != null)
-                Positioned(
-                  right: 10,
-                  top: 0,
-                  bottom: 0,
-                  child: Tooltip(
-                    message: editTooltip ?? 'Edit',
-                    waitDuration: const Duration(milliseconds: 280),
-                    child: InkWell(
-                      onTap: onEdit,
-                      borderRadius: BorderRadius.circular(5),
-                      child: const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: Icon(
-                          PhosphorIconsRegular.pencilSimple,
-                          size: 12,
-                          color: Color(0xFF6A6E73),
+                // ★ favourites-only toggle (gold when on), left edge.
+                if (onToggleFaves != null)
+                  Positioned(
+                    left: 4,
+                    top: 0,
+                    bottom: 0,
+                    child: Tooltip(
+                      message: favesOn ? 'Show all' : 'Favourites only',
+                      waitDuration: const Duration(milliseconds: 280),
+                      child: InkWell(
+                        onTap: onToggleFaves,
+                        borderRadius: BorderRadius.circular(5),
+                        child: SizedBox(
+                          width: 24,
+                          height: 24,
+                          child: Icon(
+                            favesOn
+                                ? PhosphorIconsFill.star
+                                : PhosphorIconsRegular.star,
+                            size: _isLocal ? 13 : 15,
+                            color: favesOn
+                                ? MobileDesign.gold
+                                : const Color(0xFF6A6E73),
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-            ],
+                // Pencil only on the active or hovered tab — not on all three.
+                if (onEdit != null && (selected || hovered))
+                  Positioned(
+                    right: 10,
+                    top: 0,
+                    bottom: 0,
+                    child: Tooltip(
+                      message: editTooltip ?? 'Edit',
+                      waitDuration: const Duration(milliseconds: 280),
+                      child: InkWell(
+                        onTap: onEdit,
+                        borderRadius: BorderRadius.circular(5),
+                        child: const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: Icon(
+                            PhosphorIconsRegular.pencilSimple,
+                            size: 12,
+                            color: Color(0xFF6A6E73),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -2593,7 +2835,10 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     bool scrollable = false,
     bool expand = false,
   }) {
-    final teamPlayers = isHome ? s.home : s.away;
+    final teamPlayers = _teamPlayers(s, isHome);
+    if (teamPlayers.isEmpty && _favesOnly.contains(isHome ? 0 : 2)) {
+      return _noFavesHint('No favourite players — star them on the Mac');
+    }
     final unit = isHome ? _homeUnit : _awayUnit;
     final filtered = _filterPlayersForUnit(teamPlayers, unit);
     final showRail = _isFootball(s) && _teamHasUnits(teamPlayers);
@@ -2635,8 +2880,12 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
   }
 
   Widget _verbListView(RemoteSessionState s) {
-    final verbs = List<RemoteVerbInfo>.from(s.verbs)
-      ..sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()));
+    final verbs = List<RemoteVerbInfo>.from(
+      _favesOnly.contains(1) ? s.verbs.where((v) => v.favorite) : s.verbs,
+    )..sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()));
+    if (verbs.isEmpty && _favesOnly.contains(1)) {
+      return _noFavesHint('No favourite verbs — star them on the Mac');
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -2652,14 +2901,83 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
             onSecondaryTap: (key) => unawaited(
               _tapAsync(() => _client.toggleQuickVerb(key)),
             ),
+            // Phone: custom verb is the last tile (third column); it opens
+            // the custom-verb sheet. Mac Visual keeps the inline field.
+            trailing: _isLocal ? null : _phoneCustomVerbButton(s, tile: true),
           ),
         ),
-        const SizedBox(height: 4),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          child: _customVerbRow(s),
-        ),
+        if (_isLocal) ...[
+          const SizedBox(height: 4),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: _customVerbRow(s),
+          ),
+        ],
       ],
+    );
+  }
+
+  /// Single "Custom verb" button for the phone; shows the active custom
+  /// verb (and a pin when pinned) so the state stays visible.
+  Widget _phoneCustomVerbButton(RemoteSessionState s, {bool tile = false}) {
+    final pinned = s.customVerbPinned;
+    final active = _customVerbActive(s);
+    final text = _customVerbCtrl.text.trim().isNotEmpty
+        ? _customVerbCtrl.text.trim()
+        : (pinned ? s.lastCustomVerb.trim() : s.customVerb.trim());
+    final radius = BorderRadius.circular(8);
+    return Material(
+      color: active ? MobileDesign.accentSoft : const Color(0xFF242B32),
+      borderRadius: radius,
+      child: InkWell(
+        onTap: () => unawaited(_openCustomVerbEditor()),
+        borderRadius: radius,
+        child: Container(
+          // Tile: fills its verb-grid slot; otherwise a standalone strip.
+          height: tile ? null : 36,
+          padding: EdgeInsets.symmetric(horizontal: tile ? 8 : 12),
+          decoration: BoxDecoration(
+            borderRadius: radius,
+            border: Border.all(
+              color: active
+                  ? MobileDesign.accentBright
+                  : (pinned ? MobileDesign.accentEdge : Colors.transparent),
+            ),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                pinned
+                    ? PhosphorIconsFill.pushPin
+                    : PhosphorIconsRegular.pencilSimple,
+                size: tile ? 13 : 16,
+                color: pinned
+                    ? _PinnedUnderTabChip._pinInk
+                    : MobileDesign.textSecondary,
+              ),
+              SizedBox(width: tile ? 5 : 8),
+              Flexible(
+                child: Text(
+                  active && text.isNotEmpty
+                      ? text
+                      : (tile ? 'Custom' : 'Custom verb'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: MobileDesign.font,
+                    fontSize: tile ? 13 : 15,
+                    fontWeight: FontWeight.w600,
+                    color: active
+                        ? const Color(0xFFCFE7F3)
+                        : const Color(0xFFDDE3E8),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -2673,9 +2991,9 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
             'CUSTOM',
             style: TextStyle(
               fontFamily: MobileDesign.font,
-              fontSize: 11,
+              fontSize: _isLocal ? 11 : 13,
               fontWeight: FontWeight.w800,
-              letterSpacing: 0.14 * 11,
+              letterSpacing: 0.14 * (_isLocal ? 11 : 13),
               color: const Color(0xFFF2F6FA),
               height: 1,
               shadows: [
@@ -2707,16 +3025,14 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     final phoneSheet = !_isLocal;
     // Match verb letter-row panels (#181D22).
     return Container(
-      height: 34,
+      height: _isLocal ? 34 : 42,
       decoration: BoxDecoration(
         color: active ? MobileDesign.accentSoft : const Color(0xFF181D22),
         borderRadius: BorderRadius.circular(8),
         border: Border.all(
           color: pinned
               ? MobileDesign.accentEdge
-              : (active
-                  ? MobileDesign.accentBright
-                  : const Color(0x12FFFFFF)),
+              : (active ? MobileDesign.accentBright : const Color(0x12FFFFFF)),
         ),
       ),
       child: Row(
@@ -2732,12 +3048,11 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
               onChanged: phoneSheet ? null : _onDesktopCustomVerbChanged,
               style: TextStyle(
                 fontFamily: MobileDesign.font,
-                fontSize: 14.5,
+                fontSize: _isLocal ? 14.5 : 17,
                 fontWeight: FontWeight.w500,
                 height: 1.1,
-                color: active
-                    ? const Color(0xFFCFE7F3)
-                    : const Color(0xFFDDE3E8),
+                color:
+                    active ? const Color(0xFFCFE7F3) : const Color(0xFFDDE3E8),
               ),
               cursorColor: MobileDesign.accentBright,
               decoration: const InputDecoration(
@@ -2830,17 +3145,53 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     await prefs.saveBluetoothRemoteCaptionHeight(height);
   }
 
+  // Compact caption body metrics (shared by layout and the fit estimate).
+  static const _captionPadH = 12.0;
+  static const _captionPadV = 6.0;
+  static const _personalityGap = 2.0;
+  static const _captionLineH = 1.3;
+  double get _personalityRowH => _isLocal ? 17.0 : 19.0;
+
+  /// Body height that just fits the caption text, never above [maxH] (the
+  /// user's dragged size). Focused keeps [maxH] so typing has room.
+  double _fitCaptionBodyH({
+    required double width,
+    required double maxH,
+    required bool showPersonality,
+    required bool focused,
+  }) {
+    if (focused || !width.isFinite) return maxH;
+    final painter = TextPainter(
+      text: TextSpan(
+        text: _captionCtrl.text.isEmpty ? ' ' : _captionCtrl.text,
+        style: TextStyle(
+          fontFamily: MobileDesign.font,
+          fontSize: _captionFontSize,
+          fontWeight: FontWeight.w400,
+          height: _captionLineH,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout(maxWidth: math.max(1.0, width - _captionPadH * 2 - 2));
+    final textH = painter.height;
+    painter.dispose();
+    final contentH = _captionPadV * 2 +
+        (showPersonality ? _personalityRowH + _personalityGap : 0) +
+        textH +
+        4; // caret / rounding slack
+    return math.min(maxH, math.max(56.0, contentH));
+  }
 
   Widget _captionPreviewBox(RemoteSessionState s) {
     final focused = _captionFocus.hasFocus;
     final personality = _personalityLabel(s);
     final showPersonality = s.showPersonalityField;
     final focusBoost = focused ? 24.0 : 0.0;
-    // Grip used to sit in a 14px row under the box; absorb it into the body
-    // height so resizing still only moves the caption body (footer stays fixed).
-    const absorbedGrip = 14.0;
-    final bodyH = (_captionBoxHeight + focusBoost + absorbedGrip)
-        .clamp(_captionBoxMinH + absorbedGrip, _captionBoxMaxH + 40 + absorbedGrip);
+    // Resize grip is an invisible strip on the body's bottom edge.
+    const absorbedGrip = 0.0;
+    final bodyH = (_captionBoxHeight + focusBoost + absorbedGrip).clamp(
+        _captionBoxMinH + absorbedGrip, _captionBoxMaxH + 40 + absorbedGrip);
     const chip = Color(0xFF1E242A);
     const captionLabel = Color(0xFF959AA0);
     final borderColor = focused ? MobileDesign.accent : _hairline;
@@ -2858,8 +3209,9 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            height: 32,
-            padding: const EdgeInsets.fromLTRB(14, 0, 8, 0),
+            // Slim header — leaves more room for the verb/roster buttons.
+            height: 26,
+            padding: const EdgeInsets.fromLTRB(14, 0, 6, 0),
             decoration: const BoxDecoration(
               color: _barWash,
               border: Border(
@@ -2878,7 +3230,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontFamily: MobileDesign.font,
-                            fontSize: 10.5,
+                            fontSize: 12,
                             fontWeight: FontWeight.w700,
                             letterSpacing: 1.47,
                             height: 1,
@@ -2934,104 +3286,118 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
                     );
                   },
                   mobile: !_isLocal,
-                  height: 22,
+                  height: 20,
                 ),
               ],
             ),
           ),
-          AnimatedContainer(
-            duration: const Duration(milliseconds: 140),
-            height: bodyH,
-            width: double.infinity,
-            child: Stack(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 20),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (showPersonality) ...[
-                        SizedBox(
-                          height: 20,
-                          child: Row(
-                            children: [
-                              const Text(
-                                'PERSONALITY',
-                                style: TextStyle(
-                                  fontFamily: MobileDesign.font,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 1.4,
-                                  height: 1,
-                                  color: Color(0xFF6A6E73),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  personality.isEmpty ? '—' : personality,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
+          // Shrinks to the caption text (up to the user's dragged height) so
+          // short captions don't leave dead space above the buttons.
+          LayoutBuilder(
+            builder: (context, box) => AnimatedContainer(
+              duration: const Duration(milliseconds: 140),
+              height: _fitCaptionBodyH(
+                width: box.maxWidth,
+                maxH: bodyH,
+                showPersonality: showPersonality,
+                focused: focused,
+              ),
+              width: double.infinity,
+              child: Stack(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      _captionPadH,
+                      _captionPadV,
+                      _captionPadH,
+                      _captionPadV,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (showPersonality) ...[
+                          SizedBox(
+                            height: _personalityRowH,
+                            child: Row(
+                              children: [
+                                Text(
+                                  'PERSONALITY',
                                   style: TextStyle(
                                     fontFamily: MobileDesign.font,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                    color: personality.isEmpty
-                                        ? const Color(0xFF6A6E73)
-                                        : const Color(0xFFE8EEF4),
+                                    fontSize: _isLocal ? 10 : 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 1.4,
+                                    height: 1,
+                                    color: const Color(0xFF6A6E73),
                                   ),
                                 ),
-                              ),
-                            ],
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    personality.isEmpty ? '—' : personality,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontFamily: MobileDesign.font,
+                                      fontSize: _isLocal ? 13 : 15,
+                                      fontWeight: FontWeight.w600,
+                                      color: personality.isEmpty
+                                          ? const Color(0xFF6A6E73)
+                                          : const Color(0xFFE8EEF4),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: _personalityGap),
+                        ],
+                        Expanded(
+                          child: TextField(
+                            controller: _captionCtrl,
+                            focusNode: _captionFocus,
+                            maxLines: null,
+                            expands: true,
+                            textAlignVertical: TextAlignVertical.top,
+                            // iOS shows Done / ✓ on the return key and dismisses (no newline).
+                            keyboardType: TextInputType.text,
+                            textInputAction: TextInputAction.done,
+                            textCapitalization: s.freeformMode
+                                ? TextCapitalization.none
+                                : TextCapitalization.sentences,
+                            cursorColor: MobileDesign.accentBright,
+                            style: TextStyle(
+                              fontFamily: MobileDesign.font,
+                              fontSize: _captionFontSize,
+                              fontWeight: FontWeight.w400,
+                              height: _captionLineH,
+                              color: const Color(0xFFE2E7EC),
+                            ),
+                            decoration: const InputDecoration(
+                              isCollapsed: true,
+                              border: InputBorder.none,
+                              contentPadding: EdgeInsets.zero,
+                            ),
+                            onChanged: _onCaptionEdited,
+                            onEditingComplete: _dismissKeyboard,
+                            onSubmitted: (_) => _dismissKeyboard(),
+                            onTap: () {
+                              // Ensure keyboard + caret when tapping the box.
+                              if (!_captionFocus.hasFocus) {
+                                _captionFocus.requestFocus();
+                              }
+                            },
                           ),
                         ),
-                        const SizedBox(height: 6),
                       ],
-                      Expanded(
-                        child: TextField(
-                          controller: _captionCtrl,
-                          focusNode: _captionFocus,
-                          maxLines: null,
-                          expands: true,
-                          textAlignVertical: TextAlignVertical.top,
-                          // iOS shows Done / ✓ on the return key and dismisses (no newline).
-                          keyboardType: TextInputType.text,
-                          textInputAction: TextInputAction.done,
-                          textCapitalization: s.freeformMode
-                              ? TextCapitalization.none
-                              : TextCapitalization.sentences,
-                          cursorColor: MobileDesign.accentBright,
-                          style: TextStyle(
-                            fontFamily: MobileDesign.font,
-                            fontSize: _captionFontSize,
-                            fontWeight: FontWeight.w400,
-                            height: 1.42,
-                            color: const Color(0xFFE2E7EC),
-                          ),
-                          decoration: const InputDecoration(
-                            isCollapsed: true,
-                            border: InputBorder.none,
-                            contentPadding: EdgeInsets.zero,
-                          ),
-                          onChanged: _onCaptionEdited,
-                          onEditingComplete: _dismissKeyboard,
-                          onSubmitted: (_) => _dismissKeyboard(),
-                          onTap: () {
-                            // Ensure keyboard + caret when tapping the box.
-                            if (!_captionFocus.hasFocus) {
-                              _captionFocus.requestFocus();
-                            }
-                          },
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
-                ),
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 6,
-                  child: Center(
+                  // Hover the box's foot for the resize cursor; no visible bar.
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: 6,
                     child: MouseRegion(
                       cursor: SystemMouseCursors.resizeUpDown,
                       child: GestureDetector(
@@ -3050,33 +3416,11 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
                           unawaited(
                               _persistCaptionBoxHeight(_captionBoxDefaultH));
                         },
-                        child: const Tooltip(
-                          message:
-                              'Drag to resize caption. Double-click to reset.',
-                          waitDuration: Duration(milliseconds: 400),
-                          child: SizedBox(
-                            width: 44,
-                            height: 16,
-                            child: Center(
-                              child: SizedBox(
-                                width: 36,
-                                height: 4,
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    color: Color(0xFF353C43),
-                                    borderRadius:
-                                        BorderRadius.all(Radius.circular(2)),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
                       ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           // Period footer — fixed; resize grip only changes bodyH above.
@@ -3087,6 +3431,10 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
   }
 
   Widget _toolsRow(RemoteSessionState s) {
+    // Phone remote: bigger hit targets + labels (shrink-to-fit per slot).
+    const toolH = 36.0;
+    final toolIcon = _isLocal ? 14.0 : 17.0;
+    final toolFs = _isLocal ? 11.5 : 14.0;
     Widget tool({
       required IconData icon,
       required String label,
@@ -3102,26 +3450,25 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
               onTap: onTap,
               borderRadius: BorderRadius.circular(6),
               child: SizedBox(
-                height: 36,
+                height: toolH,
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Icon(
                       icon,
-                      size: 14,
+                      size: toolIcon,
                       color: onTap == null
                           ? MobileDesign.textSecondary.withValues(alpha: 0.45)
                           : const Color(0xFF959AA0),
                     ),
                     const SizedBox(width: 5),
                     Flexible(
-                      child: Text(
+                      child: _RemoteFitText(
                         label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        minFontSize: 10,
                         style: TextStyle(
                           fontFamily: MobileDesign.font,
-                          fontSize: 11.5,
+                          fontSize: toolFs,
                           fontWeight: FontWeight.w600,
                           color: onTap == null
                               ? MobileDesign.textSecondary
@@ -3145,7 +3492,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     final listMode = _holdVerbUi == 'list';
 
     return Container(
-      height: 36,
+      height: toolH,
       decoration: BoxDecoration(
         color: MobileDesign.panel,
         borderRadius: BorderRadius.circular(9),
@@ -3242,26 +3589,25 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
                   ),
               ],
               child: SizedBox(
-                height: 36,
+                height: toolH,
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Icon(
                       PhosphorIconsRegular.clockCounterClockwise,
-                      size: 13,
+                      size: toolIcon - 1,
                       color: historyEnabled
                           ? const Color(0xFF959AA0)
                           : MobileDesign.textSecondary.withValues(alpha: 0.45),
                     ),
                     const SizedBox(width: 4),
                     Flexible(
-                      child: Text(
+                      child: _RemoteFitText(
                         'History',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        minFontSize: 10,
                         style: TextStyle(
                           fontFamily: MobileDesign.font,
-                          fontSize: 11.5,
+                          fontSize: toolFs,
                           fontWeight: FontWeight.w600,
                           color: historyEnabled
                               ? const Color(0xFFC9D0D6)
@@ -3295,7 +3641,8 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     final reg = s.resolvedRegulationCount.clamp(1, 27);
     final extra = s.resolvedExtraLabel;
     final showHalves = s.supportsHalves && !s.quarterMode;
-    final chips = <({String label, bool selected, Future<void> Function() onTap})>[
+    final chips =
+        <({String label, bool selected, Future<void> Function() onTap})>[
       (
         label: 'Pre',
         selected: s.preGame,
@@ -3325,10 +3672,8 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
       ],
       (
         label: extra,
-        selected: !s.preGame &&
-            !s.postGame &&
-            s.timingHalf == null &&
-            s.inning > reg,
+        selected:
+            !s.preGame && !s.postGame && s.timingHalf == null && s.inning > reg,
         onTap: () => _client.setInning(reg + 1),
       ),
       (
@@ -3338,9 +3683,10 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
       ),
     ];
 
-    // Footer strip of the caption card — matched to the 32px CAPTION header.
+    // Footer strip of the caption card — kept slim (header is 26px) so the
+    // verb/roster buttons below get the height.
     return Container(
-      height: 32,
+      height: _isLocal ? 28 : 30,
       padding: const EdgeInsets.fromLTRB(14, 0, 6, 0),
       decoration: const BoxDecoration(
         color: _barWash,
@@ -3350,13 +3696,13 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
         children: [
           Text(
             s.resolvedPeriodTitle.toUpperCase(),
-            style: const TextStyle(
+            style: TextStyle(
               fontFamily: MobileDesign.font,
-              fontSize: 10,
+              fontSize: _isLocal ? 10 : 11.5,
               fontWeight: FontWeight.w700,
               letterSpacing: 1.4,
               height: 1,
-              color: Color(0xFF6A6E73),
+              color: const Color(0xFF6A6E73),
             ),
           ),
           const SizedBox(width: 8),
@@ -3366,6 +3712,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
                 for (final chip in chips)
                   Expanded(
                     child: _PeriodButton(
+                      large: !_isLocal,
                       label: chip.label,
                       selected: chip.selected,
                       onTap: () => _tapAsync(chip.onTap),
@@ -3405,7 +3752,8 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     }
   }
 
-  static const _dockBtnH = 44.0;
+  // Phone dock trimmed so the verb grid gets the height.
+  double get _dockBtnH => _isLocal ? 44.0 : 40.0;
   static const _dockBtnRadius = 10.0;
 
   Widget _dock(RemoteSessionState s) {
@@ -3514,9 +3862,9 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
           child: Center(
             child: Text(
               label,
-              style: const TextStyle(
+              style: TextStyle(
                 fontFamily: MobileDesign.font,
-                fontSize: 14,
+                fontSize: _isLocal ? 14 : 17,
                 fontWeight: FontWeight.w600,
                 color: MobileDesign.text,
               ),
@@ -3556,9 +3904,9 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
             child: Center(
               child: Text(
                 label,
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: MobileDesign.font,
-                  fontSize: 15,
+                  fontSize: _isLocal ? 15 : 18,
                   fontWeight: FontWeight.w700,
                   color: Colors.white,
                 ),
@@ -3608,53 +3956,8 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     return '$min–$max';
   }
 
-  Widget _rangeLabelRow(String title, {required bool isFirst}) {
-    final ink = MobileDesign.textMuted;
-    final label = Text(
-      title,
-      style: TextStyle(
-        fontFamily: MobileDesign.font,
-        fontSize: 13.5,
-        fontWeight: FontWeight.w600,
-        letterSpacing: 0.4,
-        height: 1,
-        color: ink,
-        fontFeatures: MobileDesign.tabular,
-      ),
-    );
-    final rule = Container(
-      height: 1,
-      decoration: BoxDecoration(
-        color: MobileDesign.text.withValues(alpha: 0.14),
-        boxShadow: [
-          BoxShadow(
-            color: MobileDesign.text.withValues(alpha: 0.28),
-            blurRadius: 6,
-            spreadRadius: 0.5,
-          ),
-        ],
-      ),
-    );
-    return SizedBox(
-      height: _rangeLabelH,
-      child: Padding(
-        padding: EdgeInsets.only(
-          top: isFirst ? 0 : 1,
-          bottom: 1,
-          left: 1,
-          right: 1,
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            label,
-            const SizedBox(width: 6),
-            Expanded(child: rule),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget _rangeLabelRow(String title, {required bool isFirst}) =>
+      _remoteRangeLabelRow(title, isFirst: isFirst, height: _rangeLabelH);
 
   Widget _playerGrid({
     required List<RemotePlayerInfo> players,
@@ -3739,11 +4042,9 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     final pinned = pinnedCode == p.code;
     final goalie = p.isGoalie;
     final short = _playerSurname(p.name);
-    final held =
-        _holdVerbPickerEnabled && _verbList?.player.code == p.code;
-    final numberColor = held
-        ? Colors.white
-        : (on ? _selectedLabel : MobileDesign.text);
+    final held = _holdVerbPickerEnabled && _verbList?.player.code == p.code;
+    final numberColor =
+        held ? Colors.white : (on ? _selectedLabel : MobileDesign.text);
     Color borderColor = Colors.transparent;
     if (held) {
       borderColor = const Color(0xFF8FD3F5);
@@ -3793,9 +4094,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
                     height: 1.05,
                     color: held
                         ? const Color(0xFF9FC7DB)
-                        : (on
-                            ? _selectedName
-                            : const Color(0xFF959AA0)),
+                        : (on ? _selectedName : const Color(0xFF959AA0)),
                   ),
                 ),
                 const SizedBox(height: 1),
@@ -3980,9 +4279,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
           color: fill,
           borderRadius: BorderRadius.circular(radius),
           elevation: held ? 8 : 0,
-          shadowColor: held
-              ? const Color(0x595AC8FA)
-              : Colors.transparent,
+          shadowColor: held ? const Color(0x595AC8FA) : Colors.transparent,
           child: gestures(),
         ),
         if (pinned)
@@ -4424,9 +4721,7 @@ class _AlsoChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: selected
-          ? MobileDesign.accentSoft
-          : const Color(0xFF242B32),
+      color: selected ? MobileDesign.accentSoft : const Color(0xFF242B32),
       borderRadius: BorderRadius.circular(9),
       child: InkWell(
         onTap: onTap,
@@ -4463,6 +4758,84 @@ class _AlsoChip extends StatelessWidget {
   }
 }
 
+/// Rebuilds with mouse-hover state (desktop Big Picture).
+class _HoverBuilder extends StatefulWidget {
+  const _HoverBuilder({required this.builder});
+
+  final Widget Function(bool hovered) builder;
+
+  @override
+  State<_HoverBuilder> createState() => _HoverBuilderState();
+}
+
+class _HoverBuilderState extends State<_HoverBuilder> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: widget.builder(_hovered),
+    );
+  }
+}
+
+/// `[space] verbs` — one entry in the Big Picture key hint strip.
+class _KeyHint extends StatelessWidget {
+  const _KeyHint({
+    required this.keyLabel,
+    required this.action,
+    this.lit = false,
+  });
+
+  final String keyLabel;
+  final String action;
+  final bool lit;
+
+  static const _fade = Duration(milliseconds: 160);
+
+  @override
+  Widget build(BuildContext context) {
+    // Lit = the key was just pressed: the whole hint glows in accent.
+    return AnimatedContainer(
+      duration: _fade,
+      curve: Curves.easeOut,
+      padding: const EdgeInsets.fromLTRB(3, 2, 7, 2),
+      decoration: BoxDecoration(
+        color: lit ? MobileDesign.accentSoft : Colors.transparent,
+        borderRadius: BorderRadius.circular(5),
+        border: Border.all(
+          color: lit ? MobileDesign.accentEdge : Colors.transparent,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AnimatedScale(
+            scale: lit ? 1.12 : 1,
+            duration: _fade,
+            curve: Curves.easeOut,
+            child: _RemoteKbd(keyLabel, lit: lit),
+          ),
+          const SizedBox(width: 6),
+          AnimatedDefaultTextStyle(
+            duration: _fade,
+            style: TextStyle(
+              fontFamily: MobileDesign.font,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.3,
+              color: lit ? MobileDesign.accentBright : const Color(0xFF8A9096),
+            ),
+            child: Text(action),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _RemoteKbd extends StatelessWidget {
   const _RemoteKbd(this.label, {this.lit = false});
 
@@ -4471,39 +4844,168 @@ class _RemoteKbd extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return AnimatedContainer(
+      duration: _KeyHint._fade,
+      curve: Curves.easeOut,
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
       decoration: BoxDecoration(
-        color: lit ? const Color(0x3320313C) : const Color(0xFF1A1F24),
+        color: lit ? MobileDesign.accentBright : const Color(0xFF1A1F24),
         borderRadius: BorderRadius.circular(3),
         border: Border.all(
-          color: lit ? const Color(0x663A6076) : const Color(0x22FFFFFF),
+          color: lit ? MobileDesign.accentBright : const Color(0x22FFFFFF),
         ),
       ),
-      child: Text(
-        label,
+      child: AnimatedDefaultTextStyle(
+        duration: _KeyHint._fade,
         style: TextStyle(
           fontFamily: MobileDesign.font,
           fontSize: 8.5,
           fontWeight: FontWeight.w700,
           letterSpacing: 0.4,
           height: 1.2,
-          color: lit ? MobileDesign.accentBright : const Color(0xFF6A6E73),
+          color: lit ? const Color(0xFF0E181F) : const Color(0xFF8A9096),
         ),
+        child: Text(label),
       ),
     );
   }
 }
 
 /// Pin chip under a TOR / ⚡ / FLA tab — design/mobile Remote verbs page.
+/// Compact pin shown inside a TOR · ⚡ · FLA tab: pin, jersey, name, ✕.
+/// Tapping the body falls through to the tab; ✕ unpins.
+class _TabPin extends StatelessWidget {
+  const _TabPin({
+    required this.label,
+    required this.onUnpin,
+    this.jersey = '',
+    this.large = false,
+  });
+
+  final String label;
+  final String jersey;
+  final VoidCallback onUnpin;
+  final bool large;
+
+  @override
+  Widget build(BuildContext context) {
+    final fs = large ? 12.5 : 11.0;
+    const ink = _PinnedUnderTabChip._pinInk;
+    return LayoutBuilder(
+      builder: (context, box) {
+        // Number only when the surname would be cut off.
+        var showLabel = true;
+        if (jersey.isNotEmpty && box.maxWidth.isFinite) {
+          final scaler = MediaQuery.textScalerOf(context);
+          double w(String t, FontWeight weight) {
+            final tp = TextPainter(
+              text: TextSpan(
+                text: t,
+                style: TextStyle(
+                  fontFamily: MobileDesign.font,
+                  fontSize: fs,
+                  fontWeight: weight,
+                ),
+              ),
+              textDirection: TextDirection.ltr,
+              textScaler: scaler,
+              maxLines: 1,
+            )..layout();
+            final width = tp.width;
+            tp.dispose();
+            return width;
+          }
+
+          final chrome = 5 + (large ? 11 : 9.5) + 3 + 3 + (large ? 22 : 18) + 2;
+          final need =
+              chrome + w(jersey, FontWeight.w700) + w(label, FontWeight.w600);
+          showLabel = need <= box.maxWidth;
+        }
+        return _chip(fs, ink, showLabel);
+      },
+    );
+  }
+
+  Widget _chip(double fs, Color ink, bool showLabel) {
+    return Container(
+      height: large ? 24 : 20,
+      padding: const EdgeInsets.only(left: 5),
+      decoration: BoxDecoration(
+        color: const Color(0xFF16232C),
+        borderRadius: BorderRadius.circular(5),
+        border: Border.all(color: MobileDesign.accentEdge),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(PhosphorIconsFill.pushPin, size: large ? 11 : 9.5, color: ink),
+          const SizedBox(width: 3),
+          if (jersey.isNotEmpty) ...[
+            Text(
+              jersey,
+              style: TextStyle(
+                fontFamily: MobileDesign.font,
+                fontSize: fs,
+                fontWeight: FontWeight.w700,
+                height: 1,
+                color: ink,
+              ),
+            ),
+            if (showLabel) const SizedBox(width: 3),
+          ],
+          if (showLabel || jersey.isEmpty)
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: MobileDesign.font,
+                  fontSize: fs,
+                  fontWeight: FontWeight.w600,
+                  height: 1,
+                  letterSpacing: 0,
+                  color: _PinnedUnderTabChip._label,
+                ),
+              ),
+            ),
+          InkWell(
+            onTap: onUnpin,
+            borderRadius: BorderRadius.circular(4),
+            child: SizedBox(
+              width: large ? 22 : 18,
+              height: large ? 22 : 18,
+              child: Center(
+                child: Text(
+                  '✕',
+                  style: TextStyle(
+                    fontFamily: MobileDesign.font,
+                    fontSize: large ? 10 : 8.5,
+                    fontWeight: FontWeight.w600,
+                    height: 1,
+                    color: ink,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _PinnedUnderTabChip extends StatelessWidget {
   const _PinnedUnderTabChip({
     required this.label,
     required this.onTap,
     required this.onUnpin,
     this.jersey = '',
+    this.large = false,
   });
 
+  /// Phone remote: taller chip, bigger label.
+  final bool large;
   final String jersey;
   final String label;
   final VoidCallback onTap;
@@ -4514,6 +5016,7 @@ class _PinnedUnderTabChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final fs = large ? 15.0 : 11.5;
     return Material(
       color: MobileDesign.accentSoft,
       borderRadius: BorderRadius.circular(6),
@@ -4521,7 +5024,7 @@ class _PinnedUnderTabChip extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(6),
         child: Container(
-          height: 22,
+          height: large ? 30 : 22,
           width: double.infinity,
           padding: const EdgeInsets.fromLTRB(7, 0, 5, 0),
           decoration: BoxDecoration(
@@ -4530,18 +5033,18 @@ class _PinnedUnderTabChip extends StatelessWidget {
           ),
           child: Row(
             children: [
-              const Icon(
+              Icon(
                 PhosphorIconsFill.pushPin,
-                size: 10,
+                size: large ? 13 : 10,
                 color: _pinInk,
               ),
               const SizedBox(width: 4),
               if (jersey.isNotEmpty) ...[
                 Text(
                   jersey,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: MobileDesign.font,
-                    fontSize: 11.5,
+                    fontSize: fs,
                     fontWeight: FontWeight.w700,
                     height: 1,
                     color: _pinInk,
@@ -4554,9 +5057,9 @@ class _PinnedUnderTabChip extends StatelessWidget {
                   label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: MobileDesign.font,
-                    fontSize: 11.5,
+                    fontSize: fs,
                     fontWeight: FontWeight.w600,
                     height: 1,
                     color: _label,
@@ -4567,15 +5070,15 @@ class _PinnedUnderTabChip extends StatelessWidget {
               InkWell(
                 onTap: onUnpin,
                 borderRadius: BorderRadius.circular(4),
-                child: const SizedBox(
-                  width: 16,
-                  height: 16,
+                child: SizedBox(
+                  width: large ? 24 : 16,
+                  height: large ? 24 : 16,
                   child: Center(
                     child: Text(
                       '✕',
                       style: TextStyle(
                         fontFamily: MobileDesign.font,
-                        fontSize: 8.5,
+                        fontSize: large ? 11 : 8.5,
                         fontWeight: FontWeight.w600,
                         height: 1,
                         color: _pinInk,
@@ -4627,9 +5130,9 @@ class _RemotePinBadge extends StatelessWidget {
   }
 }
 
-/// Verb word chip in the full-width A–Z list (Remote verbs page).
-class _VerbWordChip extends StatefulWidget {
-  const _VerbWordChip({
+/// One verb tile in [_VerbIndexList]: the whole tile is the hit target.
+class _VerbTile extends StatefulWidget {
+  const _VerbTile({
     required this.label,
     required this.selected,
     required this.pinned,
@@ -4648,20 +5151,23 @@ class _VerbWordChip extends StatefulWidget {
   final VoidCallback? onSecondaryTap;
 
   @override
-  State<_VerbWordChip> createState() => _VerbWordChipState();
+  State<_VerbTile> createState() => _VerbTileState();
 }
 
-class _VerbWordChipState extends State<_VerbWordChip> {
+class _VerbTileState extends State<_VerbTile> {
   static const _verbInk = Color(0xFFDDE3E8);
   static const _selectedLabel = Color(0xFFCFE7F3);
+
+  /// Same fill as roster number tiles.
+  static const _fill = Color(0xFF242B32);
 
   /// Cmd/Ctrl is often released before [onTap]; capture it on pointer-down.
   bool _cmdPin = false;
 
   void _captureCmd(PointerDownEvent _) {
     final kb = HardwareKeyboard.instance;
-    _cmdPin = widget.onLongPress != null &&
-        (kb.isMetaPressed || kb.isControlPressed);
+    _cmdPin =
+        widget.onLongPress != null && (kb.isMetaPressed || kb.isControlPressed);
   }
 
   void _onTap() {
@@ -4676,23 +5182,14 @@ class _VerbWordChipState extends State<_VerbWordChip> {
   @override
   Widget build(BuildContext context) {
     final selected = widget.selected;
-    final pinnedOnly = widget.pinned && !selected;
-    final Color ink;
-    final FontWeight weight;
-    if (selected) {
-      ink = _selectedLabel;
-      weight = FontWeight.w500;
-    } else {
-      ink = _verbInk;
-      weight = FontWeight.w500;
-    }
     final fs = widget.fontSize;
-    final scale = fs / _VerbIndexList.baseVerbFs;
-    final padH = 5.0 * scale;
-    final padV = 2.5 * scale;
-    final radius = BorderRadius.all(Radius.circular(6 * scale));
+    final radius = BorderRadius.circular(math.min(10.0, fs * 0.55));
+    final Color fill = selected ? MobileDesign.accentSoft : _fill;
+    final Color edge = selected
+        ? MobileDesign.accentBright
+        : (widget.pinned ? MobileDesign.accentEdge : Colors.transparent);
     return Material(
-      color: selected ? MobileDesign.accentSoft : Colors.transparent,
+      color: fill,
       borderRadius: radius,
       child: Listener(
         behavior: HitTestBehavior.opaque,
@@ -4701,33 +5198,66 @@ class _VerbWordChipState extends State<_VerbWordChip> {
         child: InkWell(
           onTap: _onTap,
           onTapCancel: () => _cmdPin = false,
-          // Cmd-click / long-press → pin. Right-click → fave (desktop).
+          // Cmd-click / long-press → pin. Right-click → quick verb (desktop).
           onLongPress: widget.onLongPress,
           onSecondaryTap: widget.onSecondaryTap ?? widget.onLongPress,
           borderRadius: radius,
-          hoverColor: Colors.white.withValues(alpha: 0.05),
-          highlightColor: Colors.white.withValues(alpha: 0.05),
-          splashColor: Colors.white.withValues(alpha: 0.05),
+          hoverColor: Colors.white.withValues(alpha: 0.06),
+          highlightColor: Colors.white.withValues(alpha: 0.08),
+          splashColor: Colors.white.withValues(alpha: 0.06),
           child: Container(
-            padding: EdgeInsets.symmetric(horizontal: padH, vertical: padV),
-            decoration: BoxDecoration(
+            // Foreground border so selection never shifts the layout.
+            foregroundDecoration: BoxDecoration(
               borderRadius: radius,
-              border: selected
-                  ? Border.all(color: MobileDesign.accentBright)
-                  : (pinnedOnly
-                      ? Border.all(color: MobileDesign.accentEdge)
-                      : null),
-            ),
-            child: Text(
-              widget.label,
-              softWrap: false,
-              style: TextStyle(
-                fontFamily: MobileDesign.font,
-                fontSize: fs,
-                fontWeight: weight,
-                height: 20 / 13.5,
-                color: ink,
+              border: Border.all(
+                color: edge,
+                width: selected ? 1.5 : 1,
               ),
+            ),
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: _VerbIndexList._hPad(fs),
+                    ),
+                    child: Center(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (widget.pinned) ...[
+                              Icon(
+                                PhosphorIconsFill.pushPin,
+                                size: fs * _VerbIndexList.pinIconRatio,
+                                color: _PinnedUnderTabChip._pinInk,
+                              ),
+                              SizedBox(
+                                width: fs * _VerbIndexList.pinGapRatio,
+                              ),
+                            ],
+                            Text(
+                              widget.label,
+                              softWrap: false,
+                              // '\n' marks a two-line split from the fit.
+                              maxLines: 2,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontFamily: MobileDesign.font,
+                                fontSize: fs,
+                                fontWeight: FontWeight.w500,
+                                height: 1.2,
+                                color: selected ? _selectedLabel : _verbInk,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
@@ -4800,8 +5330,65 @@ class _RemoteHeaderState {
   final Color ring;
 }
 
-/// Full-width A–Z verb list — one letter row each, alternating row wash.
-/// Shrinks type to keep every verb visible when the panel is short.
+/// Index label + glowing rule above a tile row ("3–20" roster, "A–C" verbs).
+Widget _remoteRangeLabelRow(
+  String title, {
+  required bool isFirst,
+  required double height,
+}) {
+  final ink = MobileDesign.textMuted;
+  final label = Text(
+    title,
+    style: TextStyle(
+      fontFamily: MobileDesign.font,
+      fontSize: 13.5,
+      fontWeight: FontWeight.w600,
+      letterSpacing: 0.4,
+      height: 1,
+      color: ink,
+      fontFeatures: MobileDesign.tabular,
+    ),
+  );
+  final rule = Container(
+    height: 1,
+    decoration: BoxDecoration(
+      color: MobileDesign.text.withValues(alpha: 0.14),
+      boxShadow: [
+        BoxShadow(
+          color: MobileDesign.text.withValues(alpha: 0.28),
+          blurRadius: 6,
+          spreadRadius: 0.5,
+        ),
+      ],
+    ),
+  );
+  return SizedBox(
+    height: height,
+    child: Padding(
+      padding: EdgeInsets.only(
+        top: isFirst ? 0 : 1,
+        bottom: 1,
+        left: 1,
+        right: 1,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          label,
+          const SizedBox(width: 6),
+          Expanded(child: rule),
+        ],
+      ),
+    ),
+  );
+}
+
+/// A–Z verb tiles, laid out like the roster's number index: verbs flow
+/// alphabetically into justified rows that fill the panel, and a vertical
+/// letter rail on the left labels each row's range (A, or A ┆ C) with the
+/// same muted ink and glowing rule as the roster's jersey-range index.
+///
+/// Shared by the phone remote and the Mac's Visual mode (same page).
 class _VerbIndexList extends StatelessWidget {
   const _VerbIndexList({
     required this.verbs,
@@ -4810,7 +5397,18 @@ class _VerbIndexList extends StatelessWidget {
     required this.onTap,
     required this.onLongPress,
     required this.onSecondaryTap,
+    this.trailing,
+    this.columns = 3,
+    this.wrapLongLabels = false,
   });
+
+  /// Grid: long labels may break onto two lines when that allows a
+  /// bigger font than keeping every label on one line.
+  final bool wrapLongLabels;
+
+  /// Extra tile after the last verb (phone: Custom verb). Grid mode puts it
+  /// in the third column's first free slot, else on its own row below.
+  final Widget? trailing;
 
   final List<RemoteVerbInfo> verbs;
   final String? selectedKey;
@@ -4819,139 +5417,343 @@ class _VerbIndexList extends StatelessWidget {
   final ValueChanged<String> onLongPress;
   final ValueChanged<String> onSecondaryTap;
 
-  static const baseVerbFs = 13.5;
-  static const _minVerbFs = 9.0;
-  static const _baseLetterFs = 14.0;
-  static const _baseLetterColW = 28.0;
-  static const _baseRowPadV = 2.0;
-  static const _baseRowPadR = 8.0;
-  static const _baseDotFs = 11.0;
-  static const _letterInk = Color(0xFFFFFFFF);
-  static const _rowWash = Color(0x09FFFFFF); // white @ 3.5%
-  static const _dotInk = Color(0xFF3E464D);
+  static const _minFs = 11.0;
+  static const _maxFs = 22.0;
+  static const _gap = 3.0; // tight so all rows fit without scrolling
+  static const _sidePad = 6.0;
+  static const _railW = 22.0;
+  static const _labelH = 15.0; // matches roster _rangeLabelH
 
-  List<(String, List<RemoteVerbInfo>)> get _groups {
-    final out = <(String, List<RemoteVerbInfo>)>[];
-    String? current;
-    var bucket = <RemoteVerbInfo>[];
+  /// Grid: letter margin left of each column; the letter sits beside the
+  /// first verb of that letter (outside the button).
+  static const _marginW = 20.0;
+
+  /// Grid: column-top letter ranges (off — the margin letters replace them).
+  static const _columnHeaders = false;
+
+  /// Fixed grid columns (like the roster numbers). 0 = justified flow rows.
+  final int columns;
+  int get _columns => columns;
+
+  /// Grid mode always fits the panel; it scrolls only below this (never in
+  /// practice — a last resort for a tiny window).
+  static const _minGridTileH = 12.0;
+  static const _railGap = 4.0;
+
+  /// Tile height must be at least font × this so rows stay easy to hit.
+  static const _tapRatio = 2.3;
+
+  /// Fallback when even the smallest font can't fit: scroll at this height.
+  static const _scrollFs = 14.0;
+  static const _scrollTileH = 40.0;
+
+  static const pinIconRatio = 0.9;
+  static const pinGapRatio = 0.3;
+
+  // Single-entry memo: text measuring only changes with labels / size / pin.
+  static String? _fitKey;
+  static _VerbTileFit? _fitCache;
+
+  static double _hPad(double fs) => fs * 0.7;
+
+  List<_VerbTileItem> get _items {
+    final out = <_VerbTileItem>[];
+    String? letter;
+    var group = -1;
     for (final v in verbs) {
       final label = v.label.trim();
-      final letter = label.isEmpty ? '#' : label[0].toUpperCase();
-      if (current != letter) {
-        if (current != null && bucket.isNotEmpty) {
-          out.add((current, bucket));
-        }
-        current = letter;
-        bucket = <RemoteVerbInfo>[];
+      final l = label.isEmpty ? '#' : label[0].toUpperCase();
+      final start = l != letter;
+      if (start) {
+        letter = l;
+        group++;
       }
-      bucket.add(v);
-    }
-    if (current != null && bucket.isNotEmpty) {
-      out.add((current, bucket));
+      out.add(_VerbTileItem(
+        verb: v,
+        letter: l,
+        group: group,
+        letterStart: start,
+      ));
     }
     return out;
   }
 
-  double _lineHeight(double verbFs) => verbFs * (20 / 13.5) + 5.0 * (verbFs / baseVerbFs);
-
-  double _estimateHeight({
-    required List<(String, List<RemoteVerbInfo>)> groups,
-    required double verbFs,
-    required double maxWidth,
-    required TextScaler textScaler,
-  }) {
-    final scale = verbFs / baseVerbFs;
-    final letterColW = math.max(18.0, _baseLetterColW * scale);
-    final rowPadV = _baseRowPadV * scale;
-    final rowPadR = _baseRowPadR * scale;
-    final padH = 5.0 * scale;
-    final wrapW = math.max(1.0, maxWidth - letterColW - rowPadR);
-    final lineH = _lineHeight(verbFs);
-    final style = TextStyle(
-      fontFamily: MobileDesign.font,
-      fontSize: verbFs,
-      fontWeight: FontWeight.w500,
-      height: 20 / 13.5,
-    );
-    final dotStyle = TextStyle(
-      fontFamily: MobileDesign.font,
-      fontSize: _baseDotFs * scale,
-      fontWeight: FontWeight.w700,
-      height: 1,
-    );
-    final dotPainter = TextPainter(
-      text: TextSpan(text: '·', style: dotStyle),
-      textDirection: TextDirection.ltr,
-      textScaler: textScaler,
-      maxLines: 1,
-    )..layout();
-    final dotW = dotPainter.width;
-
-    var total = 0.0;
-    for (final group in groups) {
-      var lines = 1;
-      var x = 0.0;
-      for (var i = 0; i < group.$2.length; i++) {
-        final painter = TextPainter(
-          text: TextSpan(text: group.$2[i].label, style: style),
-          textDirection: TextDirection.ltr,
-          textScaler: textScaler,
-          maxLines: 1,
-        )..layout();
-        final chipW = painter.width + padH * 2;
-        final unitW = chipW + (i < group.$2.length - 1 ? dotW : 0);
-        if (i == 0) {
-          x = unitW;
-          continue;
-        }
-        if (x + unitW > wrapW + 0.5) {
-          lines++;
-          x = unitW;
-        } else {
-          x += unitW;
-        }
-      }
-      total += rowPadV * 2 + lines * lineH;
+  /// Label widths at 100px; text width scales linearly with font size.
+  List<double> _measure(List<_VerbTileItem> items, TextScaler scaler) {
+    final out = <double>[];
+    for (final item in items) {
+      final p = TextPainter(
+        text: TextSpan(
+          text: item.verb.label,
+          style: const TextStyle(
+            fontFamily: MobileDesign.font,
+            fontSize: 100,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+        textScaler: scaler,
+        maxLines: 1,
+      )..layout();
+      out.add(p.width / 100);
+      p.dispose();
     }
-    return total;
+    return out;
   }
 
-  double _fitVerbFs({
-    required List<(String, List<RemoteVerbInfo>)> groups,
-    required double maxWidth,
-    required double maxHeight,
-    required TextScaler textScaler,
-  }) {
-    if (maxHeight <= 0 || maxWidth <= 0) return baseVerbFs;
-    if (_estimateHeight(
-          groups: groups,
-          verbFs: baseVerbFs,
-          maxWidth: maxWidth,
-          textScaler: textScaler,
-        ) <=
-        maxHeight + 0.5) {
-      return baseVerbFs;
-    }
-    final steps = ((baseVerbFs - _minVerbFs) * 4).round(); // 0.25 px
-    for (var i = 1; i <= steps; i++) {
-      final fs = baseVerbFs - i * 0.25;
-      if (_estimateHeight(
-            groups: groups,
-            verbFs: fs,
-            maxWidth: maxWidth,
-            textScaler: textScaler,
-          ) <=
-          maxHeight + 0.5) {
-        return fs;
+  double _natural(_VerbTileItem item, double unitW, double fs) =>
+      unitW * fs +
+      _hPad(fs) * 2 +
+      (item.verb.key == pinnedKey ? fs * (pinIconRatio + pinGapRatio) : 0);
+
+  List<List<int>> _pack(
+    List<_VerbTileItem> items,
+    List<double> unitW,
+    double fs,
+    double width,
+  ) {
+    final lines = <List<int>>[];
+    var line = <int>[];
+    var x = 0.0;
+    for (var i = 0; i < items.length; i++) {
+      final w = _natural(items[i], unitW[i], fs);
+      final next = line.isEmpty ? w : x + _gap + w;
+      if (line.isNotEmpty && next > width + 0.5) {
+        lines.add(line);
+        line = <int>[i];
+        x = w;
+      } else {
+        line.add(i);
+        x = next;
       }
     }
-    return _minVerbFs;
+    if (line.isNotEmpty) lines.add(line);
+    return lines;
+  }
+
+  _VerbTileFit _fit(
+    List<_VerbTileItem> items,
+    double width,
+    double height,
+    TextScaler scaler,
+  ) {
+    final unitW = _measure(items, scaler);
+    if (_columns > 0) return _fitGrid(items, unitW, width, height, scaler);
+    if (height.isFinite && height > 0) {
+      // Largest font whose rows still leave tall, comfortable tiles.
+      for (var fs = _maxFs; fs >= _minFs; fs -= 0.5) {
+        final lines = _pack(items, unitW, fs, width);
+        final n = lines.length;
+        final tileH = (height - _gap * (n - 1)) / n;
+        if (tileH >= scaler.scale(fs) * _tapRatio) {
+          return _VerbTileFit(fs: fs, lines: lines, unitW: unitW);
+        }
+      }
+    }
+    return _VerbTileFit(
+      fs: _scrollFs,
+      lines: _pack(items, unitW, _scrollFs, width),
+      unitW: unitW,
+      scroll: true,
+    );
+  }
+
+  /// Column start indices (plus the end) that split the list only at letter
+  /// boundaries, picking the split that makes the longest column shortest
+  /// (ties: most even columns). Falls back to plain thirds if a single
+  /// letter group alone would need more than half the panel's rows.
+  List<int> _columnStarts(List<_VerbTileItem> items) {
+    final n = items.length;
+    final cuts = <int>[
+      for (var i = 1; i < n; i++)
+        if (items[i].letterStart) i,
+      n,
+    ];
+    List<int>? best;
+    var bestMax = 1 << 30;
+    var bestSpread = 1 << 30;
+    void consider(List<int> st) {
+      var mx = 0;
+      var mn = 1 << 30;
+      for (var c = 0; c < _columns; c++) {
+        final len = st[c + 1] - st[c];
+        mx = math.max(mx, len);
+        mn = math.min(mn, len);
+      }
+      if (mx < bestMax || (mx == bestMax && mx - mn < bestSpread)) {
+        best = st;
+        bestMax = mx;
+        bestSpread = mx - mn;
+      }
+    }
+
+    if (_columns == 3) {
+      for (final a in cuts) {
+        for (final b in cuts) {
+          if (b < a) continue;
+          consider([0, a, b, n]);
+        }
+      }
+    } else if (_columns == 2) {
+      for (final a in cuts) {
+        consider([0, a, n]);
+      }
+    }
+    final even = (n / _columns).ceil();
+    // Keep group-aligned columns unless they cost more than 2 extra rows.
+    if (best != null && bestMax <= even + 2) return best!;
+    return [for (var c = 0; c <= _columns; c++) math.min(n, c * even)];
+  }
+
+  /// Fixed [_columns] grid: every tile the same width; font is the largest
+  /// that fits the widest label in a column and the row height.
+  _VerbTileFit _fitGrid(
+    List<_VerbTileItem> items,
+    List<double> unitW,
+    double width,
+    double height,
+    TextScaler scaler,
+  ) {
+    // Alphabetical down each column, then across. Columns break only
+    // between letter groups (no letter spills into the next column).
+    final starts = _columnStarts(items);
+    var rows = 0;
+    for (var c = 0; c < _columns; c++) {
+      rows = math.max(rows, starts[c + 1] - starts[c]);
+    }
+    final lines = <List<int>>[
+      for (var r = 0; r < rows; r++)
+        [
+          for (var c = 0; c < _columns; c++)
+            starts[c] + r < starts[c + 1] ? starts[c] + r : -1,
+        ],
+    ];
+    final n = lines.length;
+    final colW = (width - _gap * (_columns - 1)) / _columns - _marginW;
+    var widest = 0.0;
+    for (var i = 0; i < items.length; i++) {
+      final pin =
+          items[i].verb.key == pinnedKey ? pinIconRatio + pinGapRatio : 0;
+      // Text width + side padding (1.4 × fs) per unit of font size.
+      widest = math.max(widest, unitW[i] + pin + 1.4);
+    }
+    // Column headers ("A–F") take one label row + gap off the top.
+    final tileH = height.isFinite
+        ? (height - (_columnHeaders ? _labelH + _gap : 0) - _gap * (n - 1)) / n
+        : 0.0;
+    final scroll = tileH < _minGridTileH;
+    final rowH = scroll ? _scrollTileH : tileH;
+    final fs = [
+      _maxFs,
+      colW / widest,
+      rowH / (scaler.scale(1) * 1.7),
+    ].reduce(math.min).clamp(_minFs, _maxFs).toDouble();
+    if (wrapLongLabels) {
+      final wrapped = _fitWrapped(items, unitW, colW, rowH, scaler);
+      if (wrapped != null && wrapped.fs > fs + 0.25) {
+        return _VerbTileFit(
+          fs: wrapped.fs,
+          lines: lines,
+          unitW: unitW,
+          scroll: scroll,
+          colStarts: starts,
+          labels: wrapped.labels,
+        );
+      }
+    }
+    return _VerbTileFit(
+      fs: fs,
+      lines: lines,
+      unitW: unitW,
+      scroll: scroll,
+      colStarts: starts,
+    );
+  }
+
+  double _unitWidth(String text, TextScaler scaler) {
+    final p = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: const TextStyle(
+          fontFamily: MobileDesign.font,
+          fontSize: 100,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      textScaler: scaler,
+      maxLines: 1,
+    )..layout();
+    final w = p.width / 100;
+    p.dispose();
+    return w;
+  }
+
+  /// Two-line variant: each multi-word label gets its most balanced word
+  /// split; labels that already fit on one line at the chosen size stay
+  /// whole. Returns null when wrapping can't beat [_minFs].
+  ({double fs, List<String> labels})? _fitWrapped(
+    List<_VerbTileItem> items,
+    List<double> unitW,
+    double colW,
+    double rowH,
+    TextScaler scaler,
+  ) {
+    final split = <String?>[];
+    final splitW = <double>[];
+    for (var i = 0; i < items.length; i++) {
+      final words = items[i].verb.label.trim().split(RegExp(r'\s+'));
+      String? best;
+      var bestW = unitW[i];
+      for (var k = 1; k < words.length; k++) {
+        final a = words.sublist(0, k).join(' ');
+        final b = words.sublist(k).join(' ');
+        final w = math.max(_unitWidth(a, scaler), _unitWidth(b, scaler));
+        if (w < bestW) {
+          bestW = w;
+          best = '$a\n$b';
+        }
+      }
+      split.add(best);
+      splitW.add(bestW);
+    }
+    // Two lines of text (1.2 line height) plus breathing room.
+    final hCap = rowH / (scaler.scale(1) * 2.75);
+    double widestFor(double fs) {
+      var widest = 0.0;
+      for (var i = 0; i < items.length; i++) {
+        final pin =
+            items[i].verb.key == pinnedKey ? pinIconRatio + pinGapRatio : 0;
+        final one = unitW[i] + pin + 1.4;
+        final w = one * fs <= colW ? one : splitW[i] + pin + 1.4;
+        widest = math.max(widest, w);
+      }
+      return widest;
+    }
+
+    for (var fs = _maxFs; fs >= _minFs; fs -= 0.25) {
+      if (fs > hCap) continue;
+      if (widestFor(fs) * fs > colW) continue;
+      final labels = <String>[
+        for (var i = 0; i < items.length; i++)
+          () {
+            final pin =
+                items[i].verb.key == pinnedKey ? pinIconRatio + pinGapRatio : 0;
+            final fitsOne = (unitW[i] + pin + 1.4) * fs <= colW;
+            return fitsOne || split[i] == null
+                ? items[i].verb.label
+                : split[i]!;
+          }(),
+      ];
+      return (fs: fs, labels: labels);
+    }
+    return null;
   }
 
   @override
   Widget build(BuildContext context) {
-    final groups = _groups;
-    if (groups.isEmpty) {
+    final items = _items;
+    if (items.isEmpty) {
       return const Center(
         child: Text(
           'No verbs',
@@ -4966,151 +5768,429 @@ class _VerbIndexList extends StatelessWidget {
     final scaler = MediaQuery.textScalerOf(context);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final maxW = constraints.maxWidth;
-        final maxH = constraints.maxHeight;
-        final verbFs = _fitVerbFs(
-          groups: groups,
-          maxWidth: maxW,
-          maxHeight: maxH.isFinite ? maxH : double.infinity,
-          textScaler: scaler,
+        final width = math.max(
+          1.0,
+          constraints.maxWidth -
+              _sidePad * 2 -
+              (_columns > 0 ? 0 : _railW + _railGap),
         );
-        final scale = verbFs / baseVerbFs;
-        final letterFs = _baseLetterFs * scale;
-        final letterColW = math.max(18.0, _baseLetterColW * scale);
-        final rowPadV = _baseRowPadV * scale;
-        final rowPadR = _baseRowPadR * scale;
-        final dotFs = _baseDotFs * scale;
-        final list = Column(
-          mainAxisSize: MainAxisSize.min,
+        final height = constraints.maxHeight;
+        final key = '${width.toStringAsFixed(1)}|${height.toStringAsFixed(1)}|'
+            '${scaler.scale(100)}|$pinnedKey|$_columns|$wrapLongLabels|$_gap|$_minGridTileH|$_labelH|$_marginW|$_columnHeaders|groupcols1|'
+            '${verbs.map((v) => v.label).join('\u0001')}';
+        final _VerbTileFit fit;
+        if (key == _fitKey && _fitCache != null) {
+          fit = _fitCache!;
+        } else {
+          fit = _fit(items, width, height, scaler);
+          _fitKey = key;
+          _fitCache = fit;
+        }
+
+        Widget labeled(int i, Widget row) {
+          if (_columns > 0) return row; // letters live on the tiles
+          final idx = fit.lines[i];
+          // Index the letters that start on this row, so ranges never
+          // overlap when a letter spills over from the row above.
+          final starts = [
+            for (final j in idx)
+              if (items[j].letterStart) items[j].letter,
+          ];
+          final first = starts.isEmpty ? null : starts.first;
+          final last = starts.isEmpty ? null : starts.last;
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                width: _railW,
+                child: first == null
+                    ? const SizedBox.shrink()
+                    : _VerbRailLabel(first: first, last: last!),
+              ),
+              const SizedBox(width: _railGap),
+              Expanded(child: row),
+            ],
+          );
+        }
+
+        // Trailing tile slot: first free row of the last column.
+        var tRow = -1;
+        if (trailing != null &&
+            _columns > 0 &&
+            fit.colStarts.length == _columns + 1) {
+          final lastLen = fit.colStarts[_columns] - fit.colStarts[_columns - 1];
+          if (lastLen < fit.lines.length) tRow = lastLen;
+        }
+        final trailingBelow = trailing != null && tRow < 0;
+        Widget trailingCell() => Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const SizedBox(width: _marginW),
+                Expanded(child: trailing!),
+              ],
+            );
+
+        Widget line(List<int> idx, [int row = -1]) => Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var j = 0; j < math.max(idx.length, _columns); j++) ...[
+                  if (j > 0) const SizedBox(width: _gap),
+                  Expanded(
+                    // Grid: equal columns. Flow: spare width shared in
+                    // proportion to each tile's natural size.
+                    flex: _columns > 0 || j >= idx.length
+                        ? 1
+                        : math.max(
+                            1,
+                            (_natural(items[idx[j]], fit.unitW[idx[j]],
+                                        fit.fs) *
+                                    10)
+                                .round(),
+                          ),
+                    child: j >= idx.length || idx[j] < 0
+                        ? (row == tRow && j == _columns - 1 && tRow >= 0
+                            ? trailingCell()
+                            : const SizedBox.shrink())
+                        : _columns > 0
+                            ? _marginCell(items, idx[j], fit)
+                            : _tile(
+                                items[idx[j]],
+                                fit.fs,
+                                fit.labels.isEmpty ? null : fit.labels[idx[j]],
+                              ),
+                  ),
+                ],
+              ],
+            );
+
+        // Grid: letter range at the top of each column, like the roster's
+        // jersey-range labels ("A–F", "G–P", "P–W").
+        Widget? header;
+        if (_columns > 0 && _columnHeaders) {
+          String range(int c) {
+            final a = fit.colStarts[c];
+            final b = fit.colStarts[c + 1] - 1;
+            if (a > b) return '';
+            final x = items[a].letter;
+            final y = items[b].letter;
+            return x == y ? x : '$x–$y';
+          }
+
+          header = Row(
+            children: [
+              for (var c = 0; c < _columns; c++) ...[
+                if (c > 0) const SizedBox(width: _gap),
+                Expanded(
+                  child: _remoteRangeLabelRow(
+                    range(c),
+                    isFirst: true,
+                    height: _labelH,
+                  ),
+                ),
+              ],
+            ],
+          );
+        }
+
+        if (fit.scroll) {
+          return SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: _sidePad),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (header != null) ...[header, const SizedBox(height: _gap)],
+                for (var i = 0; i < fit.lines.length; i++) ...[
+                  if (i > 0) const SizedBox(height: _gap),
+                  SizedBox(
+                    height: _scrollTileH,
+                    child: labeled(i, line(fit.lines[i], i)),
+                  ),
+                ],
+                if (trailingBelow) ...[
+                  const SizedBox(height: _gap),
+                  SizedBox(height: 30, child: trailing),
+                ],
+              ],
+            ),
+          );
+        }
+        final grid = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            for (var i = 0; i < groups.length; i++)
-              _letterRow(
-                group: groups[i],
-                shaded: i.isOdd,
-                verbFs: verbFs,
-                letterFs: letterFs,
-                letterColW: letterColW,
-                rowPadV: rowPadV,
-                rowPadR: rowPadR,
-                dotFs: dotFs,
-              ),
+            if (header != null) ...[header, const SizedBox(height: _gap)],
+            for (var i = 0; i < fit.lines.length; i++) ...[
+              if (i > 0) const SizedBox(height: _gap),
+              Expanded(child: labeled(i, line(fit.lines[i], i))),
+            ],
+            if (trailingBelow) ...[
+              const SizedBox(height: _gap),
+              SizedBox(height: 30, child: trailing),
+            ],
           ],
         );
-        // Prefer a no-scroll fit; at the floor size, scroll if still tall.
-        if (maxH.isFinite &&
-            _estimateHeight(
-                  groups: groups,
-                  verbFs: verbFs,
-                  maxWidth: maxW,
-                  textScaler: scaler,
-                ) >
-                maxH + 1) {
-          return SingleChildScrollView(child: list);
-        }
-        return Align(
-          alignment: Alignment.topCenter,
-          child: list,
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: _sidePad),
+          child: grid,
         );
       },
     );
   }
 
-  Widget _letterRow({
-    required (String, List<RemoteVerbInfo>) group,
-    required bool shaded,
-    required double verbFs,
-    required double letterFs,
-    required double letterColW,
-    required double rowPadV,
-    required double rowPadR,
-    required double dotFs,
-  }) {
-    return ColoredBox(
-      color: shaded ? _rowWash : Colors.transparent,
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(0, rowPadV, rowPadR, rowPadV),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              width: letterColW,
-              child: Text(
-                group.$1,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontFamily: MobileDesign.font,
-                  fontSize: letterFs,
-                  fontWeight: FontWeight.w800,
-                  height: 25 / 14,
-                  color: _letterInk,
-                  shadows: [
-                    Shadow(
-                      color: Colors.white.withValues(alpha: 0.45),
-                      blurRadius: 8 * (verbFs / baseVerbFs),
-                    ),
-                    Shadow(
-                      color: Colors.white.withValues(alpha: 0.6),
-                      blurRadius: 2 * (verbFs / baseVerbFs),
+  /// Grid cell: letter margin (only on a letter's first verb) + the tile.
+  Widget _marginCell(List<_VerbTileItem> items, int i, _VerbTileFit fit) {
+    final item = items[i];
+    final fs = fit.fs;
+    final n = items.length;
+    final colTop = fit.colStarts.contains(i);
+    final colBottom = fit.colStarts.contains(i + 1) || i == n - 1;
+    // Spine stays inside its column; a group that carries over to the top
+    // of the next column repeats its letter there.
+    final continues =
+        !colBottom && i + 1 < n && items[i + 1].letter == item.letter;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          width: _marginW,
+          child: item.letterStart || colTop
+              ? Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    // Line only when the letter has more than one verb.
+                    if (continues)
+                      Positioned.fill(
+                        right: 4,
+                        child: CustomPaint(
+                          key: const ValueKey('verbBracket'),
+                          painter: _MarginBracketPainter(
+                            above: false,
+                            below: continues,
+                            topCap: false,
+                            letterGap: math.min(17.0, fs * 1.15) * 0.75,
+                            gap: _gap,
+                          ),
+                        ),
+                      ),
+                    Padding(
+                      // Breathing room between the letter and its button.
+                      padding: const EdgeInsets.only(right: 4),
+                      child: Center(
+                        child: Text(
+                          item.letter,
+                          style: TextStyle(
+                            fontFamily: MobileDesign.font,
+                            fontSize: math.min(17.0, fs * 1.15),
+                            fontWeight: FontWeight.w800,
+                            height: 1,
+                            color: Colors.white,
+                            // Same glow as the original A–Z letter column.
+                            shadows: [
+                              Shadow(
+                                color: Colors.white.withValues(alpha: 0.45),
+                                blurRadius: 8,
+                              ),
+                              Shadow(
+                                color: Colors.white.withValues(alpha: 0.6),
+                                blurRadius: 2,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     ),
                   ],
-                ),
-              ),
-            ),
-            Expanded(
-              child: Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  for (var j = 0; j < group.$2.length; j++)
-                    _wordUnit(
-                      group.$2[j],
-                      verbFs: verbFs,
-                      dotFs: dotFs,
-                      showSep: j < group.$2.length - 1,
+                )
+              : Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: CustomPaint(
+                    key: const ValueKey('verbBracket'),
+                    size: Size.infinite,
+                    painter: _MarginBracketPainter(
+                      above: true,
+                      below: continues,
+                      letterGap: 0,
+                      gap: _gap,
                     ),
-                ],
-              ),
-            ),
+                  ),
+                ),
+        ),
+        Expanded(
+          child: _tile(
+            item,
+            fs,
+            fit.labels.isEmpty ? null : fit.labels[i],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _tile(_VerbTileItem item, double fs, [String? label]) {
+    final key = item.verb.key;
+    return _VerbTile(
+      label: label ?? item.verb.label,
+      selected: selectedKey == key,
+      pinned: pinnedKey == key,
+      fontSize: fs,
+      onTap: () => onTap(key),
+      onLongPress: () => onLongPress(key),
+      onSecondaryTap: () => onSecondaryTap(key),
+    );
+  }
+}
+
+/// Vertical index cell for one verb row: "A", or "A" ┆ "C" for a range.
+/// Same ink and glow as the roster's jersey-range rule, turned upright.
+class _VerbRailLabel extends StatelessWidget {
+  const _VerbRailLabel({required this.first, required this.last});
+
+  final String first;
+  final String last;
+
+  @override
+  Widget build(BuildContext context) {
+    Text letter(String l) => Text(
+          l,
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            fontFamily: MobileDesign.font,
+            fontSize: 13.5,
+            fontWeight: FontWeight.w600,
+            height: 1,
+            color: MobileDesign.textMuted,
+          ),
+        );
+    if (first == last) return Center(child: letter(first));
+    final rule = Container(
+      width: 1,
+      decoration: BoxDecoration(
+        color: MobileDesign.text.withValues(alpha: 0.14),
+        boxShadow: [
+          BoxShadow(
+            color: MobileDesign.text.withValues(alpha: 0.28),
+            blurRadius: 6,
+            spreadRadius: 0.5,
+          ),
+        ],
+      ),
+    );
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: SizedBox(
+        height: 44,
+        child: Column(
+          children: [
+            letter(first),
+            const SizedBox(height: 3),
+            Expanded(child: rule),
+            const SizedBox(height: 3),
+            letter(last),
           ],
         ),
       ),
     );
   }
+}
 
-  /// Word + trailing · as one no-wrap unit so wraps never start with a dot.
-  Widget _wordUnit(
-    RemoteVerbInfo verb, {
-    required double verbFs,
-    required double dotFs,
-    required bool showSep,
-  }) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        _VerbWordChip(
-          label: verb.label,
-          selected: selectedKey == verb.key,
-          pinned: pinnedKey == verb.key,
-          fontSize: verbFs,
-          onTap: () => onTap(verb.key),
-          onLongPress: () => onLongPress(verb.key),
-          onSecondaryTap: () => onSecondaryTap(verb.key),
-        ),
-        if (showSep)
-          Text(
-            '·',
-            style: TextStyle(
-              fontFamily: MobileDesign.font,
-              fontSize: dotFs,
-              fontWeight: FontWeight.w700,
-              color: _dotInk,
-              height: 1,
-            ),
-          ),
-      ],
-    );
+/// Filler for the verb-grid letter margin: a thin glowing spine from a
+/// letter down through the rest of its verbs, ending in a small dot.
+class _MarginBracketPainter extends CustomPainter {
+  const _MarginBracketPainter({
+    required this.above,
+    required this.below,
+    required this.letterGap,
+    required this.gap,
+    this.topCap = false,
+  });
+
+  /// First verb of a letter: horizontal cap on the tile's top edge.
+  final bool topCap;
+
+  /// Line comes in from the row above (bridging the row gap).
+  final bool above;
+
+  /// Line continues to the row below.
+  final bool below;
+
+  /// Half-height kept clear around a letter at the centre (0 = no letter).
+  final double letterGap;
+  final double gap;
+
+  // Plain grey line (white letters stay the bright accent).
+  static const _ink = Color(0xFF1F2429);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final x = size.width / 2;
+    final cy = size.height / 2;
+    // A group's last verb: run to the tile's bottom edge and end in a dot.
+    final endY = size.height - 2.5;
+    const topY = 2.5;
+    final top = above ? -gap : cy + letterGap;
+    final bottom = below ? size.height : endY;
+    final line = Paint()
+      ..color = _ink
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round;
+    void seg(Offset a, Offset b) => canvas.drawLine(a, b, line);
+
+    if (topCap) {
+      // Top of the letter's section: cap, then a stub down to the letter.
+      seg(Offset(x - 4, topY), Offset(x + 4, topY));
+      if (cy - letterGap > topY)
+        seg(Offset(x, topY), Offset(x, cy - letterGap));
+    }
+    if (bottom > top) seg(Offset(x, top), Offset(x, bottom));
+    if (!below && letterGap == 0) {
+      // End of the group: a small dot at the tile's bottom edge.
+      canvas.drawCircle(Offset(x, endY), 2.5, Paint()..color = _ink);
+    }
   }
+
+  @override
+  bool shouldRepaint(covariant _MarginBracketPainter old) =>
+      old.above != above ||
+      old.below != below ||
+      old.letterGap != letterGap ||
+      old.gap != gap ||
+      old.topCap != topCap;
+}
+
+class _VerbTileItem {
+  const _VerbTileItem({
+    required this.verb,
+    required this.letter,
+    required this.group,
+    required this.letterStart,
+  });
+
+  final RemoteVerbInfo verb;
+  final String letter;
+  final int group;
+  final bool letterStart;
+}
+
+class _VerbTileFit {
+  const _VerbTileFit({
+    required this.fs,
+    required this.lines,
+    required this.unitW,
+    this.scroll = false,
+    this.colStarts = const [],
+    this.labels = const [],
+  });
+
+  /// Display text per item ('\n' where a long label breaks); empty = labels
+  /// as-is.
+  final List<String> labels;
+
+  final double fs;
+  final List<List<int>> lines;
+  final List<double> unitW;
+  final bool scroll;
+
+  /// Grid: first item index of each column, plus the item count at the end.
+  final List<int> colStarts;
 }
 
 class _PeriodButton extends StatelessWidget {
@@ -5118,8 +6198,10 @@ class _PeriodButton extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onTap,
+    this.large = false,
   });
 
+  final bool large;
   final String label;
   final bool selected;
   final VoidCallback onTap;
@@ -5135,19 +6217,18 @@ class _PeriodButton extends StatelessWidget {
           onTap: onTap,
           borderRadius: BorderRadius.circular(6),
           child: Container(
-            height: 24,
+            height: large ? 26 : 22,
             alignment: Alignment.center,
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(6),
-              border: selected
-                  ? Border.all(color: MobileDesign.accentEdge)
-                  : null,
+              border:
+                  selected ? Border.all(color: MobileDesign.accentEdge) : null,
             ),
             child: Text(
               label,
               style: TextStyle(
                 fontFamily: MobileDesign.font,
-                fontSize: 12.5,
+                fontSize: large ? 15 : 12.5,
                 fontWeight: FontWeight.w600,
                 height: 1,
                 color: selected
@@ -5279,8 +6360,7 @@ class _RemoteCustomVerbSheetState extends State<_RemoteCustomVerbSheet> {
   Widget build(BuildContext context) {
     final inset = MediaQuery.viewInsetsOf(context).bottom;
     final canUseLast = widget.lastCustomVerb.trim().isNotEmpty;
-    final canPin =
-        _ctrl.text.trim().isNotEmpty || canUseLast || _pinned;
+    final canPin = _ctrl.text.trim().isNotEmpty || canUseLast || _pinned;
 
     return Padding(
       padding: EdgeInsets.only(bottom: inset),
@@ -5473,7 +6553,8 @@ class _HoldVerbUiSeg extends StatelessWidget {
             decoration: selected
                 ? BoxDecoration(
                     borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: const Color(0xFF8FD3F5), width: 1),
+                    border:
+                        Border.all(color: const Color(0xFF8FD3F5), width: 1),
                   )
                 : null,
             child: Text(
@@ -5513,6 +6594,7 @@ class _VerbListSession {
   final List<WheelCategory> categories;
   int categoryIndex;
   List<RemoteVerbInfo> verbs;
+
   /// True when opened by a 320 ms hold (still release pins).
   final bool fromHold;
   Offset originGlobal;
@@ -5622,8 +6704,7 @@ class _VerbListOverlayState extends State<_VerbListOverlay>
   }
 
   void _reportGeometry() {
-    final stripBox =
-        _stripKey.currentContext?.findRenderObject() as RenderBox?;
+    final stripBox = _stripKey.currentContext?.findRenderObject() as RenderBox?;
     if (stripBox == null || !stripBox.hasSize) return;
     final stripTopLeft = stripBox.localToGlobal(Offset.zero);
     final stripRect = stripTopLeft & stripBox.size;
@@ -5867,8 +6948,7 @@ class _VerbListOverlayState extends State<_VerbListOverlay>
                                   fingerOn: session.fingerOnStrip &&
                                       !session.fingerOnPencil &&
                                       i == session.categoryIndex,
-                                  onTap: () =>
-                                      widget.onSelectCategory(i),
+                                  onTap: () => widget.onSelectCategory(i),
                                 ),
                               ),
                             ],
@@ -5895,9 +6975,7 @@ class _VerbListOverlayState extends State<_VerbListOverlay>
                                 key: _rowKeys[i],
                                 label: verbs[i].label,
                                 hot: hot == i,
-                                stagger: reduce
-                                    ? 0
-                                    : (i * 12).clamp(0, 96),
+                                stagger: reduce ? 0 : (i * 12).clamp(0, 96),
                                 anim: _anim,
                               ),
                             ],
@@ -5908,8 +6986,7 @@ class _VerbListOverlayState extends State<_VerbListOverlay>
                       Container(
                         height: _hintH,
                         alignment: Alignment.center,
-                        padding:
-                            const EdgeInsets.symmetric(horizontal: 8),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
                         decoration: BoxDecoration(
                           color: const Color(0xFF0E1215),
                           borderRadius: BorderRadius.circular(14),
@@ -6081,9 +7158,8 @@ class _VerbListRow extends StatelessWidget {
                 child: Container(
                   width: hot ? 3 : 1.5,
                   decoration: BoxDecoration(
-                    color: hot
-                        ? const Color(0xFFBDEBFF)
-                        : const Color(0x8C5A8EAB),
+                    color:
+                        hot ? const Color(0xFFBDEBFF) : const Color(0x8C5A8EAB),
                     borderRadius: BorderRadius.circular(2),
                     boxShadow: hot
                         ? const [
@@ -6142,8 +7218,10 @@ class _VerbWheelSession {
   int categoryIndex;
   List<RemoteVerbInfo> verbs;
   bool emptyAddWedge;
+
   /// Double-tap / hold open — overlay owns the pointer afterward.
   final bool sticky;
+
   /// True when opened by a 320 ms hold (still release pins).
   final bool fromHold;
   Offset originGlobal;
@@ -6174,6 +7252,7 @@ class _VerbWheelOverlay extends StatefulWidget {
       onGeometry;
   final ValueChanged<int> onSelectCategory;
   final VoidCallback onEditCategories;
+
   /// When set (sticky / double-tap open), overlay tracks the next pointer.
   final ValueChanged<PointerEvent>? onStickyPointer;
 
@@ -6245,13 +7324,10 @@ class _VerbWheelOverlayState extends State<_VerbWheelOverlay>
     final wheelBox = _wheelKey.currentContext?.findRenderObject() as RenderBox?;
     if (wheelBox == null || !wheelBox.hasSize) return;
     // Paint size includes ring pad; recover the layout scale from design width.
-    const design =
-        (_HudVerbWheelPainter.outerR + 10 + 26) * 2 + 8;
-    final scale =
-        (wheelBox.size.shortestSide / design).clamp(0.01, 10.0);
+    const design = (_HudVerbWheelPainter.outerR + 10 + 26) * 2 + 8;
+    final scale = (wheelBox.size.shortestSide / design).clamp(0.01, 10.0);
     final center = wheelBox.localToGlobal(wheelBox.size.center(Offset.zero));
-    final ringOuter =
-        (_HudVerbWheelPainter.outerR + 10 + 26) * scale;
+    final ringOuter = (_HudVerbWheelPainter.outerR + 10 + 26) * scale;
     final barRect = Rect.fromCenter(
       center: center.translate(0, -ringOuter * 0.55),
       width: ringOuter * 2.2,
@@ -6296,14 +7372,11 @@ class _VerbWheelOverlayState extends State<_VerbWheelOverlay>
           LayoutBuilder(
             builder: (context, constraints) {
               // Fit wheel + ring + hint in the card.
-              const design =
-                  (_HudVerbWheelPainter.outerR + 10 + 26) * 2 + 8;
-              final scale =
-                  (constraints.maxWidth / design).clamp(0.55, 1.0);
+              const design = (_HudVerbWheelPainter.outerR + 10 + 26) * 2 + 8;
+              final scale = (constraints.maxWidth / design).clamp(0.55, 1.0);
               final outer = _HudVerbWheelPainter.outerR * scale;
               final stackSize = design * scale;
-              final wheelCenter =
-                  Offset(stackSize / 2, stackSize / 2);
+              final wheelCenter = Offset(stackSize / 2, stackSize / 2);
 
               final Widget hintChild;
               if (session.fingerOnBar) {
@@ -6380,9 +7453,8 @@ class _VerbWheelOverlayState extends State<_VerbWheelOverlay>
                   Expanded(
                     child: Center(
                       child: ScaleTransition(
-                        scale: reduce
-                            ? const AlwaysStoppedAnimation(1)
-                            : _scale,
+                        scale:
+                            reduce ? const AlwaysStoppedAnimation(1) : _scale,
                         child: FadeTransition(
                           opacity: _crossfade,
                           child: AnimatedBuilder(
@@ -6414,8 +7486,7 @@ class _VerbWheelOverlayState extends State<_VerbWheelOverlay>
                                             for (final c in session.categories)
                                               c.name,
                                           ],
-                                          activeCategory:
-                                              session.categoryIndex,
+                                          activeCategory: session.categoryIndex,
                                           fingerOnPencil:
                                               session.fingerOnPencil,
                                           arcDrawT: _arcDraw.value,
@@ -6670,8 +7741,7 @@ class _HudVerbWheelPainter extends CustomPainter {
       final path = _parallelWedge(cx, cy, R0, R1, a0, a1, gap);
       canvas.drawPath(
         path,
-        Paint()
-          ..color = fingerOnPencil ? _pieceActive : _piece,
+        Paint()..color = fingerOnPencil ? _pieceActive : _piece,
       );
       final mid = (a0 + a1) / 2;
       final px = cx + ((R0 + R1) / 2) * math.sin(mid);
@@ -7485,7 +8555,8 @@ class _WheelCategoryVerbPickerState extends State<_WheelCategoryVerbPicker> {
                 ),
               ),
               TextButton(
-                onPressed: () => Navigator.pop(context, List<String>.from(_order)),
+                onPressed: () =>
+                    Navigator.pop(context, List<String>.from(_order)),
                 child: Text(
                   'Done (${_selected.length}/8)',
                   style: const TextStyle(
@@ -7532,18 +8603,16 @@ class _WheelCategoryVerbPickerState extends State<_WheelCategoryVerbPicker> {
                         ? PhosphorIconsFill.checkCircle
                         : PhosphorIconsRegular.circle,
                     size: 18,
-                    color: on
-                        ? const Color(0xFF7FB4CF)
-                        : MobileDesign.textMuted,
+                    color:
+                        on ? const Color(0xFF7FB4CF) : MobileDesign.textMuted,
                   ),
                   title: Text(
                     v.label,
                     style: TextStyle(
                       fontFamily: MobileDesign.font,
                       fontSize: 14.5,
-                      color: locked
-                          ? MobileDesign.textMuted
-                          : MobileDesign.text,
+                      color:
+                          locked ? MobileDesign.textMuted : MobileDesign.text,
                     ),
                   ),
                 );
@@ -7552,6 +8621,43 @@ class _WheelCategoryVerbPickerState extends State<_WheelCategoryVerbPicker> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Public face of the remote's lettered verb list, so the phone caption
+/// workspace can use the same A–Z margin layout.
+class RemoteVerbIndexList extends StatelessWidget {
+  const RemoteVerbIndexList({
+    super.key,
+    required this.verbs,
+    required this.selectedKey,
+    required this.pinnedKey,
+    required this.onTap,
+    required this.onLongPress,
+    this.columns = 3,
+    this.wrapLongLabels = false,
+  });
+
+  final bool wrapLongLabels;
+  final List<RemoteVerbInfo> verbs;
+  final String? selectedKey;
+  final String? pinnedKey;
+  final ValueChanged<String> onTap;
+  final ValueChanged<String> onLongPress;
+  final int columns;
+
+  @override
+  Widget build(BuildContext context) {
+    return _VerbIndexList(
+      columns: columns,
+      wrapLongLabels: wrapLongLabels,
+      verbs: verbs,
+      selectedKey: selectedKey,
+      pinnedKey: pinnedKey,
+      onTap: onTap,
+      onLongPress: onLongPress,
+      onSecondaryTap: onLongPress,
     );
   }
 }

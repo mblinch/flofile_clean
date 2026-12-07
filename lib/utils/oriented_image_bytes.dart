@@ -48,8 +48,7 @@ Uint8List? _decodeOrientedFileInIsolate(_OrientedDecodeRequest req) {
     final hasExifOrientation = decoded.exif.imageIfd.hasOrientation &&
         decoded.exif.imageIfd.orientation != null &&
         decoded.exif.imageIfd.orientation != 1;
-    var oriented =
-        hasExifOrientation ? img.bakeOrientation(decoded) : decoded;
+    var oriented = hasExifOrientation ? img.bakeOrientation(decoded) : decoded;
 
     final maxWidth = req.maxWidth;
     if (!req.fullRes &&
@@ -84,7 +83,7 @@ class OrientedImageBytes {
   static int _thumbCacheBytes = 0;
   static int _previewCacheBytes = 0;
 
-  static const _cacheVersion = 'macos-ci-srgb-v2';
+  static const _cacheVersion = 'macos-io-srgb-v3';
 
   /// Phone Jetsam budgets (~3GB process limit). Desktop keeps the large
   /// shoot-sized caches.
@@ -228,8 +227,8 @@ class OrientedImageBytes {
     final hit = _readCache(key, thumb: thumb);
     if (hit != null) return hit;
 
-    final isPriority = priority ??
-        (maxWidth == null || maxWidth <= 0 || maxWidth >= 800);
+    final isPriority =
+        priority ?? (maxWidth == null || maxWidth <= 0 || maxWidth >= 800);
     await _acquireDecode(priority: isPriority);
     try {
       final again = _readCache(key, thumb: thumb);
@@ -252,11 +251,14 @@ class OrientedImageBytes {
   /// Decode [jobs] into the cache without returning bytes.
   ///
   /// Stops early when [isCurrent] returns false (folder/index generation).
-  /// Prefetch jobs yield to UI [load]s (priority: false).
+  /// Prefetch jobs yield to UI [load]s (priority: false) unless [priority] is
+  /// set — neighbor previews use it so Save & Next isn't stuck behind a
+  /// whole-folder thumb warm.
   static Future<void> prefetchAll(
     List<OrientedPrefetchJob> jobs, {
     required bool Function() isCurrent,
     void Function(int completed, int total)? onProgress,
+    bool priority = false,
   }) async {
     if (jobs.isEmpty) {
       onProgress?.call(0, 0);
@@ -274,7 +276,8 @@ class OrientedImageBytes {
       final slice = jobs.sublist(i, end);
       await Future.wait([
         for (final job in slice)
-          load(job.path, maxWidth: job.maxWidth, priority: false).whenComplete(() {
+          load(job.path, maxWidth: job.maxWidth, priority: priority)
+              .whenComplete(() {
             completed++;
             onProgress?.call(completed, total);
           }),
@@ -312,9 +315,8 @@ class OrientedImageBytes {
   }) async {
     // `0` / negative = full resolution (no downscale). Null defaults to 4096.
     final fullRes = maxWidth != null && maxWidth <= 0;
-    final maxPx = fullRes
-        ? 16384
-        : (maxWidth != null && maxWidth > 0 ? maxWidth : 4096);
+    final maxPx =
+        fullRes ? 16384 : (maxWidth != null && maxWidth > 0 ? maxWidth : 4096);
 
     if (ColorManagedPreviewChannel.supported) {
       try {

@@ -31,6 +31,7 @@ import 'preferences_shared.dart';
 import 'structure_formula_field.dart';
 import 'structure_iptc_source_dialog.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
+import 'top_toast.dart';
 
 FfTokens _ffOf(BuildContext context) =>
     Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
@@ -2530,7 +2531,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
         allowSkipIfUnchanged: false,
       ));
     }
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context).showTopSnackBar(
       SnackBar(
         content: Text(
           duplicatedCore
@@ -2564,7 +2565,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
         _captionStyleLibrary = lib;
         _selectedSavedStyleId = null;
       });
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text(
             removedName != null
@@ -2576,7 +2577,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text('Could not delete caption style: $e'),
           backgroundColor: Colors.red.shade800,
@@ -2614,7 +2615,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
       _cpWireDefault = nextDefaults[WireStyle.cp];
       _gettyIntlWireDefault = nextDefaults[WireStyle.gettyInternational];
     });
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context).showTopSnackBar(
       const SnackBar(
         content: Text('Saved all caption styles as defaults.'),
         duration: Duration(seconds: 2),
@@ -3762,7 +3763,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
   Future<void> _done() async {
     if (!_prefsLoaded) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         const SnackBar(
           content: Text('Caption layout is still loading — try Done again.'),
           duration: Duration(seconds: 2),
@@ -3785,7 +3786,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
         _appliedOnDone = true;
         if (!mounted) return;
         if (widget.embedded) {
-          ScaffoldMessenger.of(context).showSnackBar(
+          ScaffoldMessenger.of(context).showTopSnackBar(
             SnackBar(
               content: Text(
                 'Using the published ${_wireStyleDropdownLabel(_selectedWire)} caption.',
@@ -3868,7 +3869,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
 
       if (!mounted) return;
       if (widget.embedded) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           const SnackBar(
             content: Text('Caption layout applied.'),
             duration: Duration(seconds: 2),
@@ -3879,7 +3880,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
       Navigator.of(context).pop(toSave);
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text('Could not apply caption layout: $e'),
           backgroundColor: Colors.red.shade800,
@@ -4035,7 +4036,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
           final shouldClose = _closeDialogAfterSaveAs;
           _closeDialogAfterSaveAs = false;
           if (shouldClose && mounted && !widget.embedded) {
-            ScaffoldMessenger.of(context).showSnackBar(
+            ScaffoldMessenger.of(context).showTopSnackBar(
               SnackBar(
                 content: Text(snackMessage),
                 duration: const Duration(seconds: 2),
@@ -4046,7 +4047,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
           }
           break;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text(snackMessage),
           duration: const Duration(seconds: 2),
@@ -4054,7 +4055,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text('Could not save: $e'),
           backgroundColor: Colors.red.shade800,
@@ -8181,7 +8182,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
       });
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text('Could not save: $e'),
           backgroundColor: Colors.red.shade800,
@@ -9778,7 +9779,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
       if (!mounted) return;
       setState(() => _structureHintFlash = false);
     });
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context).showTopSnackBar(
       const SnackBar(
         content: Text('Edit the snippets in Structure below.'),
         duration: Duration(seconds: 2),
@@ -10022,8 +10023,8 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
     _removeSegmentSnippet(index);
     if (!mounted) return;
     final messenger = ScaffoldMessenger.of(context);
-    messenger.hideCurrentSnackBar();
-    messenger.showSnackBar(
+    messenger.hideTopSnackBar();
+    messenger.showTopSnackBar(
       SnackBar(
         duration: const Duration(seconds: 6),
         behavior: SnackBarBehavior.floating,

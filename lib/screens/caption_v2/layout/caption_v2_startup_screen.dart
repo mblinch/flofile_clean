@@ -49,6 +49,7 @@ import 'caption_v2_iptc_dialog.dart';
 import 'iptc_template_editor.dart';
 import 'roster_import_dialog.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
+import '../../../widgets/top_toast.dart';
 
 /// New Session IPTC source — maps onto apply-mode + fill-gaps + elsewhere prefs.
 enum _IptcSourceMode { apply, fill, files }
@@ -2052,7 +2053,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     if (_captionIptcReady) return true;
 
     if (_missingCaptionIptc.isNotEmpty) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      ScaffoldMessenger.maybeOf(context)?.showTopSnackBar(
         const SnackBar(
           content: Text('Missing fields to build caption'),
           duration: Duration(seconds: 4),
@@ -4729,7 +4730,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       final result = await IptcTemplateImportService.importFromPath(filePath);
       if (!mounted) return;
       if (result == null || result.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           const SnackBar(content: Text('No IPTC fields found in that file.')),
         );
         return;
@@ -4748,7 +4749,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       await _persistInlineIptcTemplate();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(content: Text('Could not load template: $e')),
       );
     } finally {
@@ -6405,7 +6406,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
         _captionTemplate = template.copyWith(wireStyle: publishWire);
         _selectedStyleToken = _tokenForWire(publishWire);
       });
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text(
             sportLabel.isEmpty
@@ -6417,7 +6418,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text('Failed to save caption default: $e'),
           backgroundColor: FfTokens.danger,
@@ -8394,6 +8395,14 @@ class _TeamDropdownState extends State<_TeamDropdown> {
     final width = box?.size.width ?? 240;
     _entry = OverlayEntry(
       builder: (context) {
+        // Grow the menu down to near the window bottom so many teams show at
+        // once, capped so it never runs off-screen.
+        final screenH = MediaQuery.sizeOf(context).height;
+        final anchorBottom = box != null && box.attached
+            ? box.localToGlobal(Offset(0, box.size.height)).dy
+            : 0.0;
+        final available = screenH - anchorBottom - 4 - 16;
+        final menuMaxHeight = available.clamp(340.0, 640.0);
         return Stack(
           children: [
             Positioned.fill(
@@ -8410,7 +8419,7 @@ class _TeamDropdownState extends State<_TeamDropdown> {
               offset: const Offset(0, 4),
               child: SizedBox(
                 width: width,
-                child: _menu(),
+                child: _menu(maxHeight: menuMaxHeight),
               ),
             ),
           ],
@@ -8449,13 +8458,13 @@ class _TeamDropdownState extends State<_TeamDropdown> {
     if (notify && wasOpen) widget.onMenuOpenChanged(false);
   }
 
-  Widget _menu() {
+  Widget _menu({double maxHeight = 340}) {
     final favorites = _filterTeams(_menuFavorites);
     final rest = _filterTeams(_menuRest);
     // Search (~40) + list must fit inside FfMenuSurface's maxHeight.
     // Default surface 300 left the Column overflowing by ~22px.
     return FfMenuSurface(
-      maxHeight: 340,
+      maxHeight: maxHeight,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,

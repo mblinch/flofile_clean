@@ -736,7 +736,7 @@ class _VerbListItem extends StatelessWidget {
     if (action == null) return;
     switch (action) {
       case 'pin':
-        controller.toggleVerbPin(verb.key);
+        controller.toggleVerbPin(verb.key, fromMenu: true);
         break;
       case 'favorite':
         await controller.toggleVerbFavorite(verb.key);
@@ -794,7 +794,8 @@ class _VerbListItem extends StatelessWidget {
             onVerbTap();
             controller.selectVerb(verb.key);
           },
-          onPinTap: () => controller.toggleVerbPin(verb.key),
+          onPinTap: () =>
+              controller.toggleVerbPin(verb.key, fromMenu: true),
           onSecondaryTapDown: (details) => _showContextMenu(context, details),
         ),
         if (selected)

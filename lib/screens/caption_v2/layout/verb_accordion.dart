@@ -12,6 +12,7 @@ import '../widgets/celebration_dropdown.dart';
 import '../widgets/verb_tile.dart';
 import 'caption_v2_verb_editor.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
+import '../widgets/pin_mode_button.dart';
 
 /// Favorites stays first and All stays last. Everything else keeps saved order.
 List<String> verbCategoriesForDisplay(Iterable<String> categories) {
@@ -2150,12 +2151,14 @@ class _PinnedVerbSlot extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(
-            hasVerb ? PhosphorIconsFill.pushPin : PhosphorIconsRegular.pushPin,
-            size: 10,
-            color: FfTokens.pinned,
-          ),
-          const SizedBox(width: 8),
+          if (hasVerb) ...[
+            const Icon(
+              PhosphorIconsFill.pushPin,
+              size: 10,
+              color: FfTokens.pinned,
+            ),
+            const SizedBox(width: 8),
+          ],
           Expanded(
             child: hasVerb
                 ? CmdClick(
@@ -2186,30 +2189,14 @@ class _PinnedVerbSlot extends StatelessWidget {
                       ),
                     ),
                   )
-                // Pin icon already leads the bar; hint is just CMD + click.
-                : const Align(
+                // Empty: header pin button → pin mode (next verb tap pins).
+                : Align(
                     alignment: Alignment.centerLeft,
-                    child: Row(
-                      children: [
-                        Text(
-                          'CMD+',
-                          maxLines: 1,
-                          softWrap: false,
-                          style: TextStyle(
-                            fontFamily: FfTokens.labelFamily,
-                            fontWeight: FontWeight.w400,
-                            fontSize: 12,
-                            height: 1.0,
-                            color: FfTokens.pinnedHint,
-                          ),
-                        ),
-                        SizedBox(width: 1),
-                        PhosphorIcon(
-                          PhosphorIconsRegular.mouseLeftClick,
-                          size: 14,
-                          color: FfTokens.pinnedHint,
-                        ),
-                      ],
+                    child: PinModeButton(
+                      noun: 'verb',
+                      active: controller.isPinModeFor(PinModeTarget.verb),
+                      onTap: () =>
+                          controller.togglePinMode(PinModeTarget.verb),
                     ),
                   ),
           ),
@@ -2550,7 +2537,7 @@ class _AccordionVerbRowState extends State<_AccordionVerbRow> {
         await controller.toggleVerbFavorite(verb.key);
         break;
       case 'pin':
-        controller.toggleVerbPin(verb.key);
+        controller.toggleVerbPin(verb.key, fromMenu: true);
         break;
       case 'edit':
         widget.onEditVerb(verb.key);

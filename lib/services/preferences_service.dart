@@ -273,8 +273,8 @@ class PreferencesService {
   /// Remote / Big Picture caption box height (px).
   static const String _keyBluetoothRemoteCaptionHeight =
       'bluetooth_remote_caption_height';
-  static const double bluetoothRemoteCaptionHeightDefault = 168;
-  static const double bluetoothRemoteCaptionHeightMin = 110;
+  static const double bluetoothRemoteCaptionHeightDefault = 140;
+  static const double bluetoothRemoteCaptionHeightMin = 90;
   static const double bluetoothRemoteCaptionHeightMax = 320;
 
   static const String _keyBluetoothRemoteRememberedHostName =
@@ -407,6 +407,11 @@ class PreferencesService {
 
   /// Bumped when FTP profiles or the current profile are saved.
   final ValueNotifier<int> ftpProfilesRevision = ValueNotifier<int>(0);
+
+  /// Profiles whose password could not be stored in the Keychain and is still
+  /// in the plain settings file. Retried on every load and save.
+  final ValueNotifier<Set<String>> ftpPasswordsOutsideKeychain =
+      ValueNotifier<Set<String>>(const {});
 
   /// Bumped when the jersey OCR preference is saved.
   final ValueNotifier<int> jerseyOcrRevision = ValueNotifier<int>(0);
@@ -728,6 +733,32 @@ class PreferencesService {
     );
   }
 
+  /// Big Picture keyboard hints, per key (`space`, `tab`). Big Picture stores
+  /// 999 when the user taps Hide; [resetBigPictureKeyHints] shows them again.
+  static const String _keyBigPictureKeyHintUses = 'big_picture_key_hint_uses_';
+  static const int keyHintLearnedUses = 3;
+  static const List<String> keyHintKeys = ['space', 'tab'];
+
+  Future<Map<String, int>> getBigPictureKeyHintUses() async {
+    final prefs = await _getPrefs();
+    return {
+      for (final k in keyHintKeys)
+        k: prefs.getInt('$_keyBigPictureKeyHintUses$k') ?? 0,
+    };
+  }
+
+  Future<void> saveBigPictureKeyHintUses(String key, int uses) async {
+    final prefs = await _getPrefs();
+    await prefs.setInt('$_keyBigPictureKeyHintUses$key', uses);
+  }
+
+  Future<void> resetBigPictureKeyHints() async {
+    final prefs = await _getPrefs();
+    for (final k in keyHintKeys) {
+      await prefs.remove('$_keyBigPictureKeyHintUses$k');
+    }
+  }
+
   /// Phone remote: `wheel` (default) or `list` for the hold/double-tap verb picker.
   Future<String> getBluetoothRemoteHoldVerbUi() async {
     final prefs = await _getPrefs();
@@ -746,7 +777,10 @@ class PreferencesService {
 
   Future<double> getBluetoothRemoteCaptionHeight() async {
     final prefs = await _getPrefs();
-    final raw = prefs.getDouble(_keyBluetoothRemoteCaptionHeight);
+    var raw = prefs.getDouble(_keyBluetoothRemoteCaptionHeight);
+    // 168 was the old default (before the compact caption box) — treat it as
+    // unset so existing installs pick up the new, shorter default.
+    if (raw == 168) raw = null;
     return (raw ?? bluetoothRemoteCaptionHeightDefault).clamp(
       bluetoothRemoteCaptionHeightMin,
       bluetoothRemoteCaptionHeightMax,
@@ -1677,6 +1711,12 @@ class PreferencesService {
       }
     }
     await store.retainOnly(profiles.keys);
+    ftpPasswordsOutsideKeychain.value = {
+      for (final entry in profiles.entries)
+        if (!storedInKeychain.contains(entry.key) &&
+            (entry.value['password']?.toString() ?? '').isNotEmpty)
+          entry.key,
+    };
     final toStore = profiles.map((name, data) {
       final copy = Map<String, dynamic>.from(data);
       if (storedInKeychain.contains(name)) copy.remove('password');
@@ -1752,6 +1792,12 @@ class PreferencesService {
       });
       await prefs.setString(_keyFtpProfiles, json.encode(toStore));
     }
+    ftpPasswordsOutsideKeychain.value = {
+      for (final entry in hydrated.entries)
+        if (!confirmedInKeychain.contains(entry.key) &&
+            (entry.value['password']?.toString() ?? '').isNotEmpty)
+          entry.key,
+    };
     return hydrated;
   }
 

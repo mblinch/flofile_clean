@@ -6,6 +6,7 @@ import '../theme/ff_tokens.dart';
 import 'app_styled_dialogs.dart';
 import 'photographer_name_field.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
+import 'top_toast.dart';
 
 enum _NameSort { first, last }
 
@@ -348,7 +349,7 @@ class _CameraSerialDialogState extends State<CameraSerialDialog> {
 
   void _showSnackBar(String message, {bool isError = false}) {
     final t = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context).showTopSnackBar(
       SnackBar(
         content: Text(message),
         backgroundColor: isError ? FfTokens.danger : t.accent,

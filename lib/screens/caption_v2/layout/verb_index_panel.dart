@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
@@ -13,6 +14,7 @@ import '../data/caption_v2_controller.dart';
 import '../data/effective_verb_catalog.dart';
 import 'caption_v2_verb_editor.dart';
 import 'verb_accordion.dart';
+import '../widgets/pin_mode_button.dart';
 
 /// Motion system from Verb Index v3 / Verb Panel Polish.
 const _kEase = Cubic(0.2, 0.8, 0.2, 1);
@@ -24,6 +26,7 @@ const _kDimVerb = Color(0xFF454C52);
 const _kDimLetter = Color(0xFF2F363C);
 const _kFilterDim = Color(0xFF5A6168);
 const _kDot = Color(0xFF3A4148);
+
 /// Inter-verb separator sizes — stars on Quick strip, dots on A–Z rows.
 const _kSepStarSize = 7.0;
 const _kSepDotSize = 3.0;
@@ -34,6 +37,7 @@ const _kSelectedFill = Color(0xFF20313C);
 const _kSelectedEdge = Color(0xFF3A6076);
 const _kGold = Color(0xFFE8C547);
 const _kGoldInk = Color(0xFF1A1606);
+
 /// Index letter ink — matches roster jersey numbers.
 const _kLetterInk = Color(0xFFF2F6FA);
 const _kDivider = Color(0x0FE8EEF4); // ~.06
@@ -46,6 +50,10 @@ const _kLetterColW = 34.0;
 const _kLetterColGap = 2.0;
 const _kListSidePad = 10.0;
 const _kRowSidePad = 6.0;
+
+/// Space under the last letter row; CUSTOM adds its own 6px above it.
+const _kListBottomPad = 2.0;
+
 /// Match player-lane header height ([_RosterTopBar.barHeight] = 36).
 const _kTopBarH = 36.0;
 
@@ -242,7 +250,10 @@ VerbMatchScore? scoreVerbMatch(String label, String query) {
     var j = 0;
     p = 0;
     for (final w in words) {
-      if (j < s.length && !_kFiller.contains(w) && w.isNotEmpty && w[0] == s[j]) {
+      if (j < s.length &&
+          !_kFiller.contains(w) &&
+          w.isNotEmpty &&
+          w[0] == s[j]) {
         hl.add((p, 1));
         j++;
       }
@@ -333,6 +344,20 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
   Size? _lastListSize;
   bool _fitScheduled = false;
 
+  /// How far the unscaled index runs past its box (0 when it fits).
+  /// Reported by [_ScaleToFitHeight] so Fit can shrink type to match.
+  double _fitOverflow = 0;
+  double _fitScale = 1;
+  String? _lastContentSig;
+
+  void _onFitReport(double overflow, double scale) {
+    final changed = (overflow - _fitOverflow).abs() > 0.5 ||
+        (scale - _fitScale).abs() > 0.005;
+    _fitOverflow = overflow;
+    _fitScale = scale;
+    if (changed && overflow > 0.5) _scheduleFitToBox();
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -396,8 +421,8 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
   void _updateScrollFade() {
     if (!_scroll.hasClients) return;
     final pos = _scroll.position;
-    final next = pos.maxScrollExtent > 2 &&
-        pos.pixels < pos.maxScrollExtent - 2;
+    final next =
+        pos.maxScrollExtent > 2 && pos.pixels < pos.maxScrollExtent - 2;
     if (next != _canScrollDown) {
       setState(() => _canScrollDown = next);
     }
@@ -472,10 +497,10 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
     final gap = _visualGap();
     if (gap == null) return null;
     final nowH = simulate(fromFont);
-    final overflow = _scroll.position.maxScrollExtent;
+    final overflow = math.max(_scroll.position.maxScrollExtent, _fitOverflow);
     // Keep a cushion under the last letter so W / last chips never kiss
     // or clip under CUSTOM on short windows.
-    const safety = 12.0;
+    const safety = 4.0;
     // A positive gap is empty space to grow into. Once the list scrolls,
     // it is too tall by [overflow]; ignoring that kept Fit from shrinking.
     final double budget;
@@ -561,7 +586,7 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
     for (final col in columns) {
       h = math.max(h, columnHeight(col));
     }
-    return h + 10; // ListView bottom padding / last-row cushion
+    return h + _kListBottomPad; // ListView bottom padding
   }
 
   double _estimateIndexGroupHeight({
@@ -664,8 +689,7 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
     }
   }
 
-  GlobalKey _keyFor(String id) =>
-      _verbKeys.putIfAbsent(id, GlobalKey.new);
+  GlobalKey _keyFor(String id) => _verbKeys.putIfAbsent(id, GlobalKey.new);
 
   void _onFilterChanged() {
     _recomputeMatches();
@@ -721,8 +745,7 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
     var list = byKey.values.toList()
       ..sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()));
     // Faves (star): hide non-favorites entirely.
-    if (applyHideOthers &&
-        c.verbIndexFilterMode == VerbIndexFilterMode.faves) {
+    if (applyHideOthers && c.verbIndexFilterMode == VerbIndexFilterMode.faves) {
       list = [
         for (final verb in list)
           if (_verbMatchesFilter(verb)) verb,
@@ -847,8 +870,11 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
     final verbBox = ctx.findRenderObject() as RenderBox?;
     final listBox = listCtx.findRenderObject() as RenderBox?;
     if (verbBox == null || listBox == null || !verbBox.hasSize) return;
-    final origin = verbBox.localToGlobal(Offset.zero, ancestor: listBox);
-    final next = origin & verbBox.size;
+    // Through any scale-to-fit transform, so the pill matches what's drawn.
+    final next = MatrixUtils.transformRect(
+      verbBox.getTransformTo(listBox),
+      Offset.zero & verbBox.size,
+    );
     final fresh = !_pillVisible;
     setState(() {
       _pillSnap = fresh;
@@ -878,9 +904,8 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
     final fs = c.verbIndexFontSize;
     final filter = c.verbIndexFilterMode;
     final hide = c.verbIndexHideOthers;
-    final changed = _lastFs != fs ||
-        _lastFilterMode != filter ||
-        _lastHideOthers != hide;
+    final changed =
+        _lastFs != fs || _lastFilterMode != filter || _lastHideOthers != hide;
     if (!force && !changed) return;
     _lastFs = fs;
     _lastFilterMode = filter;
@@ -920,7 +945,7 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
         await c.toggleQuickVerb(verb.key);
         break;
       case 'pin':
-        c.toggleVerbPin(verb.key);
+        c.toggleVerbPin(verb.key, fromMenu: true);
         break;
       case 'edit':
         await showCaptionV2VerbEditor(context, c, verb.key);
@@ -1015,6 +1040,8 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
   }
 
   Future<void> _pick(EffectiveVerb verb, {Offset? origin}) async {
+    // Header 📌 pin mode: this tap pins instead of picking.
+    if (c.consumePinModeVerb(verb.key)) return;
     _undo = _UndoSnap(
       selectedVerb: c.selectedVerb,
       history: List<String>.from(c.verbIndexHistory),
@@ -1110,6 +1137,7 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
         !HardwareKeyboard.instance.isShiftPressed &&
         key == LogicalKeyboardKey.keyF &&
         !widget.filterFocusNode.hasFocus) {
+      c.noteShortcutUsed(ShortcutTip.verbFaves);
       unawaited(c.cycleVerbIndexFilterMode());
       return true;
     }
@@ -1336,8 +1364,7 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
     var bestDist = double.infinity;
     for (final key in poolKeys) {
       if (key == _focusKey) continue;
-      final box =
-          _keyFor(key).currentContext?.findRenderObject() as RenderBox?;
+      final box = _keyFor(key).currentContext?.findRenderObject() as RenderBox?;
       if (box == null || !box.hasSize) continue;
       final r = box.localToGlobal(Offset.zero) & box.size;
       final ddx = r.center.dx - cx;
@@ -1384,258 +1411,284 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
 
         _scheduleDots();
 
-        return Listener(
-          onPointerMove: (_) {
-            if (_keyboardMode) setState(() => _keyboardMode = false);
-          },
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: CustomPaint(painter: _NoisePainter()),
+        // Re-fit when the set of verbs or grouping changes, not just on resize.
+        final sig = '${c.verbIndexSortByCategory}|${c.verbIndexFilterMode}|'
+            '$searching|${verbs.map((v) => v.label).join('\u0001')}';
+        if (_lastContentSig != null && sig != _lastContentSig) {
+          _scheduleFitToBox();
+        }
+        _lastContentSig = sig;
+
+        return PinModeFrame(
+          active: c.isPinModeFor(PinModeTarget.verb),
+          radius: 10,
+          child: Listener(
+            onPointerMove: (_) {
+              if (_keyboardMode) setState(() => _keyboardMode = false);
+            },
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: CustomPaint(painter: _NoisePainter()),
+                  ),
                 ),
-              ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(
-                    child: NotificationListener<SizeChangedLayoutNotification>(
-                      onNotification: (_) {
-                        _scheduleDots(force: true);
-                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                          _updateScrollFade();
-                          final box = _listKey.currentContext
-                              ?.findRenderObject() as RenderBox?;
-                          if (box != null && box.hasSize) {
-                            _onListSizeMaybeChanged(box.size);
-                          }
-                        });
-                        return false;
-                      },
-                      child: SizeChangedLayoutNotifier(
-                        child: RepaintBoundary(
-                          key: _listKey,
-                          child: Stack(
-                            children: [
-                              // Pill behind verbs — keyboard focus only.
-                              if (_pillRect != null && _keyboardMode)
-                                AnimatedPositioned(
-                                  duration:
-                                      _pillSnap ? Duration.zero : _kPillMs,
-                                  curve: _kEase,
-                                  left: _pillRect!.left,
-                                  top: _pillRect!.top,
-                                  width: _pillRect!.width,
-                                  height: _pillRect!.height,
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child:
+                          NotificationListener<SizeChangedLayoutNotification>(
+                        onNotification: (_) {
+                          _scheduleDots(force: true);
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            _updateScrollFade();
+                            final box = _listKey.currentContext
+                                ?.findRenderObject() as RenderBox?;
+                            if (box != null && box.hasSize) {
+                              _onListSizeMaybeChanged(box.size);
+                            }
+                          });
+                          return false;
+                        },
+                        child: SizeChangedLayoutNotifier(
+                          child: RepaintBoundary(
+                            key: _listKey,
+                            child: Stack(
+                              children: [
+                                // Pill behind verbs — keyboard focus only.
+                                if (_pillRect != null && _keyboardMode)
+                                  AnimatedPositioned(
+                                    duration:
+                                        _pillSnap ? Duration.zero : _kPillMs,
+                                    curve: _kEase,
+                                    left: _pillRect!.left,
+                                    top: _pillRect!.top,
+                                    width: _pillRect!.width,
+                                    height: _pillRect!.height,
+                                    child: IgnorePointer(
+                                      child: AnimatedOpacity(
+                                        duration:
+                                            const Duration(milliseconds: 60),
+                                        opacity: _pillVisible ? 1 : 0,
+                                        child: DecoratedBox(
+                                          decoration: BoxDecoration(
+                                            color: _kPill,
+                                            borderRadius:
+                                                BorderRadius.circular(7),
+                                            boxShadow: [
+                                              const BoxShadow(
+                                                color: Color(0x1AE8EEF4),
+                                                blurRadius: 0,
+                                                spreadRadius: 1,
+                                              ),
+                                              if (_keyboardMode)
+                                                BoxShadow(
+                                                  color: FfTokens.accentHover
+                                                      .withValues(alpha: 1),
+                                                  blurRadius: 0,
+                                                  spreadRadius: 1.5,
+                                                ),
+                                              if (_keyboardMode)
+                                                BoxShadow(
+                                                  color: FfTokens.nocturneAc
+                                                      .withValues(alpha: 0.20),
+                                                  blurRadius: 0,
+                                                  spreadRadius: 3,
+                                                ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                Positioned.fill(
+                                  child: LayoutBuilder(
+                                    builder: (context, box) =>
+                                        ScrollConfiguration(
+                                      behavior: ScrollConfiguration.of(context)
+                                          .copyWith(scrollbars: false),
+                                      child: ListView(
+                                        controller: _scroll,
+                                        padding: const EdgeInsets.fromLTRB(
+                                          _kListSidePad,
+                                          8,
+                                          _kListSidePad,
+                                          _kListBottomPad,
+                                        ),
+                                        clipBehavior: Clip.none,
+                                        children: [
+                                          if (searching && _matchKeys.isEmpty)
+                                            _EmptyMatches(
+                                              query: widget
+                                                  .filterController.text
+                                                  .trim(),
+                                              onAdd: () {
+                                                final raw = widget
+                                                    .filterController.text
+                                                    .trim();
+                                                if (raw.isNotEmpty) {
+                                                  widget.onAddCustom?.call(raw);
+                                                }
+                                              },
+                                            )
+                                          else if (verbs.isEmpty &&
+                                              c.verbIndexFilterMode ==
+                                                  VerbIndexFilterMode.faves)
+                                            const Padding(
+                                              padding: EdgeInsets.fromLTRB(
+                                                12,
+                                                28,
+                                                12,
+                                                12,
+                                              ),
+                                              child: Text(
+                                                'No favorites yet — right-click a verb to add one',
+                                                textAlign: TextAlign.center,
+                                                style: TextStyle(
+                                                  fontFamily:
+                                                      FfTokens.fontFamily,
+                                                  fontSize: 13,
+                                                  fontWeight: FontWeight.w500,
+                                                  color: FfTokens.nocturneT3,
+                                                ),
+                                              ),
+                                            )
+                                          else if (verbs.isEmpty &&
+                                              c.verbIndexFilterMode ==
+                                                  VerbIndexFilterMode.mostUsed)
+                                            const Padding(
+                                              padding: EdgeInsets.fromLTRB(
+                                                12,
+                                                28,
+                                                12,
+                                                12,
+                                              ),
+                                              child: Text(
+                                                'No usage yet — save captions to rank verbs',
+                                                textAlign: TextAlign.center,
+                                                style: TextStyle(
+                                                  fontFamily:
+                                                      FfTokens.fontFamily,
+                                                  fontSize: 13,
+                                                  fontWeight: FontWeight.w500,
+                                                  color: FfTokens.nocturneT3,
+                                                ),
+                                              ),
+                                            )
+                                          else if (verbs.isNotEmpty ||
+                                              searching)
+                                            _ScaleToFitHeight(
+                                              // Box minus ListView top/bottom pad.
+                                              maxHeight: box.maxHeight -
+                                                  8 -
+                                                  _kListBottomPad,
+                                              onReport: _onFitReport,
+                                              child: _VerbIndexGroupGrid(
+                                                groups: groups,
+                                                categoryMode:
+                                                    c.verbIndexSortByCategory,
+                                                dens: dens,
+                                                fs: fs,
+                                                filterMode: searching
+                                                    ? VerbIndexFilterMode.all
+                                                    : c.verbIndexFilterMode,
+                                                selectedKey: c.selectedVerb,
+                                                pinnedKey: c.pinnedVerb,
+                                                focusKey: _focusKey,
+                                                hoveredKey: _hoveredKey,
+                                                hoveredGroup: _hoveredGroup,
+                                                searching: searching,
+                                                scores: _scores,
+                                                altHints: _altHints,
+                                                altBuf: _altBuf,
+                                                codes: codes,
+                                                pressing: _pressing,
+                                                keyFor: _keyFor,
+                                                dotsTick: _dotsTick,
+                                                tierFor: c.verbMostUsedTier,
+                                                onHoverGroup: (g) => setState(
+                                                  () => _hoveredGroup = g,
+                                                ),
+                                                onHoverVerb: (k) {
+                                                  setState(() {
+                                                    _hoveredKey = k;
+                                                    _keyboardMode = false;
+                                                  });
+                                                  _movePillTo(null);
+                                                },
+                                                onLeaveVerb: () {
+                                                  setState(
+                                                      () => _hoveredKey = null);
+                                                  if (!_keyboardMode) {
+                                                    _movePillTo(null);
+                                                  }
+                                                },
+                                                onPick: _pick,
+                                                onToggleFavorite: (v) => widget
+                                                    .onToggleFavorite(v.key),
+                                                onTogglePin: (v) =>
+                                                    c.toggleVerbPin(v.key),
+                                                onContextMenu:
+                                                    _showVerbContextMenu,
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                Positioned(
+                                  left: 0,
+                                  right: 0,
+                                  bottom: 0,
+                                  height: 16,
                                   child: IgnorePointer(
                                     child: AnimatedOpacity(
-                                      duration:
-                                          const Duration(milliseconds: 60),
-                                      opacity: _pillVisible ? 1 : 0,
-                                      child: DecoratedBox(
+                                      duration: _kUiMs,
+                                      opacity: _canScrollDown ? 1 : 0,
+                                      child: const DecoratedBox(
                                         decoration: BoxDecoration(
-                                          color: _kPill,
-                                          borderRadius:
-                                              BorderRadius.circular(7),
-                                          boxShadow: [
-                                            const BoxShadow(
-                                              color: Color(0x1AE8EEF4),
-                                              blurRadius: 0,
-                                              spreadRadius: 1,
-                                            ),
-                                            if (_keyboardMode)
-                                              BoxShadow(
-                                                color: FfTokens.accentHover
-                                                    .withValues(alpha: 1),
-                                                blurRadius: 0,
-                                                spreadRadius: 1.5,
-                                              ),
-                                            if (_keyboardMode)
-                                              BoxShadow(
-                                                color: FfTokens.nocturneAc
-                                                    .withValues(alpha: 0.20),
-                                                blurRadius: 0,
-                                                spreadRadius: 3,
-                                              ),
-                                          ],
+                                          gradient: LinearGradient(
+                                            begin: Alignment.topCenter,
+                                            end: Alignment.bottomCenter,
+                                            colors: [
+                                              Color(0x00181D22),
+                                              Color(0xFF181D22),
+                                            ],
+                                          ),
                                         ),
                                       ),
                                     ),
                                   ),
                                 ),
-                              Positioned.fill(
-                                child: ScrollConfiguration(
-                                  behavior: ScrollConfiguration.of(context)
-                                      .copyWith(scrollbars: false),
-                                  child: ListView(
-                                    controller: _scroll,
-                                    padding: const EdgeInsets.fromLTRB(
-                                      _kListSidePad,
-                                      8,
-                                      _kListSidePad,
-                                      10,
-                                    ),
-                                    clipBehavior: Clip.none,
-                                    children: [
-                                      if (searching && _matchKeys.isEmpty)
-                                        _EmptyMatches(
-                                          query: widget.filterController.text
-                                              .trim(),
-                                          onAdd: () {
-                                            final raw = widget
-                                                .filterController.text
-                                                .trim();
-                                            if (raw.isNotEmpty) {
-                                              widget.onAddCustom?.call(raw);
-                                            }
-                                          },
-                                        )
-                                      else if (verbs.isEmpty &&
-                                          c.verbIndexFilterMode ==
-                                              VerbIndexFilterMode.faves)
-                                        const Padding(
-                                          padding: EdgeInsets.fromLTRB(
-                                            12,
-                                            28,
-                                            12,
-                                            12,
-                                          ),
-                                          child: Text(
-                                            'No favorites yet — right-click a verb to add one',
-                                            textAlign: TextAlign.center,
-                                            style: TextStyle(
-                                              fontFamily: FfTokens.fontFamily,
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.w500,
-                                              color: FfTokens.nocturneT3,
-                                            ),
-                                          ),
-                                        )
-                                      else if (verbs.isEmpty &&
-                                          c.verbIndexFilterMode ==
-                                              VerbIndexFilterMode.mostUsed)
-                                        const Padding(
-                                          padding: EdgeInsets.fromLTRB(
-                                            12,
-                                            28,
-                                            12,
-                                            12,
-                                          ),
-                                          child: Text(
-                                            'No usage yet — save captions to rank verbs',
-                                            textAlign: TextAlign.center,
-                                            style: TextStyle(
-                                              fontFamily: FfTokens.fontFamily,
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.w500,
-                                              color: FfTokens.nocturneT3,
-                                            ),
-                                          ),
-                                        )
-                                      else if (verbs.isNotEmpty ||
-                                          searching)
-                                        _VerbIndexGroupGrid(
-                                          groups: groups,
-                                          categoryMode:
-                                              c.verbIndexSortByCategory,
-                                          dens: dens,
-                                          fs: fs,
-                                          filterMode: searching
-                                              ? VerbIndexFilterMode.all
-                                              : c.verbIndexFilterMode,
-                                          selectedKey: c.selectedVerb,
-                                          pinnedKey: c.pinnedVerb,
-                                          focusKey: _focusKey,
-                                          hoveredKey: _hoveredKey,
-                                          hoveredGroup: _hoveredGroup,
-                                          searching: searching,
-                                          scores: _scores,
-                                          altHints: _altHints,
-                                          altBuf: _altBuf,
-                                          codes: codes,
-                                          pressing: _pressing,
-                                          keyFor: _keyFor,
-                                          dotsTick: _dotsTick,
-                                          tierFor: c.verbMostUsedTier,
-                                          onHoverGroup: (g) => setState(
-                                            () => _hoveredGroup = g,
-                                          ),
-                                          onHoverVerb: (k) {
-                                            setState(() {
-                                              _hoveredKey = k;
-                                              _keyboardMode = false;
-                                            });
-                                            _movePillTo(null);
-                                          },
-                                          onLeaveVerb: () {
-                                            setState(
-                                                () => _hoveredKey = null);
-                                            if (!_keyboardMode) {
-                                              _movePillTo(null);
-                                            }
-                                          },
-                                          onPick: _pick,
-                                          onToggleFavorite: (v) =>
-                                              widget.onToggleFavorite(v.key),
-                                          onTogglePin: (v) =>
-                                              c.toggleVerbPin(v.key),
-                                          onContextMenu:
-                                              _showVerbContextMenu,
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              Positioned(
-                                left: 0,
-                                right: 0,
-                                bottom: 0,
-                                height: 16,
-                                child: IgnorePointer(
-                                  child: AnimatedOpacity(
-                                    duration: _kUiMs,
-                                    opacity: _canScrollDown ? 1 : 0,
-                                    child: const DecoratedBox(
-                                      decoration: BoxDecoration(
-                                        gradient: LinearGradient(
-                                          begin: Alignment.topCenter,
-                                          end: Alignment.bottomCenter,
-                                          colors: [
-                                            Color(0x00181D22),
-                                            Color(0xFF181D22),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                ],
-              ),
-              if (_shortcutsOpen)
-                Positioned.fill(
-                  child: GestureDetector(
-                    onTap: () => setState(() => _shortcutsOpen = false),
-                    child: const ColoredBox(color: Color(0x66000000)),
-                  ),
+                  ],
                 ),
-              if (_shortcutsOpen)
-                Positioned(
-                  left: 8,
-                  right: 8,
-                  top: 8,
-                  child: _ShortcutsCard(
-                    onClose: () => setState(() => _shortcutsOpen = false),
+                if (_shortcutsOpen)
+                  Positioned.fill(
+                    child: GestureDetector(
+                      onTap: () => setState(() => _shortcutsOpen = false),
+                      child: const ColoredBox(color: Color(0x66000000)),
+                    ),
                   ),
-                ),
-            ],
+                if (_shortcutsOpen)
+                  Positioned(
+                    left: 8,
+                    right: 8,
+                    top: 8,
+                    child: _ShortcutsCard(
+                      onClose: () => setState(() => _shortcutsOpen = false),
+                    ),
+                  ),
+              ],
+            ),
           ),
         );
       },
@@ -1644,6 +1697,153 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
 }
 
 // ── Subwidgets ──────────────────────────────────────────────────────────────
+
+/// Makes the index exactly fill its box: if the child is taller than
+/// [maxHeight] it is laid out wider and scaled down so every letter shows;
+/// if there is spare room it is laid out narrower and scaled up to fill it.
+class _ScaleToFitHeight extends SingleChildRenderObjectWidget {
+  const _ScaleToFitHeight({
+    required this.maxHeight,
+    required this.onReport,
+    required Widget super.child,
+  });
+
+  final double maxHeight;
+
+  /// (unscaled overflow past [maxHeight], applied scale).
+  final void Function(double overflow, double scale) onReport;
+
+  @override
+  _RenderScaleToFitHeight createRenderObject(BuildContext context) =>
+      _RenderScaleToFitHeight(maxHeight: maxHeight, onReport: onReport);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderScaleToFitHeight renderObject,
+  ) {
+    renderObject
+      ..maxHeight = maxHeight
+      ..onReport = onReport;
+  }
+}
+
+class _RenderScaleToFitHeight extends RenderProxyBox {
+  _RenderScaleToFitHeight({
+    required double maxHeight,
+    required this.onReport,
+  }) : _maxHeight = maxHeight;
+
+  void Function(double overflow, double scale) onReport;
+
+  double _maxHeight;
+  set maxHeight(double v) {
+    if (v == _maxHeight) return;
+    _maxHeight = v;
+    markNeedsLayout();
+  }
+
+  /// Most the index may be enlarged to fill spare room under the last row.
+  static const double _kMaxGrow = 1.35;
+
+  double _scale = 1;
+  double _lastOverflow = -1;
+  double _lastScale = -1;
+
+  Matrix4 get _transform => Matrix4.diagonal3Values(_scale, _scale, 1);
+
+  @override
+  void performLayout() {
+    final c = child;
+    final w = constraints.maxWidth;
+    if (c == null || !w.isFinite) {
+      super.performLayout();
+      return;
+    }
+    final maxH = _maxHeight;
+    double layoutAt(double width) {
+      c.layout(BoxConstraints.tightFor(width: width), parentUsesSize: true);
+      return c.size.height;
+    }
+
+    final natural = layoutAt(w);
+    var scale = 1.0;
+    if (maxH > 1 && natural > 0) {
+      // Too tall: lay out wider (fewer wraps) and shrink. Spare room: lay out
+      // narrower and enlarge, up to [_kMaxGrow]. Either way a few passes find
+      // the largest scale where both width and height fit the box.
+      var best = math.min(1.0, maxH / natural);
+      var bestW = w;
+      var s = (maxH / natural).clamp(0.2, _kMaxGrow);
+      for (var i = 0; i < 6; i++) {
+        if ((s - best).abs() < 0.001) break;
+        final lw = w / s;
+        final h = layoutAt(lw);
+        final valid = math.min(s, maxH / h);
+        if (valid > best + 0.0005) {
+          best = valid;
+          bestW = lw;
+        }
+        final ns = (maxH / h).clamp(0.2, _kMaxGrow);
+        if ((ns - s).abs() < 0.002) break;
+        s = ns;
+      }
+      if ((c.size.width - bestW).abs() > 0.01) layoutAt(bestW);
+      scale = math.min(best, maxH / c.size.height);
+      // Re-lay out at the width that fills the box once scaled, so rows reach
+      // the right edge instead of leaving a gap. Wider never wraps more, so
+      // the height still fits at this scale.
+      final fillW = w / scale;
+      if ((c.size.width - fillW).abs() > 0.01) layoutAt(fillW);
+    }
+    _scale = scale;
+    size = constraints.constrain(Size(w, c.size.height * scale));
+
+    final overflow = math.max(0.0, natural - maxH);
+    if ((overflow - _lastOverflow).abs() > 0.5 ||
+        (scale - _lastScale).abs() > 0.005) {
+      _lastOverflow = overflow;
+      _lastScale = scale;
+      final cb = onReport;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (attached) cb(overflow, scale);
+      });
+    }
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final c = child;
+    if (c == null) return;
+    if ((_scale - 1).abs() < 0.0001) {
+      context.paintChild(c, offset);
+      return;
+    }
+    layer = context.pushTransform(
+      needsCompositing,
+      offset,
+      _transform,
+      (ctx, o) => ctx.paintChild(c, o),
+      oldLayer: layer is TransformLayer ? layer as TransformLayer : null,
+    );
+  }
+
+  @override
+  void applyPaintTransform(RenderBox child, Matrix4 transform) {
+    transform.multiply(_transform);
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    final c = child;
+    if (c == null) return false;
+    return result.addWithPaintTransform(
+      transform: _transform,
+      position: position,
+      hitTest: (r, p) => c.hitTest(r, position: p),
+    );
+  }
+}
 
 /// Letter/category groups in a single column (never split on wide screens).
 class _VerbIndexGroupGrid extends StatelessWidget {
@@ -1886,10 +2086,8 @@ class _VerbIndexTopBarState extends State<VerbIndexTopBar>
             : c.verbIndexFilterMode;
         final pinned = c.pinnedVerbDefinition;
         final customPhrase = c.customVerbPhrase.trim();
-        final customPinned =
-            c.customVerbPinned && customPhrase.isNotEmpty;
-        final pinLabel =
-            pinned?.label ?? (customPinned ? customPhrase : null);
+        final customPinned = c.customVerbPinned && customPhrase.isNotEmpty;
+        final pinLabel = pinned?.label ?? (customPinned ? customPhrase : null);
         final searchVisible = _searchOpen || _expand.value > 0;
         final favesOn = mode == VerbIndexFilterMode.faves;
 
@@ -1939,8 +2137,7 @@ class _VerbIndexTopBarState extends State<VerbIndexTopBar>
                           opacity: searchVisible ? 0 : 1,
                           child: _SearchIconButton(
                             hovered: _searchHovered,
-                            onHover: (v) =>
-                                setState(() => _searchHovered = v),
+                            onHover: (v) => setState(() => _searchHovered = v),
                             onTap: () => _openSearch(),
                           ),
                         ),
@@ -1953,6 +2150,10 @@ class _VerbIndexTopBarState extends State<VerbIndexTopBar>
                             child: Center(
                               child: _PinnedSlot(
                                 label: pinLabel,
+                                pinModeActive:
+                                    c.isPinModeFor(PinModeTarget.verb),
+                                onPinMode: () =>
+                                    c.togglePinMode(PinModeTarget.verb),
                                 onSelect: () {
                                   if (pinned != null) {
                                     c.selectVerb(pinned.key);
@@ -1981,6 +2182,7 @@ class _VerbIndexTopBarState extends State<VerbIndexTopBar>
                                 mode: mode,
                                 tight: _tabsTight,
                                 onToggle: (next) {
+                                  c.noteMouseAction(ShortcutTip.verbFaves);
                                   c.setVerbIndexFilterMode(
                                     favesOn ? VerbIndexFilterMode.all : next,
                                   );
@@ -2257,9 +2459,8 @@ class _FilterTabsState extends State<_FilterTabs> {
         Row(
           children: [
             _TabButton(
-              icon: selected
-                  ? PhosphorIconsFill.star
-                  : PhosphorIconsRegular.star,
+              icon:
+                  selected ? PhosphorIconsFill.star : PhosphorIconsRegular.star,
               selected: selected,
               tight: tight,
               fave: true,
@@ -2353,11 +2554,15 @@ class _PinnedSlot extends StatefulWidget {
     this.label,
     this.onSelect,
     this.onUnpin,
+    this.pinModeActive = false,
+    this.onPinMode,
   });
 
   final String? label;
   final VoidCallback? onSelect;
   final VoidCallback? onUnpin;
+  final bool pinModeActive;
+  final VoidCallback? onPinMode;
 
   @override
   State<_PinnedSlot> createState() => _PinnedSlotState();
@@ -2372,37 +2577,12 @@ class _PinnedSlotState extends State<_PinnedSlot> {
     final hasPin = label != null && label.isNotEmpty;
 
     if (!hasPin) {
-      return const Tooltip(
-        message: '⌘-click a verb to pin',
-        waitDuration: Duration(milliseconds: 400),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            PhosphorIcon(
-              PhosphorIconsRegular.pushPin,
-              size: 12,
-              color: FfTokens.pinnedHint,
-            ),
-            SizedBox(width: 6),
-            Text(
-              '⌘',
-              style: TextStyle(
-                fontFamily: FfTokens.fontFamily,
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                height: 1,
-                color: FfTokens.pinnedHint,
-                decoration: TextDecoration.none,
-              ),
-            ),
-            SizedBox(width: 2),
-            PhosphorIcon(
-              PhosphorIconsRegular.mouseLeftClick,
-              size: 14,
-              color: FfTokens.pinnedHint,
-            ),
-          ],
-        ),
+      final onPinMode = widget.onPinMode;
+      if (onPinMode == null) return const SizedBox.shrink();
+      return PinModeButton(
+        noun: 'verb',
+        active: widget.pinModeActive,
+        onTap: onPinMode,
       );
     }
 
@@ -2434,21 +2614,27 @@ class _PinnedSlotState extends State<_PinnedSlot> {
                 ),
                 const SizedBox(width: 5),
                 Flexible(
-                  child: GestureDetector(
-                    onTap: widget.onSelect,
-                    behavior: HitTestBehavior.opaque,
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      softWrap: false,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontFamily: FfTokens.fontFamily,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        height: 1,
-                        color: Color(0xFFCFE7F3),
-                        decoration: TextDecoration.none,
+                  child: Tooltip(
+                    message:
+                        'Pinned: on every photo.\nTo override on one photo, just pick another '
+                        'verb.',
+                    waitDuration: const Duration(milliseconds: 500),
+                    child: GestureDetector(
+                      onTap: widget.onSelect,
+                      behavior: HitTestBehavior.opaque,
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        softWrap: false,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontFamily: FfTokens.fontFamily,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          height: 1,
+                          color: Color(0xFFCFE7F3),
+                          decoration: TextDecoration.none,
+                        ),
                       ),
                     ),
                   ),
@@ -2724,6 +2910,7 @@ class _DottedVerbWrap extends StatefulWidget {
   final double fs;
   final Color color;
   final bool newestFirst;
+
   /// History: keep verbs on one row; scale down if the strip is tight.
   final bool singleLine;
   final String? selectedKey;
@@ -2813,9 +3000,7 @@ class _DottedVerbWrapState extends State<_DottedVerbWrap> {
           verb: widget.verbs[i],
           fs: widget.fs,
           lh: widget.dens.lineHeight,
-          color: widget.newestFirst && i == 0
-              ? Colors.white
-              : widget.color,
+          color: widget.newestFirst && i == 0 ? Colors.white : widget.color,
           selected: widget.verbs[i].key == widget.selectedKey,
           pinned: widget.verbs[i].key == widget.pinnedKey,
           focused: widget.verbs[i].key == widget.focusKey,
@@ -2824,8 +3009,7 @@ class _DottedVerbWrapState extends State<_DottedVerbWrap> {
           chipPad: widget.dens.chipPad,
           sepDotLeft: widget.dens.sepDotLeft(sepSize: _kSepStarSize),
           onTap: () => widget.onPick(widget.verbs[i]),
-          onSecondary: (pos) =>
-              widget.onContextMenu(widget.verbs[i], pos),
+          onSecondary: (pos) => widget.onContextMenu(widget.verbs[i], pos),
           onAltClick: () => widget.onToggleFavorite(widget.verbs[i]),
           onCmdClick: () => widget.onTogglePin(widget.verbs[i]),
         ),
@@ -2987,8 +3171,7 @@ class _LetterRowState extends State<_LetterRow> {
         final hasFav = widget.verbs.any((v) => v.isFavorite);
         return hasFav ? _kGold : _kDot;
       case VerbIndexFilterMode.mostUsed:
-        final hasRanked =
-            widget.verbs.any((v) => widget.tierFor(v.key) > 0);
+        final hasRanked = widget.verbs.any((v) => widget.tierFor(v.key) > 0);
         return hasRanked ? _kLetterInk : _kDot;
       case VerbIndexFilterMode.all:
         return _kLetterInk;
@@ -3114,8 +3297,7 @@ class _LetterRowState extends State<_LetterRow> {
       spacing: widget.dens.wrapSpacing,
       runSpacing: 0,
       children: [
-        for (var i = 0; i < widget.verbs.length; i++)
-          _chipAt(i),
+        for (var i = 0; i < widget.verbs.length; i++) _chipAt(i),
       ],
     );
   }
@@ -3202,6 +3384,7 @@ class _VerbChip extends StatefulWidget {
   final bool pinned;
   final VerbMatchScore? score;
   final bool showSep;
+
   /// Quick strip uses stars; A–Z letter rows use small dots.
   final bool starSep;
   final double chipPad;
@@ -3234,9 +3417,8 @@ class _VerbChipState extends State<_VerbChip> {
   Widget build(BuildContext context) {
     final pinned = widget.pinned;
     // Selection highlight only when selected; pin is an outline (no badge).
-    final ink = widget.selected || _hot || widget.focused
-        ? Colors.white
-        : widget.color;
+    final ink =
+        widget.selected || _hot || widget.focused ? Colors.white : widget.color;
     final Color fill;
     final Color edge;
     // Selected: teal fill + accentBright. Pinned: #3A6076 outline.
@@ -3288,6 +3470,8 @@ class _VerbChipState extends State<_VerbChip> {
           }
           widget.onTap();
         },
+        // Long press pins too (same as ⌘-Click).
+        onLongPress: widget.onCmdClick,
         onSecondaryTapDown: widget.onSecondary == null
             ? null
             : (details) => widget.onSecondary!(details.globalPosition),
@@ -3574,7 +3758,8 @@ class _EmptyMatches extends StatelessWidget {
                         ),
                       ),
                       child: Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                        padding:
+                            EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                         child: Text(
                           '↵',
                           style: TextStyle(
@@ -4110,4 +4295,3 @@ class _NoisePainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
-

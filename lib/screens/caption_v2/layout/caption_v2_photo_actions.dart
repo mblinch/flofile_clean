@@ -21,6 +21,7 @@ import '../data/caption_transfer_payload.dart';
 import '../data/caption_v2_controller.dart';
 import 'iptc_template_editor.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
+import '../../../widgets/top_toast.dart';
 
 enum _PhotoAction {
   copyCaption,
@@ -1556,7 +1557,7 @@ void _message(BuildContext context, String text) {
       return;
     }
   }
-  ScaffoldMessenger.of(context).showSnackBar(
+  ScaffoldMessenger.of(context).showTopSnackBar(
     SnackBar(content: Text(text), duration: const Duration(seconds: 2)),
   );
 }

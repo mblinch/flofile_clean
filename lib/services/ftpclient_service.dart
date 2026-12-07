@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 
 import 'ftp_rename_template.dart';
@@ -14,11 +15,15 @@ class FtpUploadResult {
   /// Final remote basename used (may include `_1` if the preferred name existed).
   final String? remoteFileName;
 
+  /// The login went over an encrypted (FTPS) connection.
+  final bool encrypted;
+
   FtpUploadResult({
     required this.success,
     this.error,
     this.details,
     this.remoteFileName,
+    this.encrypted = false,
   });
 }
 
@@ -38,6 +43,33 @@ String uniqueFileName(
     if (!isTaken(candidate)) return candidate;
     i++;
   }
+}
+
+/// How a profile protects its connection (FTPS, explicit TLS).
+///
+/// Only the control channel is required to be encrypted, so the username and
+/// password are never sent readable. Photos go over a plain data channel
+/// unless the server insists on encrypting that too (`PROT P`).
+enum FtpTls {
+  /// Plain FTP. The password crosses the network readable.
+  off,
+
+  /// Ask for TLS; carry on unencrypted if the server can't do it.
+  auto,
+
+  /// Refuse to log in unless the connection is encrypted.
+  require;
+
+  /// Profile value → mode. Profiles saved before FTPS existed have none and
+  /// stay [off] so a working setup doesn't change under the photographer.
+  static FtpTls fromProfile(Object? value) => switch (value) {
+        'auto' => FtpTls.auto,
+        'require' => FtpTls.require,
+        _ => FtpTls.off,
+      };
+
+  /// Value stored in the profile map under `tls`.
+  String get storageValue => name;
 }
 
 typedef FtpProgressCallback = void Function(
@@ -78,8 +110,7 @@ String ftpTransferFileName(
   if (context != null || custom.contains('{')) {
     return FtpRenameTemplate.resolve(
       template: custom,
-      context: context ??
-          FtpRenameContext(sourcePath: sourcePath),
+      context: context ?? FtpRenameContext(sourcePath: sourcePath),
     );
   }
   custom = p.basename(custom.replaceAll('\\', '/'));
@@ -112,7 +143,8 @@ Future<String?> copyFtpDuplicate({
     );
     final dest = p.join(destDir.path, unique);
     final src = File(sourcePath);
-    if (p.normalize(src.absolute.path) == p.normalize(File(dest).absolute.path)) {
+    if (p.normalize(src.absolute.path) ==
+        p.normalize(File(dest).absolute.path)) {
       return null;
     }
     await src.copy(dest);
@@ -124,7 +156,381 @@ Future<String?> copyFtpDuplicate({
   }
 }
 
+/// Why an FTP step failed. Drives retry decisions and the message shown.
+enum FtpFailureKind {
+  network,
+  auth,
+  folder,
+  rejected,
+  serverFull,
+  verify,
+  localFile,
+  cancelled,
+  other,
+}
+
+class FtpFailure implements Exception {
+  FtpFailure(this.kind, this.message, {this.raw});
+
+  final FtpFailureKind kind;
+
+  /// Plain-language message for the UI.
+  final String message;
+
+  /// Server reply or exception text, for logs.
+  final String? raw;
+
+  /// Worth another attempt with a fresh connection.
+  bool get retryable =>
+      kind == FtpFailureKind.network || kind == FtpFailureKind.verify;
+
+  @override
+  String toString() => raw == null ? message : '$message ($raw)';
+}
+
+/// Turns socket errors and server replies into a short message a
+/// photographer can act on.
+FtpFailure ftpFailureFrom(Object error, {String? host, int? port}) {
+  if (error is FtpFailure) return error;
+  final raw = error.toString();
+  final lower = raw.toLowerCase();
+  final where = host == null ? 'the server' : host;
+  if (lower.contains('cancelled')) {
+    return FtpFailure(FtpFailureKind.cancelled, 'FTP cancelled', raw: raw);
+  }
+  if (lower.contains('failed host lookup') ||
+      lower.contains('nodename nor servname') ||
+      lower.contains('no address associated')) {
+    return FtpFailure(
+      FtpFailureKind.network,
+      "Can't find $where. Check the address and your internet connection.",
+      raw: raw,
+    );
+  }
+  if (lower.contains('connection refused')) {
+    return FtpFailure(
+      FtpFailureKind.network,
+      '$where refused the connection${port == null ? '' : ' on port $port'}.',
+      raw: raw,
+    );
+  }
+  if (error is TimeoutException ||
+      lower.contains('timed out') ||
+      lower.contains('timeout')) {
+    return FtpFailure(
+      FtpFailureKind.network,
+      "$where didn't respond. Check your connection.",
+      raw: raw,
+    );
+  }
+  if (error is SocketException ||
+      lower.contains('connection reset') ||
+      lower.contains('broken pipe') ||
+      lower.contains('connection closed') ||
+      lower.contains('network is unreachable') ||
+      lower.contains('data connection closed')) {
+    return FtpFailure(
+      FtpFailureKind.network,
+      'Connection to $where dropped.',
+      raw: raw,
+    );
+  }
+  return FtpFailure(FtpFailureKind.other, raw, raw: raw);
+}
+
+String _replyCode(String reply) =>
+    reply.length >= 3 ? reply.substring(0, 3) : reply;
+
+/// Last line of a (possibly multi-line) reply, without the code.
+String _replyText(String reply) {
+  final last = reply.split('\n').last.trim();
+  return last.length > 4 ? last.substring(4).trim() : last;
+}
+
+/// A logged-in control connection, kept open between files of a batch so each
+/// photo skips connect + login.
+class _FtpConnection {
+  _FtpConnection(this.key, this.socket, this.session);
+
+  final String key;
+  Socket socket;
+  _FtpControlSession session;
+
+  /// Control channel runs over TLS (login was not sent readable).
+  bool encrypted = false;
+
+  /// Data channel must be wrapped in TLS too (server accepted `PROT P` only).
+  bool dataTls = false;
+
+  /// Folder this connection has changed into ('' = login folder).
+  String cwd = '';
+  bool dead = false;
+  Timer? idleTimer;
+
+  Future<String> command(String line) async {
+    socket.write('$line\r\n');
+    final reply = await session.nextReply();
+    final shown = line.startsWith('PASS ') ? 'PASS ****' : line;
+    print('FTP: $shown → ${reply.split('\n').last}');
+    return reply;
+  }
+
+  /// `AUTH TLS` was accepted: switch the control socket to TLS.
+  Future<void> upgradeToTls(String host) async {
+    session.detach();
+    final SecureSocket secure;
+    try {
+      secure = await SecureSocket.secure(
+        socket,
+        host: host,
+        context: FtpClientService.tlsContextForTesting,
+      ).timeout(const Duration(seconds: 15));
+    } on TlsException catch (e) {
+      throw _TlsHandshakeFailed(e.toString());
+    }
+    socket = secure;
+    session = _FtpControlSession(secure);
+    encrypted = true;
+    print('FTP: Control connection encrypted (TLS)');
+  }
+
+  Future<void> close({bool polite = true}) async {
+    idleTimer?.cancel();
+    idleTimer = null;
+    if (dead) return;
+    dead = true;
+    await session.close();
+    try {
+      if (polite) {
+        socket.write('QUIT\r\n');
+        await socket.flush().timeout(const Duration(seconds: 2));
+      }
+      await socket.close().timeout(const Duration(seconds: 2));
+    } catch (_) {
+      socket.destroy();
+    }
+  }
+}
+
 class FtpClientService {
+  /// How long a logged-in connection waits for the next photo.
+  static const Duration idleKeepAlive = Duration(seconds: 45);
+
+  static final Map<String, _FtpConnection> _idle = {};
+
+  static String _poolKey(
+    String host,
+    int port,
+    String user,
+    String pass,
+    FtpTls tls,
+  ) =>
+      '${host.trim().toLowerCase()}:$port:$user:${pass.hashCode}:${tls.name}';
+
+  /// Trust store for tests against a self-signed server. Null = system roots.
+  @visibleForTesting
+  static SecurityContext? tlsContextForTesting;
+
+  /// Close connections kept open between uploads.
+  static Future<void> closeIdleConnections() async {
+    final conns = List<_FtpConnection>.of(_idle.values);
+    _idle.clear();
+    for (final conn in conns) {
+      await conn.close();
+    }
+  }
+
+  static Future<_FtpConnection> _connect({
+    required String host,
+    required int port,
+    required String username,
+    required String password,
+    required FtpTls tls,
+    FtpProgressCallback? onProgress,
+  }) async {
+    final key = _poolKey(host, port, username, password, tls);
+    try {
+      return await _connectOnce(
+        key: key,
+        host: host,
+        port: port,
+        username: username,
+        password: password,
+        tls: tls,
+        onProgress: onProgress,
+      );
+    } on _TlsHandshakeFailed catch (e) {
+      if (tls != FtpTls.auto) {
+        throw FtpFailure(
+          FtpFailureKind.other,
+          "Couldn't set up an encrypted connection to $host (its security "
+          'certificate was not accepted). Set Encryption to "If available" or '
+          '"Off" for this profile.',
+          raw: e.raw,
+        );
+      }
+      print('FTP: TLS failed (${e.raw}) — reconnecting without encryption');
+      return _connectOnce(
+        key: key,
+        host: host,
+        port: port,
+        username: username,
+        password: password,
+        tls: FtpTls.off,
+        onProgress: onProgress,
+      );
+    }
+  }
+
+  static Future<_FtpConnection> _connectOnce({
+    required String key,
+    required String host,
+    required int port,
+    required String username,
+    required String password,
+    required FtpTls tls,
+    FtpProgressCallback? onProgress,
+  }) async {
+    onProgress?.call('Connecting to FTP server...', 0.0, null);
+    final socket = await Socket.connect(
+      host,
+      port,
+      timeout: const Duration(seconds: 15),
+    );
+    socket.setOption(SocketOption.tcpNoDelay, true);
+    print('FTP: Connected to $host:$port');
+    final conn = _FtpConnection(key, socket, _FtpControlSession(socket));
+    try {
+      final welcome = await conn.session.nextReply();
+      if (welcome.startsWith('421')) {
+        throw FtpFailure(
+          FtpFailureKind.network,
+          '$host is busy: ${_replyText(welcome)}',
+          raw: welcome,
+        );
+      }
+      if (!welcome.startsWith('220')) {
+        throw FtpFailure(
+          FtpFailureKind.other,
+          'Unexpected greeting from $host: ${_replyText(welcome)}',
+          raw: welcome,
+        );
+      }
+      if (tls != FtpTls.off) {
+        final auth = await conn.command('AUTH TLS');
+        if (auth.startsWith('234')) {
+          await conn.upgradeToTls(host);
+        } else if (tls == FtpTls.require) {
+          throw FtpFailure(
+            FtpFailureKind.other,
+            "$host doesn't support encrypted FTP (FTPS). Set Encryption to "
+            '"If available" or "Off" for this profile.',
+            raw: auth,
+          );
+        } else {
+          print('FTP: $host has no FTPS — continuing unencrypted');
+        }
+      }
+      onProgress?.call('Authenticating...', 0.0, null);
+      var reply = await conn.command('USER $username');
+      if (reply.startsWith('331') || reply.startsWith('332')) {
+        reply = await conn.command('PASS $password');
+      }
+      if (!reply.startsWith('230')) {
+        throw FtpFailure(
+          FtpFailureKind.auth,
+          'Login failed. Check the username and password for this FTP '
+          'profile.',
+          raw: reply,
+        );
+      }
+      if (conn.encrypted) {
+        await conn.command('PBSZ 0');
+        // Clear data channel first: the login is what needs protecting, and
+        // many servers refuse TLS data connections without session reuse,
+        // which this client can't offer. Use PROT P only when required.
+        reply = await conn.command('PROT C');
+        if (!reply.startsWith('200')) {
+          reply = await conn.command('PROT P');
+          if (!reply.startsWith('200')) {
+            throw FtpFailure(
+              FtpFailureKind.other,
+              'Server would not set up the encrypted data channel: '
+              '${_replyText(reply)}',
+              raw: reply,
+            );
+          }
+          conn.dataTls = true;
+        }
+      }
+      reply = await conn.command('TYPE I');
+      if (!reply.startsWith('200')) {
+        throw FtpFailure(
+          FtpFailureKind.other,
+          'Server would not switch to binary mode: ${_replyText(reply)}',
+          raw: reply,
+        );
+      }
+      return conn;
+    } catch (_) {
+      await conn.close(polite: false);
+      rethrow;
+    }
+  }
+
+  /// Reuses an idle connection for the same login when it still answers.
+  static Future<_FtpConnection> _acquire({
+    required String host,
+    required int port,
+    required String username,
+    required String password,
+    required FtpTls tls,
+    FtpProgressCallback? onProgress,
+  }) async {
+    final key = _poolKey(host, port, username, password, tls);
+    final pooled = _idle.remove(key);
+    if (pooled != null) {
+      pooled.idleTimer?.cancel();
+      pooled.idleTimer = null;
+      if (!pooled.dead && !pooled.session.isClosed) {
+        try {
+          final reply =
+              await pooled.command('NOOP').timeout(const Duration(seconds: 5));
+          if (reply.startsWith('200')) {
+            print('FTP: Reusing open connection to $host');
+            return pooled;
+          }
+        } catch (e) {
+          print('FTP: Open connection went stale ($e) — reconnecting');
+        }
+      }
+      await pooled.close(polite: false);
+    }
+    return _connect(
+      host: host,
+      port: port,
+      username: username,
+      password: password,
+      tls: tls,
+      onProgress: onProgress,
+    );
+  }
+
+  static void _release(_FtpConnection conn) {
+    if (conn.dead || conn.session.isClosed) return;
+    final existing = _idle[conn.key];
+    if (existing != null && !identical(existing, conn)) {
+      unawaited(conn.close());
+      return;
+    }
+    _idle[conn.key] = conn;
+    conn.idleTimer?.cancel();
+    conn.idleTimer = Timer(idleKeepAlive, () {
+      if (identical(_idle[conn.key], conn)) _idle.remove(conn.key);
+      unawaited(conn.close());
+    });
+  }
+
   /// Connect and authenticate only — no data transfer.
   static Future<FtpUploadResult> testConnection({
     required String host,
@@ -133,68 +539,61 @@ class FtpClientService {
     int port = 21,
     String remotePath = '',
     bool passiveMode = true,
+    FtpTls tls = FtpTls.off,
   }) async {
-    Socket? controlSocket;
-    _FtpControlSession? session;
-
+    _FtpConnection? conn;
     try {
-      controlSocket = await Socket.connect(
-        host,
-        port,
-        timeout: const Duration(seconds: 15),
+      conn = await _connect(
+        host: host,
+        port: port,
+        username: username,
+        password: password,
+        tls: tls,
       );
-      session = _FtpControlSession(controlSocket);
-
-      var response = await session.nextReply();
-      if (!response.startsWith('220')) {
-        throw Exception('Unexpected welcome: $response');
-      }
-
-      controlSocket.write('USER $username\r\n');
-      response = await session.nextReply();
-      controlSocket.write('PASS $password\r\n');
-      response = await session.nextReply();
-      if (!response.startsWith('230')) {
-        throw Exception('Authentication failed: $response');
-      }
-
       final path = remotePath.trim();
       if (path.isNotEmpty && path != '/') {
-        controlSocket.write('CWD $path\r\n');
-        response = await session.nextReply();
-        if (!response.startsWith('250')) {
-          throw Exception('Remote path not found: $response');
+        final reply = await conn.command('CWD $path');
+        if (!reply.startsWith('250')) {
+          throw FtpFailure(
+            FtpFailureKind.folder,
+            'Folder "$path" was not found on the server.',
+            raw: reply,
+          );
         }
       }
-
       if (passiveMode) {
-        controlSocket.write('PASV\r\n');
-        response = await session.nextReply();
-        if (!response.startsWith('227')) {
-          throw Exception('Passive mode failed: $response');
+        final reply = await conn.command('PASV');
+        if (!reply.startsWith('227')) {
+          throw FtpFailure(
+            FtpFailureKind.other,
+            'Server refused passive mode: ${_replyText(reply)}',
+            raw: reply,
+          );
         }
       }
-
+      final security = conn.encrypted
+          ? (conn.dataTls
+              ? ' Encrypted (login and photos).'
+              : ' Encrypted login.')
+          : (tls == FtpTls.off ? '' : ' Not encrypted — server has no FTPS.');
       return FtpUploadResult(
         success: true,
-        details: passiveMode
-            ? 'Connected and authenticated (passive OK).'
-            : 'Connected and authenticated.',
+        encrypted: conn.encrypted,
+        details: (passiveMode
+                ? 'Connected and authenticated (passive OK).'
+                : 'Connected and authenticated.') +
+            security,
       );
     } catch (e) {
+      final failure = ftpFailureFrom(e, host: host, port: port);
+      print('FTP: Test failed: $failure');
       return FtpUploadResult(
         success: false,
         error: 'Connection failed',
-        details: e.toString(),
+        details: failure.message,
       );
     } finally {
-      await session?.close();
-      if (controlSocket != null) {
-        try {
-          controlSocket.write('QUIT\r\n');
-          controlSocket.close();
-        } catch (_) {}
-      }
+      await conn?.close();
     }
   }
 
@@ -206,55 +605,60 @@ class FtpClientService {
     required String remoteFilePath,
     int port = 21,
     bool passiveMode = true,
+    FtpTls tls = FtpTls.off,
     FtpProgressCallback? onProgress,
     FtpCancelToken? cancelToken,
   }) async {
-    FtpUploadResult? last;
-    for (var attempt = 0; attempt < 3; attempt++) {
-      if (cancelToken?.cancelled == true) {
-        return FtpUploadResult(
+    FtpUploadResult cancelledResult() => FtpUploadResult(
           success: false,
           error: 'Cancelled',
           details: 'FTP cancelled',
         );
-      }
-      last = await _uploadOnce(
-        host: host,
-        username: username,
-        password: password,
-        localFilePath: localFilePath,
-        remoteFilePath: remoteFilePath,
-        port: port,
-        passiveMode: passiveMode,
-        onProgress: onProgress,
-        cancelToken: cancelToken,
-      );
-      if (cancelToken?.cancelled == true) {
-        return FtpUploadResult(
-          success: false,
-          error: 'Cancelled',
-          details: 'FTP cancelled',
+    const backoff = [Duration(milliseconds: 600), Duration(seconds: 2)];
+    FtpFailure? lastFailure;
+    for (var attempt = 0; attempt <= backoff.length; attempt++) {
+      if (cancelToken?.cancelled == true) return cancelledResult();
+      try {
+        final name = await _uploadOnce(
+          host: host,
+          username: username,
+          password: password,
+          localFilePath: localFilePath,
+          remoteFilePath: remoteFilePath,
+          port: port,
+          passiveMode: passiveMode,
+          tls: tls,
+          onProgress: onProgress,
+          cancelToken: cancelToken,
         );
+        onProgress?.call('Upload completed successfully!', 1.0, null);
+        return FtpUploadResult(
+          success: true,
+          details: 'File uploaded successfully: $name',
+          remoteFileName: name,
+        );
+      } catch (e) {
+        if (cancelToken?.cancelled == true) return cancelledResult();
+        final failure = ftpFailureFrom(e, host: host, port: port);
+        lastFailure = failure;
+        print('FTP: Attempt ${attempt + 1} failed: $failure');
+        if (failure.kind == FtpFailureKind.cancelled) return cancelledResult();
+        if (!failure.retryable || attempt == backoff.length) break;
+        onProgress?.call('Retrying upload…', 0.0, null);
+        await Future.delayed(backoff[attempt]);
       }
-      if (last.success) return last;
-      final details = last.details ?? '';
-      final retryable = details.contains('TimeoutException') ||
-          details.contains('SocketException') ||
-          details.contains('Connection reset') ||
-          details.contains('Connection refused') ||
-          details.contains('FTP connection closed') ||
-          details.contains('530') ||
-          details.contains('Authentication failed');
-      if (!retryable || attempt == 2) return last;
-      print('FTP: retrying after $details');
-      onProgress?.call('Retrying upload…', 0.0, null);
-      await Future.delayed(const Duration(milliseconds: 500));
     }
-    return last ??
-        FtpUploadResult(success: false, error: 'Upload failed');
+    final message = lastFailure?.message ?? 'Upload failed';
+    onProgress?.call('Upload failed', 0.0, message);
+    return FtpUploadResult(
+      success: false,
+      error: 'Upload failed',
+      details: message,
+    );
   }
 
-  static Future<FtpUploadResult> _uploadOnce({
+  /// Sends one file. Returns the remote name used. Throws on failure.
+  static Future<String> _uploadOnce({
     required String host,
     required String username,
     required String password,
@@ -262,132 +666,121 @@ class FtpClientService {
     required String remoteFilePath,
     required int port,
     required bool passiveMode,
+    required FtpTls tls,
     FtpProgressCallback? onProgress,
     FtpCancelToken? cancelToken,
   }) async {
-    Socket? controlSocket;
+    if (!passiveMode) {
+      throw FtpFailure(
+        FtpFailureKind.other,
+        'Active FTP is not supported. Turn Passive mode on in FTP settings.',
+      );
+    }
+
+    final localFile = File(localFilePath);
+    if (!await localFile.exists()) {
+      throw FtpFailure(
+        FtpFailureKind.localFile,
+        'Photo is missing on disk: ${p.basename(localFilePath)}',
+        raw: localFilePath,
+      );
+    }
+
+    final normalizedRemote = remoteFilePath.replaceAll('\\', '/');
+    final slash = normalizedRemote.lastIndexOf('/');
+    var remoteDir = slash > 0 ? normalizedRemote.substring(0, slash) : '';
+    if (remoteDir == '.') remoteDir = '';
+    final fileName =
+        slash >= 0 ? normalizedRemote.substring(slash + 1) : normalizedRemote;
+    if (fileName.isEmpty) {
+      throw FtpFailure(
+        FtpFailureKind.other,
+        'Remote file name is empty.',
+        raw: remoteFilePath,
+      );
+    }
+
+    var conn = await _acquire(
+      host: host,
+      port: port,
+      username: username,
+      password: password,
+      tls: tls,
+      onProgress: onProgress,
+    );
+    // A relative CWD from another folder would nest; start clean instead.
+    if (conn.cwd != remoteDir && conn.cwd.isNotEmpty) {
+      await conn.close();
+      conn = await _connect(
+        host: host,
+        port: port,
+        username: username,
+        password: password,
+        tls: tls,
+        onProgress: onProgress,
+      );
+    }
+
     RawSocket? dataSocket;
-    _FtpControlSession? session;
+    final active = conn;
     cancelToken?.attach(() {
+      active.dead = true;
       try {
-        controlSocket?.destroy();
+        active.socket.destroy();
       } catch (_) {}
       try {
         dataSocket?.close();
       } catch (_) {}
     });
-    if (cancelToken?.cancelled == true) {
-      return FtpUploadResult(
-        success: false,
-        error: 'Cancelled',
-        details: 'FTP cancelled',
-      );
-    }
 
+    var ok = false;
     try {
-      if (!passiveMode) {
-        throw Exception(
-          'Active FTP is not supported. Turn Passive mode on in FTP settings.',
-        );
-      }
-
-      onProgress?.call('Connecting to FTP server...', 0.0, null);
-
-      controlSocket = await Socket.connect(
-        host,
-        port,
-        timeout: const Duration(seconds: 15),
-      );
-      print('FTP: Connected to $host:$port');
-      session = _FtpControlSession(controlSocket);
-
-      String response = await session.nextReply();
-      print('FTP: Server welcome: $response');
-      if (!response.startsWith('220')) {
-        throw Exception('Unexpected welcome: $response');
-      }
-
-      onProgress?.call('Authenticating...', 0.0, null);
-
-      controlSocket.write('USER $username\r\n');
-      response = await session.nextReply();
-      print('FTP: USER response: $response');
-
-      controlSocket.write('PASS $password\r\n');
-      response = await session.nextReply();
-      print('FTP: PASS response: $response');
-
-      if (!response.startsWith('230')) {
-        throw Exception('Authentication failed: $response');
-      }
-
-      controlSocket.write('TYPE I\r\n');
-      response = await session.nextReply();
-      print('FTP: TYPE I response: $response');
-
-      final localFile = File(localFilePath);
-      if (!await localFile.exists()) {
-        throw Exception('Local file does not exist: $localFilePath');
-      }
-
-      final normalizedRemote = remoteFilePath.replaceAll('\\', '/');
-      final slash = normalizedRemote.lastIndexOf('/');
-      final remoteDir = slash > 0 ? normalizedRemote.substring(0, slash) : '';
-      final fileName = slash >= 0
-          ? normalizedRemote.substring(slash + 1)
-          : normalizedRemote;
-      if (fileName.isEmpty) {
-        throw Exception('Remote file name is empty: $remoteFilePath');
-      }
-
-      // Open the data port only after the directory change. Opening PASV first
-      // lets the server time out the data socket while CWD is still running.
-      if (remoteDir.isNotEmpty && remoteDir != '.') {
-        controlSocket.write('CWD $remoteDir\r\n');
-        response = await session.nextReply();
-        print('FTP: CWD $remoteDir → $response');
-        if (!response.startsWith('250')) {
-          throw Exception(
-              'Could not open remote folder "$remoteDir": $response');
+      if (remoteDir.isNotEmpty && conn.cwd != remoteDir) {
+        final reply = await conn.command('CWD $remoteDir');
+        if (!reply.startsWith('250')) {
+          throw FtpFailure(
+            FtpFailureKind.folder,
+            'Folder "$remoteDir" was not found on the server.',
+            raw: reply,
+          );
         }
+        conn.cwd = remoteDir;
       }
 
       // Avoid overwriting an existing remote file: name.jpg → name_1.jpg.
-      final uniqueName = await _uniqueRemoteFileName(
-        session: session,
-        controlSocket: controlSocket,
-        preferred: fileName,
-      );
+      final uniqueName = await _uniqueRemoteFileName(conn, fileName);
       if (uniqueName != fileName) {
         print('FTP: Remote name taken — using $uniqueName');
       }
 
       onProgress?.call('Setting up data connection...', 0.0, null);
-
-      controlSocket.write('PASV\r\n');
-      response = await session.nextReply();
-      print('FTP: PASV response: $response');
-
-      if (!response.startsWith('227')) {
-        throw Exception('Passive mode failed: $response');
+      // Open the data port right before STOR so the server does not time it
+      // out while other commands run.
+      final pasv = await conn.command('PASV');
+      if (!pasv.startsWith('227')) {
+        throw FtpFailure(
+          FtpFailureKind.other,
+          'Server refused passive mode: ${_replyText(pasv)}',
+          raw: pasv,
+        );
       }
-
-      final pasvMatch = RegExp(r'\((\d+),(\d+),(\d+),(\d+),(\d+),(\d+)\)')
-          .firstMatch(response);
+      final pasvMatch =
+          RegExp(r'(\d+),(\d+),(\d+),(\d+),(\d+),(\d+)').firstMatch(pasv);
       if (pasvMatch == null) {
-        throw Exception('Could not parse passive response: $response');
+        throw FtpFailure(
+          FtpFailureKind.other,
+          'Could not read the passive-mode reply.',
+          raw: pasv,
+        );
       }
-
-      final pasvIp =
-          '${pasvMatch.group(1)}.${pasvMatch.group(2)}.${pasvMatch.group(3)}.${pasvMatch.group(4)}';
-      final dataPort = int.parse(pasvMatch.group(5)!) * 256 +
-          int.parse(pasvMatch.group(6)!);
+      final pasvIp = '${pasvMatch.group(1)}.${pasvMatch.group(2)}.'
+          '${pasvMatch.group(3)}.${pasvMatch.group(4)}';
+      final dataPort =
+          int.parse(pasvMatch.group(5)!) * 256 + int.parse(pasvMatch.group(6)!);
       // Servers behind NAT often advertise a private address the client
       // cannot reach. Use the host we already connected to in that case.
       final dataHost =
           _looksPrivate(pasvIp) && !_looksPrivate(host) ? host : pasvIp;
-
-      print('FTP: Data connection to $dataHost:$dataPort');
       dataSocket = await RawSocket.connect(
         dataHost,
         dataPort,
@@ -395,86 +788,120 @@ class FtpClientService {
       );
 
       onProgress?.call('Preparing file upload...', 0.0, null);
+      final fileBytes = await localFile.readAsBytes();
+      print('FTP: Uploading ${p.basename(localFilePath)} as $uniqueName '
+          '(${fileBytes.length} bytes)');
 
-      final fileSize = await localFile.length();
-      print('FTP: Uploading $localFilePath as $uniqueName ($fileSize bytes)');
-
-      controlSocket.write('STOR $uniqueName\r\n');
-      response = await session.nextReply();
-      print('FTP: STOR response: $response');
-
-      if (!response.startsWith('150') && !response.startsWith('125')) {
-        throw Exception('STOR command failed: $response');
+      final stor = await conn.command('STOR $uniqueName');
+      if (!stor.startsWith('150') && !stor.startsWith('125')) {
+        throw _storFailure(stor);
+      }
+      if (conn.dataTls) {
+        try {
+          dataSocket = await RawSecureSocket.secure(
+            dataSocket,
+            host: host,
+            context: tlsContextForTesting,
+          ).timeout(const Duration(seconds: 15));
+        } on TlsException catch (e) {
+          throw FtpFailure(
+            FtpFailureKind.other,
+            "Couldn't encrypt the photo transfer to $host.",
+            raw: e.toString(),
+          );
+        }
       }
 
       onProgress?.call('Uploading file...', 0.0, null);
-
-      final fileBytes = await localFile.readAsBytes();
-      print('FTP: Sending ${fileBytes.length} bytes...');
+      final started = DateTime.now();
       await _writeFtpData(
         dataSocket,
         fileBytes,
-        (progress) {
-          onProgress?.call('Uploading file...', progress, null);
-        },
+        (progress) => onProgress?.call('Uploading file...', progress, null),
         cancelToken: cancelToken,
       );
       await dataSocket.close();
       dataSocket = null;
 
       onProgress?.call('Finalizing upload...', 1.0, null);
-
-      response = await session.nextReply();
-      print('FTP: Transfer complete: $response');
-
-      if (!response.startsWith('226')) {
-        throw Exception('File transfer failed: $response');
+      final done = await conn.session.nextReply();
+      print('FTP: Transfer reply: $done');
+      if (!done.startsWith('226') && !done.startsWith('250')) {
+        throw _storFailure(done);
       }
 
-      print('FTP: Upload successful - server confirmed file transfer');
-      onProgress?.call('Upload completed successfully!', 1.0, null);
-
-      return FtpUploadResult(
-        success: true,
-        error: null,
-        details: 'File uploaded successfully: $uniqueName',
-        remoteFileName: uniqueName,
-      );
-    } catch (e) {
-      final errorMsg = e.toString();
-      print('FTP: Upload error: $errorMsg');
-      onProgress?.call('Upload failed', 0.0, errorMsg);
-      return FtpUploadResult(
-        success: false,
-        error: 'Upload failed',
-        details: errorMsg,
-      );
-    } finally {
-      await session?.close();
-      dataSocket?.close();
-      if (controlSocket != null) {
-        try {
-          controlSocket.write('QUIT\r\n');
-          await controlSocket.flush();
-          await controlSocket.close();
-          print('FTP: Disconnected from $host');
-        } catch (e) {
-          controlSocket.destroy();
-          print('FTP: Error during disconnect: $e');
+      // Confirm the server holds every byte. Servers without SIZE are trusted.
+      final size = await conn.command('SIZE $uniqueName');
+      if (size.startsWith('213')) {
+        final remoteBytes = int.tryParse(_replyText(size).split(' ').last);
+        if (remoteBytes != null && remoteBytes != fileBytes.length) {
+          throw FtpFailure(
+            FtpFailureKind.verify,
+            'Upload incomplete: server has $remoteBytes of '
+            '${fileBytes.length} bytes.',
+            raw: size,
+          );
         }
+      }
+
+      final ms = DateTime.now().difference(started).inMilliseconds;
+      if (ms > 0) {
+        final mbps = fileBytes.length / 1024 / 1024 / (ms / 1000);
+        print('FTP: Sent $uniqueName in ${ms}ms '
+            '(${mbps.toStringAsFixed(2)} MB/s)');
+      }
+      ok = true;
+      return uniqueName;
+    } finally {
+      try {
+        dataSocket?.close();
+      } catch (_) {}
+      if (ok && cancelToken?.cancelled != true) {
+        _release(conn);
+      } else {
+        await conn.close(polite: !conn.dead);
       }
     }
   }
 
+  static FtpFailure _storFailure(String reply) {
+    final code = _replyCode(reply);
+    final text = _replyText(reply);
+    if (code == '452' || code == '552') {
+      return FtpFailure(
+        FtpFailureKind.serverFull,
+        'Server is out of space or over quota: $text',
+        raw: reply,
+      );
+    }
+    if (code == '550' || code == '553' || code == '532') {
+      return FtpFailure(
+        FtpFailureKind.rejected,
+        'Server would not accept the file (check folder permissions): $text',
+        raw: reply,
+      );
+    }
+    if (code == '425' || code == '426' || code == '421') {
+      return FtpFailure(
+        FtpFailureKind.network,
+        'Transfer was interrupted: $text',
+        raw: reply,
+      );
+    }
+    return FtpFailure(
+      FtpFailureKind.other,
+      'Upload refused by server: $text',
+      raw: reply,
+    );
+  }
+
   /// Uses SIZE to see if [preferred] exists; appends `_1`, `_2`, … until free.
-  static Future<String> _uniqueRemoteFileName({
-    required _FtpControlSession session,
-    required Socket controlSocket,
-    required String preferred,
-  }) async {
+  static Future<String> _uniqueRemoteFileName(
+    _FtpConnection conn,
+    String preferred,
+  ) async {
     Future<bool> exists(String name) async {
-      controlSocket.write('SIZE $name\r\n');
-      final reply = await session.nextReply();
+      final reply = await conn.command('SIZE $name');
       // 213 = size known (file exists). Anything else → treat as missing.
       return reply.startsWith('213');
     }
@@ -494,6 +921,8 @@ class FtpClientService {
 /// Writes [bytes] as the socket accepts them. Yields between steps so a fast
 /// send still paints the progress bar instead of jumping from empty to done
 /// in a single frame.
+const int _ftpWriteChunk = 64 * 1024;
+
 Future<void> _writeFtpData(
   RawSocket socket,
   List<int> bytes,
@@ -530,7 +959,11 @@ Future<void> _writeFtpData(
       var blocked = false;
       const step = 256 * 1024;
       while (sent < total && stepSent < step) {
-        final wrote = socket.write(bytes, sent, total - sent);
+        // Hand over small pieces. Given the whole remainder, the socket takes
+        // it in one call and progress freezes until the file is sent.
+        final piece =
+            total - sent < _ftpWriteChunk ? total - sent : _ftpWriteChunk;
+        final wrote = socket.write(bytes, sent, piece);
         if (wrote == 0) {
           blocked = true;
           break;
@@ -543,10 +976,9 @@ Future<void> _writeFtpData(
         socket.writeEventsEnabled = false;
         break;
       }
-      // A full step that did not block was buffered, not sent. Pause long
-      // enough for a frame so the bar can move.
+      // Let the UI run between steps; the socket paces the upload itself.
       if (!blocked) {
-        await Future<void>.delayed(const Duration(milliseconds: 32));
+        await Future<void>.delayed(Duration.zero);
       }
       socket.writeEventsEnabled = true;
     }
@@ -557,6 +989,15 @@ Future<void> _writeFtpData(
   if (sent < total) {
     throw StateError('FTP data connection closed');
   }
+}
+
+/// TLS handshake on the control channel failed (bad or self-signed
+/// certificate, protocol mismatch). [FtpTls.auto] reconnects without TLS.
+class _TlsHandshakeFailed implements Exception {
+  _TlsHandshakeFailed(this.raw);
+  final String raw;
+  @override
+  String toString() => raw;
 }
 
 bool _looksPrivate(String host) {
@@ -577,14 +1018,17 @@ class _FtpControlSession {
   _FtpControlSession(Socket socket) {
     _sub = socket.listen(
       (data) {
+        if (_detached) return;
         _buffer += utf8.decode(data, allowMalformed: true);
         _drain();
       },
       onError: (Object error) {
+        if (_detached) return;
         print('FTP: Socket error: $error');
         _fail(error);
       },
       onDone: () {
+        if (_detached) return;
         print('FTP: Connection closed');
         _fail(StateError('FTP connection closed'));
       },
@@ -596,6 +1040,14 @@ class _FtpControlSession {
   String _buffer = '';
   Object? _error;
   StreamSubscription<List<int>>? _sub;
+
+  /// Handed the socket to TLS; ignore anything the old stream still reports.
+  bool _detached = false;
+
+  void detach() {
+    _detached = true;
+    _sub?.pause();
+  }
 
   void _drain() {
     while (_buffer.contains('\n')) {
@@ -629,8 +1081,7 @@ class _FtpControlSession {
     if (_error != null) return Future.error(_error!);
     final completer = Completer<String>();
     _waiters.add(completer);
-    return completer.future.timeout(const Duration(seconds: 30),
-        onTimeout: () {
+    return completer.future.timeout(const Duration(seconds: 30), onTimeout: () {
       _waiters.remove(completer);
       throw TimeoutException('FTP response timeout');
     });
@@ -648,6 +1099,9 @@ class _FtpControlSession {
       if (line.startsWith('$code ')) return buf.toString();
     }
   }
+
+  /// The server closed the line or it failed; no more replies will come.
+  bool get isClosed => _error != null || _sub == null || _detached;
 
   Future<void> close() async {
     await _sub?.cancel();

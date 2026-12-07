@@ -11,6 +11,7 @@ import '../../../widgets/oriented_file_preview.dart';
 import '../data/caption_v2_controller.dart';
 import '../layout/caption_v2_photo_actions.dart';
 import 'mobile_design.dart';
+import '../../../widgets/top_toast.dart';
 
 enum _PhotoView { notSent, sent, all }
 
@@ -298,7 +299,7 @@ class _MobilePhotosPageState extends State<MobilePhotosPage> {
       case _ConfirmAction.share:
         final shared = await shareSessionPhotos(buttonContext, paths);
         if (!mounted || shared) return;
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           const SnackBar(
             content: Text('Nothing to share'),
             behavior: SnackBarBehavior.floating,

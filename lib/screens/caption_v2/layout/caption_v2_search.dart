@@ -49,6 +49,7 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
   String? _completionQuery;
   late final AnimationController _ambNudge;
   bool _writtenToast = false;
+  bool _hovered = false;
   /// Keeps the EditableText element alive across the amb ↔ typing layout swap
   /// so the caret is not dropped when H/V closes.
   final GlobalKey _firebarInputKey = GlobalKey();
@@ -363,11 +364,13 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
     final iconColor = amb
         ? const Color(0xFF6A6E73)
         : (active ? FfTokens.firebar : FfTokens.accentHover);
+    // Idle: an inset input well (darker fill + visible edge) so it reads as
+    // a field you can type in; hover brightens the edge.
     final borderColor = widget.embedded
         ? Colors.transparent
         : (active
             ? FfTokens.firebar.withValues(alpha: 0.7)
-            : const Color(0x12FFFFFF));
+            : (_hovered ? const Color(0x47E8EEF4) : FfTokens.nocturneLn2));
 
     // Keep portal visibility in sync even when rebuilds arrive without a
     // controller listener tick (e.g. focus-only paint paths).
@@ -450,7 +453,11 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
                       widget.onExit();
                     }
                   },
-            child: GestureDetector(
+            child: MouseRegion(
+              cursor: SystemMouseCursors.text,
+              onEnter: (_) => setState(() => _hovered = true),
+              onExit: (_) => setState(() => _hovered = false),
+              child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: () {
                 if (!active) widget.onActivate();
@@ -464,7 +471,9 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
                 decoration: BoxDecoration(
                   color: widget.embedded
                       ? Colors.transparent
-                      : const Color(0xFF181D22),
+                      : (active
+                          ? const Color(0xFF181D22)
+                          : const Color(0xFF111518)),
                   borderRadius: BorderRadius.circular(10),
                   // Keep a 1px border when embedded (transparent) so activating
                   // Firebar does not shrink this row under the shared shell.
@@ -651,6 +660,7 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
                 ),
               ),
             ),
+            ),
           ),
         ),
         if (_writtenToast) ...[
@@ -699,6 +709,7 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
       tokens: tokens,
       lineTokens: amb ? const [] : controller.firebarLineTokens,
       ghostCompletion: amb ? null : _ghostSuffix(controller),
+      placeholder: amb ? null : 'Type a jersey #, name or verb…',
       onKey: _handleKey,
       onChanged: (value) {
         controller.setSearchQuery(value);
@@ -797,6 +808,7 @@ class _FirebarTypingField extends StatelessWidget {
     this.readOnly = false,
     this.onTapOutside,
     this.ghostCompletion,
+    this.placeholder,
   });
 
   final GlobalKey inputKey;
@@ -811,6 +823,9 @@ class _FirebarTypingField extends StatelessWidget {
   final VoidCallback onSubmitted;
   final TapRegionCallback? onTapOutside;
   final String? ghostCompletion;
+
+  /// Grey prompt while nothing is typed.
+  final String? placeholder;
 
   @override
   Widget build(BuildContext context) {
@@ -854,11 +869,18 @@ class _FirebarTypingField extends StatelessWidget {
     );
 
     final spans = <InlineSpan>[];
-    if (lineTokens.isEmpty) {
+    if (lineTokens.isEmpty || typed.isEmpty) {
       spans.add(
         TextSpan(
-          text: typed.isEmpty ? (active ? '' : ' ') : typed,
-          style: baseStyle,
+          text: typed.isEmpty
+              ? (placeholder ?? (active ? '' : ' '))
+              : typed,
+          style: typed.isEmpty && placeholder != null
+              ? baseStyle.copyWith(
+                  color: FfTokens.nocturneT3,
+                  fontWeight: FontWeight.w400,
+                )
+              : baseStyle,
         ),
       );
     } else {

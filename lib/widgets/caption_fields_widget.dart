@@ -45,6 +45,7 @@ import '../flo_layout_constants.dart';
 import '../theme/ff_tokens.dart';
 import '../services/admin_service.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
+import 'top_toast.dart';
 
 // TextEditingController that can render inline highlights accurately inside the
 // TextField by overriding buildTextSpan. This keeps caret/selection perfectly
@@ -1648,7 +1649,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
                     }
 
                     if (_hasDuplicateJerseyNumbersInList(updated)) {
-                      ScaffoldMessenger.of(context).showSnackBar(
+                      ScaffoldMessenger.of(context).showTopSnackBar(
                         const SnackBar(
                           content: Text(
                             'Two players cannot share the same jersey number on this team.',
@@ -2240,7 +2241,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
 
                         Navigator.pop(context);
 
-                        ScaffoldMessenger.of(context).showSnackBar(
+                        ScaffoldMessenger.of(context).showTopSnackBar(
                           SnackBar(
                             content: Text(
                               'Reset "$verb" to default',
@@ -2289,7 +2290,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
 
                           Navigator.pop(context);
 
-                          ScaffoldMessenger.of(context).showSnackBar(
+                          ScaffoldMessenger.of(context).showTopSnackBar(
                             SnackBar(
                               content: Text(
                                 'Reset "$verb" to default',
@@ -2347,7 +2348,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
                             _updateCaption();
                             Navigator.pop(context);
 
-                            ScaffoldMessenger.of(context).showSnackBar(
+                            ScaffoldMessenger.of(context).showTopSnackBar(
                               SnackBar(
                                 content: Text(
                                   isDefault
@@ -2363,7 +2364,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
                             print('DEBUG: ERROR saving verb wording: $e');
                             print('DEBUG: Stack trace: $stackTrace');
                             Navigator.pop(context);
-                            ScaffoldMessenger.of(context).showSnackBar(
+                            ScaffoldMessenger.of(context).showTopSnackBar(
                               SnackBar(
                                 content: Text(
                                   'Error saving: $e',
@@ -2996,7 +2997,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
 
       // Show error message to user
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           SnackBar(
             content: Text('Failed to load team rosters: ${e.toString()}'),
             backgroundColor: Colors.red,
@@ -3258,7 +3259,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
 
   void _mlbClockSnack(String message, bool userInitiated) {
     if (!userInitiated || !mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context).showTopSnackBar(
       SnackBar(
         content: Text(message, style: const TextStyle(fontSize: 13)),
         duration: const Duration(seconds: 5),
@@ -11300,6 +11301,13 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
   bool get isFtpDisabled => _disableFtp;
   String? get currentFtpProfile => _currentFtpProfile;
 
+  /// FTPS mode of the selected profile (plain FTP when unset).
+  FtpTls get _currentFtpTls => FtpTls.fromProfile(
+        _currentFtpProfile == null
+            ? null
+            : _ftpProfiles[_currentFtpProfile]?['tls'],
+      );
+
   /// Exposes the personality controller so the KeyboardFirePanel can embed it.
   TextEditingController get personalityTextController => personalityController;
 
@@ -11575,7 +11583,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
           } else if (value == 'delete_verb') {
             await deleteVerbOverrideFromKeyboardFire(verb);
             if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
+              ScaffoldMessenger.of(context).showTopSnackBar(
                 const SnackBar(content: Text('Verb removed from list.')),
               );
             }
@@ -15284,7 +15292,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
     });
 
     // Show a brief success message
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context).showTopSnackBar(
       SnackBar(
         content: Text('Processing magic input: "$input"'),
         duration: const Duration(seconds: 1),
@@ -16801,7 +16809,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
             onPressed: () {
               // Copy to clipboard
               Clipboard.setData(ClipboardData(text: debugInfo));
-              ScaffoldMessenger.of(context).showSnackBar(
+              ScaffoldMessenger.of(context).showTopSnackBar(
                 const SnackBar(
                   content: Text('Team info copied to clipboard!'),
                   duration: Duration(seconds: 2),
@@ -16895,7 +16903,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
             onPressed: () {
               // Copy to clipboard
               Clipboard.setData(ClipboardData(text: debugInfo));
-              ScaffoldMessenger.of(context).showSnackBar(
+              ScaffoldMessenger.of(context).showTopSnackBar(
                 const SnackBar(
                   content: Text('Debug info copied to clipboard!'),
                   duration: Duration(seconds: 2),
@@ -16979,7 +16987,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
             onPressed: () {
               // Copy to clipboard
               Clipboard.setData(ClipboardData(text: debugInfo));
-              ScaffoldMessenger.of(context).showSnackBar(
+              ScaffoldMessenger.of(context).showTopSnackBar(
                 const SnackBar(
                   content: Text('API test results copied to clipboard!'),
                   duration: Duration(seconds: 2),
@@ -18238,6 +18246,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
         password: _ftpPassword,
         port: _ftpPort,
         passiveMode: _ftpPassiveMode,
+        tls: _currentFtpTls,
         onProgress: (status, progress, error) {
           // Notify parent about upload progress for overlay
           if (widget.onUploadProgress != null) {
@@ -18269,7 +18278,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
 
     // Check if FTP settings are configured
     if (_ftpHost.isEmpty || _ftpUsername.isEmpty || _ftpPassword.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         const SnackBar(
           content: Text('Please configure FTP settings first!'),
           backgroundColor: Colors.orange,
@@ -18281,7 +18290,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
 
     // Check if an image is selected
     if (widget.currentImagePath == null || widget.currentImagePath!.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         const SnackBar(
           content: Text('Please select an image first!'),
           backgroundColor: Colors.orange,
@@ -18429,6 +18438,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
         remoteFilePath: fullRemotePath,
         port: _ftpPort,
         passiveMode: _ftpPassiveMode,
+        tls: _currentFtpTls,
         onProgress: (status, progress, error) {
           statusText = status;
           errorText = error;
@@ -18451,7 +18461,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
         }
         unawaited(FtpCompleteSound.play());
 
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           SnackBar(
             content: Text('Successfully uploaded: $remoteFileName'),
             backgroundColor: Colors.green,
@@ -18459,7 +18469,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
           ),
         );
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           SnackBar(
             content: Text('Upload failed: ${result.error}'),
             backgroundColor: Colors.red,
@@ -18469,7 +18479,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
       }
     } catch (e) {
       Navigator.pop(context); // Close progress dialog
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text('Upload error: $e'),
           backgroundColor: Colors.red,
@@ -18505,7 +18515,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
       }
 
       // Show success message
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text('Loaded ${files.length} images from folder'),
           duration: const Duration(seconds: 2),
@@ -19210,7 +19220,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
   // Simple FTP upload method placeholder
   void _uploadToFtp() {
     // TODO: Implement actual FTP upload functionality
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context).showTopSnackBar(
       const SnackBar(
         content: Text('FTP upload functionality not yet implemented'),
         duration: Duration(seconds: 2),
@@ -19228,7 +19238,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
     }
 
     Clipboard.setData(ClipboardData(text: clipboardText));
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context).showTopSnackBar(
       const SnackBar(
         content: Text('Caption and personality copied to clipboard!'),
         duration: Duration(seconds: 2),
@@ -19252,7 +19262,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
         captionController.text = text;
       }
 
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         const SnackBar(
           content: Text('Content pasted from clipboard!'),
           duration: Duration(seconds: 2),
@@ -19316,7 +19326,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
 
     Clipboard.setData(ClipboardData(text: jsonString));
 
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context).showTopSnackBar(
       SnackBar(
         content: Text('Metadata copied (${allMetadata.length} fields)!'),
         duration: const Duration(seconds: 2),
@@ -19485,7 +19495,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
           widget.onMetadataUpdated!(updatedMetadata);
         }
 
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           const SnackBar(
             content: Text('Metadata pasted (date/time preserved)!'),
             duration: Duration(seconds: 2),
@@ -19494,7 +19504,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
       }
     } catch (e) {
       print('DEBUG: Error pasting metadata: $e');
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text('Error pasting metadata: $e'),
           duration: const Duration(seconds: 2),
@@ -19506,7 +19516,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
   // Paste last saved caption and personality exactly as they were — no regeneration.
   Future<void> _pasteLastCaption() async {
     if (_lastSavedMetadata == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         const SnackBar(
           content: Text('No previous caption available'),
           duration: Duration(seconds: 2),
@@ -19547,7 +19557,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
         'DEBUG pasteLastCaption: after setState, captionController.text="${captionController.text}"');
     _keyboardFireCaptionNotifier.value = captionValue;
 
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context).showTopSnackBar(
       const SnackBar(
         content: Text('Previous caption pasted'),
         duration: Duration(seconds: 2),
@@ -19739,7 +19749,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
 
     if (widget.onReset != null) widget.onReset!();
 
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context).showTopSnackBar(
       const SnackBar(
         content: Text('Caption fields reset!'),
         duration: Duration(seconds: 2),
@@ -19765,6 +19775,8 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
       'port': port ?? _ftpPort,
       'remotePath': remotePath ?? _ftpRemotePath,
       'passiveMode': passiveMode ?? _ftpPassiveMode,
+      if (_ftpProfiles[profileName]?['tls'] != null)
+        'tls': _ftpProfiles[profileName]!['tls'],
       'renameAs': _ftpRenameAs,
       'duplicateFolder': _ftpDuplicateFolder,
     };
@@ -19788,7 +19800,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
     // Save to persistent storage
     _saveFtpProfilesToStorage();
 
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context).showTopSnackBar(
       SnackBar(
         content: Text('FTP profile "$profileName" saved successfully!'),
         backgroundColor: Colors.green,
@@ -19815,7 +19827,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
       // Save the current profile selection to persistent storage
       _saveFtpProfilesToStorage();
 
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text('FTP profile "$profileName" loaded successfully!'),
           backgroundColor: Colors.blue,
@@ -19836,7 +19848,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
     // Save to persistent storage
     _saveFtpProfilesToStorage();
 
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context).showTopSnackBar(
       SnackBar(
         content: Text('FTP profile "$profileName" deleted successfully!'),
         backgroundColor: Colors.orange,
@@ -20443,6 +20455,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
                           'port': int.tryParse(portController.text) ?? 21,
                           'remotePath': remotePathController.text,
                           'passiveMode': profile['passiveMode'] ?? true,
+                          if (profile['tls'] != null) 'tls': profile['tls'],
                           'renameAs': profile['renameAs'] ?? '',
                           'duplicateFolder': profile['duplicateFolder'] ?? '',
                         };
@@ -21043,7 +21056,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
                           _ftpRemotePath = remotePathController.text;
                         });
                         Navigator.pop(context);
-                        ScaffoldMessenger.of(context).showSnackBar(
+                        ScaffoldMessenger.of(context).showTopSnackBar(
                           const SnackBar(
                             content: Text('FTP settings saved!'),
                             duration: Duration(seconds: 2),
@@ -21595,7 +21608,7 @@ class _CaptionFieldsWidgetState extends State<CaptionFieldsWidget> {
 
   void _notifySingularPlayerLimit() {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context).showTopSnackBar(
       const SnackBar(
         content: Text(
           'Singular verb — only one teammate can be selected '

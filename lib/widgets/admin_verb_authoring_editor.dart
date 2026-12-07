@@ -21,6 +21,7 @@ import 'ff_dropdown.dart';
 import 'new_verb_dialog.dart';
 import 'preferences_shared.dart';
 import 'verb_edit_sub_options_section.dart';
+import 'top_toast.dart';
 
 typedef AdminVerbAction = Future<void> Function({
   required String key,
@@ -1167,7 +1168,7 @@ class _AdminVerbAuthoringEditorState extends State<AdminVerbAuthoringEditor> {
         _categories.where((category) => category != current).toList();
     if (destinations.isEmpty) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         const SnackBar(content: Text('Keep at least one category.')),
       );
       return;

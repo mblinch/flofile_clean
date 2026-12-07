@@ -5,6 +5,7 @@ import 'dart:async';
 import '../services/ftp_complete_sound.dart';
 import '../services/ftpclient_service.dart';
 import 'app_styled_dialogs.dart';
+import 'top_toast.dart';
 
 class FtpUploadWidget extends StatefulWidget {
   const FtpUploadWidget({super.key});
@@ -106,14 +107,14 @@ class _FtpUploadWidgetState extends State<FtpUploadWidget> {
 
       if (result.success) {
         unawaited(FtpCompleteSound.play());
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           SnackBar(
             content: Text('Upload successful: ${result.details}'),
             backgroundColor: Colors.green,
           ),
         );
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           SnackBar(
             content: Text('Upload failed: ${result.error}'),
             backgroundColor: Colors.red,
@@ -127,7 +128,7 @@ class _FtpUploadWidgetState extends State<FtpUploadWidget> {
         _uploadProgress = 0.0;
       });
 
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text('Error: $e'),
           backgroundColor: Colors.red,

@@ -12,6 +12,7 @@ import 'app_styled_dialogs.dart';
 import 'new_verb_dialog.dart';
 import 'verb_edit_plural_field.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
+import 'top_toast.dart';
 
 /// Edit Verb dialog: category/verb browser + editor.
 class FullVerbEditDialog extends StatefulWidget {
@@ -1071,7 +1072,7 @@ class _FullVerbEditDialogState extends State<FullVerbEditDialog> {
             _verbsByCategory.values.any((list) => list.contains(newLabel));
         if (exists) {
           if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
+          ScaffoldMessenger.of(context).showTopSnackBar(
             SnackBar(
               content: Text(
                 'A verb named "$newLabel" already exists',
@@ -1172,7 +1173,7 @@ class _FullVerbEditDialogState extends State<FullVerbEditDialog> {
         _snapshot = _formFingerprint();
       }
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text(
             _isCustomContext
@@ -1192,7 +1193,7 @@ class _FullVerbEditDialogState extends State<FullVerbEditDialog> {
       if (closeAfter) Navigator.of(context).pop();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text(
             'Save failed: $e',
@@ -1216,7 +1217,7 @@ class _FullVerbEditDialogState extends State<FullVerbEditDialog> {
       await widget.onReset(_currentVerb);
       if (!mounted) return;
       setState(() => _loadVerb(_currentVerb, markClean: true));
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text(
             hadSaved

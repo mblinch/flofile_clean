@@ -4,7 +4,13 @@ import FlutterMacOS
 import ImageIO
 
 /// Decodes JPEG/HEIC/etc. with system color management (ICC / wide gamut),
-/// applies EXIF orientation, rasterizes to sRGB PNG for Flutter [Image.memory].
+/// applies EXIF orientation, rasterizes to sRGB for Flutter [Image.memory].
+///
+/// The channel method is still named `decodePng` for compatibility, but the
+/// fast path returns **JPEG** bytes: ImageIO's thumbnail API decodes the JPEG
+/// at a reduced scale (DCT subsampling) instead of the full 20–45 MP frame,
+/// and JPEG encodes ~4× faster and ~5× smaller than PNG. Measured on 22 MP
+/// game frames: 320 px thumb 502 → 105 ms, 2200 px preview 625 → 144 ms.
 class ColorManagedPreviewPlugin: NSObject, FlutterPlugin {
   /// Reused context; Core Image color-matches source ICC → sRGB on render.
   private static let ciContext: CIContext = {
@@ -49,7 +55,12 @@ class ColorManagedPreviewPlugin: NSObject, FlutterPlugin {
   }
 
   private static func makePngPreview(path: String, maxPixelDimension: Int) -> Data? {
-    let cap = CGFloat(max(512, min(maxPixelDimension, 16384)))
+    // Honor small requests (thumbs 320, histogram 128) — the old 512 floor
+    // made every grid thumb decode and cache at 512 px.
+    let cap = CGFloat(max(64, min(maxPixelDimension, 16384)))
+    if let jpeg = makeJpegViaImageIO(path: path, maxPixelDimension: cap) {
+      return jpeg
+    }
     if let png = makePngViaCoreImage(path: path, maxPixelDimension: cap) {
       return png
     }
@@ -57,6 +68,34 @@ class ColorManagedPreviewPlugin: NSObject, FlutterPlugin {
       return png
     }
     return makePngViaAppKit(path: path, maxPixelDimension: cap)
+  }
+
+  /// Fast path: ImageIO scaled decode → sRGB bitmap (ICC applied on draw) → JPEG.
+  private static func makeJpegViaImageIO(path: String, maxPixelDimension: CGFloat) -> Data? {
+    let url = URL(fileURLWithPath: path) as CFURL
+    guard let src = CGImageSourceCreateWithURL(url, nil) else { return nil }
+
+    let thumbOpts: [CFString: Any] = [
+      // Always decode from the full image (never the tiny EXIF thumbnail).
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceThumbnailMaxPixelSize: maxPixelDimension,
+      kCGImageSourceShouldCacheImmediately: true,
+    ]
+    guard let scaled = CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts as CFDictionary),
+          let srgb = drawIntoSRGB(cgImage: scaled) else {
+      return nil
+    }
+    // Thumbs can be a touch softer; previews / loupe stay near-lossless.
+    let quality: Double
+    if maxPixelDimension <= 400 {
+      quality = 0.85
+    } else if maxPixelDimension >= 4096 {
+      quality = 0.95
+    } else {
+      quality = 0.92
+    }
+    return jpegData(from: srgb, quality: quality)
   }
 
   /// Core Image: EXIF orientation + ICC-aware render to sRGB.
@@ -187,6 +226,11 @@ class ColorManagedPreviewPlugin: NSObject, FlutterPlugin {
     ctx.interpolationQuality = .high
     ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
     return ctx.makeImage()
+  }
+
+  private static func jpegData(from cgImage: CGImage, quality: Double) -> Data? {
+    let bitmap = NSBitmapImageRep(cgImage: cgImage)
+    return bitmap.representation(using: .jpeg, properties: [.compressionFactor: quality])
   }
 
   private static func pngData(from cgImage: CGImage) -> Data? {

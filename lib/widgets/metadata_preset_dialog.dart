@@ -8,6 +8,7 @@ import 'app_compact_checkbox.dart';
 import 'ff_dropdown.dart';
 import 'app_styled_dialogs.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
+import 'top_toast.dart';
 
 class MetadataPresetDialog extends StatefulWidget {
   final Map<String, String>? currentPreset;
@@ -289,7 +290,7 @@ class _MetadataPresetDialogState extends State<MetadataPresetDialog> {
         selectedPreset = presetName;
       });
 
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(content: Text('Preset "$presetName" saved successfully!')),
       );
     }
@@ -866,7 +867,7 @@ class _MetadataPresetDialogState extends State<MetadataPresetDialog> {
       Navigator.of(context).pop();
 
       if (exifResult == null || !exifResult.isSuccess) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           SnackBar(
             content: Text(
                 'Error reading IPTC metadata: ${exifResult?.stderrText ?? 'Unknown error'}'),
@@ -880,7 +881,7 @@ class _MetadataPresetDialogState extends State<MetadataPresetDialog> {
       print('DEBUG: ExifTool stdout: ${exifResult.stdoutText}');
       final jsonData = jsonDecode(exifResult.stdoutText);
       if (jsonData.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           const SnackBar(
             content: Text('No metadata found in the selected file'),
             backgroundColor: Colors.orange,
@@ -1075,7 +1076,7 @@ class _MetadataPresetDialogState extends State<MetadataPresetDialog> {
         }
       });
 
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text(
               'IPTC metadata loaded from ${File(filePath).uri.pathSegments.last}'),
@@ -1088,7 +1089,7 @@ class _MetadataPresetDialogState extends State<MetadataPresetDialog> {
         Navigator.of(context).pop();
       }
 
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text('Error loading IPTC metadata: $e'),
           backgroundColor: Colors.red,
@@ -1165,7 +1166,7 @@ class _MetadataPresetDialogState extends State<MetadataPresetDialog> {
     });
 
     // Show success message
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context).showTopSnackBar(
       const SnackBar(
         content: Text('Caption generated from IPTC metadata!'),
         backgroundColor: Colors.green,

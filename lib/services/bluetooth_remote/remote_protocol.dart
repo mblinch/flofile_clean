@@ -52,10 +52,14 @@ class RemotePlayerInfo {
     required this.code,
     this.unit,
     this.position,
+    this.favorite = false,
   });
 
   final String jersey;
   final String name;
+
+  /// Desktop favourite (sport-scoped) — drives the remote's ★ filter.
+  final bool favorite;
 
   /// `h34` / `v88` style code for [CaptionV2Controller.selectPlayerByCode].
   final String code;
@@ -75,6 +79,7 @@ class RemotePlayerInfo {
         'code': code,
         if (unit != null) 'unit': unit,
         if (position != null && position!.trim().isNotEmpty) 'pos': position,
+        if (favorite) 'fav': true,
       };
 
   factory RemotePlayerInfo.fromJson(Map<String, dynamic> json) =>
@@ -84,6 +89,7 @@ class RemotePlayerInfo {
         code: json['code']?.toString() ?? '',
         unit: json['unit']?.toString(),
         position: (json['pos'] ?? json['position'])?.toString(),
+        favorite: json['fav'] == true,
       );
 }
 
@@ -425,8 +431,7 @@ class RemoteSessionState {
         extraLabel: extraLabel ?? this.extraLabel,
         supportsHalves: supportsHalves ?? this.supportsHalves,
         quarterMode: quarterMode ?? this.quarterMode,
-        timingHalf:
-            clearTimingHalf ? null : (timingHalf ?? this.timingHalf),
+        timingHalf: clearTimingHalf ? null : (timingHalf ?? this.timingHalf),
         preGame: preGame ?? this.preGame,
         postGame: postGame ?? this.postGame,
         frameIndex: frameIndex ?? this.frameIndex,
@@ -437,14 +442,12 @@ class RemoteSessionState {
         awayAbbr: awayAbbr ?? this.awayAbbr,
         sport: sport ?? this.sport,
         sessionLoading: sessionLoading ?? this.sessionLoading ?? false,
-        sessionLoadingLabel:
-            sessionLoadingLabel ?? this.sessionLoadingLabel,
+        sessionLoadingLabel: sessionLoadingLabel ?? this.sessionLoadingLabel,
         sessionReady: sessionReady ?? this.sessionReady ?? false,
         ftpModeEnabled: ftpModeEnabled ?? this.ftpModeEnabled,
         ftpLabel: ftpLabel ?? this.ftpLabel,
         freeformMode: freeformMode ?? this.freeformMode,
-        showPersonalityField:
-            showPersonalityField ?? this.showPersonalityField,
+        showPersonalityField: showPersonalityField ?? this.showPersonalityField,
         personality: personality ?? this.personality,
         captionHistory: captionHistory ?? this.captionHistory,
         quickVerbs: quickVerbs ?? this.quickVerbs,
@@ -457,8 +460,8 @@ class RemoteSessionState {
   String get catalogFingerprint =>
       '$sport|$homeAbbr|$awayAbbr|${home.length}|${away.length}|${verbs.length}|'
       '${homeStaff.length}|${awayStaff.length}|'
-      '${home.map((e) => '${e.code}:${e.name}').join(',')}|'
-      '${away.map((e) => '${e.code}:${e.name}').join(',')}|'
+      '${home.map((e) => '${e.code}:${e.name}:${e.favorite ? 1 : 0}').join(',')}|'
+      '${away.map((e) => '${e.code}:${e.name}:${e.favorite ? 1 : 0}').join(',')}|'
       '${homeStaff.map((e) => e.code).join(',')}|'
       '${awayStaff.map((e) => e.code).join(',')}|'
       '${verbs.map((e) => '${e.key}:${e.favorite ? 1 : 0}').join(',')}|'
@@ -530,8 +533,7 @@ class RemoteSessionState {
     final halfRaw = json.containsKey('timingHalf')
         ? json['timingHalf']?.toString().trim().toUpperCase()
         : timingHalf;
-    final nextHalf =
-        (halfRaw == '1H' || halfRaw == '2H') ? halfRaw : null;
+    final nextHalf = (halfRaw == '1H' || halfRaw == '2H') ? halfRaw : null;
 
     return RemoteSessionState(
       home: home,
@@ -540,8 +542,7 @@ class RemoteSessionState {
       homeStaff: homeStaff,
       awayStaff: awayStaff,
       selectedCodes: json.containsKey('selectedCodes') ? codes : selectedCodes,
-      selectedStaffCodes:
-          stringList('selectedStaffCodes', selectedStaffCodes),
+      selectedStaffCodes: stringList('selectedStaffCodes', selectedStaffCodes),
       alsoHome: stringList('alsoHome', alsoHome),
       alsoAway: stringList('alsoAway', alsoAway),
       selectedVerb: pick<String?>(
@@ -800,8 +801,7 @@ class RemoteSessionState {
         : const <String>[];
 
     final halfRaw = json['timingHalf']?.toString().trim().toUpperCase();
-    final timingHalf =
-        (halfRaw == '1H' || halfRaw == '2H') ? halfRaw : null;
+    final timingHalf = (halfRaw == '1H' || halfRaw == '2H') ? halfRaw : null;
 
     return RemoteSessionState(
       home: players(json['home']),
@@ -828,9 +828,8 @@ class RemoteSessionState {
       extraLabel: json['extraLabel']?.toString(),
       supportsHalves: json['supportsHalves'] == true,
       // Older hosts omit this; default to quarters when halves aren't offered.
-      quarterMode: json.containsKey('quarterMode')
-          ? json['quarterMode'] == true
-          : true,
+      quarterMode:
+          json.containsKey('quarterMode') ? json['quarterMode'] == true : true,
       timingHalf: timingHalf,
       preGame: json['preGame'] == true,
       postGame: json['postGame'] == true,
@@ -938,6 +937,11 @@ enum RemoteCommandOp {
   /// Apply [RemoteSessionState.captionHistory] entry by index (`value`).
   historySelect,
 
+  /// Phone Remote view (team tab / players-vs-verbs page / football unit) so
+  /// the desktop Big Picture remote mirrors what the phone is showing.
+  /// `text` = JSON from [RemoteViewState.toJson]. UI only — no session change.
+  view,
+
   /// Sentinel for ops from a newer client this build does not understand.
   unsupported,
 }
@@ -1019,8 +1023,8 @@ class RemoteCommand {
     );
   }
 
-  static RemoteCommand hello(String pin, {String? deviceName}) =>
-      RemoteCommand(op: RemoteCommandOp.hello, pin: pin, deviceName: deviceName);
+  static RemoteCommand hello(String pin, {String? deviceName}) => RemoteCommand(
+      op: RemoteCommandOp.hello, pin: pin, deviceName: deviceName);
 
   static RemoteCommand player(String code) =>
       RemoteCommand(op: RemoteCommandOp.player, code: code);
@@ -1095,6 +1099,63 @@ class RemoteCommand {
 
   static RemoteCommand historySelect(int index) =>
       RemoteCommand(op: RemoteCommandOp.historySelect, inning: index);
+
+  static RemoteCommand view(RemoteViewState state) => RemoteCommand(
+        op: RemoteCommandOp.view,
+        text: jsonEncode(state.toJson()),
+      );
+}
+
+/// What the phone Remote is showing — mirrored by the desktop Big Picture
+/// remote so presses on the phone land on the same page on screen.
+class RemoteViewState {
+  const RemoteViewState({
+    required this.awayTeam,
+    required this.showingVerbs,
+    this.homeUnit = 'off',
+    this.awayUnit = 'off',
+  });
+
+  final bool awayTeam;
+  final bool showingVerbs;
+
+  /// Football unit filter name (`off` / `def` / `st`).
+  final String homeUnit;
+  final String awayUnit;
+
+  Map<String, dynamic> toJson() => {
+        'team': awayTeam ? 'away' : 'home',
+        'page': showingVerbs ? 'verbs' : 'players',
+        'hu': homeUnit,
+        'au': awayUnit,
+      };
+
+  static RemoteViewState? tryParse(String? text) {
+    if (text == null || text.isEmpty) return null;
+    try {
+      final json = jsonDecode(text);
+      if (json is! Map) return null;
+      return RemoteViewState(
+        awayTeam: json['team'] == 'away',
+        showingVerbs: json['page'] == 'verbs',
+        homeUnit: json['hu']?.toString() ?? 'off',
+        awayUnit: json['au']?.toString() ?? 'off',
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is RemoteViewState &&
+      other.awayTeam == awayTeam &&
+      other.showingVerbs == showingVerbs &&
+      other.homeUnit == homeUnit &&
+      other.awayUnit == awayUnit;
+
+  @override
+  int get hashCode => Object.hash(awayTeam, showingVerbs, homeUnit, awayUnit);
 }
 
 class RemoteAck {

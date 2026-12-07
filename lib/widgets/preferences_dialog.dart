@@ -1792,6 +1792,17 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
             )),
           ),
         ),
+        _buildPrefRow(
+          icon: PhosphorIconsRegular.keyboard,
+          title: 'Big Picture keyboard hints',
+          description:
+              'Tab and Space bar hints above the team bar. Bring them back here after hiding them.',
+          trailing: _PrefButton(
+            label: 'Show again',
+            onPressed: () =>
+                unawaited(_preferencesService.resetBigPictureKeyHints()),
+          ),
+        ),
       ],
     );
   }

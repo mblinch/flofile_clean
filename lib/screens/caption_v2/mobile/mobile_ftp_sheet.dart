@@ -7,6 +7,7 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import '../../../widgets/oriented_file_preview.dart';
 import '../data/caption_v2_controller.dart';
 import 'mobile_design.dart';
+import '../../../widgets/top_toast.dart';
 
 /// Phone-only FTP batch sheet. Closing (Hide / ✕ / drag) does not cancel sends.
 Future<void> showMobileFtpSheet(
@@ -393,7 +394,7 @@ class _MobileFtpSheet extends StatelessWidget {
     final ok = controller.removeQueuedFtp(path);
     if (!ok || !context.mounted) return;
     final tag = _lastSixDigits(path);
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context).showTopSnackBar(
       SnackBar(
         content: Text('Removed $tag from queue'),
         behavior: SnackBarBehavior.floating,
@@ -864,7 +865,7 @@ Future<void> _confirmStop(
   controller.cancelFtp();
   Navigator.of(context).maybePop(); // close the FTP sheet
   if (!context.mounted) return;
-  ScaffoldMessenger.of(context).showSnackBar(
+  ScaffoldMessenger.of(context).showTopSnackBar(
     SnackBar(
       content: Text('Stopped. $notSent not sent'),
       behavior: SnackBarBehavior.floating,

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/mlb_api_service.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
+import 'top_toast.dart';
 
 class MatrixCaptionBoard extends StatefulWidget {
   final String? homeTeamName;
@@ -893,7 +894,7 @@ class _MatrixCaptionBoardState extends State<MatrixCaptionBoard> {
                 onPressed: hasSelection
                     ? () {
                         Clipboard.setData(ClipboardData(text: caption));
-                        ScaffoldMessenger.of(context).showSnackBar(
+                        ScaffoldMessenger.of(context).showTopSnackBar(
                           const SnackBar(
                             content: Text('Caption copied to clipboard'),
                             duration: Duration(seconds: 2),
@@ -916,7 +917,7 @@ class _MatrixCaptionBoardState extends State<MatrixCaptionBoard> {
                 onPressed: hasSelection
                     ? () {
                         // TODO: Implement save to metadata
-                        ScaffoldMessenger.of(context).showSnackBar(
+                        ScaffoldMessenger.of(context).showTopSnackBar(
                           const SnackBar(
                             content: Text('Caption saved'),
                             duration: Duration(seconds: 2),

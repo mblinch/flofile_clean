@@ -141,6 +141,7 @@ class PhotoCropModeButton extends StatelessWidget {
         VoidCallback? onTap;
         if (enabled) {
           onTap = () {
+            controller.noteMouseAction(ShortcutTip.crop);
             if (on) {
               session.finishCropping();
             } else {
@@ -533,7 +534,10 @@ class _PhotoEditWorkspaceState extends State<PhotoEditWorkspace> {
       case _EditTool.adjust:
         if (s.cropping) s.finishCropping();
       case _EditTool.crop:
-        if (!s.cropping) s.toggleCropping();
+        if (!s.cropping) {
+          widget.controller.noteMouseAction(ShortcutTip.crop);
+          s.toggleCropping();
+        }
         setState(() => _zoomTool = false);
     }
   }
@@ -781,6 +785,7 @@ class _CompareKeyBinderState extends State<_CompareKeyBinder> {
       return KeyEventResult.ignored;
     }
     if (!_isPlainC(event)) return KeyEventResult.ignored;
+    widget.controller?.noteShortcutUsed(ShortcutTip.crop);
     widget.session.shortcutToggleCrop();
     return KeyEventResult.handled;
   }
@@ -806,6 +811,7 @@ class _CompareKeyBinderState extends State<_CompareKeyBinder> {
       if (_editingTextField()) {
         FocusManager.instance.primaryFocus?.unfocus();
       }
+      widget.controller?.noteShortcutUsed(ShortcutTip.crop);
       return widget.session.shortcutToggleCrop();
     }
     if (_editingTextField()) return false;
@@ -1217,7 +1223,11 @@ class _EditStage extends StatelessWidget {
                               selected: session.aspectFor(path),
                               onSelected: (aspect) =>
                                   session.chooseAspect(path, aspect),
-                              onSwap: () => session.swapOrientation(path),
+                              onSwap: () {
+                                controller
+                                    .noteMouseAction(ShortcutTip.cropSwap);
+                                session.swapOrientation(path);
+                              },
                             ),
                             const SizedBox(width: 8),
                           ],

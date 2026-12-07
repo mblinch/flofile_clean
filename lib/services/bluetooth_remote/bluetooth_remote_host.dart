@@ -33,6 +33,11 @@ class BluetoothRemoteHost extends ChangeNotifier {
   String? _lastError;
   Timer? _stateDebounce;
   Timer? _heartbeat;
+
+  /// Last phone command — the heartbeat's full roster dump (many BLE chunks)
+  /// is skipped while the photographer is actively tapping so it never
+  /// queues ahead of the patch that echoes their tap.
+  DateTime? _lastRemoteCommandAt;
   bool _pushInFlight = false;
   bool _pushDirty = false;
   bool _pushFullNext = false;
@@ -64,6 +69,16 @@ class BluetoothRemoteHost extends ChangeNotifier {
 
   /// Phone opened / focused the Remote page (enter Big Picture on desktop).
   VoidCallback? onRemoteOpened;
+
+  /// Any authed phone command (tap, save, view change…). Desktop uses it to
+  /// make sure it is in Big Picture while the remote is being used.
+  VoidCallback? onRemoteActivity;
+
+  /// Latest phone Remote view (team tab / verbs page). The desktop Big
+  /// Picture remote follows it so phone presses show on the same page.
+  ValueNotifier<RemoteViewState?> get remoteView => _remoteView;
+  static final ValueNotifier<RemoteViewState?> _remoteView =
+      ValueNotifier<RemoteViewState?>(null);
 
   bool get isListening => _listening;
   bool get isAdvertising => _advertising;
@@ -498,6 +513,8 @@ class BluetoothRemoteHost extends ChangeNotifier {
             cmd.op == RemoteCommandOp.savePrev ||
             cmd.op == RemoteCommandOp.ftp);
     if (!ack.ok && !pushDespiteError) return;
+    // View changes are UI-only — nothing in the session to push back.
+    if (cmd.op == RemoteCommandOp.view) return;
     // Hello / first auth must deliver the full roster — patches alone leave
     // the phone stuck on "Waiting for caption session to start".
     final forceFull = cmd.op == RemoteCommandOp.hello;
@@ -543,7 +560,8 @@ class BluetoothRemoteHost extends ChangeNotifier {
           _rememberSubscribedCentralName();
           if (!_isUsefulDeviceLabel(_connectedDeviceLabel)) {
             if (_isUsefulDeviceLabel(_lastPhoneLabelCache)) {
-              _connectedDeviceLabel = _prettifyDeviceLabel(_lastPhoneLabelCache);
+              _connectedDeviceLabel =
+                  _prettifyDeviceLabel(_lastPhoneLabelCache);
             } else {
               _connectedDeviceLabel = 'Phone';
             }
@@ -564,6 +582,14 @@ class BluetoothRemoteHost extends ChangeNotifier {
 
     if (!_authed) {
       return const RemoteAck(ok: false, error: 'Send hello with PIN first');
+    }
+
+    onRemoteActivity?.call();
+
+    if (cmd.op == RemoteCommandOp.view) {
+      final view = RemoteViewState.tryParse(cmd.text);
+      if (view != null) remoteView.value = view;
+      return const RemoteAck(ok: true);
     }
 
     // Remote UI open — allow even before a caption folder is loaded (Big Picture
@@ -599,6 +625,7 @@ class BluetoothRemoteHost extends ChangeNotifier {
     CaptionV2Controller c,
     RemoteCommand cmd,
   ) async {
+    _lastRemoteCommandAt = DateTime.now();
     try {
       switch (cmd.op) {
         case RemoteCommandOp.hello:
@@ -745,9 +772,7 @@ class BluetoothRemoteHost extends ChangeNotifier {
           break;
         case RemoteCommandOp.historySelect:
           final index = cmd.inning;
-          if (index == null ||
-              index < 0 ||
-              index >= c.captionHistory.length) {
+          if (index == null || index < 0 || index >= c.captionHistory.length) {
             return const RemoteAck(ok: false, error: 'Bad history index');
           }
           await c.applyCaptionHistoryEntry(c.captionHistory[index]);
@@ -867,6 +892,10 @@ class BluetoothRemoteHost extends ChangeNotifier {
           c.setPost(on);
           c.noteRemoteCaptionChange();
           break;
+        case RemoteCommandOp.view:
+          final view = RemoteViewState.tryParse(cmd.text);
+          if (view != null) remoteView.value = view;
+          break;
         case RemoteCommandOp.unsupported:
           return const RemoteAck(ok: false, error: 'Unsupported');
       }
@@ -924,6 +953,11 @@ class BluetoothRemoteHost extends ChangeNotifier {
     // Periodic full sync heals phones that missed the initial roster dump.
     _heartbeat = Timer.periodic(const Duration(seconds: 8), (_) {
       if (!_listening || !_authed || _pushInFlight) return;
+      final lastCmd = _lastRemoteCommandAt;
+      if (lastCmd != null &&
+          DateTime.now().difference(lastCmd) < const Duration(seconds: 4)) {
+        return;
+      }
       unawaited(_pushSmart(forceFull: true));
     });
   }
@@ -1029,9 +1063,9 @@ class BluetoothRemoteHost extends ChangeNotifier {
             name: full.isNotEmpty ? full : p.displayName,
             code: '$prefix$jersey',
             unit: _footballUnitFor(p.position),
-            position: (p.position ?? '').trim().isEmpty
-                ? null
-                : p.position!.trim(),
+            position:
+                (p.position ?? '').trim().isEmpty ? null : p.position!.trim(),
+            favorite: c.isPlayerFavorite(p, isHome: isHome),
           ),
         );
       }
@@ -1094,7 +1128,8 @@ class BluetoothRemoteHost extends ChangeNotifier {
       return out;
     }
 
-    List<RemoteStaffInfo> mapStaff(List<StaffLine> staff, {required bool isHome}) {
+    List<RemoteStaffInfo> mapStaff(List<StaffLine> staff,
+        {required bool isHome}) {
       final prefix = isHome ? 'h' : 'v';
       return [
         for (final line in staff)
@@ -1150,8 +1185,8 @@ class BluetoothRemoteHost extends ChangeNotifier {
       sport: c.sport.trim(),
       // Mirror desktop session load so the phone keeps the rocket / hides
       // player·verb buttons until the Mac finishes opening the folder.
-      sessionLoading: c.sessionLoading ||
-          (!_remoteSessionOperable(c) && !c.sessionReady),
+      sessionLoading:
+          c.sessionLoading || (!_remoteSessionOperable(c) && !c.sessionReady),
       sessionLoadingLabel: c.sessionLoading
           ? (c.sessionLoadingLabel ?? 'Loading session…')
           : (c.awaitingJerseyColors
@@ -1159,9 +1194,8 @@ class BluetoothRemoteHost extends ChangeNotifier {
               : (!_remoteSessionOperable(c) && !c.sessionReady
                   ? 'Loading session…'
                   : null)),
-      sessionReady: c.sessionReady &&
-          !c.sessionLoading &&
-          _remoteSessionOperable(c),
+      sessionReady:
+          c.sessionReady && !c.sessionLoading && _remoteSessionOperable(c),
       ftpModeEnabled: c.ftpModeEnabled,
       ftpLabel: c.ftpMobileButtonLabel,
       freeformMode: c.freeformMode,
@@ -1247,9 +1281,8 @@ class BluetoothRemoteHost extends ChangeNotifier {
   }
 
   Future<String> _resolveDesktopHostName() async {
-    String stripLocal(String raw) => raw
-        .trim()
-        .replaceAll(RegExp(r'\.local$', caseSensitive: false), '');
+    String stripLocal(String raw) =>
+        raw.trim().replaceAll(RegExp(r'\.local$', caseSensitive: false), '');
 
     // DeviceInfo only — avoid Process.run/scutil in the sandboxed Mac app
     // (it can hang and block BLE advertising / hello ack).
@@ -1265,10 +1298,9 @@ class BluetoothRemoteHost extends ChangeNotifier {
         if (FlofileRemoteBle.isUsefulHostDisplayName(name)) return name;
       } else if (defaultTargetPlatform == TargetPlatform.linux) {
         final linux = await plugin.linuxInfo;
-        final name = (linux.prettyName.trim().isNotEmpty
-                ? linux.prettyName
-                : linux.name)
-            .trim();
+        final name =
+            (linux.prettyName.trim().isNotEmpty ? linux.prettyName : linux.name)
+                .trim();
         if (FlofileRemoteBle.isUsefulHostDisplayName(name)) return name;
       }
     } catch (_) {}

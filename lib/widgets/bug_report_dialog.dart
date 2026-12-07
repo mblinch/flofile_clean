@@ -6,6 +6,7 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import '../services/crash_reporting_service.dart';
 import '../theme/ff_tokens.dart';
 import 'app_styled_dialogs.dart';
+import 'top_toast.dart';
 
 /// Opens the privacy-safe bug report dialog.
 ///
@@ -61,7 +62,7 @@ class _BugReportDialogState extends State<BugReportDialog> {
       case BugReportResult.sent:
         final messenger = ScaffoldMessenger.maybeOf(context);
         Navigator.pop(context);
-        messenger?.showSnackBar(
+        messenger?.showTopSnackBar(
           const SnackBar(content: Text('Thanks — report sent.')),
         );
         return;

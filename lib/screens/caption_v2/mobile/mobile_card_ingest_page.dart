@@ -48,6 +48,7 @@ class _MobileCardIngestPageState extends State<MobileCardIngestPage> {
     if (status.startsWith('Reading') || status.startsWith('Importing')) {
       return true;
     }
+    if (status.startsWith('Looking')) return true;
     final result = _result;
     return result != null && !result.cancelled && result.error == null;
   }
@@ -90,7 +91,7 @@ class _MobileCardIngestPageState extends State<MobileCardIngestPage> {
                   ),
                   Expanded(
                     child: Text(
-                      showImport ? 'Importing' : 'Find your card',
+                      showImport ? 'Importing' : 'Camera or card',
                       style: MobileDesign.textStyle(
                         size: 16,
                         weight: FontWeight.w700,
@@ -118,7 +119,7 @@ class _MobileCardIngestPageState extends State<MobileCardIngestPage> {
         children: [
           Text(
             _ios
-                ? 'In Files, tap Locations. Select your card reader, then tap Open on the folder where the card is.'
+                ? 'Plug in your Canon, Nikon or Sony camera (turned on), or a card reader. For a card reader: in Files, tap Locations, select it, then tap Open on the card folder.'
                 : 'Choose the USB or SD card folder, then tap Open.',
             style: MobileDesign.textStyle(
               size: 15,
@@ -160,7 +161,7 @@ class _MobileCardIngestPageState extends State<MobileCardIngestPage> {
                   borderRadius: BorderRadius.circular(12),
                 ),
               ),
-              child: Text(_ios ? 'Open Files' : 'Choose card'),
+              child: Text(_ios ? 'Import' : 'Choose card'),
             ),
           ),
         ],
@@ -179,8 +180,9 @@ class _MobileCardIngestPageState extends State<MobileCardIngestPage> {
     final busy = _running || controller.cardIngestBusy;
 
     String summary;
+    final source = controller.cardIngestSourceName;
     if (busy && items.isEmpty && skipped == 0) {
-      summary = 'Reading locked photos…';
+      summary = controller.cardIngestStatus ?? 'Reading locked photos…';
     } else if (result != null && result.error != null && items.isEmpty) {
       summary = result.error!;
     } else if (!busy && result != null && result.copied == 0 && skipped > 0) {
@@ -188,7 +190,9 @@ class _MobileCardIngestPageState extends State<MobileCardIngestPage> {
           ? 'That locked photo is already in this session'
           : 'Those $skipped locked photos are already in this session';
     } else if (!busy && result != null && result.matched == 0) {
-      summary = 'No locked photos on this card';
+      summary = source == null
+          ? 'No locked photos on this card'
+          : 'No locked photos on $source';
     } else if (!busy && result != null) {
       summary = skipped > 0
           ? 'Imported ${result.copied} · $skipped already in session'

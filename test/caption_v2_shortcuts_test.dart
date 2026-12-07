@@ -140,7 +140,19 @@ void main() {
       chord(key: LogicalKeyboardKey.keyS, control: true, ftpMode: false),
       CaptionV2SaveChord.save,
     );
-    // ⌘U → FTP (or save when FTP mode is off).
+    // ⌘E → FTP (left hand), ⌘U alias; save when FTP mode is off.
+    expect(
+      chord(key: LogicalKeyboardKey.keyE, meta: true),
+      CaptionV2SaveChord.transmit,
+    );
+    expect(
+      chord(key: LogicalKeyboardKey.keyE, control: true),
+      CaptionV2SaveChord.transmit,
+    );
+    expect(
+      chord(key: LogicalKeyboardKey.keyE, meta: true, ftpMode: false),
+      CaptionV2SaveChord.save,
+    );
     expect(
       chord(key: LogicalKeyboardKey.keyU, meta: true),
       CaptionV2SaveChord.transmit,

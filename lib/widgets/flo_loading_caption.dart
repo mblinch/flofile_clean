@@ -8,8 +8,7 @@ import '../theme/ff_tokens.dart';
 /// Frosted caption card that sits under the rocket on every loading surface.
 ///
 /// - Brand line with a gradient "Captions" wordmark.
-/// - Status line that cross-fades + lifts when the text changes, with a
-///   breathing beacon dot so the screen never looks frozen.
+/// - Status line in a fixed slot that cross-fades in place when it changes.
 /// - Progress track: shimmering indeterminate sweep, or a determinate fill
 ///   (with a soft glow + percentage) when [progress] is known.
 ///
@@ -38,6 +37,16 @@ class FloLoadingCaption extends StatefulWidget {
 
   static const double _trackWidth = 200;
 
+  /// Fixed card width so changing status copy never resizes the card.
+  /// (SizedBox still shrinks to fit if the parent is narrower.)
+  static const double _cardWidth = 320;
+
+  /// Status text metrics; the status slot always reserves two lines.
+  static const double _statusFontSize = 13;
+  static const double _statusLineHeight = 1.3;
+  static const double _statusSlotHeight =
+      _statusFontSize * _statusLineHeight * 2;
+
   @override
   State<FloLoadingCaption> createState() => _FloLoadingCaptionState();
 }
@@ -45,7 +54,6 @@ class FloLoadingCaption extends StatefulWidget {
 class _FloLoadingCaptionState extends State<FloLoadingCaption>
     with TickerProviderStateMixin {
   late final AnimationController _sweep;
-  late final AnimationController _pulse;
 
   @override
   void initState() {
@@ -54,10 +62,6 @@ class _FloLoadingCaptionState extends State<FloLoadingCaption>
       vsync: this,
       duration: const Duration(milliseconds: 1600),
     );
-    _pulse = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1400),
-    );
   }
 
   @override
@@ -65,19 +69,14 @@ class _FloLoadingCaptionState extends State<FloLoadingCaption>
     super.didChangeDependencies();
     if (MediaQuery.disableAnimationsOf(context)) {
       _sweep.stop();
-      _pulse
-        ..stop()
-        ..value = 1;
     } else {
       if (!_sweep.isAnimating) _sweep.repeat();
-      if (!_pulse.isAnimating) _pulse.repeat(reverse: true);
     }
   }
 
   @override
   void dispose() {
     _sweep.dispose();
-    _pulse.dispose();
     super.dispose();
   }
 
@@ -107,21 +106,24 @@ class _FloLoadingCaptionState extends State<FloLoadingCaption>
               ),
             ],
           ),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(28, 20, 28, 22),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _title(),
-                const SizedBox(height: 10),
-                _statusRow(),
-                const SizedBox(height: 16),
-                _track(),
-                if (widget.action != null) ...[
+          child: SizedBox(
+            width: FloLoadingCaption._cardWidth,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(28, 20, 28, 22),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _title(),
                   const SizedBox(height: 10),
-                  widget.action!,
+                  _statusRow(),
+                  const SizedBox(height: 16),
+                  _track(),
+                  if (widget.action != null) ...[
+                    const SizedBox(height: 10),
+                    widget.action!,
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),
@@ -161,62 +163,37 @@ class _FloLoadingCaptionState extends State<FloLoadingCaption>
   }
 
   Widget _statusRow() {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        FadeTransition(
-          opacity: Tween<double>(begin: 0.35, end: 1).animate(
-            CurvedAnimation(parent: _pulse, curve: Curves.easeInOut),
-          ),
-          child: Container(
-            width: 6,
-            height: 6,
-            decoration: const BoxDecoration(
-              shape: BoxShape.circle,
-              color: FfTokens.accent2,
-              boxShadow: [
-                BoxShadow(color: Color(0x99E8763A), blurRadius: 6),
-              ],
-            ),
+    // Full-width, fixed-height slot with the first line pinned at the top,
+    // so messages of any length land in the same spot. Changes only
+    // cross-fade in place: no slide, no reflow.
+    return SizedBox(
+      width: double.infinity,
+      height: FloLoadingCaption._statusSlotHeight,
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 220),
+        switchInCurve: Curves.easeOut,
+        switchOutCurve: Curves.easeIn,
+        layoutBuilder: (current, previous) => Stack(
+          alignment: Alignment.topCenter,
+          fit: StackFit.expand,
+          children: [...previous, if (current != null) current],
+        ),
+        child: Text(
+          widget.status,
+          key: ValueKey<String>(widget.status),
+          textAlign: TextAlign.center,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            fontFamily: FfTokens.fontFamily,
+            fontSize: FloLoadingCaption._statusFontSize,
+            height: FloLoadingCaption._statusLineHeight,
+            fontWeight: FontWeight.w500,
+            letterSpacing: 0.4,
+            color: FfTokens.nocturneT2,
           ),
         ),
-        const SizedBox(width: 8),
-        Flexible(
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 260),
-            switchInCurve: Curves.easeOutCubic,
-            switchOutCurve: Curves.easeInCubic,
-            layoutBuilder: (current, previous) => Stack(
-              alignment: Alignment.center,
-              children: [...previous, if (current != null) current],
-            ),
-            transitionBuilder: (child, anim) => FadeTransition(
-              opacity: anim,
-              child: SlideTransition(
-                position: Tween<Offset>(
-                  begin: const Offset(0, 0.45),
-                  end: Offset.zero,
-                ).animate(anim),
-                child: child,
-              ),
-            ),
-            child: Text(
-              widget.status,
-              key: ValueKey<String>(widget.status),
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontFamily: FfTokens.fontFamily,
-                fontSize: 13,
-                fontWeight: FontWeight.w500,
-                letterSpacing: 0.4,
-                color: FfTokens.nocturneT2,
-              ),
-            ),
-          ),
-        ),
-      ],
+      ),
     );
   }
 
@@ -294,10 +271,13 @@ class _FloLoadingCaptionState extends State<FloLoadingCaption>
             ),
           ),
         ),
-        if (p != null) ...[
-          const SizedBox(height: 8),
-          Text(
-            '${(p.clamp(0.0, 1.0) * 100).round()}%',
+        // Always reserve the percentage line so the card height doesn't
+        // jump when progress switches between known and unknown.
+        const SizedBox(height: 8),
+        Opacity(
+          opacity: p == null ? 0 : 1,
+          child: Text(
+            p == null ? '100%' : '${(p.clamp(0.0, 1.0) * 100).round()}%',
             style: const TextStyle(
               fontFamily: FfTokens.fontFamily,
               fontSize: 11,
@@ -307,7 +287,7 @@ class _FloLoadingCaptionState extends State<FloLoadingCaption>
               fontFeatures: [FontFeature.tabularFigures()],
             ),
           ),
-        ],
+        ),
       ],
     );
   }

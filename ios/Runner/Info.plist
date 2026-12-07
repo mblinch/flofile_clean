@@ -68,6 +68,8 @@
 	<key>UISupportsDocumentBrowser</key>
 	<true/>
 	<!-- Safety net if any path still requests the Photos library APIs. -->
+	<key>NSCameraUsageDescription</key>
+	<string>Flo File imports protected photos from a Canon, Nikon or Sony camera plugged into your phone.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Flo File reads photos you choose from Files or a connected USB/SD card so they can be captioned and sent.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>

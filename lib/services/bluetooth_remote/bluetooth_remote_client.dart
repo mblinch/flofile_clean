@@ -132,7 +132,8 @@ class BluetoothRemoteClient extends ChangeNotifier {
     return true;
   }
 
-  Future<void> startScan({Duration timeout = const Duration(seconds: 12)}) async {
+  Future<void> startScan(
+      {Duration timeout = const Duration(seconds: 12)}) async {
     if (!await ensurePermissions()) return;
     await stopScan();
     hosts.clear();
@@ -433,12 +434,12 @@ class BluetoothRemoteClient extends ChangeNotifier {
     if (json == null) return;
     final type = json['t']?.toString();
     if (type == 'state') {
-      session = RemoteSessionState.fromJson(json);
+      session = _applyHolds(RemoteSessionState.fromJson(json));
       lastStateAt = DateTime.now();
       _applyHostNameFromSession();
       notifyListeners();
     } else if (type == 'patch') {
-      session = session.applyPatch(json);
+      session = _applyHolds(session.applyPatch(json));
       lastStateAt = DateTime.now();
       _applyHostNameFromSession();
       notifyListeners();
@@ -545,9 +546,8 @@ class BluetoothRemoteClient extends ChangeNotifier {
           await startScan(timeout: scanTimeout);
         }
         final deadline = DateTime.now().add(scanTimeout);
-        while (DateTime.now().isBefore(deadline) &&
-            !isPairedLive &&
-            !connecting) {
+        while (
+            DateTime.now().isBefore(deadline) && !isPairedLive && !connecting) {
           host = findRememberedHost(pin: pin, hostName: remembered.hostName);
           if (host != null) break;
           if (!scanning) break;
@@ -665,6 +665,7 @@ class BluetoothRemoteClient extends ChangeNotifier {
       codes.add(code);
     }
     session = session.copyWith(selectedCodes: codes);
+    _holdCodeMembership(code, codes.contains(code));
     notifyListeners();
     return send(RemoteCommand.player(code));
   }
@@ -681,6 +682,16 @@ class BluetoothRemoteClient extends ChangeNotifier {
       codes.add(code);
     }
     session = session.copyWith(selectedStaffCodes: codes);
+    final wantStaff = codes.contains(code);
+    _hold(
+      'staff:$code',
+      matches: (s) => s.selectedStaffCodes.contains(code) == wantStaff,
+      apply: (s) {
+        final next = List<String>.from(s.selectedStaffCodes)..remove(code);
+        if (wantStaff) next.add(code);
+        return s.copyWith(selectedStaffCodes: next);
+      },
+    );
     notifyListeners();
     return send(RemoteCommand.staff(code));
   }
@@ -689,7 +700,8 @@ class BluetoothRemoteClient extends ChangeNotifier {
   Future<void> toggleAlso(String code) {
     final isHome = code.startsWith('h:');
     final kind = code.contains(':') ? code.split(':').last : '';
-    final current = List<String>.from(isHome ? session.alsoHome : session.alsoAway);
+    final current =
+        List<String>.from(isHome ? session.alsoHome : session.alsoAway);
     if (current.contains(kind)) {
       current.remove(kind);
     } else {
@@ -698,6 +710,18 @@ class BluetoothRemoteClient extends ChangeNotifier {
     session = isHome
         ? session.copyWith(alsoHome: current)
         : session.copyWith(alsoAway: current);
+    final wantAlso = current.contains(kind);
+    _hold(
+      'also:$code',
+      matches: (s) =>
+          (isHome ? s.alsoHome : s.alsoAway).contains(kind) == wantAlso,
+      apply: (s) {
+        final next = List<String>.from(isHome ? s.alsoHome : s.alsoAway)
+          ..remove(kind);
+        if (wantAlso) next.add(kind);
+        return isHome ? s.copyWith(alsoHome: next) : s.copyWith(alsoAway: next);
+      },
+    );
     notifyListeners();
     return send(RemoteCommand.also(code));
   }
@@ -706,6 +730,7 @@ class BluetoothRemoteClient extends ChangeNotifier {
     // Tap again on the active verb → clear (same as roster tiles).
     if (session.selectedVerb == key) {
       session = session.copyWith(clearSelectedVerb: true);
+      _holdVerb(null);
       notifyListeners();
       return send(RemoteCommand.verb(key));
     }
@@ -714,9 +739,9 @@ class BluetoothRemoteClient extends ChangeNotifier {
     session = session.copyWith(
       selectedVerb: key,
       customVerb: '',
-      lastCustomVerb:
-          custom.isNotEmpty ? custom : session.lastCustomVerb,
+      lastCustomVerb: custom.isNotEmpty ? custom : session.lastCustomVerb,
     );
+    _holdVerb(key);
     notifyListeners();
     return send(RemoteCommand.verb(key));
   }
@@ -786,10 +811,8 @@ class BluetoothRemoteClient extends ChangeNotifier {
     session = session.copyWith(
       customVerb: text,
       clearSelectedVerb: trimmed.isNotEmpty,
-      lastCustomVerb:
-          trimmed.isNotEmpty ? trimmed : session.lastCustomVerb,
-      customVerbPinned:
-          trimmed.isEmpty ? false : session.customVerbPinned,
+      lastCustomVerb: trimmed.isNotEmpty ? trimmed : session.lastCustomVerb,
+      customVerbPinned: trimmed.isEmpty ? false : session.customVerbPinned,
     );
     notifyListeners();
     // Coalesce keystrokes — only the latest phrase hits the wire.
@@ -880,8 +903,8 @@ class BluetoothRemoteClient extends ChangeNotifier {
   Future<void> saveAndFtp() {
     final pinnedCode = pinnedPlayerCodeOrNull;
     final pinnedVerbKey = session.pinnedVerb;
-    final keepCustom = session.customVerbPinned &&
-        session.customVerb.trim().isNotEmpty;
+    final keepCustom =
+        session.customVerbPinned && session.customVerb.trim().isNotEmpty;
     final nextIndex = session.frameCount <= 0
         ? session.frameIndex
         : (session.frameIndex + 1).clamp(0, session.frameCount - 1);
@@ -901,10 +924,11 @@ class BluetoothRemoteClient extends ChangeNotifier {
   }
 
   void _optimisticSaveStep({required bool next}) {
+    final before = session.frameIndex;
     final pinnedCode = pinnedPlayerCodeOrNull;
     final pinnedVerbKey = session.pinnedVerb;
-    final keepCustom = session.customVerbPinned &&
-        session.customVerb.trim().isNotEmpty;
+    final keepCustom =
+        session.customVerbPinned && session.customVerb.trim().isNotEmpty;
     final nextIndex = session.frameCount <= 0
         ? session.frameIndex
         : next
@@ -921,6 +945,26 @@ class BluetoothRemoteClient extends ChangeNotifier {
       captionPreview: '',
       frameIndex: nextIndex,
     );
+    // Selections from the frame being left no longer apply.
+    _holds.clear();
+    if (nextIndex != before) {
+      final stepped = session;
+      // Until the host reports the new frame, stale pushes of the old frame
+      // would bounce the remote back to it.
+      _hold(
+        'frame',
+        frameIndex: before,
+        matches: (s) => s.frameIndex == nextIndex,
+        apply: (s) => s.copyWith(
+          frameIndex: stepped.frameIndex,
+          selectedCodes: stepped.selectedCodes,
+          selectedVerb: stepped.selectedVerb,
+          clearSelectedVerb: stepped.selectedVerb == null,
+          customVerb: stepped.customVerb,
+          captionPreview: stepped.captionPreview,
+        ),
+      );
+    }
     notifyListeners();
   }
 
@@ -942,19 +986,160 @@ class BluetoothRemoteClient extends ChangeNotifier {
     final code = (session.pinnedPlayerCode ?? '').trim();
     return code.isEmpty ? null : code;
   }
+
   /// Tell the desktop the Remote UI is open (enter Big Picture).
   Future<void> notifyRemoteOpen() => send(RemoteCommand.remoteOpen);
 
-  Future<void> setInning(int value) => send(RemoteCommand.setInning(value));
+  /// Tell the desktop which Remote page is showing so it can mirror it.
+  Future<void> sendView(RemoteViewState view) => send(RemoteCommand.view(view));
 
-  Future<void> setHalf(String half) => send(RemoteCommand.setHalf(half));
+  /// Optimistic taps (player, staff, also, verb, save step) are held over
+  /// incoming host state until the host echoes them. A push built before the
+  /// host handled the tap would otherwise un-select it for a moment and the
+  /// echo would select it again ("ghost" flicker). One hold per [key]; the
+  /// newest tap on a key wins. Holds drop on match, on timeout, or when the
+  /// host reports a different frame than the one the tap was made on.
+  final List<_OptimisticHold> _holds = [];
+
+  void _hold(
+    String key, {
+    required bool Function(RemoteSessionState s) matches,
+    required RemoteSessionState Function(RemoteSessionState s) apply,
+    int? frameIndex,
+  }) {
+    _holds.removeWhere((h) => h.key == key);
+    _holds.add(_OptimisticHold(
+      key: key,
+      matches: matches,
+      apply: apply,
+      frameIndex: frameIndex ?? session.frameIndex,
+      until: DateTime.now().add(const Duration(seconds: 5)),
+    ));
+  }
+
+  RemoteSessionState _applyHolds(RemoteSessionState incoming) {
+    var out = _holdPendingPeriod(incoming);
+    if (_holds.isEmpty) return out;
+    final now = DateTime.now();
+    // In order: the frame hold (if any) is first, so later holds are checked
+    // against the frame the phone is actually showing.
+    final keep = <_OptimisticHold>[];
+    for (final h in _holds) {
+      if (now.isAfter(h.until) ||
+          out.frameIndex != h.frameIndex ||
+          h.matches(out)) {
+        continue;
+      }
+      out = h.apply(out);
+      keep.add(h);
+    }
+    _holds
+      ..clear()
+      ..addAll(keep);
+    return out;
+  }
+
+  void _holdCodeMembership(String code, bool want) {
+    _hold(
+      'player:$code',
+      matches: (s) => s.selectedCodes.contains(code) == want,
+      apply: (s) {
+        final codes = List<String>.from(s.selectedCodes)..remove(code);
+        if (want) codes.add(code);
+        return s.copyWith(selectedCodes: codes);
+      },
+    );
+  }
+
+  void _holdVerb(String? want) {
+    _hold(
+      'verb',
+      matches: (s) => s.selectedVerb == want,
+      apply: (s) => want == null
+          ? s.copyWith(clearSelectedVerb: true)
+          : s.copyWith(selectedVerb: want, customVerb: ''),
+    );
+  }
+
+  // Period taps update the phone at once (same rules as the desktop
+  // controller); the host's next state push confirms or corrects it.
+  void _optimisticPeriod(RemoteSessionState next) {
+    session = next;
+    _pendingPeriod = next;
+    // Long enough to outlast a full roster dump already streaming over BLE
+    // (hundreds of chunks); the hold clears as soon as the host echoes the
+    // tapped period, so this is only the give-up time.
+    _pendingPeriodUntil = DateTime.now().add(const Duration(seconds: 5));
+    notifyListeners();
+  }
+
+  RemoteSessionState? _pendingPeriod;
+  DateTime? _pendingPeriodUntil;
+
+  static bool _samePeriod(RemoteSessionState a, RemoteSessionState b) =>
+      a.inning == b.inning &&
+      a.timingHalf == b.timingHalf &&
+      a.preGame == b.preGame &&
+      a.postGame == b.postGame;
+
+  /// Pushes already in flight when the phone tapped a period still carry the
+  /// old one; applying them made the highlight flick back and forth. Keep the
+  /// tapped period until the host echoes it (or a short timeout passes).
+  RemoteSessionState _holdPendingPeriod(RemoteSessionState incoming) {
+    final want = _pendingPeriod;
+    final until = _pendingPeriodUntil;
+    if (want == null || until == null) return incoming;
+    if (_samePeriod(incoming, want) || DateTime.now().isAfter(until)) {
+      _pendingPeriod = null;
+      _pendingPeriodUntil = null;
+      return incoming;
+    }
+    return incoming.copyWith(
+      inning: want.inning,
+      timingHalf: want.timingHalf,
+      clearTimingHalf: want.timingHalf == null,
+      preGame: want.preGame,
+      postGame: want.postGame,
+    );
+  }
+
+  Future<void> setInning(int value) {
+    _optimisticPeriod(session.copyWith(
+      inning: value < 1 ? 1 : value,
+      clearTimingHalf: true,
+      preGame: false,
+      postGame: false,
+    ));
+    return send(RemoteCommand.setInning(value));
+  }
+
+  Future<void> setHalf(String half) {
+    _optimisticPeriod(session.copyWith(
+      timingHalf: half,
+      preGame: false,
+      postGame: false,
+    ));
+    return send(RemoteCommand.setHalf(half));
+  }
 
   Future<void> setQuarterMode(bool quarters) =>
       send(RemoteCommand.setQuarterMode(quarters));
 
-  Future<void> setPre(bool on) => send(RemoteCommand.setPre(on));
+  Future<void> setPre(bool on) {
+    _optimisticPeriod(on
+        ? session.copyWith(
+            preGame: true, postGame: false, clearTimingHalf: true)
+        : session.copyWith(preGame: false));
+    return send(RemoteCommand.setPre(on));
+  }
 
-  Future<void> setPost(bool on) => send(RemoteCommand.setPost(on));
+  Future<void> setPost(bool on) {
+    _optimisticPeriod(on
+        ? session.copyWith(
+            postGame: true, preGame: false, clearTimingHalf: true)
+        : session.copyWith(postGame: false));
+    return send(RemoteCommand.setPost(on));
+  }
 
   Future<void> disconnect() async {
     await _txSub?.cancel();
@@ -990,4 +1175,20 @@ class BluetoothRemoteClient extends ChangeNotifier {
   void dispose() {
     // Shared singleton — UI pages must not tear this down.
   }
+}
+
+class _OptimisticHold {
+  const _OptimisticHold({
+    required this.key,
+    required this.matches,
+    required this.apply,
+    required this.frameIndex,
+    required this.until,
+  });
+
+  final String key;
+  final bool Function(RemoteSessionState s) matches;
+  final RemoteSessionState Function(RemoteSessionState s) apply;
+  final int frameIndex;
+  final DateTime until;
 }

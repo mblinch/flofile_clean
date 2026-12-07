@@ -22,6 +22,7 @@ import 'app_compact_checkbox.dart';
 import 'card_container.dart';
 import 'caption_layout_builder_dialog.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
+import 'top_toast.dart';
 
 /// Which Keyboard Fire column Tab currently targets (left → right).
 enum _KbShortcutPanel { home, verbs, away }
@@ -6792,7 +6793,7 @@ class _KeyboardFirePanelState extends State<KeyboardFirePanel> {
         await state.deleteVerbOverrideFromKeyboardFire(verb);
         if (mounted) setState(() {});
         if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
+          ScaffoldMessenger.of(context).showTopSnackBar(
             const SnackBar(content: Text('Verb removed from list.')),
           );
         }

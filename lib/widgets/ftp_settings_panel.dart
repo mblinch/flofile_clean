@@ -50,6 +50,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
   String? _defaultProfile;
   bool _creatingNew = false;
   bool _passiveMode = true;
+  FtpTls _tls = FtpTls.auto;
   bool _testing = false;
   String? _statusMessage;
   bool _statusError = false;
@@ -167,6 +168,8 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
         FtpRenameTimeFormats.defaultFormat;
     _duplicateFolderController.text = p?['duplicateFolder']?.toString() ?? '';
     _passiveMode = p?['passiveMode'] as bool? ?? true;
+    // New profiles try FTPS; older ones keep plain FTP until changed here.
+    _tls = p == null ? FtpTls.auto : FtpTls.fromProfile(p['tls']);
     _savedFields = _fieldSnapshot();
     final test = p?['lastTestOk'];
     if (test is bool) {
@@ -188,6 +191,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
     'port': '21',
     'remotePath': '',
     'passive': '1',
+    'tls': FtpTls.auto.storageValue,
     'rename': '',
     'duplicate': '',
     'initials': '',
@@ -201,6 +205,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
         'port': _portController.text.trim(),
         'remotePath': _remotePathController.text.trim(),
         'passive': _passiveMode ? '1' : '0',
+        'tls': _tls.storageValue,
         'rename': _renameController.text.trim(),
         'duplicate': _duplicateFolderController.text.trim(),
         'initials': _initialsController.text.trim(),
@@ -368,6 +373,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
       'port': int.tryParse(_portController.text.trim()) ?? 21,
       'remotePath': _remotePathController.text.trim(),
       'passiveMode': _passiveMode,
+      'tls': _tls.storageValue,
       'renameAs': FtpRenameTemplate.ensureSequenceToken(
         _renameController.text,
       ),
@@ -392,6 +398,14 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
     });
     await _persist();
     _savedFields = _fieldSnapshot();
+    if (mounted && _prefs.ftpPasswordsOutsideKeychain.value.contains(name)) {
+      setState(() {
+        _statusError = true;
+        _statusMessage = 'Saved “$name”, but the password couldn’t be put in '
+            'the Keychain. It’s in the app’s settings file for now; the app '
+            'will try again next launch.';
+      });
+    }
     return true;
   }
 
@@ -458,6 +472,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
       port: int.tryParse(_portController.text.trim()) ?? 21,
       remotePath: _remotePathController.text.trim(),
       passiveMode: _passiveMode,
+      tls: _tls,
     );
     if (!mounted) return;
     final name = _creatingNew ? null : _currentProfile;
@@ -974,8 +989,12 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                           ),
                           _PassiveCheckbox(
                             value: _passiveMode,
-                            onChanged: (v) =>
-                                setState(() => _passiveMode = v),
+                            onChanged: (v) => setState(() => _passiveMode = v),
+                          ),
+                          SizedBox(height: gap),
+                          _EncryptionField(
+                            value: _tls,
+                            onChanged: (v) => setState(() => _tls = v),
                           ),
                         ],
                       )
@@ -1003,126 +1022,134 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                           ),
                         ],
                       ),
+                    if (!labeledName) ...[
+                      SizedBox(height: gap),
+                      _EncryptionField(
+                        value: _tls,
+                        onChanged: (v) => setState(() => _tls = v),
+                      ),
+                    ],
                   ],
                 ),
               ),
-          const SizedBox(height: 16),
-          const Divider(height: 1, color: FfTokens.sessionLn),
-          const SizedBox(height: 16),
-          _sectionLabel('Upload options'),
-          const SizedBox(height: 10),
-          _fieldLabel('Copy file to', opt: 'Optional'),
-          const SizedBox(height: 5),
-          Row(
-            children: [
-              Expanded(
-                child: AppDialogFfStyle(
-                  enabled: true,
-                  child: AppDialogControlShell(
-                    child: TextField(
-                      controller: _duplicateFolderController,
-                      style: const TextStyle(
-                        fontFamily: 'JetBrains Mono',
-                        fontSize: 12.5,
-                        color: FfTokens.sessionTx,
-                      ),
-                      decoration: appDialogBareFieldDecoration().copyWith(
-                        prefixIcon: const Padding(
-                          padding: EdgeInsets.only(right: 4),
-                          child: PhosphorIcon(
-                            PhosphorIconsRegular.folderSimple,
-                            size: 15,
-                            color: FfTokens.sessionT3,
+              const SizedBox(height: 16),
+              const Divider(height: 1, color: FfTokens.sessionLn),
+              const SizedBox(height: 16),
+              _sectionLabel('Upload options'),
+              const SizedBox(height: 10),
+              _fieldLabel('Copy file to', opt: 'Optional'),
+              const SizedBox(height: 5),
+              Row(
+                children: [
+                  Expanded(
+                    child: AppDialogFfStyle(
+                      enabled: true,
+                      child: AppDialogControlShell(
+                        child: TextField(
+                          controller: _duplicateFolderController,
+                          style: const TextStyle(
+                            fontFamily: 'JetBrains Mono',
+                            fontSize: 12.5,
+                            color: FfTokens.sessionTx,
+                          ),
+                          decoration: appDialogBareFieldDecoration().copyWith(
+                            prefixIcon: const Padding(
+                              padding: EdgeInsets.only(right: 4),
+                              child: PhosphorIcon(
+                                PhosphorIconsRegular.folderSimple,
+                                size: 15,
+                                color: FfTokens.sessionT3,
+                              ),
+                            ),
+                            prefixIconConstraints: const BoxConstraints(
+                              minWidth: 20,
+                              minHeight: 20,
+                            ),
                           ),
                         ),
-                        prefixIconConstraints: const BoxConstraints(
-                          minWidth: 20,
-                          minHeight: 20,
-                        ),
                       ),
                     ),
                   ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              _SessionBtn(
-                label: 'Browse…',
-                onTap: _browseDuplicateFolder,
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          _fieldLabel(
-            'Rename uploaded file',
-            opt: 'Initials + sequence required',
-          ),
-          const SizedBox(height: 5),
-          _RenameSequenceRow(
-            preview: FtpRenameTemplate.formatSequence(
-              NumberSequenceService.instance.nextOrDefault,
-              width: NumberSequenceService.instance.digitsOrDefault,
-            ),
-            included: _renameHasSequence,
-            onConfigure: () => unawaited(_configureRenameSequence()),
-            onAdd: _renameHasSequence
-                ? null
-                : () => _insertRenameToken(FtpRenameTokens.n),
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            'Optional variables',
-            style: TextStyle(
-              fontFamily: FfTokens.fontFamily,
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              color: FfTokens.sessionT2,
-            ),
-          ),
-          const SizedBox(height: 5),
-          Wrap(
-            spacing: 4,
-            runSpacing: 4,
-            children: [
-              for (final token in FtpRenameTokens.chipTokens)
-                if (token == FtpRenameTokens.date)
-                  _DateFormatChip(
-                    format: _dateFormat,
-                    sample: FtpRenameDateFormats.formatDate(
-                      DateTime.now(),
-                      _dateFormat,
-                    ),
-                    onInsert: () => _insertRenameToken(FtpRenameTokens.date),
-                    onCycle: _cycleDateFormat,
-                  )
-                else
-                  _TokenChip(
-                    label: FtpRenameTokens.brace(token),
-                    onTap: () => _insertRenameToken(token),
+                  const SizedBox(width: 8),
+                  _SessionBtn(
+                    label: 'Browse…',
+                    onTap: _browseDuplicateFolder,
                   ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          _RenameInitialsConfig(
-            serialBylines: _serialBylines,
-            controller: _initialsController,
-            onOpenCameraSerials: () => unawaited(_openCameraSerials()),
-          ),
-          const SizedBox(height: 6),
-          AppDialogFfStyle(
-            enabled: true,
-            child: AppDialogControlShell(
-              child: TextField(
-                controller: _renameController,
-                focusNode: _renameFocus,
-                style: const TextStyle(
-                  fontFamily: 'JetBrains Mono',
-                  fontSize: 12.5,
-                  color: FfTokens.sessionTx,
-                ),
-                decoration: appDialogBareFieldDecoration(),
+                ],
               ),
-            ),
-          ),
+              const SizedBox(height: 14),
+              _fieldLabel(
+                'Rename uploaded file',
+                opt: 'Initials + sequence required',
+              ),
+              const SizedBox(height: 5),
+              _RenameSequenceRow(
+                preview: FtpRenameTemplate.formatSequence(
+                  NumberSequenceService.instance.nextOrDefault,
+                  width: NumberSequenceService.instance.digitsOrDefault,
+                ),
+                included: _renameHasSequence,
+                onConfigure: () => unawaited(_configureRenameSequence()),
+                onAdd: _renameHasSequence
+                    ? null
+                    : () => _insertRenameToken(FtpRenameTokens.n),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Optional variables',
+                style: TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: FfTokens.sessionT2,
+                ),
+              ),
+              const SizedBox(height: 5),
+              Wrap(
+                spacing: 4,
+                runSpacing: 4,
+                children: [
+                  for (final token in FtpRenameTokens.chipTokens)
+                    if (token == FtpRenameTokens.date)
+                      _DateFormatChip(
+                        format: _dateFormat,
+                        sample: FtpRenameDateFormats.formatDate(
+                          DateTime.now(),
+                          _dateFormat,
+                        ),
+                        onInsert: () =>
+                            _insertRenameToken(FtpRenameTokens.date),
+                        onCycle: _cycleDateFormat,
+                      )
+                    else
+                      _TokenChip(
+                        label: FtpRenameTokens.brace(token),
+                        onTap: () => _insertRenameToken(token),
+                      ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              _RenameInitialsConfig(
+                serialBylines: _serialBylines,
+                controller: _initialsController,
+                onOpenCameraSerials: () => unawaited(_openCameraSerials()),
+              ),
+              const SizedBox(height: 6),
+              AppDialogFfStyle(
+                enabled: true,
+                child: AppDialogControlShell(
+                  child: TextField(
+                    controller: _renameController,
+                    focusNode: _renameFocus,
+                    style: const TextStyle(
+                      fontFamily: 'JetBrains Mono',
+                      fontSize: 12.5,
+                      color: FfTokens.sessionTx,
+                    ),
+                    decoration: appDialogBareFieldDecoration(),
+                  ),
+                ),
+              ),
               const SizedBox(height: 6),
               Text(
                 _renamePreview,
@@ -1493,6 +1520,11 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                                     ),
                                   ),
                                 ],
+                              ),
+                              const SizedBox(height: 10),
+                              _EncryptionField(
+                                value: _tls,
+                                onChanged: (v) => setState(() => _tls = v),
                               ),
                             ],
                           ),
@@ -2292,6 +2324,90 @@ class _DesktopDropdownField extends StatelessWidget {
                   color: FfTokens.sessionT3,
                 ),
               ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// FTPS setting: Off / If available / Required, with a one-line explainer.
+class _EncryptionField extends StatelessWidget {
+  const _EncryptionField({required this.value, required this.onChanged});
+
+  final FtpTls value;
+  final ValueChanged<FtpTls> onChanged;
+
+  static String labelFor(FtpTls tls) => switch (tls) {
+        FtpTls.off => 'Off',
+        FtpTls.auto => 'If available',
+        FtpTls.require => 'Required',
+      };
+
+  static String hintFor(FtpTls tls) => switch (tls) {
+        FtpTls.off =>
+          'Your password is sent unencrypted. Anyone on the same Wi-Fi '
+              'could read it.',
+        FtpTls.auto => 'Encrypts your login (FTPS) when the server supports '
+            'it, and falls back to plain FTP when it doesn\u2019t.',
+        FtpTls.require => 'Only connects if the login can be encrypted '
+            '(FTPS). Use this when you know the server supports it.',
+      };
+
+  Future<void> _pick(BuildContext context) async {
+    final box = context.findRenderObject() as RenderBox?;
+    final overlay =
+        Overlay.of(context).context.findRenderObject() as RenderBox?;
+    if (box == null || overlay == null) return;
+    final topLeft = box.localToGlobal(const Offset(0, 54), ancestor: overlay);
+    final picked = await showMenu<FtpTls>(
+      context: context,
+      position: RelativeRect.fromRect(
+        topLeft & Size(box.size.width, 0),
+        Offset.zero & overlay.size,
+      ),
+      items: [
+        for (final option in FtpTls.values)
+          CheckedPopupMenuItem<FtpTls>(
+            value: option,
+            checked: option == value,
+            child: Text(labelFor(option)),
+          ),
+      ],
+    );
+    if (picked != null && picked != value) onChanged(picked);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 170,
+          child: Builder(
+            builder: (fieldContext) => _DesktopDropdownField(
+              label: 'Encryption',
+              value: labelFor(value),
+              onTap: () => unawaited(_pick(fieldContext)),
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.only(top: 22),
+            child: Text(
+              hintFor(value),
+              style: TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 11.5,
+                height: 1.35,
+                color: value == FtpTls.off
+                    ? FfTokens.sessionT2
+                    : FfTokens.sessionT3,
+              ),
             ),
           ),
         ),

@@ -20,6 +20,7 @@ import '../services/iptc_template_import_service.dart';
 import 'startup_iptc_template_panel.dart';
 import 'sport_selection_dialog.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
+import 'top_toast.dart';
 
 // Custom button widget with cursor styling (matching the one in caption_fields_widget.dart)
 class CustomButton extends StatelessWidget {
@@ -457,7 +458,7 @@ class _StartupDialogState extends State<StartupDialog> {
       if (!mounted) return;
 
       if (result == null || result.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           const SnackBar(
             content: Text('No IPTC fields found in that file.'),
             backgroundColor: Colors.orange,
@@ -484,7 +485,7 @@ class _StartupDialogState extends State<StartupDialog> {
       final skipped = result.skippedFieldCount;
       final skippedNote =
           skipped > 0 ? ' ($skipped proprietary fields skipped)' : '';
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text(
             'Loaded $label — ${result.values.length} fields$skippedNote',
@@ -494,12 +495,12 @@ class _StartupDialogState extends State<StartupDialog> {
       );
     } on FormatException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(content: Text(e.message), backgroundColor: Colors.red),
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text('Could not load template: $e'),
           backgroundColor: Colors.red,

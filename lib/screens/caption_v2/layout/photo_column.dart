@@ -2086,7 +2086,7 @@ class PhotoSaveArrow extends StatelessWidget {
       button: true,
       label: previous ? 'Previous photo' : 'Next photo',
       child: Tooltip(
-        message: previous ? 'Save & previous (⌘⇧↵)' : 'Save & next (⌘↵)',
+        message: previous ? 'Save & previous (⌘⇧↵)' : 'Save & next (⌘S)',
         child: Material(
           color: _fill,
           elevation: 0,
@@ -2850,13 +2850,14 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
                                                   ),
                                                 ),
                                                 const SizedBox(height: 3),
-                                                Text(
-                                                  _shortThumbName(
-                                                      p.basename(path)),
+                                                // Full filename; scales down
+                                                // to fit narrow tiles.
+                                                FittedBox(
+                                                  fit: BoxFit.scaleDown,
+                                                  child: Text(
+                                                  p.basename(path),
                                                   maxLines: 1,
                                                   softWrap: false,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
                                                   textAlign: TextAlign.center,
                                                   style: tokens.monoMetaStyle
                                                       .copyWith(
@@ -2865,6 +2866,7 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
                                                     fontWeight:
                                                         FfTokens.weightRegular,
                                                   ),
+                                                ),
                                                 ),
                                                 _captureTimeLabel(path),
                                               ],
@@ -2929,11 +2931,6 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
       ),
     );
   }
-}
-
-String _shortThumbName(String name) {
-  if (name.length <= 18) return name;
-  return '…${name.substring(name.length - 16)}';
 }
 
 class _ThumbnailToolbar extends StatelessWidget {

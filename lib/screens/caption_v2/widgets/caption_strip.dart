@@ -313,7 +313,7 @@ class CaptionStrip extends StatelessWidget {
 
   /// Lines reserved for the live caption so wrapping never shoves Save /
   /// roster / verb UI under the cursor. Longer text scrolls inside.
-  static const int fixedCaptionLines = 5;
+  static const int fixedCaptionLines = 4;
 
   Widget _captionText(
     FfTokens t,
@@ -1359,7 +1359,7 @@ class _CaptionPanelState extends State<_CaptionPanel> {
   static const _chip = Color(0xFF1E242A);
   static const _hairline = Color(0x12FFFFFF); // rgba(255,255,255,.07)
   static const _barWash = Color(0x08FFFFFF);
-  static const _captionMuted = Color(0xFF6A6E73); // Firebar placeholder grey
+  static const _captionTitle = Color(0xFF9AA0A6);
   static const _multiAlert = Color(0xFFF5D000);
   /// Match Big Picture / remote caption card.
   static const _radius = 14.0;
@@ -1403,8 +1403,8 @@ class _CaptionPanelState extends State<_CaptionPanel> {
             : 'Applying to these $n photos')
         .toUpperCase();
     final sizeStepper = AaTextSizeControl(
-      height: 26,
-      segmentWidth: 26,
+      height: 22,
+      segmentWidth: 24,
       radius: 7,
       fillColor: _chip,
       canSmaller: _captionSize > PreferencesService.captionTextSizeMin,
@@ -1458,11 +1458,12 @@ class _CaptionPanelState extends State<_CaptionPanel> {
                       maxLines: 1,
                       softWrap: false,
                       style: TextStyle(
-                        fontFamily: FfTokens.fontFamily,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w400,
+                        fontFamily: 'InterTight',
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: -0.1,
                         height: 1,
-                        color: _captionMuted,
+                        color: _captionTitle,
                       ),
                     ),
                   ],
@@ -1472,7 +1473,7 @@ class _CaptionPanelState extends State<_CaptionPanel> {
           );
 
     final body = Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -1509,7 +1510,7 @@ class _CaptionPanelState extends State<_CaptionPanel> {
     );
 
     final headerBar = Container(
-      height: 38,
+      height: 26,
       padding: const EdgeInsets.fromLTRB(16, 0, 10, 0),
       decoration: BoxDecoration(
         color: multi ? _multiAlert.withValues(alpha: 0.07) : _barWash,
@@ -1525,12 +1526,10 @@ class _CaptionPanelState extends State<_CaptionPanel> {
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Flexible(child: title),
-          const Spacer(),
+          const SizedBox(width: 12),
           sizeStepper,
-          if (widget.headerActions != null) ...[
-            const SizedBox(width: 8),
-            widget.headerActions!,
-          ],
+          const Spacer(),
+          if (widget.headerActions != null) widget.headerActions!,
         ],
       ),
     );
@@ -1545,8 +1544,8 @@ class _CaptionPanelState extends State<_CaptionPanel> {
                   Positioned(
                     left: 0,
                     right: 0,
-                    bottom: 6,
-                    child: Center(child: widget.resizeGrip!),
+                    bottom: 0,
+                    child: widget.resizeGrip!,
                   ),
               ],
             ),
@@ -1559,8 +1558,8 @@ class _CaptionPanelState extends State<_CaptionPanel> {
                 Positioned(
                   left: 0,
                   right: 0,
-                  bottom: 6,
-                  child: Center(child: widget.resizeGrip!),
+                  bottom: 0,
+                  child: widget.resizeGrip!,
                 ),
             ],
           );
@@ -1788,7 +1787,7 @@ class _InningCardState extends State<_InningCard> {
 
     final footer = widget.cardFooter;
     return Container(
-      height: footer ? 42 : 32,
+      height: 32,
       padding: footer
           ? const EdgeInsets.fromLTRB(16, 0, 10, 0)
           : const EdgeInsets.fromLTRB(2, 0, 2, 0),

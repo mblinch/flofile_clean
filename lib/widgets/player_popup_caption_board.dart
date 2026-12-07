@@ -10,6 +10,7 @@ import '../services/mlb_api_service.dart';
 import '../services/preferences_service.dart';
 import '../utils/baseball_tags_popup_rows.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
+import 'top_toast.dart';
 
 class PlayerPopupCaptionBoard extends StatefulWidget {
   final String? homeTeamName;
@@ -572,7 +573,7 @@ class _PlayerPopupCaptionBoardState extends State<PlayerPopupCaptionBoard> {
     }
 
     if (hadAmbiguousName) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         const SnackBar(
           content: Text('More than one player selected in search term'),
           duration: Duration(seconds: 2),
@@ -2434,7 +2435,7 @@ class _PlayerPopupCaptionBoardState extends State<PlayerPopupCaptionBoard> {
 
     // Show brief confirmation only if requested
     if (showSnackBar) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text(
             playerCount == 1

@@ -40,6 +40,7 @@ import '../flo_layout_constants.dart';
 import '../theme/app_tokens.dart';
 import '../widgets/card_container.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
+import '../widgets/top_toast.dart';
 
 /// Writes IPTC keyword bag and XMP/IPTC **Subject** so apps like Photo Mechanic
 /// show keywords (PM often reads `Subject` / dc:subject; IPTC-only is easy to miss).
@@ -428,7 +429,7 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
           // Copy current metadata to clipboard
           final metadataText = jsonEncode(currentMetadata);
           Clipboard.setData(ClipboardData(text: metadataText));
-          ScaffoldMessenger.of(context).showSnackBar(
+          ScaffoldMessenger.of(context).showTopSnackBar(
             const SnackBar(content: Text('Metadata copied to clipboard')),
           );
         },
@@ -442,12 +443,12 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
                   currentMetadata = Map<String, dynamic>.from(pastedMetadata);
                 });
                 _saveCurrentMetadata();
-                ScaffoldMessenger.of(context).showSnackBar(
+                ScaffoldMessenger.of(context).showTopSnackBar(
                   const SnackBar(
                       content: Text('Metadata pasted from clipboard')),
                 );
               } catch (e) {
-                ScaffoldMessenger.of(context).showSnackBar(
+                ScaffoldMessenger.of(context).showTopSnackBar(
                   const SnackBar(
                       content: Text('Invalid metadata format in clipboard')),
                 );
@@ -725,7 +726,7 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
 
         // Show notification
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
+          ScaffoldMessenger.of(context).showTopSnackBar(
             SnackBar(
               content: Text('New image added: ${p.basename(newImagePath)}'),
               backgroundColor: Colors.green,
@@ -948,7 +949,7 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
     } catch (e) {
       print('Error loading players: $e');
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           SnackBar(
             content: Text(
               'Roster load failed: ${e is Exception ? e.toString().replaceFirst('Exception: ', '') : e}',
@@ -2082,7 +2083,7 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
       if (mounted) {
         if (ok == targets.length) {
           print('Caption saved to ${targets.length} images successfully');
-          ScaffoldMessenger.of(context).showSnackBar(
+          ScaffoldMessenger.of(context).showTopSnackBar(
             SnackBar(
               content: Text('Caption saved to ${targets.length} images'),
               backgroundColor: Colors.green,
@@ -2090,7 +2091,7 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
             ),
           );
         } else if (ok > 0) {
-          ScaffoldMessenger.of(context).showSnackBar(
+          ScaffoldMessenger.of(context).showTopSnackBar(
             SnackBar(
               content: Text(
                 'Caption saved to $ok of ${targets.length} images; see log for errors',
@@ -2100,7 +2101,7 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
             ),
           );
         } else {
-          ScaffoldMessenger.of(context).showSnackBar(
+          ScaffoldMessenger.of(context).showTopSnackBar(
             const SnackBar(
               content: Text('Error saving to images'),
               backgroundColor: Colors.red,
@@ -2941,7 +2942,7 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
     final state = _captionFieldsKey2.currentState;
     if (state == null) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           const SnackBar(
             content: Text(
               'Switch to a caption layout (not matrix or player popup) to use Keyboard Fire.',
@@ -3111,7 +3112,7 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
       }
 
       // Show success message
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text('Changes saved to ${p.basename(currentImagePath)}'),
           backgroundColor: Colors.green,
@@ -3189,7 +3190,7 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
       final payload =
           jsonEncode({'caption': caption, 'personality': personality});
       Clipboard.setData(ClipboardData(text: payload));
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         const SnackBar(
           content: Text('Caption copied'),
           backgroundColor: Colors.green,
@@ -3206,7 +3207,7 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
   void _onKeyboardFirePaste() {
     Clipboard.getData(Clipboard.kTextPlain).then((data) async {
       if (data?.text == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           const SnackBar(
               content: Text('Nothing in clipboard'),
               backgroundColor: Colors.red,
@@ -3236,7 +3237,7 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
           final r = await _saveIptcMetadataInternal();
           if (!mounted) return;
           if (!r.cancelled) {
-            ScaffoldMessenger.of(context).showSnackBar(
+            ScaffoldMessenger.of(context).showTopSnackBar(
               const SnackBar(
                   content: Text('Caption pasted'),
                   backgroundColor: Colors.green,
@@ -3246,7 +3247,7 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
           return;
         }
 
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           const SnackBar(
               content: Text('Caption pasted'),
               backgroundColor: Colors.green,
@@ -3262,7 +3263,7 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
             (state.captionTextController as TextEditingController).text = text;
           } catch (_) {}
         }
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           const SnackBar(
               content: Text('Caption pasted'),
               backgroundColor: Colors.green,
@@ -3279,7 +3280,7 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
     Clipboard.setData(ClipboardData(text: metadataJson));
 
     // Show success message
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context).showTopSnackBar(
       SnackBar(
         content: Text('Metadata copied from ${p.basename(imagePath)}'),
         backgroundColor: Colors.green,
@@ -3300,7 +3301,7 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
           _saveMetadataToImage(imagePath, pastedMetadata);
 
           // Show success message
-          ScaffoldMessenger.of(context).showSnackBar(
+          ScaffoldMessenger.of(context).showTopSnackBar(
             SnackBar(
               content: Text('Metadata pasted to ${p.basename(imagePath)}'),
               backgroundColor: Colors.green,
@@ -3309,7 +3310,7 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
           );
         } catch (e) {
           // Show error if clipboard doesn't contain valid metadata
-          ScaffoldMessenger.of(context).showSnackBar(
+          ScaffoldMessenger.of(context).showTopSnackBar(
             const SnackBar(
               content: Text('No valid metadata found in clipboard'),
               backgroundColor: Colors.red,
@@ -3318,7 +3319,7 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
           );
         }
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           const SnackBar(
             content: Text('No data found in clipboard'),
             backgroundColor: Colors.red,
@@ -3388,7 +3389,7 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
         }
 
         // Show success message
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           SnackBar(
             content: Text('IPTC template applied to ${p.basename(imagePath)}'),
             backgroundColor: Colors.green,
@@ -3397,7 +3398,7 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
         );
       } catch (e) {
         // Show error if template is invalid
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           const SnackBar(
             content: Text('Error applying IPTC template'),
             backgroundColor: Colors.red,
@@ -3407,7 +3408,7 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
       }
     } else {
       // Show error if no template is saved
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         const SnackBar(
           content: Text('No IPTC template found. Please create one first.'),
           backgroundColor: Colors.orange,
@@ -3578,7 +3579,7 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
         imagePaths.where((path) => !_lockedPaths.contains(path)).toList();
 
     if (writableImages.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         const SnackBar(
           content: Text('No writable images found to apply metadata to.'),
           backgroundColor: Colors.orange,
@@ -3829,7 +3830,7 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
 
       if (processedCount > 0) {
         // Show success message
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           SnackBar(
             content: Text(
                 'Metadata applied to $processedCount of $totalImages images successfully!'),
@@ -3839,7 +3840,7 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
         );
       } else {
         // Show error if nothing was processed
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           SnackBar(
             content: Text(
                 'No images updated. ExifTool error: ${lastError ?? 'Unknown error'}'),
@@ -3856,7 +3857,7 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
       processedNotifier.dispose();
 
       // Show error message
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text('Error applying metadata: $e'),
           backgroundColor: Colors.red,
@@ -3989,7 +3990,7 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
     }
 
     if (_currentlyUploading.contains(imagePath)) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text('${p.basename(imagePath)} is currently uploading'),
           backgroundColor: Colors.blue,
@@ -4000,7 +4001,7 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
     }
 
     if (_queuedUploads.contains(imagePath)) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text('${p.basename(imagePath)} is already queued'),
           backgroundColor: Colors.orange,
@@ -4073,7 +4074,7 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
           _uploadProgress.remove(imagePath); // Clear progress
         });
         print('DEBUG: FTP failed for $imagePath: $error');
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           SnackBar(
             content: Text('FTP failed for ${p.basename(imagePath)}: $error'),
             backgroundColor: Colors.red,
@@ -5615,7 +5616,7 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
   // Launch Photoshop with the specified image
   Future<void> _launchPhotoshop(String imagePath) async {
     if (_photoshopPath == null || _photoshopPath!.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         const SnackBar(
           content: Text(
               'Photoshop path not configured. Please set it in Preferences.'),
@@ -5631,7 +5632,7 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
           await Process.run('open', ['-a', _photoshopPath!, imagePath]);
 
       if (result.exitCode == 0) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           SnackBar(
             content: Text('Opening ${p.basename(imagePath)} in Photoshop...'),
             backgroundColor: Colors.green,
@@ -5642,7 +5643,7 @@ class _CaptionBuilderScreenState extends State<CaptionBuilderScreen> {
       }
     } catch (e) {
       print('Error launching Photoshop: $e');
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text('Failed to launch Photoshop: $e'),
           backgroundColor: Colors.red,

@@ -1,9 +1,11 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
 import '../metadata/jpeg/jpeg_pick_flags.dart';
+import '../utils/camera_ingest_bridge.dart';
 import '../utils/native_file_picker.dart';
 
 /// Result of a filtered SD/USB card ingest into the session folder.
@@ -135,9 +137,33 @@ class CardIngestService {
     CardIngestProgress? onProgress,
     CardIngestItemUpdate? onItem,
     VoidCallback? onVolumeReady,
+    void Function(String cameraName)? onCamera,
     bool forcePicker = false,
   }) async {
     await NativeFilePicker.ensureMediaReadPermission();
+
+    // A Canon / Nikon / Sony plugged in over USB (PTP) beats the Files picker.
+    if (CameraIngestBridge.supported) {
+      List<ConnectedCamera> cameras;
+      try {
+        cameras = await CameraIngestBridge.findCameras();
+      } on PlatformException catch (e) {
+        cameras = const [];
+        if (e.code == 'denied') {
+          debugPrint('Camera ingest: access denied, falling back to Files');
+        }
+      }
+      if (cameras.isNotEmpty) {
+        onCamera?.call(cameras.first.name);
+        return ingestFromCamera(
+          camera: cameras.first,
+          destFolder: destFolder,
+          onProgress: onProgress,
+          onItem: onItem,
+          onVolumeReady: onVolumeReady,
+        );
+      }
+    }
 
     if (!forcePicker) {
       final autoRoots = await discoverRemovableCardRoots();
@@ -221,6 +247,54 @@ class CardIngestService {
       onProgress: onProgress,
       onItem: onItem,
     );
+  }
+
+  /// Copies locked JPEGs straight off a USB-attached camera (iOS PTP).
+  static Future<CardIngestResult> ingestFromCamera({
+    required ConnectedCamera camera,
+    required String destFolder,
+    CardIngestProgress? onProgress,
+    CardIngestItemUpdate? onItem,
+    VoidCallback? onVolumeReady,
+  }) async {
+    try {
+      onVolumeReady?.call();
+      final entries = await CameraIngestBridge.listJpegs(camera);
+      if (entries.isEmpty) {
+        return CardIngestResult(
+          scanned: 0,
+          matched: 0,
+          copiedPaths: const [],
+          skippedExisting: 0,
+          error:
+              'No photos found on ${camera.name}. Make sure a card is in the camera and the camera is on.',
+        );
+      }
+      return await ingestJpegPaths(
+        sourcePaths: [for (final e in entries) e.path],
+        destFolder: destFolder,
+        onProgress: onProgress,
+        onItem: onItem,
+        lockedOnly: true,
+        lockedByPath: {for (final e in entries) e.path: e.locked},
+        sizeByPath: {for (final e in entries) e.path: e.size},
+        importFiles: (jobs, onOutcome) => CameraIngestBridge.importJpegs(
+          destFolder: destFolder,
+          jobs: jobs,
+          onOutcome: onOutcome,
+        ),
+      );
+    } on PlatformException catch (e) {
+      return CardIngestResult(
+        scanned: 0,
+        matched: 0,
+        copiedPaths: const [],
+        skippedExisting: 0,
+        error: e.message ?? 'Could not read ${camera.name}',
+      );
+    } finally {
+      await CameraIngestBridge.release();
+    }
   }
 
   /// Opens the platform folder picker for the card volume, then scans it.

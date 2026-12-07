@@ -12,6 +12,7 @@ import '../utils/image_file_operations.dart';
 import '../theme/app_tokens.dart';
 import 'card_container.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
+import 'top_toast.dart';
 
 // Public interface for the picture preview widget state
 abstract class PicturePreviewWidgetState {
@@ -1082,7 +1083,7 @@ class _PicturePreviewWidgetState extends State<PicturePreviewWidget>
       final oldFile = File(oldPath);
       if (!await oldFile.exists()) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
+          ScaffoldMessenger.of(context).showTopSnackBar(
             const SnackBar(
               content: Text('File not found'),
               backgroundColor: Colors.red,
@@ -1100,7 +1101,7 @@ class _PicturePreviewWidgetState extends State<PicturePreviewWidget>
       // Check if new filename already exists
       if (await newFile.exists()) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
+          ScaffoldMessenger.of(context).showTopSnackBar(
             SnackBar(
               content: Text('File "$newFileName" already exists'),
               backgroundColor: Colors.red,
@@ -1116,7 +1117,7 @@ class _PicturePreviewWidgetState extends State<PicturePreviewWidget>
 
       // Show success message
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           SnackBar(
             content: Text('Renamed to: $newFileName'),
             backgroundColor: Colors.green,
@@ -1130,7 +1131,7 @@ class _PicturePreviewWidgetState extends State<PicturePreviewWidget>
       print('Successfully renamed: $oldPath -> $newPath');
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           SnackBar(
             content: Text('Error renaming file: $e'),
             backgroundColor: Colors.red,
@@ -1233,7 +1234,7 @@ class _PicturePreviewWidgetState extends State<PicturePreviewWidget>
     try {
       await deleteImageFromDisk(imagePath);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           SnackBar(
             content: Text(
               'Moved ${p.basename(imagePath)} to the ${trashBinLabel()}',
@@ -1260,7 +1261,7 @@ class _PicturePreviewWidgetState extends State<PicturePreviewWidget>
       print('Successfully moved to trash: $imagePath');
     } on FileSystemException catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           SnackBar(
             content: Text(
               e.message == 'File not found'
@@ -1274,7 +1275,7 @@ class _PicturePreviewWidgetState extends State<PicturePreviewWidget>
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           SnackBar(
             content: Text('Error deleting file: $e'),
             backgroundColor: Colors.red,

@@ -71,8 +71,9 @@ enum CaptionV2SaveChord { none, save, savePrevious, transmit, burst }
 ///
 /// ⌘Enter / Ctrl+Enter is the primary save (& next). ⌘S / Ctrl+S and
 /// Shift+Enter stay as aliases (Shift may still be down on ⌘S after a
-/// range select). ⌘⇧Enter / Ctrl⇧Enter saves & previous. FTP is ⌘U /
-/// Ctrl+U (upload). ⌘B / Ctrl+B saves the current caption to the forward
+/// range select). ⌘⇧Enter / Ctrl⇧Enter saves & previous. FTP is ⌘E /
+/// Ctrl+E (left hand, so the right can stay on the mouse); ⌘U / Ctrl+U
+/// stays as an alias. ⌘B / Ctrl+B saves the current caption to the forward
 /// burst. Plain Enter is not a save chord, so Firebar can apply the
 /// shorthand line.
 CaptionV2SaveChord captionV2SaveChord({
@@ -88,6 +89,7 @@ CaptionV2SaveChord captionV2SaveChord({
   final isS = key == LogicalKeyboardKey.keyS;
   final isB = key == LogicalKeyboardKey.keyB;
   final isU = key == LogicalKeyboardKey.keyU;
+  final isE = key == LogicalKeyboardKey.keyE;
   final metaOrControl = meta || control;
 
   // ⌘⇧Enter / Ctrl⇧Enter → save & previous.
@@ -106,8 +108,8 @@ CaptionV2SaveChord captionV2SaveChord({
   if (isS && metaOrControl && !alt) {
     return CaptionV2SaveChord.save;
   }
-  // ⌘U / Ctrl+U → FTP / upload (or save when FTP mode is off).
-  if (isU && metaOrControl && !alt && !shift) {
+  // ⌘E / ⌘U (Ctrl) → FTP / upload (or save when FTP mode is off).
+  if ((isE || isU) && metaOrControl && !alt && !shift) {
     return ftpMode ? CaptionV2SaveChord.transmit : CaptionV2SaveChord.save;
   }
   // ⌘B / Ctrl+B → Save to Burst (when a multi-frame burst is available).
@@ -151,7 +153,7 @@ Map<ShortcutActivator, Intent> buildCaptionV2Shortcuts() {
         const OpenSearchIntent(),
     const SingleActivator(LogicalKeyboardKey.keyK, control: true):
         const OpenSearchIntent(),
-    // ⌘↵ / ⌘S / Shift+Enter (save), ⌘⇧↵ (save & prev), ⌘U (FTP) are
+    // ⌘↵ / ⌘S / Shift+Enter (save), ⌘⇧↵ (save & prev), ⌘E / ⌘U (FTP) are
     // handled by CaptionV2Screen's hardware key handler so they still work
     // when focus is outside the Shortcuts tree.
     const SingleActivator(

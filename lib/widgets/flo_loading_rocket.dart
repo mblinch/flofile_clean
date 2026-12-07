@@ -1925,9 +1925,6 @@ class _EffectsPainter extends CustomPainter {
     canvas.restore();
   }
   final Paint _starGlowPaint = Paint()..style = PaintingStyle.fill;
-  final Paint _sparklePaint = Paint()
-    ..style = PaintingStyle.stroke
-    ..strokeCap = StrokeCap.round;
 
   /// Real-sky star colours — mostly cool white/blue, a few warm giants.
   static const List<Color> _starTints = [
@@ -2004,11 +2001,12 @@ class _EffectsPainter extends CustomPainter {
       final dim = anim.starDim.clamp(0.15, 1.0);
       for (final s in anim.stars) {
         // Small/far stars twinkle harder; near ones hold steadier.
-        final twAmp = 0.25 + 0.2 * (1 - s.z);
+        // Kept subtle: a gentle, slow shimmer rather than a blink.
+        final twAmp = 0.06 + 0.08 * (1 - s.z);
         final a = starVis *
             dim *
             (0.42 + 0.58 * s.z) *
-            ((1 - twAmp) + twAmp * math.sin(t * (2.2 + s.tw * 0.4) + s.tw));
+            ((1 - twAmp) + twAmp * math.sin(t * (0.8 + s.tw * 0.15) + s.tw));
         if (a <= 0.01) continue;
         final tint = _starTints[((s.tw * 997).floor()) % _starTints.length];
         final color = tint.withValues(alpha: a);
@@ -2025,16 +2023,6 @@ class _EffectsPainter extends CustomPainter {
             math.max(0.85, s.z * 1.15),
             _starDotPaint,
           );
-          if (s.z > 0.94 && a > 0.35) {
-            final arm = s.z * 6.5 * (0.7 + 0.3 * a);
-            _sparklePaint
-              ..color = tint.withValues(alpha: a * 0.4)
-              ..strokeWidth = 0.7;
-            canvas.drawLine(
-                c.translate(-arm, 0), c.translate(arm, 0), _sparklePaint);
-            canvas.drawLine(
-                c.translate(0, -arm), c.translate(0, arm), _sparklePaint);
-          }
         } else {
           _starPaint
             ..color = color

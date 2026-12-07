@@ -18,6 +18,7 @@ import '../../../utils/native_file_picker.dart';
 import '../../../widgets/app_styled_dialogs.dart';
 import '../caption_v2_flag.dart';
 import 'iptc_template_editor.dart';
+import '../../../widgets/top_toast.dart';
 export 'iptc_template_editor.dart' show IptcMissingHighlight;
 
 /// Result summary shown on the V2 startup form after closing the dialog.
@@ -434,7 +435,7 @@ class _CaptionV2IptcDialogState extends State<CaptionV2IptcDialog> {
     final nameTaken = takenNames.contains(nameKey) &&
         (asNew || nameKey != currentName.toLowerCase());
     if (nameTaken) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text('A template named “$trimmed” already exists.'),
           duration: const Duration(seconds: 3),
@@ -478,7 +479,7 @@ class _CaptionV2IptcDialogState extends State<CaptionV2IptcDialog> {
     await _prefs.setSelectedIptcTemplateId(id);
     await _persist();
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context).showTopSnackBar(
       SnackBar(
         content: Text(
           asNew ? 'Saved new template “$trimmed”' : 'Saved “$trimmed”',
@@ -672,7 +673,7 @@ class _CaptionV2IptcDialogState extends State<CaptionV2IptcDialog> {
       // show it. Saving still happens via Save template / Done.
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(content: Text('Could not load IPTC from folder: $e')),
       );
     } finally {
@@ -705,7 +706,7 @@ class _CaptionV2IptcDialogState extends State<CaptionV2IptcDialog> {
       final result = await IptcTemplateImportService.importFromPath(filePath);
       if (!mounted) return;
       if (result == null || result.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showTopSnackBar(
           const SnackBar(content: Text('No IPTC fields found in that file.')),
         );
         return;
@@ -723,7 +724,7 @@ class _CaptionV2IptcDialogState extends State<CaptionV2IptcDialog> {
       await _persist();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(content: Text('Could not load template: $e')),
       );
     } finally {
@@ -828,7 +829,7 @@ class _CaptionV2IptcDialogState extends State<CaptionV2IptcDialog> {
     if (!mounted) return;
     if (missing.isNotEmpty) {
       final messenger = ScaffoldMessenger.maybeOf(context);
-      messenger?.showSnackBar(
+      messenger?.showTopSnackBar(
         SnackBar(
           content: Text(
             'Missing fields. You can fill these later.',

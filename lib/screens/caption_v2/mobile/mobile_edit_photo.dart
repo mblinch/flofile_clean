@@ -9,6 +9,7 @@ import '../../../utils/oriented_image_bytes.dart';
 import '../../../widgets/oriented_file_preview.dart';
 import '../data/caption_v2_controller.dart';
 import 'mobile_design.dart';
+import '../../../widgets/top_toast.dart';
 
 /// Phone photo editor — layout from `design/mobile/screens/EditPhoto.dc.html`.
 class MobileEditPhoto extends StatelessWidget {
@@ -35,7 +36,7 @@ class MobileEditPhoto extends StatelessWidget {
           await session.apply(path);
           if (session.error != null) {
             if (context.mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
+              ScaffoldMessenger.of(context).showTopSnackBar(
                 SnackBar(
                   content: Text(session.error!),
                   behavior: SnackBarBehavior.floating,

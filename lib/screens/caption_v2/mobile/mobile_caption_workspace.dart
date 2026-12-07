@@ -19,22 +19,32 @@ import '../../../utils/oriented_image_bytes.dart';
 import '../../../widgets/app_styled_dialogs.dart';
 import '../../../widgets/oriented_file_preview.dart';
 import '../caption_v2_flag.dart';
+import '../../../services/bluetooth_remote/remote_protocol.dart';
 import '../data/caption_history.dart';
 import '../data/caption_v2_controller.dart';
 import '../data/effective_verb_catalog.dart';
 import '../data/staff_line.dart';
 import '../widgets/frame_status_dot.dart';
-import '../widgets/freeform_pill.dart';
 import '../widgets/ftp_history_dialog.dart';
-import '../widgets/mobile_photo_filmstrip.dart';
 import 'mobile_bluetooth_remote.dart';
 import 'mobile_card_ingest_page.dart';
 import 'mobile_design.dart';
 import 'mobile_ftp_sheet.dart';
 import 'mobile_phone_frame.dart';
 import 'mobile_photos.dart';
+import '../../../widgets/top_toast.dart';
 
 /// Phone caption screen — layout from `Mobile Caption Viewer.html`.
+// Remote-card tokens (match mobile_bluetooth_remote.dart).
+const _hairline = Color(0x12FFFFFF);
+const _barWash = Color(0x08FFFFFF);
+const _rosterChip = Color(0xFF242B32);
+const _rosterCardBg = Color(0xFF0C0F12);
+const _cardRadius = 14.0;
+
+/// Slate for the bars above and below the photo (header + tool bar).
+const _photoBarBg = Color(0xFF181E24);
+
 class MobileCaptionWorkspace extends StatelessWidget {
   const MobileCaptionWorkspace({
     super.key,
@@ -55,6 +65,7 @@ class MobileCaptionWorkspace extends StatelessWidget {
     this.captionHistory = const [],
     this.onCaptionHistorySelect,
     this.onEditRosters,
+    this.onEditVerbs,
     this.onOpenPhotos,
     this.onNewSession,
     this.onGameInfo,
@@ -79,6 +90,7 @@ class MobileCaptionWorkspace extends StatelessWidget {
   final List<CaptionHistoryEntry> captionHistory;
   final ValueChanged<CaptionHistoryEntry>? onCaptionHistorySelect;
   final VoidCallback? onEditRosters;
+  final VoidCallback? onEditVerbs;
   final VoidCallback? onOpenPhotos;
   final VoidCallback? onNewSession;
   final VoidCallback? onGameInfo;
@@ -91,7 +103,7 @@ class MobileCaptionWorkspace extends StatelessWidget {
       animation: Listenable.merge([controller, editSession]),
       builder: (context, _) {
         return ColoredBox(
-          color: MobileDesign.panel,
+          color: FfTokens.nocturneDeep,
           child: _MobileLayoutBody(
             controller: controller,
             editSession: editSession,
@@ -110,6 +122,7 @@ class MobileCaptionWorkspace extends StatelessWidget {
             captionHistory: captionHistory,
             onCaptionHistorySelect: onCaptionHistorySelect,
             onEditRosters: onEditRosters,
+            onEditVerbs: onEditVerbs,
             onOpenPhotos: onOpenPhotos,
             onNewSession: onNewSession,
             onGameInfo: onGameInfo,
@@ -147,6 +160,7 @@ class _MobileLayoutBody extends StatefulWidget {
     required this.captionHistory,
     required this.onCaptionHistorySelect,
     required this.onEditRosters,
+    this.onEditVerbs,
     required this.onOpenPhotos,
     required this.onNewSession,
     required this.onGameInfo,
@@ -170,6 +184,7 @@ class _MobileLayoutBody extends StatefulWidget {
   final List<CaptionHistoryEntry> captionHistory;
   final ValueChanged<CaptionHistoryEntry>? onCaptionHistorySelect;
   final VoidCallback? onEditRosters;
+  final VoidCallback? onEditVerbs;
   final VoidCallback? onOpenPhotos;
   final VoidCallback? onNewSession;
   final VoidCallback? onGameInfo;
@@ -250,31 +265,16 @@ class _MobileLayoutBodyState extends State<_MobileLayoutBody> {
             setState(() => _captionExpanded = !_captionExpanded);
           },
         ),
-        MobilePeriodRow(controller: c),
         Expanded(
           child: MobileSwipeBody(
             controller: c,
             pageController: widget.pageController,
             onPageChanged: widget.onPageChanged,
             onEditRosters: widget.onEditRosters,
+            onEditVerbs: widget.onEditVerbs,
             onNeedsMoreRoom: _requestMoreRoom,
           ),
         ),
-        if (c.imagePaths.isNotEmpty)
-          DecoratedBox(
-            decoration: const BoxDecoration(
-              color: MobileDesign.panel,
-              border: Border(top: BorderSide(color: MobileDesign.line)),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              child: MobilePhotoFilmstrip(
-                controller: c,
-                compact: true,
-                onViewAll: _viewThumbs,
-              ),
-            ),
-          ),
         SafeArea(
           top: false,
           child: MobileDockBar(
@@ -315,13 +315,24 @@ class MobileCaptionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // Status bar stays bg so the notch blends; header row is panel like desktop.
+    // Header row is the top of the photo card (rounded top corners only);
+    // the photo card below supplies the bottom corners.
     return MobileSafeHeader(
-      height: MobileDesign.dockH,
-      background: MobileDesign.panel,
-      statusBarBackground: MobileDesign.bg,
+      height: MobileDesign.dockH + 8,
+      background: FfTokens.nocturneDeep,
+      statusBarBackground: FfTokens.nocturneDeep,
       topInsetSlack: 4,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 0, 6, 0),
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(4, 6, 4, 0),
+        padding: const EdgeInsets.fromLTRB(4, 0, 2, 0),
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: _photoBarBg,
+          borderRadius: const BorderRadius.vertical(
+            top: Radius.circular(_cardRadius),
+          ),
+          border: Border.all(color: _hairline),
+        ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
@@ -350,13 +361,13 @@ class MobileCaptionHeader extends StatelessWidget {
                       color: Colors.transparent,
                       child: InkWell(
                         onTap: () async {
-                          final paths = controller
-                                  .orderedSelectedImagePaths.isNotEmpty
-                              ? controller.orderedSelectedImagePaths
-                              : [
-                                  if (controller.currentPath != null)
-                                    controller.currentPath!,
-                                ];
+                          final paths =
+                              controller.orderedSelectedImagePaths.isNotEmpty
+                                  ? controller.orderedSelectedImagePaths
+                                  : [
+                                      if (controller.currentPath != null)
+                                        controller.currentPath!,
+                                    ];
                           final ok = await shareSessionPhotos(
                             buttonContext,
                             paths,
@@ -364,7 +375,7 @@ class MobileCaptionHeader extends StatelessWidget {
                           );
                           if (!ok && context.mounted) {
                             final err = editSession.error;
-                            ScaffoldMessenger.of(context).showSnackBar(
+                            ScaffoldMessenger.of(context).showTopSnackBar(
                               SnackBar(
                                 content: Text(
                                   err == null || err.isEmpty
@@ -394,46 +405,6 @@ class MobileCaptionHeader extends StatelessWidget {
                 },
               ),
             ],
-            const SizedBox(width: 6),
-            Tooltip(
-              message: 'Control desktop captioning over Bluetooth',
-              child: Material(
-                color: MobileDesign.accentSoft,
-                borderRadius: BorderRadius.circular(8),
-                child: InkWell(
-                  onTap: () => MobileBluetoothRemotePage.open(context),
-                  borderRadius: BorderRadius.circular(8),
-                  child: Container(
-                    height: MobileDesign.dockH,
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: MobileDesign.accentEdge),
-                    ),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          PhosphorIconsRegular.bluetooth,
-                          size: 16,
-                          color: MobileDesign.accentBright,
-                        ),
-                        SizedBox(width: 5),
-                        Text(
-                          'Remote',
-                          style: TextStyle(
-                            fontFamily: MobileDesign.font,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: MobileDesign.accentBright,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
             const SizedBox(width: 6),
             _GearMenu(
               onSettings: onSettings,
@@ -500,8 +471,8 @@ class _IngestPill extends StatelessWidget {
       label = '$unseen new';
       onTap = onViewNew;
     } else {
-      // Idle: chip fill on panel header — no border / accentSoft.
-      fill = MobileDesign.chip;
+      // Idle: sits straight on the bar — no fill, no border.
+      fill = Colors.transparent;
       border = null;
       iconColor = MobileDesign.accentBright;
       labelColor = MobileDesign.text;
@@ -660,7 +631,8 @@ class _FtpStatusPillState extends State<_FtpStatusPill>
       _justSentTimer = null;
       return;
     }
-    final remaining = const Duration(seconds: 5) - DateTime.now().difference(at);
+    final remaining =
+        const Duration(seconds: 5) - DateTime.now().difference(at);
     if (remaining <= Duration.zero) {
       controller.clearFtpJustSent();
       return;
@@ -701,7 +673,6 @@ class _FtpStatusPillState extends State<_FtpStatusPill>
   Widget build(BuildContext context) {
     final kind = _kind;
     final profile = (controller.ftpProfileName ?? '').trim();
-    final profileLabel = profile.isEmpty ? 'FTP' : profile;
     final sent = controller.sentCount;
     final batchIndex = controller.ftpBatchIndex;
     final batchTotal = controller.ftpBatchTotal;
@@ -847,37 +818,66 @@ class _FtpStatusPillState extends State<_FtpStatusPill>
           ),
         );
       case _FtpPillKind.idle:
-        fill = MobileDesign.chip;
+        fill = Colors.transparent;
         border = null;
         contentColor = MobileDesign.textMuted;
-        leading = const Icon(
-          PhosphorIconsRegular.uploadSimple,
-          size: 14,
-          color: MobileDesign.textMuted,
-        );
-        label = Text.rich(
-          TextSpan(
-            children: [
-              TextSpan(
-                text: profileLabel,
-                style: MobileDesign.textStyle(
-                  size: 12,
-                  weight: FontWeight.w600,
-                  color: MobileDesign.text,
-                ),
+        leading = const SizedBox.shrink();
+        // Same read as the desktop FTP info box:
+        // "FTP: Profile | 12 sent · 3 to send · 1 failed".
+        TextStyle quiet({FontWeight w = FontWeight.w500}) =>
+            MobileDesign.textStyle(
+              size: 12,
+              weight: w,
+              color: FfTokens.nocturneT3,
+            ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
+        TextStyle bright() => MobileDesign.textStyle(
+              size: 12,
+              weight: FontWeight.w600,
+              color: FfTokens.nocturneTx,
+            ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
+        InlineSpan count(int n, String word) => TextSpan(children: [
+              TextSpan(text: '$n', style: bright()),
+              TextSpan(text: ' $word', style: quiet()),
+            ]);
+        final sep = TextSpan(text: '  ·  ', style: quiet());
+        final toSend = controller.savedNotSentCount;
+        // Idle means nothing failed: centre the read in the pill.
+        label = Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Flexible(
+              child: Text.rich(
+                TextSpan(children: [
+                  TextSpan(
+                    text: 'FTP: ',
+                    style: quiet(w: FontWeight.w600),
+                  ),
+                  TextSpan(
+                    text: profile.isEmpty ? 'No profile' : profile,
+                    style:
+                        profile.isEmpty ? quiet(w: FontWeight.w600) : bright(),
+                  ),
+                ]),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
-              TextSpan(
-                text: ' · $sent sent',
-                style: MobileDesign.textStyle(
-                  size: 12,
-                  weight: FontWeight.w500,
-                  color: MobileDesign.textMuted,
-                ),
-              ),
-            ],
-          ),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+            ),
+            Container(
+              width: 1,
+              height: 14,
+              margin: const EdgeInsets.symmetric(horizontal: 8),
+              color: _hairline,
+            ),
+            Text.rich(
+              TextSpan(children: [
+                count(sent, 'sent'),
+                sep,
+                count(toSend, 'to send'),
+              ]),
+              maxLines: 1,
+              softWrap: false,
+            ),
+          ],
         );
     }
 
@@ -934,7 +934,7 @@ class _FtpStatusPillState extends State<_FtpStatusPill>
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
                       leading,
-                      const SizedBox(width: 6),
+                      if (kind != _FtpPillKind.idle) const SizedBox(width: 6),
                       Expanded(child: label),
                       if (kind == _FtpPillKind.idle) ...[
                         const SizedBox(width: 4),
@@ -979,10 +979,6 @@ class _GearMenu extends StatelessWidget {
         side: const BorderSide(color: MobileDesign.line2),
       ),
       onSelected: (value) async {
-        if (value == 'remote') {
-          await MobileBluetoothRemotePage.open(context);
-          return;
-        }
         if (value == 'exit_phone') {
           captionV2ForceMobilePreview.value = false;
           return;
@@ -1008,16 +1004,6 @@ class _GearMenu extends StatelessWidget {
         }
       },
       itemBuilder: (context) => [
-        PopupMenuItem<String>(
-          value: 'remote',
-          child: Text(
-            'Bluetooth Remote',
-            style: MobileDesign.textStyle(
-              size: 14,
-              weight: FontWeight.w500,
-            ),
-          ),
-        ),
         if (captionV2ForceMobilePreview.value)
           PopupMenuItem<String>(
             value: 'exit_phone',
@@ -1133,12 +1119,12 @@ class _MobilePhotoCaptionSectionState extends State<MobilePhotoCaptionSection> {
       await prefs.saveFreeformPillHintSeen(true);
       if (!mounted) return;
       final messenger = ScaffoldMessenger.of(context);
-      messenger.hideCurrentSnackBar();
-      messenger.showSnackBar(
+      messenger.hideTopSnackBar();
+      messenger.showTopSnackBar(
         const SnackBar(
           behavior: SnackBarBehavior.floating,
           duration: Duration(seconds: 4),
-          content: Text('Anthem, fans, ceremony? Tap Freeform.'),
+          content: Text('Anthem, fans, ceremony? Tap the pencil for Freeform.'),
         ),
       );
     } catch (_) {}
@@ -1200,8 +1186,8 @@ class _MobilePhotoCaptionSectionState extends State<MobilePhotoCaptionSection> {
   void _showFreeformSnack(FreeformToggleResult result) {
     if (!result.hadUserContent && !result.wasExternal) return;
     final messenger = ScaffoldMessenger.of(context);
-    messenger.hideCurrentSnackBar();
-    messenger.showSnackBar(
+    messenger.hideTopSnackBar();
+    messenger.showTopSnackBar(
       SnackBar(
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 5),
@@ -1210,7 +1196,7 @@ class _MobilePhotoCaptionSectionState extends State<MobilePhotoCaptionSection> {
             const Expanded(child: Text('Switched to Freeform · Undo')),
             TextButton(
               onPressed: () {
-                messenger.hideCurrentSnackBar();
+                messenger.hideTopSnackBar();
                 c.restoreCaptionUndoSnapshot(result.undo);
               },
               child: const Text('Undo'),
@@ -1218,7 +1204,7 @@ class _MobilePhotoCaptionSectionState extends State<MobilePhotoCaptionSection> {
             if (result.wasExternal)
               TextButton(
                 onPressed: () {
-                  messenger.hideCurrentSnackBar();
+                  messenger.hideTopSnackBar();
                   unawaited(c.treatCurrentCaptionAsTemplate());
                 },
                 child: const Text('Treat as template'),
@@ -1232,7 +1218,6 @@ class _MobilePhotoCaptionSectionState extends State<MobilePhotoCaptionSection> {
   @override
   Widget build(BuildContext context) {
     final aspect = (_aspect ?? 1.5).clamp(0.35, 3.0);
-    final fileName = c.currentFileName;
     final total = c.imagePaths.length;
     final current = total == 0 ? 0 : c.currentIndex + 1;
     final timeLabel = _captureTimeLabel();
@@ -1243,40 +1228,59 @@ class _MobilePhotoCaptionSectionState extends State<MobilePhotoCaptionSection> {
         final screenH = MediaQuery.sizeOf(context).height;
         // Full width on top; height follows aspect so the whole frame fits.
         // Keep the band compact so roster/actions stay usable.
-        final w = constraints.maxWidth;
+        // Photo + tool bar sit in their own rounded card (4pt margin, 1pt
+        // hairline each side), like the roster card below.
+        final w = constraints.maxWidth - 10;
         final naturalH = w / aspect;
-        final maxH = screenH * 0.24;
+        // Info bar + filmstrip are gone, so the photo gets that height.
+        final maxH = screenH * 0.26;
         final h = naturalH.clamp(100.0, maxH);
+        // Bottom half of the header's card: square top, rounded bottom.
+        // Nudged up 1pt so its top line lands on the header's bottom line.
+        final photoCard = Container(
+          margin: const EdgeInsets.fromLTRB(4, 0, 4, 0),
+          clipBehavior: Clip.antiAlias,
+          transform: Matrix4.translationValues(0, -1, 0),
+          decoration: BoxDecoration(
+            color: _rosterCardBg,
+            borderRadius: const BorderRadius.vertical(
+              bottom: Radius.circular(_cardRadius),
+            ),
+            border: Border.all(color: _hairline),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _PhotoFrame(
+                controller: c,
+                editSession: widget.editSession,
+                width: w,
+                height: h,
+                imageAspect: aspect,
+                radius: 0,
+                current: current,
+                total: total,
+                highlightNew: hasUnseen,
+                onOpen: widget.onOpen,
+                onViewThumbs: widget.onViewThumbs,
+              ),
+              _PhotoToolBar(
+                info: timeLabel,
+                current: current,
+                total: total,
+                enabled: c.currentPath != null,
+                onIptc: widget.onViewIptc,
+                onEdit: widget.onEdit,
+              ),
+            ],
+          ),
+        );
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _PhotoFrame(
-              controller: c,
-              editSession: widget.editSession,
-              width: w,
-              height: h,
-              imageAspect: aspect,
-              radius: 0,
-              current: current,
-              total: total,
-              highlightNew: hasUnseen,
-              onOpen: widget.onOpen,
-              onViewThumbs: widget.onViewThumbs,
-            ),
-            _PhotoInfoBar(
-              fileName: fileName,
-              timeLabel: timeLabel,
-              statusWord: c.isOnFile(c.currentPath ?? '')
-                  ? 'ON FILE'
-                  : (c.currentPath != null &&
-                          c.captionedImages.contains(c.currentPath)
-                      ? 'CAPTIONED'
-                      : null),
-              onViewIptc: widget.onViewIptc,
-              onEdit: widget.onEdit,
-            ),
+            photoCard,
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+              padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
               child: MobileCaptionContent(
                 controller: c,
                 maxLines: widget.captionMaxLines,
@@ -1284,6 +1288,7 @@ class _MobilePhotoCaptionSectionState extends State<MobilePhotoCaptionSection> {
                 expanded: widget.captionExpanded,
                 onToggleExpand: widget.onToggleCaptionExpand,
                 onFreeformSnack: _showFreeformSnack,
+                footer: MobilePeriodRow(controller: c),
               ),
             ),
           ],
@@ -1293,54 +1298,49 @@ class _MobilePhotoCaptionSectionState extends State<MobilePhotoCaptionSection> {
   }
 }
 
-/// Thin strip under the photo window — filename · time · IPTC | Edit.
-class _PhotoInfoBar extends StatelessWidget {
-  const _PhotoInfoBar({
-    required this.fileName,
-    required this.timeLabel,
-    required this.onViewIptc,
+/// Bar under the photo: time · status, IPTC · time · Edit.
+class _PhotoToolBar extends StatelessWidget {
+  const _PhotoToolBar({
+    required this.info,
+    required this.enabled,
+    required this.onIptc,
     required this.onEdit,
-    this.statusWord,
+    this.current = 0,
+    this.total = 0,
   });
 
-  final String fileName;
-  final String timeLabel;
-  final String? statusWord;
-  final VoidCallback onViewIptc;
+  final String info;
+  final int current;
+  final int total;
+  final bool enabled;
+  final VoidCallback onIptc;
   final VoidCallback onEdit;
 
-  Widget _capsuleHalf({
-    required IconData icon,
-    required String label,
-    required VoidCallback onTap,
-  }) {
-    return Material(
-      color: MobileDesign.chip,
-      child: InkWell(
-        onTap: onTap,
-        hoverColor: MobileDesign.hover,
-        splashColor: MobileDesign.hover,
-        highlightColor: MobileDesign.hover,
-        child: SizedBox(
-          height: 28,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 11),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon, size: 14, color: MobileDesign.accentBright),
-                const SizedBox(width: 5),
-                Text(
-                  label,
-                  style: MobileDesign.textStyle(
-                    size: 12,
-                    weight: FontWeight.w600,
-                    color: MobileDesign.text,
-                  ),
-                ),
-              ],
+  Widget _tool(IconData icon, String label, VoidCallback onTap) {
+    return InkWell(
+      onTap: enabled ? onTap : null,
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 19,
+              color:
+                  enabled ? MobileDesign.accentBright : MobileDesign.textMuted,
             ),
-          ),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: MobileDesign.textStyle(
+                size: 14,
+                weight: FontWeight.w600,
+                color: enabled ? MobileDesign.text : MobileDesign.textMuted,
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -1348,98 +1348,67 @@ class _PhotoInfoBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DecoratedBox(
+    return Container(
+      height: MobileDesign.dockH,
+      padding: const EdgeInsets.symmetric(horizontal: 4),
       decoration: const BoxDecoration(
-        color: Color(0xFF0B0E10),
-        border: Border(
-          top: BorderSide(color: MobileDesign.line),
-        ),
+        // Lifted slate so the tool bar reads as its own band under the photo.
+        color: _photoBarBg,
+        border: Border(top: BorderSide(color: _hairline)),
       ),
-      child: SizedBox(
-        height: 36,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 6, 0),
-          child: Row(
-            children: [
-              Flexible(
-                fit: FlexFit.loose,
-                child: Text(
-                  fileName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: MobileDesign.textStyle(
-                    size: 11,
-                    weight: FontWeight.w500,
-                    color: MobileDesign.textMuted,
-                    letterSpacing: 0.22,
+      // IPTC · time (centred) · Edit.
+      child: Row(
+        children: [
+          _tool(PhosphorIconsRegular.tag, 'IPTC', onIptc),
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (info.isNotEmpty)
+                  Text(
+                    info,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: MobileDesign.textStyle(
+                      size: 12,
+                      height: 1.1,
+                      weight: FontWeight.w500,
+                      color: MobileDesign.textSecondary,
+                    ),
                   ),
-                ),
-              ),
-              if (statusWord != null) ...[
-                const SizedBox(width: 8),
-                Text(
-                  statusWord!,
-                  style: MobileDesign.textStyle(
-                    size: 9,
-                    weight: FontWeight.w700,
-                    color: statusWord == 'ON FILE'
-                        ? const Color(0xFF959AA0)
-                        : MobileDesign.captionedWord,
-                    letterSpacing: 0.54,
+                if (total > 0)
+                  Text.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(
+                          text: '$current',
+                          style: MobileDesign.textStyle(
+                            size: 13,
+                            height: 1.1,
+                            weight: FontWeight.w700,
+                            color: MobileDesign.text,
+                          ),
+                        ),
+                        TextSpan(
+                          text: ' / $total',
+                          style: MobileDesign.textStyle(
+                            size: 13,
+                            height: 1.1,
+                            weight: FontWeight.w600,
+                            color: MobileDesign.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                    maxLines: 1,
+                    textAlign: TextAlign.center,
                   ),
-                ),
               ],
-              if (timeLabel.isNotEmpty) ...[
-                const SizedBox(width: 8),
-                const DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: MobileDesign.textMuted,
-                    borderRadius: BorderRadius.all(Radius.circular(1)),
-                  ),
-                  child: SizedBox(width: 2, height: 2),
-                ),
-                const SizedBox(width: 8),
-                const Icon(
-                  PhosphorIconsRegular.clock,
-                  size: 11,
-                  color: MobileDesign.textMuted,
-                ),
-                const SizedBox(width: 3),
-                Text(
-                  timeLabel,
-                  style: MobileDesign.textStyle(
-                    size: 11,
-                    weight: FontWeight.w500,
-                    color: MobileDesign.textSecondary,
-                  ),
-                ),
-              ],
-              const Spacer(),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _capsuleHalf(
-                      icon: PhosphorIconsRegular.tag,
-                      label: 'IPTC',
-                      onTap: onViewIptc,
-                    ),
-                    const ColoredBox(
-                      color: MobileDesign.line2,
-                      child: SizedBox(width: 1, height: 28),
-                    ),
-                    _capsuleHalf(
-                      icon: PhosphorIconsRegular.crop,
-                      label: 'Edit',
-                      onTap: onEdit,
-                    ),
-                  ],
-                ),
-              ),
-            ],
+            ),
           ),
-        ),
+          _tool(PhosphorIconsRegular.slidersHorizontal, 'Edit', onEdit),
+        ],
       ),
     );
   }
@@ -1458,7 +1427,15 @@ class _PhotoFrame extends StatefulWidget {
     required this.highlightNew,
     required this.onOpen,
     required this.onViewThumbs,
+    this.infoLabel = '',
+    this.onViewIptc,
+    this.onEdit,
   });
+
+  /// Time · status shown after the frame counter on the photo.
+  final String infoLabel;
+  final VoidCallback? onViewIptc;
+  final VoidCallback? onEdit;
 
   final CaptionV2Controller controller;
   final PhotoEditSession editSession;
@@ -1617,16 +1594,80 @@ class _PhotoFrameState extends State<_PhotoFrame> {
                 ),
               if (widget.total > 0)
                 Positioned(
-                  left: imageRect.left + 6,
-                  bottom: widget.height - imageRect.bottom + 6,
+                  // Card's bottom-left corner, not the photo's (narrow photos
+                  // are letterboxed), inset slightly.
+                  left: 6,
+                  bottom: 6,
                   child: _FrameCounterTag(
                     current: widget.current,
                     total: widget.total,
                     highlightNew: widget.highlightNew,
                     onTap: widget.onViewThumbs,
+                    info: widget.infoLabel,
+                  ),
+                ),
+              if (paths.isNotEmpty && !cropping)
+                Positioned(
+                  right: widget.width - imageRect.right + 6,
+                  top: imageRect.top + 6,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (widget.onViewIptc != null)
+                        _PhotoOverlayButton(
+                          icon: PhosphorIconsRegular.tag,
+                          tooltip: 'IPTC',
+                          onTap: widget.onViewIptc!,
+                        ),
+                      if (widget.onEdit != null) ...[
+                        const SizedBox(width: 6),
+                        _PhotoOverlayButton(
+                          icon: PhosphorIconsRegular.crop,
+                          tooltip: 'Edit photo',
+                          onTap: widget.onEdit!,
+                        ),
+                      ],
+                    ],
                   ),
                 ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Small dark icon button floating on the photo (IPTC / Edit).
+class _PhotoOverlayButton extends StatelessWidget {
+  const _PhotoOverlayButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(8),
+          child: Ink(
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(
+              color: const Color(0xD1101418),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: const Color(0x24E8EEF4)),
+            ),
+            child: Icon(icon, size: 16, color: MobileDesign.text),
           ),
         ),
       ),
@@ -1640,12 +1681,14 @@ class _FrameCounterTag extends StatelessWidget {
     required this.total,
     required this.highlightNew,
     required this.onTap,
+    this.info = '',
   });
 
   final int current;
   final int total;
   final bool highlightNew;
   final VoidCallback onTap;
+  final String info;
 
   @override
   Widget build(BuildContext context) {
@@ -1658,13 +1701,13 @@ class _FrameCounterTag extends StatelessWidget {
       color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(8),
         child: Ink(
-          height: 22,
-          padding: const EdgeInsets.only(left: 6, right: 7),
+          height: 28,
+          padding: const EdgeInsets.only(left: 8, right: 10),
           decoration: BoxDecoration(
             color: const Color(0xD1101418),
-            borderRadius: BorderRadius.circular(6),
+            borderRadius: BorderRadius.circular(8),
             border: Border.all(color: border),
           ),
           child: Row(
@@ -1672,30 +1715,17 @@ class _FrameCounterTag extends StatelessWidget {
             children: [
               Icon(
                 PhosphorIconsRegular.squaresFour,
-                size: 12,
+                size: 14,
                 color: iconColor,
               ),
-              const SizedBox(width: 4),
-              Text.rich(
-                TextSpan(
-                  children: [
-                    TextSpan(
-                      text: '$current',
-                      style: MobileDesign.textStyle(
-                        size: 11,
-                        weight: FontWeight.w700,
-                        color: MobileDesign.text,
-                      ),
-                    ),
-                    TextSpan(
-                      text: ' / $total',
-                      style: MobileDesign.textStyle(
-                        size: 11,
-                        weight: FontWeight.w600,
-                        color: MobileDesign.textSecondary,
-                      ),
-                    ),
-                  ],
+              const SizedBox(width: 5),
+              Text(
+                'View all',
+                style: MobileDesign.textStyle(
+                  size: 11,
+                  weight: FontWeight.w600,
+                  color:
+                      highlightNew ? MobileDesign.newWord : MobileDesign.text,
                 ),
               ),
             ],
@@ -1715,6 +1745,7 @@ class MobileCaptionContent extends StatelessWidget {
     this.expanded = false,
     this.onToggleExpand,
     this.onFreeformSnack,
+    this.footer,
   });
 
   final CaptionV2Controller controller;
@@ -1724,103 +1755,118 @@ class MobileCaptionContent extends StatelessWidget {
   final VoidCallback? onToggleExpand;
   final void Function(FreeformToggleResult result)? onFreeformSnack;
 
+  /// Pinned strip at the bottom of the card (period row).
+  final Widget? footer;
+
   @override
   Widget build(BuildContext context) {
-    final showPersonality =
-        controller.showPersonalityField && !hidePersonality;
+    final showPersonality = controller.showPersonalityField && !hidePersonality;
     final personality = _personalityLabel(controller);
-    final subject = _subjectNameLine(controller);
     final fileLabel = controller.fileCaptionLabel;
+    final edited = fileLabel != null && fileLabel.startsWith('Edited');
+    final ff = controller.freeformMode;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SizedBox(
-          height: 26,
-          child: Row(
+    // Headerless card: caption text with a Freeform pencil in the corner,
+    // period strip as the footer.
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: MobileDesign.panel,
+        borderRadius: BorderRadius.circular(_cardRadius),
+        border: Border.all(color: _hairline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Stack(
             children: [
-              Expanded(
-                child: Text(
-                  controller.freeformMode
-                      ? 'Freeform'
-                      : (subject.isEmpty ? '—' : subject),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: MobileDesign.textStyle(
-                    size: 12,
-                    weight: FontWeight.w600,
-                    color: controller.freeformMode
-                        ? MobileDesign.textSecondary
-                        : MobileDesign.text,
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 9, 40, 9),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (showPersonality && personality.isNotEmpty) ...[
+                      Text(
+                        personality,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: MobileDesign.textStyle(
+                          size: 11.5,
+                          weight: FontWeight.w600,
+                          color: MobileDesign.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                    ],
+                    _MobileCaptionText(
+                      controller: controller,
+                      maxLines: maxLines,
+                      expanded: expanded,
+                      onToggleExpand: onToggleExpand,
+                    ),
+                    if (edited) ...[
+                      const SizedBox(height: 4),
+                      GestureDetector(
+                        onTap: controller.revertToFileCaption,
+                        child: Text(
+                          '$fileLabel',
+                          style: MobileDesign.textStyle(
+                            size: 11,
+                            weight: FontWeight.w600,
+                            color: MobileDesign.accentBright,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              Positioned(
+                top: 4,
+                right: 4,
+                child: Tooltip(
+                  message: ff ? 'Freeform on' : 'Freeform',
+                  child: Material(
+                    color: ff ? MobileDesign.accentSoft : Colors.transparent,
+                    borderRadius: BorderRadius.circular(8),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () {
+                        final result = ff
+                            ? controller.turnFreeformOff()
+                            : controller.turnFreeformOn();
+                        onFreeformSnack?.call(result);
+                      },
+                      child: Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(8),
+                          border: ff
+                              ? Border.all(color: MobileDesign.accentEdge)
+                              : null,
+                        ),
+                        child: Icon(
+                          PhosphorIconsRegular.pencilSimple,
+                          size: 16,
+                          color: ff
+                              ? MobileDesign.accentBright
+                              : MobileDesign.textSecondary,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
-              FreeformPill(
-                on: controller.freeformMode,
-                mobile: true,
-                onTap: () {
-                  final result = controller.freeformMode
-                      ? controller.turnFreeformOff()
-                      : controller.turnFreeformOn();
-                  onFreeformSnack?.call(result);
-                },
-              ),
             ],
           ),
-        ),
-        if (showPersonality && personality.isNotEmpty) ...[
-          const SizedBox(height: 2),
-          Text(
-            personality,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: MobileDesign.textStyle(
-              size: 11,
-              weight: FontWeight.w500,
-              color: MobileDesign.textMuted,
-            ),
-          ),
+          if (footer != null) footer!,
         ],
-        if (fileLabel != null) ...[
-          const SizedBox(height: 2),
-          GestureDetector(
-            onTap: fileLabel.startsWith('Edited')
-                ? controller.revertToFileCaption
-                : null,
-            child: Text(
-              fileLabel,
-              style: MobileDesign.textStyle(
-                size: 10,
-                weight: FontWeight.w600,
-                color: MobileDesign.textMuted,
-              ),
-            ),
-          ),
-        ],
-        const SizedBox(height: 4),
-        _MobileCaptionText(
-          controller: controller,
-          maxLines: maxLines,
-          expanded: expanded,
-          onToggleExpand: onToggleExpand,
-        ),
-      ],
+      ),
     );
   }
-}
-
-String _subjectNameLine(CaptionV2Controller c) {
-  if (c.selectedPlayers.isNotEmpty) {
-    final parts = <String>[];
-    for (final row in c.selectedPlayers) {
-      final name = row.player.fullName.trim();
-      if (name.isEmpty) continue;
-      final jersey = (row.player.jerseyNumber ?? '').trim();
-      parts.add(jersey.isEmpty ? name : '$name #$jersey');
-    }
-    if (parts.isNotEmpty) return parts.join('; ');
-  }
-  return _personalityLabel(c);
 }
 
 class _MobileCaptionText extends StatelessWidget {
@@ -1836,8 +1882,8 @@ class _MobileCaptionText extends StatelessWidget {
   final bool expanded;
   final VoidCallback? onToggleExpand;
 
-  static const _styleSize = 12.0;
-  static const _styleHeight = 15 / 12;
+  static const _styleSize = 13.0;
+  static const _styleHeight = 1.3;
   static const _playerSlot = '\uFFF0';
 
   Widget _freeformCaptionPreview() {
@@ -1881,9 +1927,11 @@ class _MobileCaptionText extends StatelessWidget {
       final clauseIdx = body.toLowerCase().indexOf(clause.toLowerCase());
       if (clause.isNotEmpty && clauseIdx > 0) {
         children.add(
-          TextSpan(text: body.substring(0, clauseIdx).trimRight(), style: primary),
+          TextSpan(
+              text: body.substring(0, clauseIdx).trimRight(), style: primary),
         );
-        children.add(TextSpan(text: ' ${body.substring(clauseIdx)}', style: secondary));
+        children.add(
+            TextSpan(text: ' ${body.substring(clauseIdx)}', style: secondary));
       } else {
         children.add(TextSpan(text: body, style: primary));
       }
@@ -1907,8 +1955,7 @@ class _MobileCaptionText extends StatelessWidget {
     final teamLabel = team.isEmpty ? 'the home team' : team;
     final oppLabel = opp.isEmpty ? 'the visiting team' : opp;
     final timing = c.timingCaptionClause.trim();
-    final body =
-        '$_playerSlot of the $teamLabel … against the $oppLabel'
+    final body = '$_playerSlot of the $teamLabel … against the $oppLabel'
         '${timing.isEmpty ? '' : ' $timing'}';
 
     try {
@@ -2146,7 +2193,8 @@ TextSpan _buildCaptionSpan(CaptionV2Controller c, String full) {
   if (idx > 0) {
     children.add(TextSpan(text: full.substring(0, idx), style: templateStyle));
   }
-  children.addAll(_annotateBody(body, player, verb, bodyStyle, playerStyle, verbStyle));
+  children.addAll(
+      _annotateBody(body, player, verb, bodyStyle, playerStyle, verbStyle));
   final end = idx + body.length;
   if (end < full.length) {
     children.add(TextSpan(text: full.substring(end), style: templateStyle));
@@ -2191,11 +2239,10 @@ List<InlineSpan> _annotateBody(
   for (final m in marks) {
     if (m.start < cursor) continue;
     if (m.start > cursor) {
-      out.add(TextSpan(text: body.substring(cursor, m.start), style: bodyStyle));
+      out.add(
+          TextSpan(text: body.substring(cursor, m.start), style: bodyStyle));
     }
-    final style = m.verb
-        ? verbStyle
-        : (m.player ? playerStyle : bodyStyle);
+    final style = m.verb ? verbStyle : (m.player ? playerStyle : bodyStyle);
     out.add(TextSpan(text: body.substring(m.start, m.end), style: style));
     cursor = m.end;
   }
@@ -2289,52 +2336,40 @@ class MobilePeriodRow extends StatelessWidget {
       ),
     ];
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+    // Footer strip of the caption card — same as the remote.
+    return Container(
+      height: 32,
+      padding: const EdgeInsets.fromLTRB(12, 0, 6, 0),
+      decoration: const BoxDecoration(
+        color: _barWash,
+        border: Border(top: BorderSide(color: _hairline)),
+      ),
+      child: Row(
         children: [
-          Row(
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: Text(
-                  controller.timingTrackLabel.toUpperCase(),
-                  style: MobileDesign.textStyle(
-                    size: 10,
-                    weight: FontWeight.w600,
-                    letterSpacing: 0.12 * 10,
-                    color: MobileDesign.textMuted,
-                  ),
-                ),
-              ),
-              Expanded(
-                child: Container(
-                  padding: const EdgeInsets.all(2),
-                  decoration: BoxDecoration(
-                    color: MobileDesign.chip,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Row(
-                    children: [
-                      for (final chip in chips)
-                        Expanded(
-                          child: _PeriodChipButton(chip: chip),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
+          Text(
+            controller.timingTrackLabel.toUpperCase(),
+            style: MobileDesign.textStyle(
+              size: 10.5,
+              weight: FontWeight.w700,
+              letterSpacing: 1.4,
+              height: 1,
+              color: MobileDesign.textMuted,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Row(
+              children: [
+                for (final chip in chips)
+                  Expanded(child: _PeriodChipButton(chip: chip)),
+              ],
+            ),
           ),
           if (controller.supportsTimingHalves) ...[
-            const SizedBox(height: 6),
-            Align(
-              alignment: Alignment.centerRight,
-              child: _MobileHalfQuarterToggle(
-                quarterMode: controller.timingByQuarter,
-                onChanged: controller.setTimingByQuarter,
-              ),
+            const SizedBox(width: 6),
+            _MobileHalfQuarterToggle(
+              quarterMode: controller.timingByQuarter,
+              onChanged: controller.setTimingByQuarter,
             ),
           ],
         ],
@@ -2355,12 +2390,11 @@ class _MobileHalfQuarterToggle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 28,
+      height: 24,
       padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
         color: MobileDesign.chip,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: MobileDesign.line2),
+        borderRadius: BorderRadius.circular(6),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -2377,18 +2411,18 @@ class _MobileHalfQuarterToggle extends StatelessWidget {
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 120),
-        height: 24,
+        height: 20,
         alignment: Alignment.center,
-        padding: const EdgeInsets.symmetric(horizontal: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 7),
         decoration: BoxDecoration(
-          color: selected ? MobileDesign.hover : Colors.transparent,
-          borderRadius: BorderRadius.circular(6),
-          border: selected ? Border.all(color: MobileDesign.line2) : null,
+          color: selected ? MobileDesign.accentSoft : Colors.transparent,
+          borderRadius: BorderRadius.circular(5),
+          border: selected ? Border.all(color: MobileDesign.accentEdge) : null,
         ),
         child: Text(
           label,
           style: MobileDesign.textStyle(
-            size: 12,
+            size: 11,
             weight: selected ? FontWeight.w600 : FontWeight.w500,
             color: selected ? MobileDesign.text : MobileDesign.textSecondary,
           ),
@@ -2415,31 +2449,34 @@ class _PeriodChipButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final selected = chip.selected;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 1),
       child: Material(
-        color: chip.selected ? MobileDesign.hover : Colors.transparent,
-        borderRadius: BorderRadius.circular(8),
+        color: selected ? MobileDesign.accentSoft : Colors.transparent,
+        borderRadius: BorderRadius.circular(6),
         child: InkWell(
           onTap: chip.onTap,
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(6),
           child: Container(
-            height: 32,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(8),
-              border: chip.selected
-                  ? Border.all(color: MobileDesign.line2)
-                  : null,
-            ),
+            height: 26,
             alignment: Alignment.center,
-            child: Text(
-              chip.label,
-              style: MobileDesign.textStyle(
-                size: 13,
-                weight: FontWeight.w600,
-                color: chip.selected
-                    ? MobileDesign.text
-                    : MobileDesign.textSecondary,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(6),
+              border:
+                  selected ? Border.all(color: MobileDesign.accentEdge) : null,
+            ),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                chip.label,
+                style: MobileDesign.textStyle(
+                  size: 14,
+                  weight: FontWeight.w600,
+                  height: 1,
+                  color:
+                      selected ? MobileDesign.text : MobileDesign.textSecondary,
+                ),
               ),
             ),
           ),
@@ -2456,6 +2493,7 @@ class MobileSwipeBody extends StatefulWidget {
     required this.pageController,
     required this.onPageChanged,
     this.onEditRosters,
+    this.onEditVerbs,
     this.onNeedsMoreRoom,
   });
 
@@ -2463,6 +2501,7 @@ class MobileSwipeBody extends StatefulWidget {
   final PageController pageController;
   final ValueChanged<int> onPageChanged;
   final VoidCallback? onEditRosters;
+  final VoidCallback? onEditVerbs;
   final VoidCallback? onNeedsMoreRoom;
 
   @override
@@ -2472,6 +2511,9 @@ class MobileSwipeBody extends StatefulWidget {
 class _MobileSwipeBodyState extends State<MobileSwipeBody> {
   double _tabProgress = 0;
   int _scrollLock = -1;
+
+  /// Tabs showing favourites only (0 home, 1 verbs, 2 away), like the remote.
+  final Set<int> _favesOnly = {};
 
   CaptionV2Controller get c => widget.controller;
 
@@ -2502,10 +2544,10 @@ class _MobileSwipeBodyState extends State<MobileSwipeBody> {
     widget.onPageChanged(i);
     widget.pageController
         .animateToPage(
-          i,
-          duration: const Duration(milliseconds: 240),
-          curve: Curves.easeOutCubic,
-        )
+      i,
+      duration: const Duration(milliseconds: 240),
+      curve: Curves.easeOutCubic,
+    )
         .whenComplete(() {
       if (mounted) setState(() => _scrollLock = -1);
     });
@@ -2516,90 +2558,125 @@ class _MobileSwipeBodyState extends State<MobileSwipeBody> {
     final single = c.singleTeamMode;
     final pageCount = single ? 2 : 3;
     final focus = _tabProgress.round().clamp(0, pageCount - 1);
-    final tabs = <String>[
-      c.homeAbbr.isEmpty ? 'Home' : c.homeAbbr,
-      'Actions',
-      if (!single) (c.awayAbbr.isEmpty ? 'Away' : c.awayAbbr),
+    String abbr(String v, String fallback) =>
+        v.trim().isEmpty ? fallback : v.trim().toUpperCase();
+    final homeSel = c.selectedPlayers.where((r) => r.isHome).length;
+    final awaySel = c.selectedPlayers.where((r) => !r.isHome).length;
+    final verbOn = (c.selectedVerb ?? '').trim().isNotEmpty;
+    final tabs = <({String label, IconData? icon, int badge, bool dot})>[
+      (
+        label: abbr(c.homeAbbr, 'HOME'),
+        icon: null,
+        badge: focus == 0 ? 0 : homeSel,
+        dot: false,
+      ),
+      (
+        label: '',
+        icon: PhosphorIconsRegular.lightning,
+        badge: 0,
+        dot: focus != 1 && verbOn,
+      ),
+      if (!single)
+        (
+          label: abbr(c.awayAbbr, 'AWAY'),
+          icon: null,
+          badge: focus == 2 ? 0 : awaySel,
+          dot: false,
+        ),
     ];
 
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Row(
-            children: [
-              Expanded(
-                child: Container(
-                  padding: const EdgeInsets.all(2),
-                  decoration: BoxDecoration(
-                    color: MobileDesign.chip,
-                    borderRadius: BorderRadius.circular(10),
+    // Near-black roster card like the remote: tab bar on top, pages below.
+    return Container(
+      margin: const EdgeInsets.fromLTRB(4, 6, 4, 4),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: _rosterCardBg,
+        borderRadius: BorderRadius.circular(_cardRadius),
+        border: Border.all(color: _hairline),
+      ),
+      child: Column(
+        children: [
+          Container(
+            height: 38,
+            padding: const EdgeInsets.symmetric(horizontal: 1),
+            decoration: const BoxDecoration(
+              color: _barWash,
+              border: Border(bottom: BorderSide(color: _hairline)),
+            ),
+            child: Row(
+              children: [
+                for (var i = 0; i < tabs.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 2),
+                  Expanded(
+                    child: _SegmentTab(
+                      label: tabs[i].label,
+                      icon: tabs[i].icon,
+                      badge: tabs[i].badge,
+                      dot: tabs[i].dot,
+                      selected: focus == i,
+                      onTap: () => _go(i),
+                      favesOn: _favesOnly.contains(i),
+                      onToggleFaves: () => setState(() {
+                        if (!_favesOnly.remove(i)) _favesOnly.add(i);
+                      }),
+                      // Away (right) tab mirrors: ★ after the name.
+                      starOnRight: i == 2,
+                      editTooltip: i == 1 ? 'Edit verbs' : 'Edit roster',
+                      onEdit:
+                          i == 1 ? widget.onEditVerbs : widget.onEditRosters,
+                    ),
                   ),
-                  child: Row(
-                    children: [
-                      for (var i = 0; i < tabs.length; i++)
-                        Expanded(
-                          child: _SegmentTab(
-                            label: tabs[i],
-                            selected: focus == i,
-                            onTap: () => _go(i),
-                          ),
-                        ),
-                    ],
-                  ),
+                ],
+              ],
+            ),
+          ),
+          Expanded(
+            child: MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                gestureSettings: DeviceGestureSettings(
+                  touchSlop:
+                      (MediaQuery.maybeGestureSettingsOf(context)?.touchSlop ??
+                              kTouchSlop) +
+                          8,
                 ),
               ),
-              const SizedBox(width: 6),
-              _TabSettingsButton(
-                controller: c,
-                focus: focus,
-                onEditRosters: widget.onEditRosters,
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: MediaQuery(
-            data: MediaQuery.of(context).copyWith(
-              gestureSettings: DeviceGestureSettings(
-                touchSlop:
-                    (MediaQuery.maybeGestureSettingsOf(context)?.touchSlop ??
-                            kTouchSlop) +
-                        8,
-              ),
-            ),
-            child: ScrollConfiguration(
-              behavior: const MobileDragScrollBehavior(),
-              child: PageView(
-                controller: widget.pageController,
-                onPageChanged: (i) {
-                  if (_scrollLock < 0) {
-                    setState(() => _tabProgress = i.toDouble());
-                  }
-                  widget.onPageChanged(i);
-                },
-                children: [
-                  MobilePlayerPane(
-                    controller: c,
-                    isHome: true,
-                    onNeedsMoreRoom: widget.onNeedsMoreRoom,
-                  ),
-                  MobileActionsPane(
-                    controller: c,
-                    onNeedsMoreRoom: widget.onNeedsMoreRoom,
-                  ),
-                  if (!single)
+              child: ScrollConfiguration(
+                behavior: const MobileDragScrollBehavior(),
+                child: PageView(
+                  controller: widget.pageController,
+                  onPageChanged: (i) {
+                    if (_scrollLock < 0) {
+                      setState(() => _tabProgress = i.toDouble());
+                    }
+                    widget.onPageChanged(i);
+                  },
+                  children: [
                     MobilePlayerPane(
                       controller: c,
-                      isHome: false,
+                      isHome: true,
+                      favouritesOnly: _favesOnly.contains(0),
                       onNeedsMoreRoom: widget.onNeedsMoreRoom,
                     ),
-                ],
+                    MobileActionsPane(
+                      controller: c,
+                      onNeedsMoreRoom: widget.onNeedsMoreRoom,
+                      remoteStyle: true,
+                      favouritesOnly: _favesOnly.contains(1),
+                    ),
+                    if (!single)
+                      MobilePlayerPane(
+                        controller: c,
+                        isHome: false,
+                        favouritesOnly: _favesOnly.contains(2),
+                        onNeedsMoreRoom: widget.onNeedsMoreRoom,
+                      ),
+                  ],
+                ),
               ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -2609,133 +2686,181 @@ class _SegmentTab extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onTap,
+    this.icon,
+    this.badge = 0,
+    this.dot = false,
+    this.favesOn = false,
+    this.onToggleFaves,
+    this.onEdit,
+    this.editTooltip = 'Edit',
+    this.starOnRight = false,
   });
+
+  /// Mirror the corners: ★ on the right, pencil on the left.
+  final bool starOnRight;
 
   final String label;
   final bool selected;
   final VoidCallback onTap;
+  final IconData? icon;
+  final int badge;
+  final bool dot;
+  final bool favesOn;
+  final VoidCallback? onToggleFaves;
+  final VoidCallback? onEdit;
+  final String editTooltip;
 
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: selected ? MobileDesign.hover : Colors.transparent,
-      borderRadius: BorderRadius.circular(8),
+  static const _muted = Color(0xFF6A6E73);
+  static const _gold = Color(0xFFF2C14E);
+
+  Widget _corner({
+    required IconData icon,
+    required Color color,
+    required String tooltip,
+    required VoidCallback onPressed,
+    required Alignment align,
+    double size = 14,
+  }) {
+    // Icon hugs the tab's outer edge so it sits clear of the centred label.
+    return Tooltip(
+      message: tooltip,
       child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
-        child: Container(
-          height: 34,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(8),
-            border: selected ? Border.all(color: MobileDesign.line2) : null,
-          ),
-          child: Text(
-            label,
-            style: MobileDesign.textStyle(
-              size: 13,
-              weight: FontWeight.w600,
-              color: selected ? MobileDesign.text : MobileDesign.textSecondary,
+        onTap: onPressed,
+        borderRadius: BorderRadius.circular(12),
+        child: SizedBox(
+          width: 28,
+          height: 30,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 1),
+            child: Align(
+              alignment: align,
+              child: Icon(icon, size: size, color: color),
             ),
           ),
         ),
       ),
     );
   }
-}
-
-class _TabSettingsButton extends StatelessWidget {
-  const _TabSettingsButton({
-    required this.controller,
-    required this.focus,
-    this.onEditRosters,
-  });
-
-  final CaptionV2Controller controller;
-  final int focus;
-  final VoidCallback? onEditRosters;
-
-  static const _editValue = 'edit';
 
   @override
   Widget build(BuildContext context) {
-    final isActions = focus == 1;
-    return PopupMenuButton<Object>(
-      tooltip: 'Tab settings',
-      enabled: !isActions,
-      padding: EdgeInsets.zero,
-      offset: const Offset(0, 40),
-      color: MobileDesign.panel,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: const BorderSide(color: MobileDesign.line2),
-      ),
-      onSelected: (value) {
-        if (value is RosterSortMode) {
-          controller.setRosterSortField(value);
-          return;
-        }
-        if (value == _editValue) onEditRosters?.call();
-      },
-      itemBuilder: (context) => [
-        for (final mode in RosterSortMode.values)
-          PopupMenuItem<Object>(
-            value: mode,
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 18,
-                  child: mode == controller.rosterSort
-                      ? const Icon(
-                          PhosphorIconsBold.check,
-                          size: 14,
-                          color: MobileDesign.accent,
-                        )
-                      : null,
+    final ink = selected ? MobileDesign.text : MobileDesign.textSecondary;
+    return Material(
+      color: selected ? MobileDesign.accentSoft : Colors.transparent,
+      borderRadius: BorderRadius.circular(6),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(6),
+        child: Container(
+          height: 30,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(6),
+            border:
+                selected ? Border.all(color: MobileDesign.accentEdge) : null,
+          ),
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: onToggleFaves != null || onEdit != null ? 24 : 0,
                 ),
-                Text(
-                  switch (mode) {
-                    RosterSortMode.number => 'Jersey #',
-                    RosterSortMode.firstName => 'First name',
-                    RosterSortMode.lastName => 'Last name',
-                  },
-                  style: MobileDesign.textStyle(
-                    size: 14,
-                    weight: mode == controller.rosterSort
-                        ? FontWeight.w700
-                        : FontWeight.w500,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (icon != null)
+                      Icon(
+                        icon,
+                        size: 18,
+                        color: selected ? MobileDesign.accentBright : ink,
+                      ),
+                    if (label.isNotEmpty)
+                      Flexible(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: MobileDesign.textStyle(
+                            size: 13,
+                            weight: FontWeight.w700,
+                            letterSpacing: 0.4,
+                            height: 1,
+                            color: ink,
+                          ),
+                        ),
+                      ),
+                    if (badge > 0) ...[
+                      const SizedBox(width: 5),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 5, vertical: 1),
+                        decoration: BoxDecoration(
+                          color: MobileDesign.accentBright,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          '$badge',
+                          style: MobileDesign.textStyle(
+                            size: 10,
+                            weight: FontWeight.w700,
+                            color: const Color(0xFF0E181F),
+                          ),
+                        ),
+                      ),
+                    ],
+                    if (dot) ...[
+                      const SizedBox(width: 5),
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: const BoxDecoration(
+                          color: MobileDesign.accentBright,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (onToggleFaves != null)
+                Positioned(
+                  left: starOnRight ? null : 0,
+                  right: starOnRight ? 0 : null,
+                  top: 0,
+                  bottom: 0,
+                  child: _corner(
+                    icon: favesOn
+                        ? PhosphorIconsFill.star
+                        : PhosphorIconsRegular.star,
+                    color: favesOn ? _gold : _muted,
+                    tooltip: favesOn ? 'Show all' : 'Favourites only',
+                    onPressed: onToggleFaves!,
+                    align: starOnRight
+                        ? Alignment.centerRight
+                        : Alignment.centerLeft,
                   ),
                 ),
-              ],
-            ),
+              if (selected && onEdit != null)
+                Positioned(
+                  left: starOnRight ? 0 : null,
+                  right: starOnRight ? null : 0,
+                  top: 0,
+                  bottom: 0,
+                  child: _corner(
+                    icon: PhosphorIconsRegular.pencilSimple,
+                    color: _muted,
+                    tooltip: editTooltip,
+                    onPressed: onEdit!,
+                    align: starOnRight
+                        ? Alignment.centerLeft
+                        : Alignment.centerRight,
+                    size: 13,
+                  ),
+                ),
+            ],
           ),
-        if (onEditRosters != null) ...[
-          const PopupMenuDivider(),
-          PopupMenuItem<Object>(
-            value: _editValue,
-            child: Text(
-              'Edit roster',
-              style: MobileDesign.textStyle(
-                size: 14,
-                weight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      ],
-      child: Container(
-        width: 38,
-        height: 38,
-        decoration: BoxDecoration(
-          color: MobileDesign.chip,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Icon(
-          PhosphorIconsRegular.slidersHorizontal,
-          size: 16,
-          color: isActions
-              ? MobileDesign.textMuted.withValues(alpha: 0.45)
-              : MobileDesign.textSecondary,
         ),
       ),
     );
@@ -2748,11 +2873,15 @@ class MobilePlayerPane extends StatefulWidget {
     required this.controller,
     required this.isHome,
     this.onNeedsMoreRoom,
+    this.favouritesOnly = false,
   });
 
   final CaptionV2Controller controller;
   final bool isHome;
   final VoidCallback? onNeedsMoreRoom;
+
+  /// Show only starred players (the tab's ★ toggle).
+  final bool favouritesOnly;
 
   @override
   State<MobilePlayerPane> createState() => _MobilePlayerPaneState();
@@ -2761,11 +2890,34 @@ class MobilePlayerPane extends StatefulWidget {
 class _MobilePlayerPaneState extends State<MobilePlayerPane> {
   static const _minTile = 36.0;
   static const _offPos = {
-    'QB', 'RB', 'FB', 'HB', 'WR', 'TE', 'OT', 'OG', 'OL', 'T', 'G', 'C',
+    'QB',
+    'RB',
+    'FB',
+    'HB',
+    'WR',
+    'TE',
+    'OT',
+    'OG',
+    'OL',
+    'T',
+    'G',
+    'C',
   };
   static const _defPos = {
-    'DE', 'DT', 'NT', 'DL', 'EDGE', 'LB', 'ILB', 'OLB', 'MLB',
-    'CB', 'S', 'SS', 'FS', 'DB',
+    'DE',
+    'DT',
+    'NT',
+    'DL',
+    'EDGE',
+    'LB',
+    'ILB',
+    'OLB',
+    'MLB',
+    'CB',
+    'S',
+    'SS',
+    'FS',
+    'DB',
   };
   static const _stPos = {'K', 'P', 'LS', 'KR', 'PR'};
 
@@ -2855,18 +3007,20 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
     required VoidCallback onTap,
     required double tileH,
   }) {
-    final numberSize = tileH >= 56 ? 20.0 : (tileH >= 44 ? 17.0 : 15.0);
-    final nameSize = tileH >= 56 ? 9.0 : (tileH >= 44 ? 8.5 : 8.0);
-    final numberColor = favourite ? MobileDesign.gold : MobileDesign.text;
+    // Remote proportions: big jersey, small surname.
+    final numberSize = (tileH * 0.42).clamp(14.0, 30.0);
+    final nameSize = (tileH * 0.16).clamp(8.0, 11.0);
+    final numberColor = favourite
+        ? MobileDesign.gold
+        : (selected ? const Color(0xFFCFE7F3) : MobileDesign.text);
     final nameColor =
-        selected ? const Color(0xFF9FC3D8) : MobileDesign.textSecondary;
+        selected ? const Color(0xFF9FC7DB) : MobileDesign.textSecondary;
     return _MobileQuickTap(
       onTap: onTap,
-      color: selected ? MobileDesign.accentSoft : MobileDesign.chip,
-      pressedColor:
-          selected ? MobileDesign.accentSoft : MobileDesign.hover,
-      borderRadius: BorderRadius.circular(MobileDesign.playerRadius),
-      border: selected ? Border.all(color: MobileDesign.accent) : null,
+      color: selected ? MobileDesign.accentSoft : _rosterChip,
+      pressedColor: selected ? MobileDesign.accentSoft : MobileDesign.hover,
+      borderRadius: BorderRadius.circular(11),
+      border: selected ? Border.all(color: MobileDesign.accentBright) : null,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
         child: Column(
@@ -2891,10 +3045,12 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
               maxLines: 1,
               style: MobileDesign.textStyle(
                 size: numberSize,
-                weight: FontWeight.w700,
-                height: 1,
+                weight: FontWeight.w800,
+                height: 1.05,
+                letterSpacing: -0.02 * numberSize,
                 color: numberColor,
               ).copyWith(
+                fontFeatures: MobileDesign.tabular,
                 shadows: FfTokens.jerseyGlow(
                   color: numberColor,
                   selected: selected,
@@ -2937,9 +3093,8 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
                       size: 10,
                       weight: FontWeight.w700,
                       letterSpacing: 0.6, // .06em
-                      color: on
-                          ? MobileDesign.text
-                          : MobileDesign.textSecondary,
+                      color:
+                          on ? MobileDesign.text : MobileDesign.textSecondary,
                     ),
                   ),
                   const SizedBox(height: 3),
@@ -2948,9 +3103,8 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
                     style: MobileDesign.textStyle(
                       size: 9,
                       weight: FontWeight.w600,
-                      color: on
-                          ? const Color(0xFF9FC3D8)
-                          : MobileDesign.textMuted,
+                      color:
+                          on ? const Color(0xFF9FC3D8) : MobileDesign.textMuted,
                     ),
                   ),
                 ],
@@ -3018,8 +3172,7 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
           player,
           isHome: isHome,
         );
-        final favourite =
-            controller.isPlayerFavorite(player, isHome: isHome);
+        final favourite = controller.isPlayerFavorite(player, isHome: isHome);
         final jersey = _jersey(player) ?? '—';
         final last = CaptionV2Controller.playerLastName(player).trim();
         final short = last.isEmpty
@@ -3142,8 +3295,28 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
         ((isHome ? controller.homeStaff : controller.awayStaff).isEmpty)) {
       unawaited(controller.ensureStaffLoaded());
     }
-    final allPlayers = isHome ? controller.homeRoster : controller.awayRoster;
-    final staff = isHome ? controller.homeStaff : controller.awayStaff;
+    final faves = widget.favouritesOnly;
+    final roster = isHome ? controller.homeRoster : controller.awayRoster;
+    final allPlayers = faves
+        ? [
+            for (final p in roster)
+              if (controller.isPlayerFavorite(p, isHome: isHome)) p,
+          ]
+        : roster;
+    final staff = faves
+        ? const <StaffLine>[]
+        : (isHome ? controller.homeStaff : controller.awayStaff);
+    if (faves && allPlayers.isEmpty) {
+      return Center(
+        child: Text(
+          'No favourite players',
+          style: MobileDesign.textStyle(
+            size: 14,
+            color: MobileDesign.textSecondary,
+          ),
+        ),
+      );
+    }
     if (allPlayers.isEmpty && staff.isEmpty) {
       return Center(
         child: Text(
@@ -3192,11 +3365,11 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
     const alsoRowH = 41.0;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final availForGrid =
-              (constraints.maxHeight - alsoGap - alsoRowH).clamp(0.0, double.infinity);
+          final availForGrid = (constraints.maxHeight - alsoGap - alsoRowH)
+              .clamp(0.0, double.infinity);
           if (allPlayers.isEmpty) {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3314,10 +3487,18 @@ class MobileActionsPane extends StatelessWidget {
     this.onNeedsMoreRoom,
     this.columns = 5,
     this.scrollWhenTight = false,
+    this.remoteStyle = false,
+    this.favouritesOnly = false,
   });
+
+  /// Show only starred verbs (the tab's ★ toggle).
+  final bool favouritesOnly;
 
   final CaptionV2Controller controller;
   final VoidCallback? onNeedsMoreRoom;
+
+  /// Phone: centred labels on the remote's roster-chip fill.
+  final bool remoteStyle;
 
   /// Verb columns. Phone stays at 5; desktop may use more so the grid fits.
   final int columns;
@@ -3330,9 +3511,8 @@ class MobileActionsPane extends StatelessWidget {
     final out = <EffectiveVerb>[];
     final seen = <String>{};
     for (final cat in controller.verbCategories) {
-      for (final v
-          in controller.verbDefinitionsByCategory[cat] ??
-              const <EffectiveVerb>[]) {
+      for (final v in controller.verbDefinitionsByCategory[cat] ??
+          const <EffectiveVerb>[]) {
         if (seen.add(v.key)) out.add(v);
       }
     }
@@ -3353,15 +3533,46 @@ class MobileActionsPane extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final verbs = _allVerbs();
+    final verbs = favouritesOnly
+        ? [
+            for (final v in _allVerbs())
+              if (controller.isVerbFavorite(v.key)) v,
+          ]
+        : _allVerbs();
     final selected = controller.selectedVerb;
     if (verbs.isEmpty) {
       return Center(
         child: Text(
-          'No verbs',
+          favouritesOnly ? 'No favourite verbs' : 'No verbs',
           style: MobileDesign.textStyle(
             size: 14,
             color: MobileDesign.textSecondary,
+          ),
+        ),
+      );
+    }
+    if (remoteStyle) {
+      // Same lettered A–Z list as the remote's verb page.
+      return ColoredBox(
+        color: const Color(0xFF0F1316),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: RemoteVerbIndexList(
+            verbs: [
+              for (final v in verbs) RemoteVerbInfo(key: v.key, label: v.label),
+            ],
+            selectedKey: selected,
+            pinnedKey: controller.pinnedVerb,
+            onTap: (key) {
+              if (controller.selectedVerb == key) {
+                controller.clearSelectedVerb();
+              } else {
+                controller.selectVerb(key);
+              }
+            },
+            onLongPress: controller.toggleVerbPin,
+            columns: 4,
+            wrapLongLabels: true,
           ),
         ),
       );
@@ -3375,6 +3586,7 @@ class MobileActionsPane extends StatelessWidget {
       onNeedsMoreRoom: onNeedsMoreRoom,
       columns: columns,
       scrollWhenTight: scrollWhenTight,
+      remoteStyle: remoteStyle,
     );
   }
 }
@@ -3390,8 +3602,10 @@ class _MobileFiveColVerbsPanel extends StatelessWidget {
     this.onNeedsMoreRoom,
     this.columns = 5,
     this.scrollWhenTight = false,
+    this.remoteStyle = false,
   });
 
+  final bool remoteStyle;
   final List<EffectiveVerb> verbs;
   final String? selectedKey;
   final String? pinnedKey;
@@ -3401,9 +3615,65 @@ class _MobileFiveColVerbsPanel extends StatelessWidget {
   final int columns;
   final bool scrollWhenTight;
 
+  /// Same face as the remote's verb tiles.
+  Widget _remoteTile(EffectiveVerb verb, double height, bool on, bool pinned) {
+    final radius = BorderRadius.circular(MobileDesign.playerRadius);
+    return SizedBox(
+      height: height,
+      child: _MobileQuickTap(
+        onTap: () => onSelect(verb),
+        onLongPress: () => onTogglePin(verb.key),
+        color: on ? MobileDesign.accentSoft : _rosterChip,
+        pressedColor: on ? MobileDesign.accentSoft : MobileDesign.hover,
+        borderRadius: radius,
+        border: Border.all(
+          color: on
+              ? MobileDesign.accentBright
+              : (pinned ? MobileDesign.accentEdge : Colors.transparent),
+          width: on ? 1.5 : 1,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Center(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (pinned) ...[
+                  const Icon(
+                    PhosphorIconsFill.pushPin,
+                    size: 10,
+                    color: Color(0xFF7FB4CF),
+                  ),
+                  const SizedBox(width: 3),
+                ],
+                Flexible(
+                  child: Text(
+                    verb.label,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: MobileDesign.textStyle(
+                      size: height < 32 ? 11 : 12,
+                      weight: FontWeight.w500,
+                      height: 1.15,
+                      color: on
+                          ? const Color(0xFFCFE7F3)
+                          : const Color(0xFFDDE3E8),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _tile(EffectiveVerb verb, double height) {
     final on = selectedKey == verb.key;
     final pinned = pinnedKey == verb.key;
+    if (remoteStyle) return _remoteTile(verb, height, on, pinned);
     return SizedBox(
       height: height,
       child: _MobileQuickTap(
@@ -3449,9 +3719,8 @@ class _MobileFiveColVerbsPanel extends StatelessWidget {
         final availableH = constraints.maxHeight - pad * 2;
         const idealH = 38.0;
         const minH = 28.0;
-        final rawH = rows <= 1
-            ? idealH
-            : (availableH - gap * (rows - 1)) / rows;
+        final rawH =
+            rows <= 1 ? idealH : (availableH - gap * (rows - 1)) / rows;
         // Fit rule only when it would overflow — shrink tiles, never scroll.
         final wouldOverflow = rawH < minH - 0.5;
         if (wouldOverflow && !scrollWhenTight && onNeedsMoreRoom != null) {
@@ -3669,8 +3938,7 @@ Future<void> _showFtpFailedSheet(
   final failed = List<String>.from(controller.ftpUnresolvedFailedPaths);
   if (failed.isEmpty) return;
   final names = [
-    for (final path in failed)
-      path.split(RegExp(r'[/\\]')).last,
+    for (final path in failed) path.split(RegExp(r'[/\\]')).last,
   ];
   final n = failed.length;
   final action = await showModalBottomSheet<String>(
@@ -3703,21 +3971,21 @@ Future<void> _showFtpFailedSheet(
                     ),
                     const SizedBox(height: 8),
                     ...names.take(8).map(
-                      (name) => Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Text(
-                          name,
-                          textAlign: TextAlign.center,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: MobileDesign.textStyle(
-                            size: 13,
-                            height: 18 / 13,
-                            color: MobileDesign.textSecondary,
+                          (name) => Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              name,
+                              textAlign: TextAlign.center,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: MobileDesign.textStyle(
+                                size: 13,
+                                height: 18 / 13,
+                                color: MobileDesign.textSecondary,
+                              ),
+                            ),
                           ),
                         ),
-                      ),
-                    ),
                     if (names.length > 8)
                       Padding(
                         padding: const EdgeInsets.only(top: 6),
@@ -3817,6 +4085,9 @@ Future<void> _showFtpFailedSheet(
   }
 }
 
+const _dockBarH = 40.0;
+const _dockBarRadius = 10.0;
+
 class MobileDockBar extends StatelessWidget {
   const MobileDockBar({
     super.key,
@@ -3843,275 +4114,198 @@ class MobileDockBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // ‹ · Save › · FTP · ••• — caption tools live in the ••• menu.
     return DecoratedBox(
       decoration: const BoxDecoration(
-        color: MobileDesign.panel,
-        border: Border(top: BorderSide(color: MobileDesign.line)),
+        color: FfTokens.nocturneDeep,
+        border: Border(top: BorderSide(color: _hairline)),
       ),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+        padding: const EdgeInsets.fromLTRB(4, 6, 4, 6),
         child: Row(
           children: [
-            _DockSaveNav(
-              tooltip: 'Save and previous photo',
-              onTap: onSavePrevious,
-              leading: true,
+            Tooltip(
+              message: 'Save and previous photo',
+              child: Material(
+                color: MobileDesign.chip,
+                borderRadius: BorderRadius.circular(_dockBarRadius),
+                child: InkWell(
+                  onTap: onSavePrevious,
+                  borderRadius: BorderRadius.circular(_dockBarRadius),
+                  child: const SizedBox(
+                    width: 48,
+                    height: _dockBarH,
+                    child: Icon(
+                      PhosphorIconsRegular.caretLeft,
+                      size: 18,
+                      color: MobileDesign.text,
+                    ),
+                  ),
+                ),
+              ),
             ),
-              const SizedBox(width: 6),
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: MobileDesign.chip,
-                  borderRadius:
-                      BorderRadius.circular(MobileDesign.dockRadius),
-                ),
-                child: SizedBox(
-                  height: MobileDesign.dockH,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _DockTool(
-                        width: 36,
-                        tooltip: 'Copy caption',
-                        onTap: onCopy,
-                        icon: PhosphorIconsRegular.copy,
-                      ),
-                      _DockTool(
-                        width: 36,
-                        tooltip: 'Paste caption',
-                        onTap: onPaste,
-                        icon: PhosphorIconsRegular.clipboardText,
-                      ),
-                      _DockTool(
-                        width: 36,
-                        tooltip: 'Paste last caption',
-                        onTap: onPasteLast,
-                        icon: PhosphorIconsRegular.arrowBendDownLeft,
-                      ),
-                      Container(
-                        width: 1,
-                        height: 20,
-                        margin: const EdgeInsets.symmetric(horizontal: 1),
-                        color: MobileDesign.line,
-                      ),
-                      _DockHistoryTool(
-                        entries: captionHistory,
-                        onSelect: onCaptionHistorySelect,
-                      ),
-                    ],
-                  ),
-                ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: _DockTools(
+                onCopy: onCopy,
+                onPaste: onPaste,
+                onPasteLast: onPasteLast,
+                history: captionHistory,
+                onHistorySelect: onCaptionHistorySelect,
               ),
+            ),
+            const SizedBox(width: 6),
+            _DockPrimary(label: 'Save', onTap: onSaveNext, expand: false),
+            if (onFtp != null) ...[
               const SizedBox(width: 6),
-              _DockPrimary(
-                label: 'Save',
-                onTap: onSaveNext,
-                expand: onFtp == null,
+              SizedBox(
+                width: 64,
+                child: _DockFtp(label: ftpLabel, onTap: onFtp),
               ),
-              if (onFtp != null) ...[
-                const SizedBox(width: 6),
-                Expanded(
-                  child: _DockFtp(
-                    label: ftpLabel,
-                    onTap: onFtp,
-                  ),
-                ),
-              ],
             ],
-          ),
-        ),
-    );
-  }
-}
-
-class _DockTool extends StatelessWidget {
-  const _DockTool({
-    required this.tooltip,
-    required this.onTap,
-    required this.icon,
-    this.width = 36,
-  });
-
-  final String tooltip;
-  final VoidCallback? onTap;
-  final IconData icon;
-  final double width;
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(MobileDesign.dockRadius),
-        child: SizedBox(
-          width: width,
-          height: MobileDesign.dockH,
-          child: Center(
-            child: Icon(
-              icon,
-              size: 18,
-              color: onTap == null
-                  ? MobileDesign.textMuted
-                  : MobileDesign.text,
-            ),
-          ),
+          ],
         ),
       ),
     );
   }
 }
 
-class _DockHistoryTool extends StatelessWidget {
-  const _DockHistoryTool({
-    required this.entries,
-    this.onSelect,
+/// Copy · Paste · Last · History — same cluster as the main app's dock.
+class _DockTools extends StatelessWidget {
+  const _DockTools({
+    required this.onCopy,
+    required this.onPaste,
+    required this.onPasteLast,
+    required this.history,
+    this.onHistorySelect,
   });
 
-  final List<CaptionHistoryEntry> entries;
-  final ValueChanged<CaptionHistoryEntry>? onSelect;
+  final VoidCallback onCopy;
+  final VoidCallback onPaste;
+  final VoidCallback onPasteLast;
+  final List<CaptionHistoryEntry> history;
+  final ValueChanged<CaptionHistoryEntry>? onHistorySelect;
 
-  @override
-  Widget build(BuildContext context) {
-    final recent = entries.take(5).toList(growable: false);
-    final enabled = onSelect != null && recent.isNotEmpty;
-    return PopupMenuButton<int>(
-      tooltip: 'Caption history',
-      enabled: enabled,
-      padding: EdgeInsets.zero,
-      offset: const Offset(0, -8),
-      color: MobileDesign.panel,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: const BorderSide(color: MobileDesign.line2),
-      ),
-      onSelected: (index) {
-        if (index < 0 || index >= recent.length) return;
-        onSelect?.call(recent[index]);
-      },
-      itemBuilder: (context) {
-        if (recent.isEmpty) {
-          return [
-            PopupMenuItem<int>(
-              enabled: false,
-              value: -1,
-              child: Text(
-                'No caption history',
-                style: MobileDesign.textStyle(
-                  size: 13,
-                  color: MobileDesign.textSecondary,
-                ),
+  static Widget _face(IconData icon, String label, {bool enabled = true}) {
+    final fg = enabled ? MobileDesign.textSecondary : MobileDesign.textMuted;
+    return SizedBox(
+      height: _dockBarH,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(icon, size: 16, color: enabled ? MobileDesign.text : fg),
+          const SizedBox(height: 2),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              label,
+              maxLines: 1,
+              style: MobileDesign.textStyle(
+                size: 10,
+                weight: FontWeight.w600,
+                height: 1,
+                color: fg,
               ),
             ),
-          ];
-        }
-        return [
-          for (var i = 0; i < recent.length; i++)
-            PopupMenuItem<int>(
-              value: i,
-              child: SizedBox(
-                width: 260,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      recent[i].body.trim().isEmpty
-                          ? '(empty caption)'
-                          : recent[i].body,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: MobileDesign.textStyle(
-                        size: 13,
-                        weight: FontWeight.w600,
-                        height: 1.25,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      formatCaptionHistoryAgo(recent[i].savedAt),
-                      style: MobileDesign.textStyle(
-                        size: 11,
-                        color: MobileDesign.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-        ];
-      },
-      child: SizedBox(
-        width: 36,
-        height: MobileDesign.dockH,
-        child: Center(
-          child: Icon(
-            PhosphorIconsRegular.clockCounterClockwise,
-            size: 18,
-            color: enabled ? MobileDesign.text : MobileDesign.textMuted,
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _tool(IconData icon, String label, String tip, VoidCallback onTap) {
+    return Expanded(
+      child: Tooltip(
+        message: tip,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(8),
+          child: _face(icon, label),
         ),
       ),
     );
   }
-}
-
-class _DockSaveNav extends StatelessWidget {
-  const _DockSaveNav({
-    required this.onTap,
-    required this.leading,
-    this.tooltip,
-  });
-
-  final VoidCallback onTap;
-  final bool leading;
-  final String? tooltip;
 
   @override
   Widget build(BuildContext context) {
-    final button = Material(
-      color: MobileDesign.chip,
-      borderRadius: BorderRadius.circular(MobileDesign.dockRadius),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(MobileDesign.dockRadius),
-        child: SizedBox(
-          height: MobileDesign.dockH,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (leading) ...[
-                  const Icon(
-                    PhosphorIconsRegular.caretLeft,
-                    size: 14,
-                    color: MobileDesign.text,
+    final recent = onHistorySelect == null
+        ? const <CaptionHistoryEntry>[]
+        : history.take(5).toList(growable: false);
+    return Container(
+      height: _dockBarH,
+      decoration: BoxDecoration(
+        color: _barWash,
+        borderRadius: BorderRadius.circular(_dockBarRadius),
+        border: Border.all(color: _hairline),
+      ),
+      child: Row(
+        children: [
+          _tool(PhosphorIconsRegular.copy, 'Copy', 'Copy caption', onCopy),
+          _tool(PhosphorIconsRegular.clipboardText, 'Paste', 'Paste caption',
+              onPaste),
+          _tool(PhosphorIconsRegular.arrowBendDownLeft, 'Last',
+              'Paste last caption', onPasteLast),
+          Expanded(
+            child: PopupMenuButton<int>(
+              tooltip: 'Caption history',
+              enabled: recent.isNotEmpty,
+              padding: EdgeInsets.zero,
+              position: PopupMenuPosition.over,
+              offset: const Offset(0, -8),
+              color: MobileDesign.panel,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: const BorderSide(color: MobileDesign.line2),
+              ),
+              onSelected: (i) {
+                if (i >= 0 && i < recent.length) {
+                  onHistorySelect?.call(recent[i]);
+                }
+              },
+              itemBuilder: (context) => [
+                for (var i = 0; i < recent.length; i++)
+                  PopupMenuItem<int>(
+                    value: i,
+                    child: SizedBox(
+                      width: 260,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            recent[i].body.trim().isEmpty
+                                ? '(empty caption)'
+                                : recent[i].body,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: MobileDesign.textStyle(
+                              size: 13,
+                              weight: FontWeight.w600,
+                              height: 1.25,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            formatCaptionHistoryAgo(recent[i].savedAt),
+                            style: MobileDesign.textStyle(
+                              size: 11,
+                              color: MobileDesign.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
-                  const SizedBox(width: 2),
-                ],
-                Text(
-                  'Save',
-                  style: MobileDesign.textStyle(
-                    size: 13,
-                    weight: FontWeight.w700,
-                    color: MobileDesign.text,
-                  ),
-                ),
-                if (!leading) ...[
-                  const SizedBox(width: 2),
-                  const Icon(
-                    PhosphorIconsRegular.caretRight,
-                    size: 14,
-                    color: MobileDesign.text,
-                  ),
-                ],
               ],
+              child: _face(
+                PhosphorIconsRegular.clockCounterClockwise,
+                'History',
+                enabled: recent.isNotEmpty,
+              ),
             ),
           ),
-        ),
+        ],
       ),
     );
-    if (tooltip == null) return button;
-    return Tooltip(message: tooltip!, child: button);
   }
 }
 
@@ -4125,7 +4319,7 @@ class _DockFtp extends StatelessWidget {
   Widget build(BuildContext context) {
     return DecoratedBox(
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(MobileDesign.dockRadius),
+        borderRadius: BorderRadius.circular(_dockBarRadius),
         gradient: const LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
@@ -4148,9 +4342,9 @@ class _DockFtp extends StatelessWidget {
         color: Colors.transparent,
         child: InkWell(
           onTap: onTap,
-          borderRadius: BorderRadius.circular(MobileDesign.dockRadius),
+          borderRadius: BorderRadius.circular(_dockBarRadius),
           child: SizedBox(
-            height: MobileDesign.dockH,
+            height: _dockBarH,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10),
               child: Center(
@@ -4162,8 +4356,8 @@ class _DockFtp extends StatelessWidget {
                     softWrap: false,
                     textAlign: TextAlign.center,
                     style: MobileDesign.textStyle(
-                      size: 15,
-                      weight: FontWeight.w800,
+                      size: 17,
+                      weight: FontWeight.w700,
                       height: 1,
                       color: Colors.white,
                     ),
@@ -4193,12 +4387,12 @@ class _DockPrimary extends StatelessWidget {
   Widget build(BuildContext context) {
     final body = Material(
       color: MobileDesign.chip,
-      borderRadius: BorderRadius.circular(MobileDesign.dockRadius),
+      borderRadius: BorderRadius.circular(_dockBarRadius),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(MobileDesign.dockRadius),
+        borderRadius: BorderRadius.circular(_dockBarRadius),
         child: SizedBox(
-          height: MobileDesign.dockH,
+          height: _dockBarH,
           child: Padding(
             padding: EdgeInsets.symmetric(horizontal: expand ? 0 : 12),
             child: Row(
@@ -4206,18 +4400,12 @@ class _DockPrimary extends StatelessWidget {
               mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
               children: [
                 Text(
-                  label,
+                  '$label \u203a',
                   style: MobileDesign.textStyle(
-                    size: 14,
-                    weight: FontWeight.w600,
+                    size: 16,
+                    weight: FontWeight.w700,
                     color: MobileDesign.text,
                   ),
-                ),
-                const SizedBox(width: 2),
-                const Icon(
-                  PhosphorIconsRegular.caretRight,
-                  size: 14,
-                  color: MobileDesign.text,
                 ),
               ],
             ),
@@ -4358,8 +4546,7 @@ class _MobileFullscreenViewerState extends State<_MobileFullscreenViewer> {
                         version: widget.controller.imageContentStamp(path),
                         fit: BoxFit.contain,
                         // Match warmup — full-res decode made first open crawl.
-                        cacheWidth:
-                            OrientedImageBytes.mobileFullscreenMaxWidth,
+                        cacheWidth: OrientedImageBytes.mobileFullscreenMaxWidth,
                         adjustments: grade.isNeutral ? null : grade,
                         viewCrop: crop.isFull ? null : crop,
                       ),

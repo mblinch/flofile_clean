@@ -10,6 +10,7 @@ import 'app_styled_dialogs.dart';
 import 'oriented_file_preview.dart';
 import 'startup_iptc_template_panel.dart';
 import '../helpers.dart';
+import 'top_toast.dart';
 
 const List<BoxShadow> _kMetadataPanelShadow = [
   BoxShadow(
@@ -172,7 +173,7 @@ class _MetadataPopupDialogState extends State<MetadataPopupDialog> {
       widget.onMetadataUpdated(outgoing);
 
       // Show success message
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         const SnackBar(
           content: Text('Metadata saved successfully'),
           backgroundColor: Colors.green,
@@ -190,7 +191,7 @@ class _MetadataPopupDialogState extends State<MetadataPopupDialog> {
     } catch (e) {
       print('🔥 POPUP SAVE ERROR: $e');
       // Show error message
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text('Error saving metadata: $e'),
           backgroundColor: Colors.red,
@@ -386,7 +387,7 @@ class _MetadataPopupDialogState extends State<MetadataPopupDialog> {
     Clipboard.setData(ClipboardData(text: metadataJson));
 
     // Show success message
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context).showTopSnackBar(
       const SnackBar(
         content: Text('Metadata copied to clipboard (excluding date/time)'),
         backgroundColor: Colors.green,
@@ -399,7 +400,7 @@ class _MetadataPopupDialogState extends State<MetadataPopupDialog> {
   void _pasteMetadata() async {
     final clipboardData = await Clipboard.getData('text/plain');
     if (clipboardData?.text == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         const SnackBar(
           content: Text('No data found in clipboard'),
           backgroundColor: Colors.red,
@@ -438,7 +439,7 @@ class _MetadataPopupDialogState extends State<MetadataPopupDialog> {
       // Notify parent of changes
       _handleMetadataUpdated(currentMetadata);
 
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         const SnackBar(
           content: Text('Metadata pasted successfully'),
           backgroundColor: Colors.green,
@@ -456,7 +457,7 @@ class _MetadataPopupDialogState extends State<MetadataPopupDialog> {
             'Clipboard data is corrupted. Try copying fresh metadata.';
       }
 
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showTopSnackBar(
         SnackBar(
           content: Text(errorMessage),
           backgroundColor: Colors.red,
@@ -466,7 +467,7 @@ class _MetadataPopupDialogState extends State<MetadataPopupDialog> {
             textColor: Colors.white,
             onPressed: () {
               Clipboard.setData(const ClipboardData(text: ''));
-              ScaffoldMessenger.of(context).showSnackBar(
+              ScaffoldMessenger.of(context).showTopSnackBar(
                 const SnackBar(
                   content: Text('Clipboard cleared'),
                   backgroundColor: Colors.blue,
