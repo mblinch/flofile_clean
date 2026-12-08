@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../../../theme/ff_tokens.dart';
+import '../../../theme/ff_glass_sheen.dart';
 import '../data/caption_v2_controller.dart';
+import '../data/staff_line.dart';
 
 /// Big Picture–style ALSO chips: coaching staff + Players / Team / Teammates.
 ///
@@ -13,10 +15,14 @@ class RosterAlsoRow extends StatelessWidget {
     super.key,
     required this.controller,
     required this.isHome,
+    this.showStaff = true,
   });
 
   final CaptionV2Controller controller;
   final bool isHome;
+
+  /// False when the roster grid already shows coaches as tiles.
+  final bool showStaff;
 
   static const double height = 30;
   static const double _gap = 6;
@@ -25,7 +31,9 @@ class RosterAlsoRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final staff = isHome ? controller.homeStaff : controller.awayStaff;
+    final staff = !showStaff
+        ? const <StaffLine>[]
+        : (isHome ? controller.homeStaff : controller.awayStaff);
     final playersOn = controller.isTeamSubjectSelected(
       isHome: isHome,
       kind: TeamSubjectKind.players,
@@ -149,25 +157,32 @@ class _AlsoChip extends StatelessWidget {
         );
 
     final chip = Material(
-      color: selected ? FfTokens.nocturneAccentSoft : RosterAlsoRow._chip,
+      color: FfGlassSheen.tint(
+        selected ? FfTokens.nocturneAccentSoft : RosterAlsoRow._chip,
+        selected: selected,
+      ),
       borderRadius: BorderRadius.circular(8),
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(8),
-        child: Container(
-          height: RosterAlsoRow.height,
-          padding: const EdgeInsets.symmetric(horizontal: 4),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: selected ? FfTokens.accentHover : RosterAlsoRow._hairline,
-            ),
-          ),
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
+        child: CustomPaint(
+          painter: FfGlassSheen(radius: 8, selected: selected),
+          child: Container(
+            height: RosterAlsoRow.height,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
             alignment: Alignment.center,
-            child: labelChild,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color:
+                    selected ? FfTokens.accentHover : RosterAlsoRow._hairline,
+              ),
+            ),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.center,
+              child: labelChild,
+            ),
           ),
         ),
       ),

@@ -4,6 +4,7 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../../services/admin_service.dart';
 import '../../../services/auth_service.dart';
+import '../../../services/demo_mode_service.dart';
 import '../../../services/preferences_service.dart';
 import '../../../widgets/app_styled_dialogs.dart';
 import '../../../widgets/bug_report_dialog.dart';
@@ -288,7 +289,7 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
                       ),
                     ),
                     subtitle: const Text(
-                      'Subscription, devices, delete account',
+                      'Devices, delete account',
                       style: TextStyle(
                         fontFamily: MobileDesign.font,
                         fontSize: 12,
@@ -309,6 +310,24 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
                       );
                     },
                   ),
+                ]),
+                const SizedBox(height: 18),
+                _section('DEMO', [
+                  _link('Demo photos & FTP server', 'Load', () async {
+                    final messenger = ScaffoldMessenger.of(context);
+                    await DemoModeService.instance.enable();
+                    if (!mounted) return;
+                    setState(() => _ftp = true);
+                    await _reloadController();
+                    messenger.showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'Demo game added to Recent games. FTP now sends to '
+                          'the FloFile Demo Server.',
+                        ),
+                      ),
+                    );
+                  }),
                 ]),
                 const SizedBox(height: 18),
                 _section('REMOTE', [
@@ -440,8 +459,7 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
                             ),
                             Text(
                               PreferencesService.saveJpegQualityLabel(
-                                PreferencesService
-                                    .nearestSaveJpegQualityPreset(
+                                PreferencesService.nearestSaveJpegQualityPreset(
                                   _saveQuality,
                                 ),
                               ),
@@ -535,8 +553,7 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
                               onSubmitted: (raw) async {
                                 final n = int.tryParse(raw.trim()) ?? 0;
                                 setState(() => _lowRes = n);
-                                await _prefs
-                                    ?.saveResolutionWarningThreshold(n);
+                                await _prefs?.saveResolutionWarningThreshold(n);
                               },
                             ),
                           ),
@@ -568,7 +585,9 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
         body: MobilePhoneFrame(child: body),
       );
     }
-    return body;
+    // A Scaffold gives the page Material text defaults (no yellow debug
+    // underlines) and a place for snackbars.
+    return Scaffold(backgroundColor: MobileDesign.bg, body: body);
   }
 
   Widget _sessionMatchupRow(CaptionV2Controller c) {

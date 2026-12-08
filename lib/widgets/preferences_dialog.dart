@@ -863,6 +863,7 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
     final burstOn = _currentPreferences?['burstDetectionEnabled'] == true;
     final jerseyOcr = _currentPreferences?['jerseyOcrEnabled'] == true;
     final firebarOn = _currentPreferences?['hideFirebar'] != true;
+    final plainBackgrounds = _currentPreferences?['plainBackgrounds'] == true;
     final sendCrashReports = _currentPreferences?['sendCrashReports'] != false;
     final showBluetoothHost = !kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.macOS ||
@@ -1186,6 +1187,35 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
             ),
           ),
         ],
+        const SizedBox(height: 26),
+        _buildPrefSection(
+          label: 'Appearance',
+          child: _buildPrefCard(
+            rows: [
+              _buildPrefRow(
+                icon: PhosphorIconsRegular.paintBucket,
+                title: 'Plain backgrounds',
+                description: plainBackgrounds
+                    ? 'Neutral dark behind every view.'
+                    : 'Turn on to drop the coloured glow behind each view.',
+                isOn: plainBackgrounds,
+                onTap: () => unawaited(_setApplicationPref(
+                  'plainBackgrounds',
+                  !plainBackgrounds,
+                  _preferencesService.savePlainBackgrounds,
+                )),
+                trailing: _PrefsToggle(
+                  value: plainBackgrounds,
+                  onChanged: (_) => unawaited(_setApplicationPref(
+                    'plainBackgrounds',
+                    !plainBackgrounds,
+                    _preferencesService.savePlainBackgrounds,
+                  )),
+                ),
+              ),
+            ],
+          ),
+        ),
         const SizedBox(height: 26),
         _buildPrefSection(
           label: 'Privacy & support',

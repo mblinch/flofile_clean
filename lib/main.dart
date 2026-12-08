@@ -263,7 +263,10 @@ class _MyAppState extends State<MyApp> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final ctx = appNavigatorKey.currentContext;
       if (ctx != null && ctx.mounted) {
-        AppUpdateCoordinator.checkOnStartup(ctx);
+        AppUpdateCoordinator.checkOnStartup(
+          ctx,
+          navigatorKey: appNavigatorKey,
+        );
       }
     });
   }
@@ -298,7 +301,9 @@ class _MyAppState extends State<MyApp> {
           // through the mobile hub after the rocket departs.
           color: Colors.transparent,
           builder: (context, child) => ClickHandCursor(
-            child: TopToastHost(child: child ?? const SizedBox.shrink()),
+            child: UpdateNagBanner(
+              child: TopToastHost(child: child ?? const SizedBox.shrink()),
+            ),
           ),
           scrollBehavior: const FloScrollBehavior(),
           themeMode: kUseCaptionV2 ? ThemeMode.dark : ThemeMode.light,

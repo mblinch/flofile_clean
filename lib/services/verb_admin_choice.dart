@@ -287,6 +287,7 @@ class VerbAdminChoice {
       'teammateJoiner',
       'subOptions',
       'modifierGroups',
+      'gameTiming',
     ];
     return json.encode({
       for (final field in fields) field: _canon(record[field]),

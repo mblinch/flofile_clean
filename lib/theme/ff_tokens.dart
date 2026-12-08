@@ -21,12 +21,21 @@ class FfTokens extends ThemeExtension<FfTokens> {
   /// Surfaces — soft cool slate (same values as Big Picture / remote).
   /// Near-black ground behind grey cards (Big Picture stage / remote panel).
   static const nocturneDeep = Color(0xFF0B0E10);
+
   /// Photo stage surround (Big Picture preview well).
   static const nocturneStage = Color(0xFF0B0D0F);
   static const nocturneBg = nocturneDeep;
   static const nocturneEl = Color(0xFF181D22);
+
+  /// Header / footer bar inside a glass panel: a faint white sheen, so the
+  /// panel's frosted surface shows through.
+  static const glassBar = Color(0x0DFFFFFF);
+
+  /// Hairline between a glass bar and the panel body.
+  static const glassLine = Color(0x12FFFFFF);
   static const nocturneSf = Color(0xFF1E242A);
   static const nocturneHv = Color(0xFF2A3035);
+
   /// Input / control fills — lighter than [nocturneEl] so fields read on panels
   /// instead of sinking into near-black wells.
   static const nocturneSunken = Color(0xFF262D35);
@@ -54,7 +63,8 @@ class FfTokens extends ThemeExtension<FfTokens> {
   static const nocturneAc = Color(0xFF4A7A96);
   static const accentHover = Color(0xFF5A8EAB);
   static const accent2 = Color(0xFFE8763A); // warm orange — labels, emphasis
-  static const gold = Color(0xFFE8C547); // admin / status badge / date colour-code
+  static const gold =
+      Color(0xFFE8C547); // admin / status badge / date colour-code
   /// Byline (Name / Credit) colour-code in Structure preview.
   static const bylinePreview = Color(0xFF9CC3DA);
   static const inkOnGold = Color(0xFF1A1606);
@@ -308,6 +318,7 @@ class FfTokens extends ThemeExtension<FfTokens> {
   static const double radiusChip = 8;
   static const double radiusRow = 5;
   static const double radiusTile = 11;
+
   /// Panel / card corner radius (caption, viewer, roster, verbs, thumbs).
   static const double radiusCard = 12;
   static const double radiusWindow = 14;
@@ -357,7 +368,8 @@ class FfTokens extends ThemeExtension<FfTokens> {
       );
 
   /// Verb category rows share the small-label style.
-  static TextStyle categoryLabel({required Color color}) => panelLabel(color: color);
+  static TextStyle categoryLabel({required Color color}) =>
+      panelLabel(color: color);
 
   static const TextStyle captionTitle = TextStyle(
     fontFamily: labelFamily,

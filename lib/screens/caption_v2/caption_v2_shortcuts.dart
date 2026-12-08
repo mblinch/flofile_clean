@@ -71,9 +71,10 @@ enum CaptionV2SaveChord { none, save, savePrevious, transmit, burst }
 ///
 /// ⌘Enter / Ctrl+Enter is the primary save (& next). ⌘S / Ctrl+S and
 /// Shift+Enter stay as aliases (Shift may still be down on ⌘S after a
-/// range select). ⌘⇧Enter / Ctrl⇧Enter saves & previous. FTP is ⌘E /
-/// Ctrl+E (left hand, so the right can stay on the mouse); ⌘U / Ctrl+U
-/// stays as an alias. ⌘B / Ctrl+B saves the current caption to the forward
+/// range select). FTP is ⌘⇧Enter / Ctrl⇧Enter for keyboard work, and
+/// ⌘E / Ctrl+E (left hand, so the right can stay on the mouse); ⌘U /
+/// Ctrl+U stays as an alias. Save & previous has no chord (buttons and
+/// the File menu). ⌘B / Ctrl+B saves the current caption to the forward
 /// burst. Plain Enter is not a save chord, so Firebar can apply the
 /// shorthand line.
 CaptionV2SaveChord captionV2SaveChord({
@@ -84,17 +85,18 @@ CaptionV2SaveChord captionV2SaveChord({
   required bool alt,
   required bool ftpMode,
 }) {
-  final isEnter = key == LogicalKeyboardKey.enter ||
-      key == LogicalKeyboardKey.numpadEnter;
+  final isEnter =
+      key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter;
   final isS = key == LogicalKeyboardKey.keyS;
   final isB = key == LogicalKeyboardKey.keyB;
   final isU = key == LogicalKeyboardKey.keyU;
   final isE = key == LogicalKeyboardKey.keyE;
   final metaOrControl = meta || control;
 
-  // ⌘⇧Enter / Ctrl⇧Enter → save & previous.
-  if (isEnter && shift && metaOrControl) {
-    return CaptionV2SaveChord.savePrevious;
+  // ⌘⇧Enter / Ctrl⇧Enter → FTP (or save when FTP mode is off), the
+  // keyboard twin of ⌘E.
+  if (isEnter && shift && metaOrControl && !alt) {
+    return ftpMode ? CaptionV2SaveChord.transmit : CaptionV2SaveChord.save;
   }
   // ⌘Enter / Ctrl+Enter → save & next.
   if (isEnter && metaOrControl && !shift && !alt) {
@@ -140,6 +142,17 @@ class CaptionV2GuardedAction<T extends Intent> extends CallbackAction<T> {
   bool consumesKey(T intent) => isEnabled(intent);
 }
 
+/// Like [CallbackAction], but never swallows the key while an [EditableText]
+/// has focus — so Space still types into the caption box — while still
+/// consuming it elsewhere (keeps WidgetsApp's default bindings from firing).
+class CaptionV2EditorPassThroughAction<T extends Intent>
+    extends CallbackAction<T> {
+  CaptionV2EditorPassThroughAction({required super.onInvoke});
+
+  @override
+  bool consumesKey(T intent) => !captionV2FocusIsEditable();
+}
+
 bool captionV2FocusIsEditable([FocusNode? focus]) {
   final context = (focus ?? FocusManager.instance.primaryFocus)?.context;
   if (context == null) return false;
@@ -153,7 +166,7 @@ Map<ShortcutActivator, Intent> buildCaptionV2Shortcuts() {
         const OpenSearchIntent(),
     const SingleActivator(LogicalKeyboardKey.keyK, control: true):
         const OpenSearchIntent(),
-    // ⌘↵ / ⌘S / Shift+Enter (save), ⌘⇧↵ (save & prev), ⌘E / ⌘U (FTP) are
+    // ⌘↵ / ⌘S / Shift+Enter (save), ⌘⇧↵ / ⌘E / ⌘U (FTP) are
     // handled by CaptionV2Screen's hardware key handler so they still work
     // when focus is outside the Shortcuts tree.
     const SingleActivator(

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -16,6 +17,7 @@ import '../../../photo_edit/photo_edit_session.dart';
 import '../../../services/jersey_ocr_channel.dart';
 import '../../../theme/ff_glow.dart';
 import '../../../theme/ff_icons.dart';
+import '../../../theme/ff_panel.dart';
 import '../../../theme/ff_tokens.dart';
 import '../../../widgets/ff_menu.dart';
 import '../../../utils/oriented_image_bytes.dart';
@@ -25,6 +27,7 @@ import '../widgets/frame_status_dot.dart';
 import '../widgets/photo_preview_bar.dart';
 import '../widgets/transmit_progress_overlay.dart';
 import 'caption_v2_photo_actions.dart';
+import 'caption_v2_story_view.dart';
 import 'caption_v2_thumbnail_overview.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
@@ -77,8 +80,17 @@ class PhotoColumn extends StatefulWidget {
     required this.onSaveNext,
     required this.editSession,
     this.onEditMissing,
+    this.fitAspect,
+    this.minimal = false,
   });
 
+  /// Firebar layout: just the photo — no thumbnails, timeline, info or
+  /// action bars.
+  final bool minimal;
+
+  /// When set (Firebar layout), the preview is sized to show a photo of this
+  /// width / height ratio edge to edge, and the thumbnails take the rest.
+  final double? fitAspect;
   final CaptionV2Controller controller;
   final PhotoEditSession editSession;
   final bool focused;
@@ -119,6 +131,12 @@ class _PhotoColumnState extends State<PhotoColumn> {
   static const double _minPreviewPixels = 180;
   double _previewFraction = 0.6;
 
+  /// User dragged the split — stop auto-fitting to the photo.
+  bool? _dragged;
+
+  /// Info bar + action bar + timeline around the photo itself.
+  static const double _cardChrome = 108;
+
   @override
   void initState() {
     super.initState();
@@ -142,6 +160,19 @@ class _PhotoColumnState extends State<PhotoColumn> {
     final t = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
     final path = widget.controller.currentPath;
 
+    if (widget.minimal) {
+      return _PhotoCard(
+        controller: widget.controller,
+        path: path,
+        tokens: t,
+        ocrHover: _ocrHover,
+        onSavePrevious: widget.onSavePrevious,
+        onSaveNext: widget.onSaveNext,
+        editSession: widget.editSession,
+        onEditMissing: widget.onEditMissing,
+        minimal: true,
+      );
+    }
     return LayoutBuilder(
       builder: (context, constraints) {
         final availableHeight =
@@ -150,8 +181,15 @@ class _PhotoColumnState extends State<PhotoColumn> {
             ? _minPreviewFraction
             : (_minPreviewPixels / availableHeight)
                 .clamp(_minPreviewFraction, _maxPreviewFraction);
-        final fraction =
-            _previewFraction.clamp(minFraction, _maxPreviewFraction);
+        final fit = widget.fitAspect;
+        final double fraction;
+        if (fit != null && fit > 0 && _dragged != true && availableHeight > 0) {
+          final wanted = _cardChrome + constraints.maxWidth / fit;
+          fraction = (wanted / availableHeight)
+              .clamp(minFraction, _maxPreviewFraction);
+        } else {
+          fraction = _previewFraction.clamp(minFraction, _maxPreviewFraction);
+        }
         final previewHeight = availableHeight * fraction;
         final windowSize = MediaQuery.sizeOf(context);
         final windowMaxColumns =
@@ -179,12 +217,19 @@ class _PhotoColumnState extends State<PhotoColumn> {
                 final dragMin = (_minPreviewPixels / availableHeight)
                     .clamp(_minPreviewFraction, _maxPreviewFraction);
                 setState(() {
+                  if (_dragged != true && widget.fitAspect != null) {
+                    _previewFraction = fraction;
+                  }
+                  _dragged = true;
                   _previewFraction =
                       (_previewFraction + delta / availableHeight)
                           .clamp(dragMin, _maxPreviewFraction);
                 });
               },
-              onReset: () => setState(() => _previewFraction = 0.6),
+              onReset: () => setState(() {
+                _dragged = null;
+                _previewFraction = 0.6;
+              }),
             ),
             Expanded(
               child: PhotoEditCover(
@@ -195,6 +240,7 @@ class _PhotoColumnState extends State<PhotoColumn> {
                   tokens: t,
                   maxColumns: maxThumbnailColumns,
                   focused: widget.focused,
+                  splitBars: true,
                 ),
               ),
             ),
@@ -385,8 +431,10 @@ class _PhotoCard extends StatelessWidget {
     required this.onSaveNext,
     required this.editSession,
     this.onEditMissing,
+    this.minimal = false,
   });
 
+  final bool minimal;
   static const double metaBarHeight = 30;
   static const EdgeInsets metaBarPadding = EdgeInsets.fromLTRB(8, 0, 8, 0);
 
@@ -472,12 +520,9 @@ class _PhotoCard extends StatelessWidget {
         : controller.imagePaths.indexOf(shown);
 
     // Near-black stage — same ground as Big Picture behind the preview.
-    return Container(
-      decoration: BoxDecoration(
-        color: FfTokens.nocturneStage,
-        borderRadius: BorderRadius.circular(FfTokens.radiusCard),
-        border: Border.all(color: FfTokens.nocturneHairline),
-      ),
+    return FfPanel(
+      color: FfTokens.nocturneStage,
+      radius: FfTokens.radiusCard,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(FfTokens.radiusCard),
         child: Column(
@@ -491,13 +536,22 @@ class _PhotoCard extends StatelessWidget {
               PhotoPreviewInfoBar(
                 controller: controller,
                 showExposure: MediaQuery.sizeOf(context).width >= 1100,
+                large: minimal,
               ),
             Expanded(
               child: Stack(
                 fit: StackFit.expand,
                 children: [
+                  // Clear: the panel's frosted glass shows through, and the
+                  // photo's own glow sits on top of it.
+                  if (shown != null &&
+                      controller.orderedSelectedImagePaths.length <= 1)
+                    AmbientPhotoGlow(
+                      path: shown,
+                      version: controller.imageContentStamp(shown),
+                    ),
                   ColoredBox(
-                    color: FfTokens.nocturneStage,
+                    color: Colors.transparent,
                     child: shown == null
                         ? Center(
                             child: TextButton(
@@ -554,7 +608,10 @@ class _PhotoCard extends StatelessWidget {
                           Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              if (controller
+                              // Wait for the frame's IPTC: while it loads
+                              // every field reads empty.
+                              if (controller.frameIptcLoaded &&
+                                  controller
                                       .missingCaptionIptcLabels.isNotEmpty &&
                                   onEditMissing != null) ...[
                                 _PhotoMissingFieldsChip(
@@ -601,12 +658,111 @@ class _PhotoCard extends StatelessWidget {
               ),
             ),
             if (path != null)
-              PhotoPreviewActionBar(
-                controller: controller,
-                editSession: editSession,
-                path: path!,
+              // Grey footer under the photo. The Firebar layout has no info
+              // bar on top, so date, time and exposure join this one.
+              DecoratedBox(
+                decoration: const BoxDecoration(
+                  color: FfTokens.glassBar,
+                  border: Border(top: BorderSide(color: FfTokens.glassLine)),
+                ),
+                child: PhotoPreviewActionBar(
+                  controller: controller,
+                  editSession: editSession,
+                  path: path!,
+                  withInfo: minimal,
+                  onIptc: onEditMissing,
+                ),
+              ),
+            // Game timeline scrubber: steers the photo above it. The
+            // Firebar layout shows the photo alone.
+            if (path != null && !editSession.editing && !minimal)
+              ColoredBox(
+                // Same grey as the bar above: one footer under the photo.
+                color: minimal ? FfTokens.nocturneStage : FfTokens.glassBar,
+                child: captionThumbTimeline(
+                  controller: controller,
+                  tokens: tokens,
+                  onPick: (picked) {
+                    final i = controller.imagePaths.indexOf(picked);
+                    if (i < 0 || picked == controller.currentPath) return;
+                    controller.clearSelectedImagePaths();
+                    controller.goToIndex(i);
+                  },
+                ),
               ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The current photo, heavily blurred, glowing in the stage around the
+/// preview (the letterbox above and below). Shifts colour per frame, so the
+/// stage takes on the mood of the shot instead of sitting on dead black.
+class AmbientPhotoGlow extends StatelessWidget {
+  const AmbientPhotoGlow({required this.path, required this.version});
+
+  final String path;
+  final int version;
+
+  @override
+  Widget build(BuildContext context) {
+    // Clip: an unclipped blur paints well past its box and would tint the
+    // info and action bars above and below the stage.
+    return IgnorePointer(
+      child: ClipRect(
+        child: RepaintBoundary(
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 450),
+            switchInCurve: Curves.easeOut,
+            switchOutCurve: Curves.easeIn,
+            // Flipping A→B→A inside the fade leaves the outgoing A in
+            // `previous` with the same key as the incoming A; drop it so the
+            // Stack never sees duplicate keys.
+            layoutBuilder: (current, previous) => Stack(
+              fit: StackFit.expand,
+              children: [
+                ...previous.where((w) => w.key != current?.key),
+                if (current != null) current,
+              ],
+            ),
+            child: KeyedSubtree(
+              key: ValueKey('$path#$version'),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Opacity(
+                    opacity: 0.5,
+                    child: ImageFiltered(
+                      imageFilter: ui.ImageFilter.blur(
+                        sigmaX: 48,
+                        sigmaY: 48,
+                        tileMode: TileMode.mirror,
+                      ),
+                      child: OrientedFilePreview(
+                        path: path,
+                        version: version,
+                        fit: BoxFit.cover,
+                        cacheWidth: 96,
+                        filterQuality: FilterQuality.low,
+                      ),
+                    ),
+                  ),
+                  // Keep the edges of the stage dark so the glow reads as light
+                  // spilling from the photo, not a coloured panel.
+                  const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: RadialGradient(
+                        radius: 0.95,
+                        colors: [Color(0x00000000), Color(0x66000000)],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -2086,7 +2242,7 @@ class PhotoSaveArrow extends StatelessWidget {
       button: true,
       label: previous ? 'Previous photo' : 'Next photo',
       child: Tooltip(
-        message: previous ? 'Save & previous (⌘⇧↵)' : 'Save & next (⌘S)',
+        message: previous ? 'Save & previous' : 'Save & next (⌘S)',
         child: Material(
           color: _fill,
           elevation: 0,
@@ -2113,18 +2269,85 @@ class PhotoSaveArrow extends StatelessWidget {
   }
 }
 
+/// The Info layout's thumbnail grid (toolbar, labels, status), for other
+/// layouts to reuse — the Firebar layout's side panel.
+class PhotoThumbnailGrid extends StatelessWidget {
+  const PhotoThumbnailGrid({
+    super.key,
+    required this.controller,
+    this.editSession,
+    this.maxColumns = 2,
+    this.focused = false,
+    this.splitBars = false,
+    this.minColumns = 2,
+    this.cellScale = 1,
+    this.showOverviewButton = true,
+  });
+
+  /// Fewest columns −/+ can reach (1 = one big thumb a row).
+  final int minColumns;
+
+  /// Multiplies the smallest tile width (the big thumbnails popup uses
+  /// larger tiles than the side panel).
+  final double cellScale;
+
+  /// The expand button (off inside the big thumbnails popup itself).
+  final bool showOverviewButton;
+
+  final CaptionV2Controller controller;
+
+  /// Covers the grid while a photo is being edited (none in the popup).
+  final PhotoEditSession? editSession;
+  final int maxColumns;
+  final bool focused;
+
+  /// Header (Grid/Story, sort, filter) above the thumbs and a footer
+  /// (grouping, search, size, overview) below, matching the photo's bars.
+  final bool splitBars;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
+    final grid = _ThumbnailGrid(
+      controller: controller,
+      tokens: t,
+      maxColumns: maxColumns,
+      focused: focused,
+      splitBars: splitBars,
+      minColumns: minColumns,
+      cellScale: cellScale,
+      showOverviewButton: showOverviewButton,
+    );
+    final session = editSession;
+    if (session == null) return grid;
+    return PhotoEditCover(
+      session: session,
+      controller: controller,
+      child: grid,
+    );
+  }
+}
+
 class _ThumbnailGrid extends StatefulWidget {
   const _ThumbnailGrid({
     required this.controller,
     required this.tokens,
     required this.maxColumns,
     required this.focused,
+    this.splitBars = false,
+    this.minColumns = 2,
+    this.cellScale = 1,
+    this.showOverviewButton = true,
   });
 
+  final int minColumns;
+  final double cellScale;
+  final bool showOverviewButton;
   final CaptionV2Controller controller;
   final FfTokens tokens;
   final int maxColumns;
   final bool focused;
+  final bool splitBars;
 
   @override
   State<_ThumbnailGrid> createState() => _ThumbnailGridState();
@@ -2141,10 +2364,36 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
   double _thumbAspect = 1;
   _BrowseScope _scope = _BrowseScope.all;
   _BrowseSort _sort = _BrowseSort.captureAscending;
+
+  /// Thumbs split under game-timing headers: automatic when sorted by
+  /// capture time and the captions carry game timing.
+  bool get _grouped =>
+      !_story &&
+      (_sort == _BrowseSort.captureAscending ||
+          _sort == _BrowseSort.captureDescending) &&
+      captionHasGameTiming(controller, controller.imagePaths);
+
+  /// Story view: one row per photo in shooting order (Grid | Story switch).
+  bool _story = false;
+
+  /// Caption search (⌘F). Lazy so a live state survives hot reload.
+  TextEditingController? _queryStore;
+  TextEditingController get _query => _queryStore ??= TextEditingController();
+  FocusNode? _queryFocusStore;
+  FocusNode get _queryFocus =>
+      _queryFocusStore ??= FocusNode(debugLabel: 'Caption search');
+  bool _findHandlerOn = false;
+
+  /// True while the pointer is on the timeline scrubber; the grid blurs so
+  /// the hover preview reads. Lazy so a live state survives hot reload.
+  ValueNotifier<bool>? _scrubHoverStore;
+  ValueNotifier<bool> get _scrubHover =>
+      _scrubHoverStore ??= ValueNotifier(false);
   int _lastSessionGeneration = -1;
   bool _repairScheduled = false;
   String? _visibilitySignature;
   int _lastWarmFirst = -1;
+
   /// Image that no longer matches the filter, kept visible after stepping back.
   String? _filterHoldPath;
   int? _trackedIndex;
@@ -2156,6 +2405,8 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
   @override
   void initState() {
     super.initState();
+    // Narrow Firebar panel: start two across (−/+ go 1…4).
+    if (widget.minColumns < 2) _columnCount = 2;
     _scrollController.addListener(_warmAheadOfScroll);
     controller.selectAllVisibleThumbnails = _selectAllVisible;
   }
@@ -2180,7 +2431,65 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
     _scrollController.removeListener(_warmAheadOfScroll);
     _focusNode.dispose();
     _scrollController.dispose();
+    _scrubHoverStore?.dispose();
+    if (_findHandlerOn) HardwareKeyboard.instance.removeHandler(_handleFind);
+    _queryStore?.dispose();
+    _queryFocusStore?.dispose();
     super.dispose();
+  }
+
+  /// ⌘F / Ctrl+F opens caption search in the Story view. Registered from
+  /// build so it also wires up after hot reload.
+  void _ensureFindHandler() {
+    if (_findHandlerOn) return;
+    _findHandlerOn = true;
+    HardwareKeyboard.instance.addHandler(_handleFind);
+  }
+
+  bool _handleFind(KeyEvent event) {
+    if (event is! KeyDownEvent || !mounted) return false;
+    if (event.logicalKey != LogicalKeyboardKey.keyF) return false;
+    final keys = HardwareKeyboard.instance;
+    if (!(keys.isMetaPressed || keys.isControlPressed) ||
+        keys.isAltPressed ||
+        keys.isShiftPressed) {
+      return false;
+    }
+    if (controller.imagePaths.isEmpty) return false;
+    _openSearch();
+    return true;
+  }
+
+  void _openSearch() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _queryFocus.requestFocus();
+      _query.selection =
+          TextSelection(baseOffset: 0, extentOffset: _query.text.length);
+    });
+  }
+
+  /// Photos the search finds, in shooting order.
+  List<String> _searchMatches() {
+    final q = _query.text;
+    return [
+      for (final path in storyOrder(controller, controller.imagePaths))
+        if (storyMatchesQuery(controller, path, q)) path,
+    ];
+  }
+
+  /// Enter / ↑ / ↓ in the search field: open the next matching photo.
+  void _stepSearch(int delta, {bool fromStart = false}) {
+    final matches = _query.text.trim().isEmpty
+        ? storyOrder(controller, controller.imagePaths)
+        : _searchMatches();
+    if (matches.isEmpty) return;
+    final at = matches.indexOf(controller.currentPath ?? '');
+    final next = fromStart || at < 0
+        ? (delta < 0 ? matches.length - 1 : 0)
+        : (at + delta).clamp(0, matches.length - 1);
+    final i = controller.imagePaths.indexOf(matches[next]);
+    if (i >= 0 && i != controller.currentIndex) controller.goToIndex(i);
   }
 
   /// Keep the ⌘A handler wired after hot reload (initState does not re-run).
@@ -2205,7 +2514,7 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
     if (!_scrollController.hasClients) return;
     final paths = _visiblePaths;
     if (paths.isEmpty) return;
-    final columns = _columnCount.clamp(2, widget.maxColumns);
+    final columns = _columnCount.clamp(widget.minColumns, widget.maxColumns);
     final position = _scrollController.position;
     final viewport = position.viewportDimension;
     if (viewport <= 0) return;
@@ -2264,8 +2573,13 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
 
   List<String> get _visiblePaths {
     _updateFilterHold();
+    final query = _query.text;
+    final searching = query.trim().isNotEmpty;
     final paths = controller.imagePaths.where((path) {
       if (path == _filterHoldPath) return true;
+      if (searching && !storyMatchesQuery(controller, path, query)) {
+        return false;
+      }
       return _matchesScope(path);
     }).toList();
     paths.sort(_comparePaths);
@@ -2320,8 +2634,9 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
   }
 
   void _adjustColumns(int delta, int maxColumns) {
-    final current = _columnCount.clamp(2, maxColumns);
-    setState(() => _columnCount = (current + delta).clamp(2, maxColumns));
+    final lo = widget.minColumns;
+    final current = _columnCount.clamp(lo, maxColumns);
+    setState(() => _columnCount = (current + delta).clamp(lo, maxColumns));
   }
 
   void _publishSelection() {
@@ -2466,8 +2781,19 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
 
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    // The caption search field keeps its own keys (arrows, ⌘A).
+    if (_queryFocusStore?.hasFocus ?? false) return KeyEventResult.ignored;
     final key = event.logicalKey;
     final keys = HardwareKeyboard.instance;
+    if (_story) {
+      final back = key == LogicalKeyboardKey.arrowUp ||
+          key == LogicalKeyboardKey.arrowLeft;
+      final fwd = key == LogicalKeyboardKey.arrowDown ||
+          key == LogicalKeyboardKey.arrowRight;
+      if (!back && !fwd) return KeyEventResult.ignored;
+      _stepSearch(back ? -1 : 1);
+      return KeyEventResult.handled;
+    }
     if (key == LogicalKeyboardKey.keyA &&
         (keys.isMetaPressed || keys.isControlPressed) &&
         !keys.isAltPressed &&
@@ -2475,7 +2801,7 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
       _selectAllVisible();
       return KeyEventResult.handled;
     }
-    final columns = _columnCount.clamp(2, widget.maxColumns);
+    final columns = _columnCount.clamp(widget.minColumns, widget.maxColumns);
     var delta = 0;
     if (key == LogicalKeyboardKey.arrowLeft) {
       delta = -1;
@@ -2593,7 +2919,8 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
   }
 
   /// Shared with [OrientedImageBytes] warmup so scroll hits the same cache keys.
-  int get _thumbCacheWidth => OrientedImageBytes.thumbMaxWidth;
+  int get _thumbCacheWidth =>
+      widget.cellScale > 1 ? 900 : OrientedImageBytes.thumbMaxWidth;
 
   String _captureTime(String path) {
     final value = controller.captureByPath[path];
@@ -2604,6 +2931,7 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
   @override
   Widget build(BuildContext context) {
     _ensureSelectAllHandler();
+    _ensureFindHandler();
     if (_lastSessionGeneration != controller.sessionGeneration) {
       _lastSessionGeneration = controller.sessionGeneration;
       _scope = _BrowseScope.all;
@@ -2633,279 +2961,482 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
     }
 
     final paths = _visiblePaths;
-    final captionedCount =
-        allPaths.where(controller.isFloCaptioned).length;
+    final captionedCount = allPaths.where(controller.isFloCaptioned).length;
     final sentCount =
         allPaths.where((path) => controller.sentImages.contains(path)).length;
     final maxColumns = widget.maxColumns;
-    final columnCount = _columnCount.clamp(2, maxColumns);
+    final columnCount = _columnCount.clamp(widget.minColumns, maxColumns);
     _scheduleRepairIfNeeded(paths);
+    Widget bar(int split) => _ThumbnailToolbar(
+          split: split,
+          tokens: tokens,
+          story: _story,
+          onStoryChanged: (v) => setState(() {
+            _story = v;
+            _scrubHover.value = false;
+            _visibilitySignature = null;
+            if (!v) _queryFocus.unfocus();
+          }),
+          onSearch: _openSearch,
+          search: StorySearchField(
+            controller: _query,
+            focusNode: _queryFocus,
+            tokens: tokens,
+            matchCount:
+                _query.text.trim().isEmpty ? null : _searchMatches().length,
+            onChanged: (_) => setState(() => _visibilitySignature = null),
+            onSubmit: () => _stepSearch(1, fromStart: true),
+            onStep: _stepSearch,
+          ),
+          sort: _sort,
+          scope: _scope,
+          visibleCount: paths.length,
+          totalCount: allPaths.length,
+          captionedCount: captionedCount,
+          sentCount: sentCount,
+          columnCount: columnCount,
+          maxColumns: maxColumns,
+          refreshing: controller.refreshingFolder,
+          onSortChanged: _setSort,
+          onScopeChanged: _setScope,
+          onRefresh: controller.refreshOpenFolder,
+          onOpenOverview: () => _story
+              ? showCaptionV2StoryPopup(context, controller, query: _query)
+                  .then((_) {
+                  if (mounted) setState(() {});
+                })
+              : showCaptionV2ThumbnailOverview(context, controller),
+          showOverviewButton: widget.showOverviewButton,
+          onSmaller: columnCount >= maxColumns
+              ? null
+              : () => _adjustColumns(1, maxColumns),
+          onLarger: columnCount <= widget.minColumns
+              ? null
+              : () => _adjustColumns(-1, maxColumns),
+        );
     return Focus(
       focusNode: _focusNode,
       onKeyEvent: _handleKeyEvent,
-      child: Container(
-        decoration: BoxDecoration(
-          color: tokens.surface,
-          borderRadius: BorderRadius.circular(FfTokens.radiusCard),
-        ),
+      child: FfPanel(
+        color: tokens.surface,
+        radius: FfTokens.radiusCard,
         child: ClipRRect(
           borderRadius: BorderRadius.circular(FfTokens.radiusCard),
           child: Column(
             children: [
-              _ThumbnailToolbar(
-                tokens: tokens,
-                sort: _sort,
-                scope: _scope,
-                visibleCount: paths.length,
-                totalCount: allPaths.length,
-                captionedCount: captionedCount,
-                sentCount: sentCount,
-                columnCount: columnCount,
-                maxColumns: maxColumns,
-                refreshing: controller.refreshingFolder,
-                onSortChanged: _setSort,
-                onScopeChanged: _setScope,
-                onRefresh: controller.refreshOpenFolder,
-                onOpenOverview: () =>
-                    showCaptionV2ThumbnailOverview(context, controller),
-                onSmaller: columnCount >= maxColumns
-                    ? null
-                    : () => _adjustColumns(1, maxColumns),
-                onLarger: columnCount <= 2
-                    ? null
-                    : () => _adjustColumns(-1, maxColumns),
-              ),
+              bar(widget.splitBars ? 1 : 0),
               Expanded(
-                child: paths.isEmpty
-                    ? Center(
-                        child: FfGlow(
-                          glowW: 320,
-                          glowH: 180,
-                          child: Text(
-                            'No images match current filters',
-                            style: tokens.metaStyle,
-                          ),
-                        ),
-                      )
-                    : LayoutBuilder(
-                        builder: (context, constraints) {
-                          const spacing = 6.0;
-                          final contentWidth =
-                              (constraints.maxWidth - _kThumbGridPad * 2)
-                                  .clamp(1.0, double.infinity);
-                          final minCell =
-                              (110 - (columnCount - 3) * 28).clamp(72.0, 180.0);
-                          final rawColumns =
-                              ((contentWidth + spacing) / (minCell + spacing))
-                                  .floor();
-                          final columns = rawColumns < 1
-                              ? 1
-                              : (rawColumns > maxColumns
-                                  ? maxColumns
-                                  : rawColumns);
-                          final itemWidth =
-                              ((contentWidth - spacing * (columns - 1)) /
-                                      columns)
-                                  .clamp(1.0, contentWidth);
-                          final aspect = itemWidth / (itemWidth * 0.75 + 34);
-                          _thumbAspect = aspect;
-                          _keepCurrentThumbnailVisible(
-                            paths: paths,
-                            columns: columns,
-                            spacing: spacing,
-                            itemWidth: itemWidth,
-                          );
-                          return Listener(
-                            behavior: HitTestBehavior.translucent,
-                            onPointerDown: _startMarquee,
-                            onPointerMove: (event) => _updateMarquee(
-                              event,
-                              paths: paths,
-                              columns: columns,
-                              spacing: spacing,
-                              itemWidth: itemWidth,
+                child: ValueListenableBuilder<bool>(
+                  valueListenable: _scrubHover,
+                  builder: (context, scrubbing, grid) =>
+                      TweenAnimationBuilder<double>(
+                    tween: Tween(end: scrubbing && !_grouped ? 1 : 0),
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOut,
+                    child: grid,
+                    builder: (context, t, grid) {
+                      // Same tree at every t: swapping widgets would remount
+                      // the grid and reset its scroll to the top.
+                      final on = t > 0.001;
+                      return Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          ImageFiltered(
+                            enabled: on,
+                            imageFilter: ui.ImageFilter.blur(
+                              sigmaX: on ? 7 * t : 0.0001,
+                              sigmaY: on ? 7 * t : 0.0001,
                             ),
-                            onPointerUp: _endMarquee,
-                            onPointerCancel: _endMarquee,
-                            child: Stack(
-                              children: [
-                                GridView.builder(
-                                  controller: _scrollController,
-                                  padding: const EdgeInsets.all(_kThumbGridPad),
-                                  cacheExtent: 2200,
-                                  gridDelegate:
-                                      SliverGridDelegateWithFixedCrossAxisCount(
-                                    crossAxisCount: columns,
-                                    mainAxisSpacing: spacing,
-                                    crossAxisSpacing: spacing,
-                                    childAspectRatio: aspect,
+                            child: grid,
+                          ),
+                          IgnorePointer(
+                            child: ColoredBox(
+                              color: Colors.black.withValues(alpha: 0.3 * t),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                  child: _story
+                      ? CaptionV2StoryList(
+                          controller: controller,
+                          tokens: tokens,
+                          paths: [
+                            for (final path in allPaths)
+                              if (_matchesScope(path)) path,
+                          ],
+                          query: _query.text,
+                        )
+                      : _grouped && paths.isNotEmpty
+                          ? _groupedGrid(paths, columnCount, maxColumns)
+                          : paths.isEmpty
+                              ? Center(
+                                  child: FfGlow(
+                                    glowW: 320,
+                                    glowH: 180,
+                                    child: Text(
+                                      'No images match current filters',
+                                      style: tokens.metaStyle,
+                                    ),
                                   ),
-                                  itemCount: paths.length,
-                                  itemBuilder: (context, i) {
-                                    final path = paths[i];
-                                    final originalIndex =
-                                        controller.imagePaths.indexOf(path);
-                                    final selected = _selectedPaths.isEmpty
-                                        ? originalIndex ==
-                                            controller.currentIndex
-                                        : _selectedPaths.contains(path);
-                                    final captioned = controller.captionedImages
-                                        .contains(path);
-                                    final ftp =
-                                        controller.sentImages.contains(path);
-                                    final borderColor = tokens.accent;
-                                    return Semantics(
-                                      button: true,
-                                      selected: selected,
-                                      label: 'Photo thumbnail ${i + 1}',
-                                      child: GestureDetector(
-                                      key: ValueKey(path),
-                                      onTap: () => _selectThumbnail(paths, i),
-                                      onSecondaryTapDown: (details) =>
-                                          _showThumbnailMenu(
-                                        context,
-                                        path,
-                                        details.globalPosition,
+                                )
+                              : LayoutBuilder(
+                                  builder: (context, constraints) {
+                                    const spacing = 6.0;
+                                    final contentWidth = (constraints.maxWidth -
+                                            _kThumbGridPad * 2)
+                                        .clamp(1.0, double.infinity);
+                                    final minCell =
+                                        (110 - (columnCount - 3) * 28)
+                                                .clamp(72.0, 180.0) *
+                                            widget.cellScale;
+                                    final rawColumns =
+                                        ((contentWidth + spacing) /
+                                                (minCell + spacing))
+                                            .floor();
+                                    final columns = rawColumns < 1
+                                        ? 1
+                                        : (rawColumns > maxColumns
+                                            ? maxColumns
+                                            : rawColumns);
+                                    final itemWidth = ((contentWidth -
+                                                spacing * (columns - 1)) /
+                                            columns)
+                                        .clamp(1.0, contentWidth);
+                                    final aspect =
+                                        itemWidth / (itemWidth * 0.75 + 34);
+                                    _thumbAspect = aspect;
+                                    _keepCurrentThumbnailVisible(
+                                      paths: paths,
+                                      columns: columns,
+                                      spacing: spacing,
+                                      itemWidth: itemWidth,
+                                    );
+                                    return Listener(
+                                      behavior: HitTestBehavior.translucent,
+                                      onPointerDown: _startMarquee,
+                                      onPointerMove: (event) => _updateMarquee(
+                                        event,
+                                        paths: paths,
+                                        columns: columns,
+                                        spacing: spacing,
+                                        itemWidth: itemWidth,
                                       ),
-                                      child: Tooltip(
-                                        message: p.basename(path),
-                                        child: Container(
-                                          padding: const EdgeInsets.all(6),
-                                          decoration: BoxDecoration(
-                                            color: tokens.sunken,
-                                            borderRadius:
-                                                BorderRadius.circular(8),
-                                            border: selected
-                                                ? Border.all(
-                                                    color: borderColor,
-                                                    width: 2,
-                                                  )
-                                                : null,
+                                      onPointerUp: _endMarquee,
+                                      onPointerCancel: _endMarquee,
+                                      child: Stack(
+                                        children: [
+                                          GridView.builder(
+                                            controller: _scrollController,
+                                            padding: const EdgeInsets.all(
+                                                _kThumbGridPad),
+                                            cacheExtent: 2200,
+                                            gridDelegate:
+                                                SliverGridDelegateWithFixedCrossAxisCount(
+                                              crossAxisCount: columns,
+                                              mainAxisSpacing: spacing,
+                                              crossAxisSpacing: spacing,
+                                              childAspectRatio: aspect,
+                                            ),
+                                            itemCount: paths.length,
+                                            itemBuilder: (context, i) {
+                                              return _thumbTile(paths, i);
+                                            },
                                           ),
-                                          child: ClipRRect(
-                                            borderRadius:
-                                                BorderRadius.circular(7),
-                                            child: Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.stretch,
-                                              children: [
-                                                Expanded(
-                                                  child: ClipRRect(
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                            7),
-                                                    child: Stack(
-                                                      fit: StackFit.expand,
-                                                      children: [
-                                                        OrientedFilePreview(
-                                                          path: path,
-                                                          version: controller
-                                                              .imageContentStamp(
-                                                                  path),
-                                                          fit: BoxFit.contain,
-                                                          cacheWidth:
-                                                              _thumbCacheWidth,
-                                                        ),
-                                                        if (controller
-                                                            .ftpUploadingPath(
-                                                                path))
-                                                          Positioned.fill(
-                                                            child:
-                                                                TransmitProgressOverlay(
-                                                              progress: controller
-                                                                      .ftpActiveProgress[
-                                                                  path] ??
-                                                                  0,
-                                                              status: controller
-                                                                  .transmitStatus,
-                                                              compact: true,
-                                                            ),
-                                                          ),
-                                                        Positioned(
-                                                          top: 4,
-                                                          right: 4,
-                                                          child: captioned
-                                                              ? const PhosphorIcon(
-                                                                  PhosphorIconsFill
-                                                                      .checkCircle,
-                                                                  size: 14,
-                                                                  color: FfTokens
-                                                                      .statusSaved,
-                                                                )
-                                                              : Container(
-                                                                  width: 8,
-                                                                  height: 8,
-                                                                  decoration:
-                                                                      const BoxDecoration(
-                                                                    color:
-                                                                        FfTokens
-                                                                            .gold,
-                                                                    shape: BoxShape
-                                                                        .circle,
-                                                                  ),
-                                                                ),
-                                                        ),
-                                                      ],
+                                          if (_marqueeStart != null &&
+                                              _marqueeCurrent != null &&
+                                              _marqueeDragging)
+                                            Positioned.fromRect(
+                                              rect: Rect.fromPoints(
+                                                _marqueeStart!,
+                                                _marqueeCurrent!,
+                                              ),
+                                              child: IgnorePointer(
+                                                child: DecoratedBox(
+                                                  decoration: BoxDecoration(
+                                                    color: tokens.accent
+                                                        .withValues(
+                                                            alpha: 0.12),
+                                                    border: Border.all(
+                                                      color: tokens.accent,
+                                                      width: 1,
                                                     ),
                                                   ),
                                                 ),
-                                                const SizedBox(height: 3),
-                                                // Full filename; scales down
-                                                // to fit narrow tiles.
-                                                FittedBox(
-                                                  fit: BoxFit.scaleDown,
-                                                  child: Text(
-                                                  p.basename(path),
-                                                  maxLines: 1,
-                                                  softWrap: false,
-                                                  textAlign: TextAlign.center,
-                                                  style: tokens.monoMetaStyle
-                                                      .copyWith(
-                                                    color: tokens.textSecondary,
-                                                    fontSize: 10.5,
-                                                    fontWeight:
-                                                        FfTokens.weightRegular,
-                                                  ),
-                                                ),
-                                                ),
-                                                _captureTimeLabel(path),
-                                              ],
+                                              ),
                                             ),
-                                          ),
-                                        ),
-                                      ),
+                                        ],
                                       ),
                                     );
                                   },
                                 ),
-                                if (_marqueeStart != null &&
-                                    _marqueeCurrent != null &&
-                                    _marqueeDragging)
-                                  Positioned.fromRect(
-                                    rect: Rect.fromPoints(
-                                      _marqueeStart!,
-                                      _marqueeCurrent!,
-                                    ),
-                                    child: IgnorePointer(
-                                      child: DecoratedBox(
-                                        decoration: BoxDecoration(
-                                          color: tokens.accent
-                                              .withValues(alpha: 0.12),
-                                          border: Border.all(
-                                            color: tokens.accent,
-                                            width: 1,
-                                          ),
+                ),
+              ),
+              if (widget.splitBars) bar(2),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  static const double _groupHeaderHeight = kThumbGroupHeaderHeight;
+
+  bool get _groupsByTiming => captionGroupsByTiming(controller);
+
+  List<ThumbGroup> _groups(List<String> paths) => captionThumbGroups(
+        controller,
+        paths,
+        descending: _sort == _BrowseSort.captureDescending,
+      );
+
+  Widget _groupHeader(ThumbGroup g, {required bool byTiming}) =>
+      captionThumbGroupHeader(g, byTiming: byTiming, tokens: tokens);
+
+  Widget _groupedGrid(List<String> paths, int columnCount, int maxColumns) {
+    final groups = _groups(paths);
+    final byTiming = groups.isNotEmpty &&
+        _groupsByTiming &&
+        groups.any((g) => g.captions > 0);
+    final ordered = [for (final g in groups) ...g.paths];
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const spacing = 6.0;
+        final contentWidth = (constraints.maxWidth - _kThumbGridPad * 2)
+            .clamp(1.0, double.infinity);
+        final minCell = (110 - (columnCount - 3) * 28).clamp(72.0, 180.0) *
+            widget.cellScale;
+        final rawColumns =
+            ((contentWidth + spacing) / (minCell + spacing)).floor();
+        final columns = rawColumns < 1
+            ? 1
+            : (rawColumns > maxColumns ? maxColumns : rawColumns);
+        final itemWidth = ((contentWidth - spacing * (columns - 1)) / columns)
+            .clamp(1.0, contentWidth);
+        final itemHeight = itemWidth * 0.75 + 34;
+        final aspect = itemWidth / itemHeight;
+        _keepCurrentGroupedVisible(
+          groups: groups,
+          columns: columns,
+          spacing: spacing,
+          itemHeight: itemHeight,
+        );
+        final slivers = <Widget>[];
+        var offset = 0;
+        for (final g in groups) {
+          final base = offset;
+          slivers.add(
+            SliverToBoxAdapter(child: _groupHeader(g, byTiming: byTiming)),
+          );
+          slivers.add(
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(
+                _kThumbGridPad,
+                0,
+                _kThumbGridPad,
+                6,
+              ),
+              sliver: SliverGrid(
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: columns,
+                  mainAxisSpacing: spacing,
+                  crossAxisSpacing: spacing,
+                  childAspectRatio: aspect,
+                ),
+                delegate: SliverChildBuilderDelegate(
+                  (context, i) => _thumbTile(ordered, base + i),
+                  childCount: g.paths.length,
+                ),
+              ),
+            ),
+          );
+          offset += g.paths.length;
+        }
+        slivers.add(const SliverToBoxAdapter(child: SizedBox(height: 6)));
+        return CustomScrollView(
+          controller: _scrollController,
+          cacheExtent: 2200,
+          slivers: slivers,
+        );
+      },
+    );
+  }
+
+  void _keepCurrentGroupedVisible({
+    required List<ThumbGroup> groups,
+    required int columns,
+    required double spacing,
+    required double itemHeight,
+  }) {
+    final current = controller.currentPath;
+    if (current == null) return;
+    final signature = ['g', current, groups.length, columns].join(':');
+    if (_visibilitySignature == signature) return;
+    _visibilitySignature = signature;
+    var top = 0.0;
+    double? itemTop;
+    for (final g in groups) {
+      top += _groupHeaderHeight;
+      final i = g.paths.indexOf(current);
+      if (i >= 0) {
+        itemTop = top + (i ~/ columns) * (itemHeight + spacing);
+        break;
+      }
+      final rows = (g.paths.length + columns - 1) ~/ columns;
+      top += rows * (itemHeight + spacing) - spacing + 6;
+    }
+    final found = itemTop;
+    if (found == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          _visibilitySignature != signature ||
+          !_scrollController.hasClients) {
+        return;
+      }
+      final position = _scrollController.position;
+      final center = found + itemHeight / 2;
+      final target = (center - position.viewportDimension / 2)
+          .clamp(0, position.maxScrollExtent)
+          .toDouble();
+      if ((target - position.pixels).abs() < 1) return;
+      _scrollController.animateTo(
+        target,
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOut,
+      );
+    });
+  }
+
+  Widget _thumbTile(List<String> paths, int i) {
+    final path = paths[i];
+    final originalIndex = controller.imagePaths.indexOf(path);
+    final selected = _selectedPaths.isEmpty
+        ? originalIndex == controller.currentIndex
+        : _selectedPaths.contains(path);
+    final captioned = controller.captionedImages.contains(path);
+    final ftp = controller.sentImages.contains(path);
+    final borderColor = tokens.accent;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: 'Photo thumbnail ${i + 1}',
+      child: GestureDetector(
+        key: ValueKey(path),
+        onTap: () => _selectThumbnail(paths, i),
+        onSecondaryTapDown: (details) => _showThumbnailMenu(
+          context,
+          path,
+          details.globalPosition,
+        ),
+        child: Tooltip(
+          message: p.basename(path),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            curve: Curves.easeOut,
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              // Glass card: a pale translucent sheen over the panel's
+              // frosted surface, lit a little brighter at the top.
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Colors.white.withValues(alpha: selected ? 0.10 : 0.07),
+                  Colors.white.withValues(alpha: selected ? 0.05 : 0.025),
+                ],
+              ),
+              borderRadius: BorderRadius.circular(8),
+              // Always 2px so selecting
+              // doesn't shift the thumb.
+              border: Border.all(
+                color: selected
+                    ? borderColor
+                    : Colors.white.withValues(alpha: 0.08),
+                width: 2,
+              ),
+              boxShadow: selected
+                  ? [
+                      BoxShadow(
+                        color: borderColor.withValues(alpha: 0.45),
+                        blurRadius: 16,
+                        spreadRadius: -4,
+                        offset: const Offset(0, 6),
+                      ),
+                    ]
+                  : const [],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(7),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(7),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          OrientedFilePreview(
+                            path: path,
+                            version: controller.imageContentStamp(path),
+                            fit: BoxFit.contain,
+                            cacheWidth: _thumbCacheWidth,
+                          ),
+                          if (controller.ftpUploadingPath(path))
+                            Positioned.fill(
+                              child: TransmitProgressOverlay(
+                                progress:
+                                    controller.ftpActiveProgress[path] ?? 0,
+                                status: controller.transmitStatus,
+                                compact: true,
+                              ),
+                            ),
+                          Positioned(
+                            top: 4,
+                            right: 4,
+                            child: ftp
+                                ? const _SentBadge()
+                                : captioned
+                                    ? const PhosphorIcon(
+                                        PhosphorIconsRegular.checkCircle,
+                                        size: 14,
+                                        color: FfTokens.statusSaved,
+                                      )
+                                    : Container(
+                                        width: 8,
+                                        height: 8,
+                                        decoration: const BoxDecoration(
+                                          color: FfTokens.gold,
+                                          shape: BoxShape.circle,
                                         ),
                                       ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          );
-                        },
+                          ),
+                        ],
                       ),
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  // Full filename; scales down
+                  // to fit narrow tiles.
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      p.basename(path),
+                      maxLines: 1,
+                      softWrap: false,
+                      textAlign: TextAlign.center,
+                      style: tokens.monoMetaStyle.copyWith(
+                        color: tokens.textSecondary,
+                        fontSize: 10.5,
+                        fontWeight: FfTokens.weightRegular,
+                      ),
+                    ),
+                  ),
+                  _captureTimeLabel(path),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),
@@ -2933,9 +3464,1718 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
   }
 }
 
+/// Sent to the wire: a solid green disc with a dark check, louder than the
+/// outline "captioned" check so the two states read apart at a glance.
+class _SentBadge extends StatelessWidget {
+  const _SentBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 16,
+      height: 16,
+      decoration: const BoxDecoration(
+        color: Color(0xFF7FD6A0),
+        shape: BoxShape.circle,
+        boxShadow: [
+          BoxShadow(
+              color: Color(0x80000000), blurRadius: 4, offset: Offset(0, 1)),
+        ],
+      ),
+      child:
+          const Icon(Icons.check_rounded, size: 11, color: Color(0xFF062A14)),
+    );
+  }
+}
+
+typedef _TimelineTick = ({
+  String path,
+  DateTime at,
+  double x,
+  FrameState state,
+
+  /// The caption's game timing can't be right where the photo was shot.
+  bool conflict,
+});
+
+/// Game timeline scrubber: one small square per photo on capture time, on a
+/// strict grid inside a track per game period (labelled above when captions
+/// carry timing), and a white block on the current frame. Hover snaps to
+/// the nearest photo and previews it; click or drag to jump.
+class _GameTimeline extends StatelessWidget {
+  const _GameTimeline({
+    required this.tokens,
+    required this.start,
+    required this.end,
+    required this.ticks,
+    required this.sections,
+    required this.playhead,
+    required this.onPick,
+    this.onHoverChanged,
+    this.currentIndex,
+  });
+
+  final int? currentIndex;
+  final ValueChanged<bool>? onHoverChanged;
+  final FfTokens tokens;
+  final DateTime start;
+  final DateTime end;
+  final List<_TimelineTick> ticks;
+  final List<({double from, double to, String label})> sections;
+  final double? playhead;
+  final ValueChanged<String> onPick;
+
+  static String _clock(DateTime t) {
+    final h = t.hour % 12 == 0 ? 12 : t.hour % 12;
+    final m = t.minute.toString().padLeft(2, '0');
+    return '$h:$m${t.hour < 12 ? 'a' : 'p'}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final labelStyle = tokens.monoMetaStyle.copyWith(
+      fontSize: 9,
+      letterSpacing: -0.2,
+      color: tokens.textTertiary,
+      fontWeight: FfTokens.weightRegular,
+    );
+    final height = sections.isNotEmpty ? 46.0 : 36.0;
+    return Container(
+      height: height,
+      padding: const EdgeInsets.fromLTRB(7, 0, 5, 2),
+      decoration: BoxDecoration(
+        border: Border(
+          top: BorderSide(color: Colors.white.withValues(alpha: 0.05)),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          SizedBox(
+            height: 30,
+            child: Center(child: Text(_clock(start), style: labelStyle)),
+          ),
+          const SizedBox(width: 5),
+          Expanded(
+            child: _GameTimelineTrack(
+              tokens: tokens,
+              height: height - 2,
+              ticks: ticks,
+              sections: sections,
+              playhead: playhead,
+              currentIndex: currentIndex,
+              onPick: onPick,
+              onHoverChanged: onHoverChanged,
+            ),
+          ),
+          const SizedBox(width: 5),
+          SizedBox(
+            height: 30,
+            child: Center(child: Text(_clock(end), style: labelStyle)),
+          ),
+          const SizedBox(width: 3),
+          SizedBox(
+            height: 30,
+            child: Center(child: _TimelinePopupButton(timeline: this)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Little arrow at the end of the scrubber: opens the whole timeline,
+/// bigger, in a pop-up window above it. Click outside or Esc to close.
+class _TimelinePopupButton extends StatefulWidget {
+  const _TimelinePopupButton({required this.timeline});
+
+  final _GameTimeline timeline;
+
+  @override
+  State<_TimelinePopupButton> createState() => _TimelinePopupButtonState();
+}
+
+class _TimelinePopupButtonState extends State<_TimelinePopupButton> {
+  final _portal = OverlayPortalController();
+  final Object _tapGroup = Object();
+  bool _hover = false;
+
+  bool get _open => _portal.isShowing;
+
+  void _show() {
+    _portal.show();
+    HardwareKeyboard.instance.addHandler(_onKey);
+  }
+
+  void _close() {
+    if (!_portal.isShowing) return;
+    _portal.hide();
+    HardwareKeyboard.instance.removeHandler(_onKey);
+  }
+
+  void _toggle() => setState(() => _open ? _close() : _show());
+
+  bool _onKey(KeyEvent e) {
+    if (e is KeyDownEvent && e.logicalKey == LogicalKeyboardKey.escape) {
+      setState(_close);
+      return true;
+    }
+    return false;
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onKey);
+    super.dispose();
+  }
+
+  Widget _popup(BuildContext overlayContext) {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.attached) return const SizedBox.shrink();
+    final window = MediaQuery.sizeOf(overlayContext);
+    final centre = box.localToGlobal(box.size.center(Offset.zero));
+    // Drop down from just under the scrubber, over the thumbnails, so the
+    // photo stays in view; flip above it when there's no room below.
+    const panelHeight = 150.0;
+    final below = centre.dy + 17 + 6;
+    final fitsBelow = below + panelHeight <= window.height - 8;
+    return Positioned(
+      left: 16,
+      right: 16,
+      top: fitsBelow ? below : null,
+      bottom: fitsBelow ? null : window.height - (centre.dy - 29) + 8,
+      child: TapRegion(
+        groupId: _tapGroup,
+        onTapOutside: (_) => setState(_close),
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(begin: 0, end: 1),
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          builder: (context, t, child) => Opacity(
+            opacity: t,
+            child: Transform.translate(
+              offset: Offset(0, -8 * (1 - t)),
+              child: child,
+            ),
+          ),
+          child: _TimelinePanel(
+            timeline: widget.timeline,
+            onClose: () => setState(_close),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.timeline.tokens;
+    final open = _open;
+    return OverlayPortal(
+      controller: _portal,
+      overlayChildBuilder: _popup,
+      child: TapRegion(
+        groupId: _tapGroup,
+        child: Tooltip(
+          message: open ? 'Close timeline' : 'Open the whole timeline bigger',
+          waitDuration: const Duration(milliseconds: 400),
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            onEnter: (_) => setState(() => _hover = true),
+            onExit: (_) => setState(() => _hover = false),
+            child: GestureDetector(
+              onTap: _toggle,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 120),
+                width: 18,
+                height: 18,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: _hover || open
+                      ? const Color(0xFF262A30)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(5),
+                ),
+                child: AnimatedRotation(
+                  turns: open ? 0.5 : 0,
+                  duration: const Duration(milliseconds: 200),
+                  child: PhosphorIcon(
+                    PhosphorIconsBold.caretUp,
+                    size: 11,
+                    color: _hover || open ? t.text : t.textTertiary,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The pop-up: the whole game timeline across the window, big.
+class _TimelinePanel extends StatelessWidget {
+  const _TimelinePanel({required this.timeline, required this.onClose});
+
+  final _GameTimeline timeline;
+  final VoidCallback onClose;
+
+  static String _clockLong(DateTime t) {
+    final h = t.hour % 12 == 0 ? 12 : t.hour % 12;
+    final m = t.minute.toString().padLeft(2, '0');
+    return '$h:$m ${t.hour < 12 ? 'AM' : 'PM'}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = timeline.tokens;
+    final clockStyle = t.monoMetaStyle.copyWith(
+      fontSize: 11,
+      color: t.textSecondary,
+      fontWeight: FfTokens.weightRegular,
+    );
+    const trackHeight = 96.0;
+    return Material(
+      type: MaterialType.transparency,
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(14),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0xB3000000),
+              blurRadius: 40,
+              offset: Offset(0, 16),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(14),
+          child: BackdropFilter(
+            filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+            child: _panelBody(t, clockStyle, trackHeight),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _panelBody(FfTokens t, TextStyle clockStyle, double trackHeight) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 8, 8, 12),
+      decoration: BoxDecoration(
+        color: const Color(0xE6121519),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Text(
+                'Timeline',
+                style: TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: t.text,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  '${timeline.ticks.length} photos  ·  '
+                  '${_clockLong(timeline.start)} – '
+                  '${_clockLong(timeline.end)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: FfTokens.fontFamily,
+                    fontSize: 11.5,
+                    color: t.textTertiary,
+                  ),
+                ),
+              ),
+              _TimelineCloseButton(tokens: t, onTap: onClose),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              SizedBox(
+                height: 60,
+                child: Center(
+                  child: Text(
+                    _GameTimeline._clock(timeline.start),
+                    style: clockStyle,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: SizedBox(
+                  height: trackHeight,
+                  child: _GameTimelineTrack(
+                    tokens: t,
+                    zoom: 1,
+                    height: trackHeight,
+                    ticks: timeline.ticks,
+                    sections: timeline.sections,
+                    playhead: timeline.playhead,
+                    currentIndex: timeline.currentIndex,
+                    onPick: timeline.onPick,
+                    onHoverChanged: timeline.onHoverChanged,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              SizedBox(
+                height: 60,
+                child: Center(
+                  child: Text(
+                    _GameTimeline._clock(timeline.end),
+                    style: clockStyle,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// × in the top-right corner of the pop-up timeline.
+class _TimelineCloseButton extends StatefulWidget {
+  const _TimelineCloseButton({required this.tokens, required this.onTap});
+
+  final FfTokens tokens;
+  final VoidCallback onTap;
+
+  @override
+  State<_TimelineCloseButton> createState() => _TimelineCloseButtonState();
+}
+
+class _TimelineCloseButtonState extends State<_TimelineCloseButton> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.tokens;
+    return Tooltip(
+      message: 'Close (Esc)',
+      waitDuration: const Duration(milliseconds: 400),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            width: 24,
+            height: 24,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: _hover ? const Color(0xFF2A2F36) : Colors.transparent,
+              borderRadius: BorderRadius.circular(7),
+            ),
+            child: PhosphorIcon(
+              PhosphorIconsBold.x,
+              size: 13,
+              color: _hover ? t.text : t.textTertiary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _GameTimelineTrack extends StatefulWidget {
+  const _GameTimelineTrack({
+    required this.tokens,
+    required this.height,
+    required this.ticks,
+    required this.sections,
+    required this.playhead,
+    required this.onPick,
+    this.onHoverChanged,
+    this.zoom = 0,
+    this.currentIndex,
+  });
+
+  final ValueChanged<bool>? onHoverChanged;
+  final FfTokens tokens;
+  final double height;
+
+  /// Tick of the photo on screen (draws the playhead in the magnifier).
+  final int? currentIndex;
+
+  /// 0 small, 1 big (taller ticks, ticks on hover).
+  final double zoom;
+  final List<_TimelineTick> ticks;
+  final List<({double from, double to, String label})> sections;
+  final double? playhead;
+  final ValueChanged<String> onPick;
+
+  @override
+  State<_GameTimelineTrack> createState() => _GameTimelineTrackState();
+}
+
+class _GameTimelineTrackState extends State<_GameTimelineTrack> {
+  final _link = LayerLink();
+  final _portal = OverlayPortalController();
+  int? _hover;
+  double _hoverX = 0;
+  double _width = 1;
+
+  /// Zoom into a burst: when the pointer reaches a tight cluster of photos,
+  /// the whole bar re-maps so the burst fills most of it (the rest squeezes
+  /// to the sides). Scrub past either end of the burst and it zooms back out.
+  ({int from, int to, double left, double spacing})? _lens;
+
+  /// Last zoom, kept so zooming out can animate.
+  ({int from, int to, double left, double spacing})? _lastLens;
+
+  /// Burst just zoomed out of; not re-zoomed until the pointer leaves it.
+  ({int from, int to})? _suppress;
+
+  static const double _lensPad = 10;
+
+  /// Square grid the photos sit on; rebuilt with the width.
+  _TimelineGrid _grid = _TimelineGrid.empty;
+
+  double _lensWidth(({int from, int to, double left, double spacing}) l) =>
+      (l.to - l.from) * l.spacing + _lensPad * 2;
+
+  double _baseX(int i) => _grid.centerOf(i);
+
+  /// Tick [i]'s position while zoomed into [l].
+  double _zoomX(int i, ({int from, int to, double left, double spacing}) l) {
+    if (i >= l.from && i <= l.to) {
+      return l.left + _lensPad + (i - l.from) * l.spacing;
+    }
+    return _zoomBase(_baseX(i), l);
+  }
+
+  /// A base position (px) mapped through the zoom; outside the burst the
+  /// bar squeezes into the room either side.
+  double _zoomBase(
+    double bx,
+    ({int from, int to, double left, double spacing}) l,
+  ) {
+    final bFrom = _baseX(l.from);
+    final bTo = _baseX(l.to);
+    final first = l.left + _lensPad;
+    final last = first + (l.to - l.from) * l.spacing;
+    if (bx < bFrom) {
+      final room = l.left - 3 < 0 ? 0.0 : l.left - 3;
+      return bFrom <= 0 ? 0 : bx / bFrom * room;
+    }
+    if (bx > bTo) {
+      final right = l.left + _lensWidth(l) + 3;
+      final span = _width - bTo;
+      final room = _width - right < 0 ? 0.0 : _width - right;
+      return span <= 0 ? _width : right + (bx - bTo) / span * room;
+    }
+    if (bTo - bFrom <= 0) return first;
+    return first + (bx - bFrom) / (bTo - bFrom) * (last - first);
+  }
+
+  /// Where tick [i] is (zoomed when a burst is open).
+  double _xOf(int i) {
+    final l = _lens;
+    return l == null ? _baseX(i) : _zoomX(i, l);
+  }
+
+  ({int from, int to, double left, double spacing})? _lensAround(
+    int i,
+    double dx,
+  ) {
+    final ticks = widget.ticks;
+    final big = widget.zoom > 0.5;
+    final tight = big ? 9.0 : 6.0;
+    var a = i;
+    var b = i;
+    while (a > 0 && (ticks[a].x - ticks[a - 1].x) * _width < tight) {
+      a--;
+    }
+    while (b < ticks.length - 1 &&
+        (ticks[b + 1].x - ticks[b].x) * _width < tight) {
+      b++;
+    }
+    if (b == a) return null;
+    final n = b - a;
+    final fit = (_width * 0.78 - _lensPad * 2) / n;
+    final want = big ? 46.0 : 24.0;
+    final spacing = want < fit ? want : fit;
+    final natural = (ticks[b].x - ticks[a].x) * _width / n;
+    if (spacing <= natural * 1.6) return null;
+    final w = n * spacing + _lensPad * 2;
+    // Keep the photo under the pointer under the pointer as it zooms.
+    final maxLeft = _width - w < 0 ? 0.0 : _width - w;
+    final left = (dx - _lensPad - (i - a) * spacing).clamp(0.0, maxLeft);
+    return (from: a, to: b, left: left, spacing: spacing);
+  }
+
+  /// Tick under [dx], reading the zoom when one is open.
+  int _indexAt(double dx) {
+    final l = _lens;
+    if (l == null) return _nearest(dx);
+    final first = l.left + _lensPad;
+    final k = ((dx - first) / l.spacing).round();
+    if (k >= 0 && k <= l.to - l.from) return l.from + k;
+    // Outside the burst: nearest squeezed tick.
+    var best = 0;
+    var bestD = double.infinity;
+    for (var j = 0; j < widget.ticks.length; j++) {
+      final d = (_zoomX(j, l) - dx).abs();
+      if (d < bestD) {
+        bestD = d;
+        best = j;
+      }
+    }
+    return best;
+  }
+
+  @override
+  void dispose() {
+    // Gone mid-hover: lift the grid blur the preview put on.
+    if (_portal.isShowing) widget.onHoverChanged?.call(false);
+    super.dispose();
+  }
+
+  /// Photo nearest [dx] on the square grid. Photos sharing a square are
+  /// told apart by where the pointer sits inside their run.
+  int _nearest(double dx) {
+    final ticks = widget.ticks;
+    var best = 0;
+    var bestD = double.infinity;
+    var bestTie = double.infinity;
+    for (var i = 0; i < ticks.length; i++) {
+      final d = (_baseX(i) - dx).abs();
+      if (d > bestD + 0.01) continue;
+      final tie = (_grid.trueX(i) - dx).abs();
+      if (d < bestD - 0.01 || tie < bestTie) {
+        best = i;
+        bestD = d;
+        bestTie = tie;
+      }
+    }
+    return best;
+  }
+
+  void _hoverAt(Offset local) {
+    if (widget.ticks.isEmpty) return;
+    final dx = local.dx;
+    // Only the big pop-up timeline zooms into bursts; the small bar stays
+    // on its grid.
+    final lensAllowed = widget.zoom >= 0.5;
+    final open = _lens;
+    if (open != null) {
+      final first = open.left + _lensPad;
+      final last = first + (open.to - open.from) * open.spacing;
+      // Past either end of the burst: zoom back out.
+      if (dx < first - open.spacing * 0.6 || dx > last + open.spacing * 0.6) {
+        setState(() {
+          _suppress = (from: open.from, to: open.to);
+          _lastLens = open;
+          _lens = null;
+        });
+      }
+    }
+    if (_lens == null && lensAllowed) {
+      final near = _nearest(dx);
+      final sup = _suppress;
+      if (sup != null && (near < sup.from || near > sup.to)) _suppress = null;
+      if (_suppress == null) {
+        final next = _lensAround(near, dx);
+        if (next != null) {
+          setState(() {
+            _lens = next;
+            _lastLens = next;
+          });
+        }
+      }
+    }
+    final i = _indexAt(dx);
+    if (i == _hover && (_hoverX - local.dx).abs() < 0.5) return;
+    setState(() {
+      _hover = i;
+      _hoverX = local.dx;
+    });
+    if (!_portal.isShowing) {
+      _portal.show();
+      widget.onHoverChanged?.call(true);
+    }
+  }
+
+  void _leave() {
+    if (_portal.isShowing) widget.onHoverChanged?.call(false);
+    if (_portal.isShowing) _portal.hide();
+    if (_hover != null || _lens != null) {
+      setState(() {
+        _hover = null;
+        _lens = null;
+        _suppress = null;
+      });
+    }
+  }
+
+  /// Labelled period whose label sits under [local], when the pointer is
+  /// in the label band above the tracks.
+  _TimelineSegment? _segmentLabelAt(Offset local) {
+    final g = _grid;
+    final labelBottom =
+        _GameTimelinePainter.midYFor(widget.height, widget.zoom) -
+            g.trackHeight / 2 -
+            1;
+    if (local.dy > labelBottom) return null;
+    for (final s in g.segments) {
+      if (s.label == null) continue;
+      if (local.dx >= g.segmentLeft(s) - 6 &&
+          local.dx <= g.segmentRight(s) + 6) {
+        return s;
+      }
+    }
+    return null;
+  }
+
+  void _pickAt(Offset local) {
+    if (widget.ticks.isEmpty) return;
+    final segment = _segmentLabelAt(local);
+    if (segment != null) {
+      widget.onPick(widget.ticks[segment.firstTick].path);
+      return;
+    }
+    widget.onPick(widget.ticks[_indexAt(local.dx)].path);
+  }
+
+  String? _labelFor(double x) {
+    for (final s in widget.sections) {
+      if (x >= s.from - 1e-9 && x <= s.to + 1e-9) return s.label;
+    }
+    return null;
+  }
+
+  Widget _preview(BuildContext context) {
+    final i = _hover;
+    if (i == null || i >= widget.ticks.length) return const SizedBox.shrink();
+    final tick = widget.ticks[i];
+    final t = widget.tokens;
+    final h = tick.at.hour % 12 == 0 ? 12 : tick.at.hour % 12;
+    final clock = '$h:${tick.at.minute.toString().padLeft(2, '0')}:'
+        '${tick.at.second.toString().padLeft(2, '0')} '
+        '${tick.at.hour < 12 ? 'AM' : 'PM'}';
+    final label = _labelFor(tick.x);
+    // The big pop-up timeline gets a much bigger preview.
+    final big = widget.zoom >= 0.5;
+    final cardW = big ? 440.0 : 148.0;
+    final left = (_xOf(i) - cardW / 2).clamp(-40.0, _width - cardW + 40.0);
+    // Positioned keeps the follower card-sized; unpositioned, the overlay
+    // stretches it to the window and bottom-anchoring lands it up top.
+    return Positioned(
+      left: 0,
+      top: 0,
+      child: CompositedTransformFollower(
+        link: _link,
+        showWhenUnlinked: false,
+        targetAnchor: Alignment.topLeft,
+        followerAnchor: Alignment.bottomLeft,
+        offset: Offset(left, -6),
+        child: IgnorePointer(
+          child: Container(
+            width: cardW,
+            padding: EdgeInsets.all(big ? 7 : 5),
+            decoration: BoxDecoration(
+              color: const Color(0xF0181B20),
+              borderRadius: BorderRadius.circular(9),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0xAA000000),
+                  blurRadius: 18,
+                  offset: Offset(0, 8),
+                ),
+              ],
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: AspectRatio(
+                    aspectRatio: 3 / 2,
+                    child: ColoredBox(
+                      color: Colors.black,
+                      child: OrientedFilePreview(
+                        key: ValueKey(tick.path),
+                        path: tick.path,
+                        fit: BoxFit.cover,
+                        // Sharper source for the big card; the thumb shows
+                        // while it loads.
+                        cacheWidth:
+                            big ? 780 : OrientedImageBytes.thumbMaxWidth,
+                        filterQuality: FilterQuality.medium,
+                      ),
+                    ),
+                  ),
+                ),
+                SizedBox(height: big ? 7 : 5),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        clock,
+                        style: t.monoMetaStyle.copyWith(
+                          fontSize: big ? 12.5 : 10.5,
+                          color: t.text,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    if (label != null)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF2A2F36),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          label,
+                          style: TextStyle(
+                            fontFamily: FfTokens.fontFamily,
+                            fontSize: big ? 10.5 : 9,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.5,
+                            color: t.textSecondary,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        _width = constraints.maxWidth <= 0 ? 1 : constraints.maxWidth;
+        _grid = _TimelineGrid.build(
+          ticks: widget.ticks,
+          sections: widget.sections,
+          width: _width,
+          zoom: widget.zoom,
+        );
+        return CompositedTransformTarget(
+          link: _link,
+          child: OverlayPortal(
+            controller: _portal,
+            overlayChildBuilder: _preview,
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              onHover: (e) => _hoverAt(e.localPosition),
+              onExit: (_) => _leave(),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                // Trackpad swipes scroll the big timeline; mouse drags scrub.
+                supportedDevices: const {
+                  PointerDeviceKind.mouse,
+                  PointerDeviceKind.touch,
+                  PointerDeviceKind.stylus,
+                  PointerDeviceKind.invertedStylus,
+                },
+                onTapDown: (d) => _pickAt(d.localPosition),
+                // Clear the preview and blur so the grid shows the photo
+                // selected; moving the mouse brings the preview back.
+                onTapUp: (_) => _leave(),
+                onHorizontalDragStart: (d) => _hoverAt(d.localPosition),
+                onHorizontalDragUpdate: (d) {
+                  _hoverAt(d.localPosition);
+                  final i = _hover;
+                  if (i != null) widget.onPick(widget.ticks[i].path);
+                },
+                onHorizontalDragEnd: (_) => _leave(),
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween(end: _lens != null ? 1.0 : 0.0),
+                  // Zoom in springs open with a little overshoot; zoom out
+                  // eases back down.
+                  duration: Duration(milliseconds: _lens != null ? 420 : 300),
+                  curve: _lens != null
+                      ? Curves.easeOutBack
+                      : Curves.easeInOutCubic,
+                  builder: (context, t, _) {
+                    final l = _lens ?? _lastLens;
+                    final on = l != null && t > 0.001;
+                    double lerp(double a, double b) => a + (b - a) * t;
+                    return CustomPaint(
+                      size: Size(_width, widget.height),
+                      painter: _GameTimelinePainter(
+                        grid: _grid,
+                        hover: _hover,
+                        zoom: widget.zoom,
+                        xs: [
+                          for (var i = 0; i < widget.ticks.length; i++)
+                            on ? lerp(_baseX(i), _zoomX(i, l)) : _baseX(i),
+                        ],
+                        mapX: on ? (x) => lerp(x, _zoomBase(x, l)) : null,
+                        current: widget.currentIndex,
+                        conflicts: [
+                          for (var i = 0; i < widget.ticks.length; i++)
+                            if (widget.ticks[i].conflict) i,
+                        ],
+                        labelColor: widget.tokens.textTertiary,
+                        activeLabelColor: widget.tokens.text,
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// One run of photos on the timeline: a game period when captions carry
+/// timing, otherwise a stretch of shooting between long breaks.
+typedef _TimelineSegment = ({
+  int firstCell,
+  int lastCell,
+  int firstTick,
+  int lastTick,
+  String? label,
+});
+
+/// Where every photo sits on the timeline: a strict grid of equal squares,
+/// each on a whole pixel, inside period tracks a whole number of cells
+/// wide. Photos close enough to share a square share it.
+class _TimelineGrid {
+  const _TimelineGrid({
+    required this.left,
+    required this.pitch,
+    required this.square,
+    required this.cells,
+    required this.truth,
+    required this.segments,
+    this.wave = false,
+  });
+
+  static const empty = _TimelineGrid(
+    left: 0,
+    pitch: 6,
+    square: 4,
+    cells: [],
+    truth: [],
+    segments: [],
+  );
+
+  /// Gap between periods, in cells.
+  static const int _gapCells = 4;
+
+  final double left;
+  final double pitch;
+  final double square;
+
+  /// Grid cell of each photo.
+  final List<int> cells;
+
+  /// Each photo's unsnapped position (px), to tell apart photos that share
+  /// a square.
+  final List<double> truth;
+  final List<_TimelineSegment> segments;
+
+  /// The small bar draws a waveform of where photos are, on a fine grid of
+  /// thin bars; the opened timeline draws a square per photo.
+  final bool wave;
+
+  double get trackHeight => wave ? (pitch >= 4 ? 36 : 18) : square + 8;
+  double get _pad => wave ? 3 : 4;
+
+  double cellLeft(int cell) => left + cell * pitch;
+  double centerOf(int i) => cellLeft(cells[i]) + square / 2;
+  double trueX(int i) => truth[i];
+  double segmentLeft(_TimelineSegment s) => cellLeft(s.firstCell) - _pad;
+  double segmentRight(_TimelineSegment s) =>
+      cellLeft(s.lastCell) + square + _pad;
+
+  static _TimelineGrid build({
+    required List<_TimelineTick> ticks,
+    required List<({double from, double to, String label})> sections,
+    required double width,
+    required double zoom,
+  }) {
+    // Both bars draw the waveform; the opened timeline's is bigger.
+    const wave = true;
+    final big = zoom >= 0.5;
+    final pitch = big ? 4.0 : 3.0;
+    final square = big ? 3.0 : 2.0;
+    if (ticks.isEmpty) {
+      return _TimelineGrid(
+        left: 0,
+        pitch: pitch,
+        square: square,
+        cells: const [],
+        truth: const [],
+        segments: const [],
+        wave: wave,
+      );
+    }
+
+    // Split the photos into runs: by the game timing in captions when
+    // there is any, otherwise at long breaks in shooting.
+    final runs = <({int from, int to, String? label})>[];
+    if (sections.isNotEmpty) {
+      String? labelAt(double x) {
+        for (final s in sections) {
+          if (x >= s.from - 1e-9 && x <= s.to + 1e-9) return s.label;
+        }
+        return null;
+      }
+
+      var from = 0;
+      String? current = labelAt(ticks.first.x);
+      for (var i = 1; i < ticks.length; i++) {
+        // Photos outside every section stay with the run before them.
+        final l = labelAt(ticks[i].x) ?? current;
+        if (l != current) {
+          runs.add((from: from, to: i - 1, label: current));
+          from = i;
+          current = l;
+        }
+      }
+      runs.add((from: from, to: ticks.length - 1, label: current));
+    } else {
+      var from = 0;
+      for (var i = 1; i < ticks.length; i++) {
+        if (ticks[i].at.difference(ticks[i - 1].at) > _kThumbChunkGap) {
+          runs.add((from: from, to: i - 1, label: null));
+          from = i;
+        }
+      }
+      runs.add((from: from, to: ticks.length - 1, label: null));
+    }
+
+    // Cells that fit across, centred on whole pixels.
+    final total = width < square ? 1 : ((width - square) / pitch).floor() + 1;
+    final left = ((width - ((total - 1) * pitch + square)) / 2)
+        .floorToDouble()
+        .clamp(0.0, double.infinity);
+    final gap = runs.length * (_gapCells + 2) <= total ? _gapCells : 0;
+    final usable = total - gap * (runs.length - 1);
+
+    // Each run gets cells in proportion to the time it covers, but never
+    // less than its period name needs, so a short period (two photos in
+    // the 2nd) still shows its label and the one after it.
+    final labelPx = zoom >= 0.5 ? 8.5 : 7.0;
+    final mins = [
+      for (final r in runs)
+        r.label == null || r.label!.isEmpty
+            ? 1
+            : ((r.label!.length * labelPx + 8) / pitch).ceil(),
+    ];
+    if (mins.fold<int>(0, (a, b) => a + b) > usable) {
+      for (var j = 0; j < mins.length; j++) {
+        mins[j] = 1;
+      }
+    }
+    // Photos are spaced by clock time (minutes) inside each period, so a
+    // burst bunches up into a swell and a lull runs flat.
+    final start = ticks.first.at;
+    double pos(int i) => ticks[i].at.difference(start).inMilliseconds / 60000;
+    final weights = [
+      for (final r in runs) (pos(r.to) - pos(r.from)) + 0.5,
+    ];
+    final sum = weights.fold<double>(0, (a, b) => a + b);
+    final widths = [
+      for (var j = 0; j < runs.length; j++)
+        math.max(mins[j], (usable * weights[j] / sum).floor()),
+    ];
+    var spare = usable - widths.fold<int>(0, (a, b) => a + b);
+    // Hand leftover cells out (or take extras back) from the widest runs.
+    while (spare != 0) {
+      var widest = -1;
+      for (var j = 0; j < widths.length; j++) {
+        if (spare < 0 && widths[j] <= mins[j]) continue;
+        if (widest < 0 || widths[j] > widths[widest]) widest = j;
+      }
+      if (widest < 0) break;
+      widths[widest] += spare > 0 ? 1 : -1;
+      spare += spare > 0 ? -1 : 1;
+    }
+
+    final cells = List<int>.filled(ticks.length, 0);
+    final truth = List<double>.filled(ticks.length, 0);
+    final segments = <_TimelineSegment>[];
+    var c0 = 0;
+    for (var j = 0; j < runs.length; j++) {
+      final r = runs[j];
+      final n = widths[j];
+      final xa = pos(r.from);
+      final xb = pos(r.to);
+      for (var i = r.from; i <= r.to; i++) {
+        final f = xb - xa <= 0 ? 0.5 : (pos(i) - xa) / (xb - xa);
+        cells[i] = c0 + ((n - 1) * f).round();
+        truth[i] = left + (c0 + (n - 1) * f) * pitch + square / 2;
+      }
+      segments.add((
+        firstCell: c0,
+        lastCell: c0 + n - 1,
+        firstTick: r.from,
+        lastTick: r.to,
+        label: r.label == '' ? null : r.label,
+      ));
+      c0 += n + gap;
+    }
+    return _TimelineGrid(
+      left: left,
+      pitch: pitch,
+      square: square,
+      cells: cells,
+      truth: truth,
+      segments: segments,
+      wave: wave,
+    );
+  }
+}
+
+/// Paints the timeline: a dark track per period, one equal square per
+/// photo on a strict grid, a white block on the photo you're on, and an
+/// outline on the one under the pointer.
+class _GameTimelinePainter extends CustomPainter {
+  _GameTimelinePainter({
+    required this.grid,
+    required this.hover,
+    required this.labelColor,
+    required this.activeLabelColor,
+    this.zoom = 0,
+    this.xs,
+    this.mapX,
+    this.current,
+    this.conflicts = const [],
+  });
+
+  final _TimelineGrid grid;
+
+  /// Photos whose caption timing is out of game order, drawn in amber.
+  final List<int> conflicts;
+  static const conflictColor = Color(0xFFFFB020);
+  final double zoom;
+
+  /// Photo centres (px), moved while the big timeline zooms into a burst.
+  final List<double>? xs;
+
+  /// Maps a grid position through that zoom.
+  final double Function(double x)? mapX;
+  final int? current;
+  final int? hover;
+  final Color labelColor;
+  final Color activeLabelColor;
+
+  static const _track = Color(0xFF22262C);
+  static const _square = Color(0xFFA3A8B0);
+
+  /// Track centre line; labels use the room above it.
+  static double midYFor(double height, double zoom) =>
+      (height - 17 - 15 * zoom).roundToDouble();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final g = grid;
+    if (g.cells.isEmpty) return;
+    final midY = midYFor(size.height, zoom);
+    final sq = g.square;
+    final top = midY - sq / 2;
+    double map(double x) => mapX?.call(x) ?? x;
+    double xOf(int i) => xs?[i] ?? g.centerOf(i);
+
+    final cur = current;
+    var labelRight = double.negativeInfinity;
+    for (final s in g.segments) {
+      final x0 = map(g.segmentLeft(s));
+      final x1 = map(g.segmentRight(s));
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTRB(
+              x0, midY - g.trackHeight / 2, x1, midY + g.trackHeight / 2),
+          Radius.circular(3 + zoom),
+        ),
+        Paint()..color = _track,
+      );
+      final label = s.label;
+      if (label == null) continue;
+      final active = cur != null && cur >= s.firstTick && cur <= s.lastTick;
+      final tp = TextPainter(
+        text: TextSpan(
+          text: label,
+          style: TextStyle(
+            fontFamily: FfTokens.fontFamily,
+            fontSize: 9.5 + 1.5 * zoom,
+            fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+            letterSpacing: 0.6,
+            color: active ? activeLabelColor : labelColor,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      final lx = x0.clamp(0.0, size.width - tp.width);
+      // Skip labels that would run into the one before.
+      if (lx >= labelRight + 6) {
+        tp.paint(
+          canvas,
+          Offset(lx, midY - g.trackHeight / 2 - 3 - tp.height),
+        );
+        labelRight = lx + tp.width;
+      }
+    }
+
+    if (g.wave) {
+      _paintWave(canvas, g, midY, cur, map, xOf);
+      return;
+    }
+
+    // One square per occupied cell; photos sharing a cell share a square.
+    final fill = Paint()..color = _square;
+    final drawn = <int>{};
+    for (var i = 0; i < g.cells.length; i++) {
+      final x = xOf(i);
+      final key = (x * 2).round();
+      if (!drawn.add(key)) continue;
+      canvas.drawRect(
+        Rect.fromLTWH((x - sq / 2).roundToDouble(), top, sq, sq),
+        fill,
+      );
+    }
+
+    // Out-of-order timing: amber, a little taller, over its cell mates.
+    final warn = Paint()..color = conflictColor;
+    for (final i in conflicts) {
+      if (i >= g.cells.length) continue;
+      final x = xOf(i);
+      canvas.drawRect(
+        Rect.fromLTWH((x - sq / 2).roundToDouble(), top - 2, sq, sq + 4),
+        warn,
+      );
+    }
+
+    final hv = hover;
+    if (hv != null &&
+        hv < g.cells.length &&
+        (cur == null || (xOf(hv) - xOf(cur)).abs() > 0.5)) {
+      final x = (xOf(hv) - sq / 2).roundToDouble();
+      canvas.drawRect(
+        Rect.fromLTWH(x - 1.5, top - 1.5, sq + 3, sq + 3),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1
+          ..color = Colors.white,
+      );
+    }
+
+    if (cur != null && cur < g.cells.length) {
+      final x = (xOf(cur) - sq / 2).roundToDouble();
+      final block = Rect.fromLTWH(x - 3, midY - sq / 2 - 5, sq + 6, sq + 10);
+      // A dark rim lifts the block off its neighbours.
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(block.inflate(2), const Radius.circular(4)),
+        Paint()..color = const Color(0xFF14161A),
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(block, const Radius.circular(2.5)),
+        Paint()..color = Colors.white,
+      );
+    }
+  }
+
+  /// The small bar: a waveform along each period's track, taller where
+  /// more photos were shot, flat where none were.
+  void _paintWave(
+    Canvas canvas,
+    _TimelineGrid g,
+    double midY,
+    int? cur,
+    double Function(double x) map,
+    double Function(int i) xOf,
+  ) {
+    final amp = g.trackHeight / 2 - 3;
+    final conflictCells = <int>{
+      for (final i in conflicts)
+        if (i < g.cells.length) g.cells[i],
+    };
+    // Photos per bar, softened so a lone frame reads as a small swell.
+    final counts = <int, int>{};
+    for (final c in g.cells) {
+      counts[c] = (counts[c] ?? 0) + 1;
+    }
+    const radius = 5;
+    const sigma = 1.8;
+    final kernel = [
+      for (var d = -radius; d <= radius; d++)
+        math.exp(-(d * d) / (2 * sigma * sigma)),
+    ];
+    final level = <int, double>{};
+    var peak = 0.0;
+    for (final s in g.segments) {
+      for (var c = s.firstCell; c <= s.lastCell; c++) {
+        var v = 0.0;
+        for (var d = -radius; d <= radius; d++) {
+          final n = c + d;
+          if (n < s.firstCell || n > s.lastCell) continue;
+          v += (counts[n] ?? 0) * kernel[d + radius];
+        }
+        level[c] = v;
+        if (v > peak) peak = v;
+      }
+    }
+    if (peak <= 0) peak = 1;
+
+    final bar = Paint()..color = _square;
+    final quiet = Paint()..color = const Color(0xFF4A505A);
+    final warn = Paint()..color = conflictColor;
+    final hoverCell =
+        hover != null && hover! < g.cells.length ? g.cells[hover!] : null;
+    final hoverPaint = Paint()..color = Colors.white;
+    for (final s in g.segments) {
+      for (var c = s.firstCell; c <= s.lastCell; c++) {
+        final v = level[c] ?? 0;
+        // Square root keeps small bursts visible next to big ones.
+        final h = v < 0.12
+            ? 1.0
+            : (1 + (amp - 1) * math.pow(v / peak, 0.8)).roundToDouble();
+        final x =
+            (map(g.cellLeft(c) + g.square / 2) - g.square / 2).roundToDouble();
+        final paint = c == hoverCell
+            ? hoverPaint
+            : conflictCells.contains(c)
+                ? warn
+                : v < 0.12
+                    ? quiet
+                    : bar;
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTRB(x, midY - h, x + g.square, midY + h),
+            Radius.circular(g.square / 2),
+          ),
+          paint,
+        );
+      }
+    }
+
+    if (cur != null && cur < g.cells.length) {
+      final w = g.square + 2;
+      final x = (xOf(cur) - w / 2).roundToDouble();
+      final block =
+          Rect.fromLTWH(x, midY - g.trackHeight / 2 - 2, w, g.trackHeight + 4);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(block.inflate(1.5), const Radius.circular(3)),
+        Paint()..color = const Color(0xFF14161A),
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(block, const Radius.circular(2)),
+        Paint()..color = Colors.white,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_GameTimelinePainter old) => true;
+}
+
+const double kThumbGroupHeaderHeight = 30;
+const Duration _kThumbChunkGap = Duration(minutes: 8);
+
+/// A break in shooting long enough to be an intermission, used to start
+/// the next period on the timeline before its photos are captioned.
+const Duration _kIntermissionGap = Duration(minutes: 15);
+
+/// True when the caption style writes game timing (period, inning, half),
+/// so groups can follow the timing in your captions.
+bool captionGroupsByTiming(CaptionV2Controller controller) =>
+    controller.includeTimingPhrase;
+
+/// True when the thumbs should be split under game-timing headers: timing
+/// is on and at least one captioned photo states a period. With no game
+/// timing the grid stays flat (no headers).
+bool captionHasGameTiming(
+  CaptionV2Controller controller,
+  List<String> paths,
+) =>
+    captionGroupsByTiming(controller) &&
+    paths.any(
+      (path) =>
+          controller.captureByPath[path] != null &&
+          controller.photoTimingTag(path) != null,
+    );
+
+String _thumbOrdinal(int n) {
+  final mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return '${n}th';
+  switch (n % 10) {
+    case 1:
+      return '${n}st';
+    case 2:
+      return '${n}nd';
+    case 3:
+      return '${n}rd';
+    default:
+      return '${n}th';
+  }
+}
+
+/// The game timing that follows [tag] (2ND → 3RD, Q2 → Q3, 1H → 2H; a
+/// hockey 3RD → OT), or '' when it can't be told.
+String _nextTimingTag(CaptionV2Controller controller, String tag) {
+  if (tag == '1H') return '2H';
+  if (tag.startsWith('Q')) {
+    final n = int.tryParse(tag.substring(1));
+    return n == null || n >= 4 ? (n == 4 ? 'OT' : '') : 'Q${n + 1}';
+  }
+  final m = RegExp(r'^(\d+)(ST|ND|RD|TH)$').firstMatch(tag);
+  if (m == null) return '';
+  final n = int.parse(m.group(1)!);
+  if (controller.timingUnitTitle == 'Period' && n >= 3) {
+    return n == 3 ? 'OT' : '';
+  }
+  return _thumbOrdinal(n + 1).toUpperCase();
+}
+
+String _thumbTimingTitle(CaptionV2Controller controller, String tag) {
+  switch (tag) {
+    case 'PRE':
+      return 'Pre-game';
+    case 'POST':
+      return 'Post-game';
+    case 'OT':
+      return 'Overtime';
+    case 'ET':
+      return 'Extra time';
+    case '1H':
+      return '1st half';
+    case '2H':
+      return '2nd half';
+  }
+  if (tag.startsWith('Q')) {
+    final n = int.tryParse(tag.substring(1));
+    if (n != null) return '${_thumbOrdinal(n)} quarter';
+  }
+  final unit = controller.timingUnitTitle.toLowerCase();
+  return '${tag.toLowerCase()} ${unit == 'qtr' ? 'quarter' : unit}';
+}
+
+/// Thumbs split into sections. With game timing in the caption style,
+/// sections follow the timing in your saved captions (photos without one
+/// join the captioned photo shot before them). Otherwise, or before any
+/// caption carries timing, photos shot close together form a section.
+List<ThumbGroup> captionThumbGroups(
+  CaptionV2Controller controller,
+  List<String> paths, {
+  bool descending = false,
+}) {
+  final timed = <String>[];
+  final untimed = <String>[];
+  for (final path in paths) {
+    (controller.captureByPath[path] == null ? untimed : timed).add(path);
+  }
+  timed.sort(
+    (a, b) =>
+        controller.captureByPath[a]!.compareTo(controller.captureByPath[b]!),
+  );
+  untimed.sort((a, b) => p.basename(a).compareTo(p.basename(b)));
+
+  final groups = <ThumbGroup>[];
+  var byTiming = false;
+  if (captionGroupsByTiming(controller) && timed.isNotEmpty) {
+    final tags = CaptionV2Controller.monotoneTimingTags([
+      for (final path in timed) controller.photoTimingTag(path),
+    ]);
+    final firstKnown = tags.firstWhere((t) => t != null, orElse: () => null);
+    if (firstKnown != null) {
+      byTiming = true;
+      var carry = firstKnown;
+      ThumbGroup? run;
+      for (var i = 0; i < timed.length; i++) {
+        final own = tags[i];
+        if (own != null) carry = own;
+        if (run == null || run.key != carry) {
+          run = ThumbGroup(
+              key: carry, title: _thumbTimingTitle(controller, carry));
+          groups.add(run);
+        }
+        run.paths.add(timed[i]);
+        if (own != null) run.captions++;
+      }
+    }
+  }
+  if (!byTiming) {
+    ThumbGroup? run;
+    DateTime? prev;
+    for (final path in timed) {
+      final at = controller.captureByPath[path]!;
+      if (run == null || at.difference(prev!) > _kThumbChunkGap) {
+        run = ThumbGroup(key: 'chunk-${groups.length}', title: '');
+        groups.add(run);
+      }
+      run.paths.add(path);
+      prev = at;
+    }
+    for (final g in groups) {
+      final from = controller.captureByPath[g.paths.first]!;
+      final to = controller.captureByPath[g.paths.last]!;
+      String clock(DateTime t, {bool meridiem = true}) {
+        final h = t.hour % 12 == 0 ? 12 : t.hour % 12;
+        final m = t.minute.toString().padLeft(2, '0');
+        return meridiem ? '$h:$m ${t.hour < 12 ? 'AM' : 'PM'}' : '$h:$m';
+      }
+
+      final a = clock(from);
+      final b = clock(to);
+      final sameHalf = (from.hour < 12) == (to.hour < 12);
+      g.title =
+          a == b ? a : '${sameHalf ? clock(from, meridiem: false) : a} – $b';
+    }
+  }
+  if (untimed.isNotEmpty) {
+    groups.add(
+      ThumbGroup(key: 'untimed', title: 'No capture time')
+        ..paths.addAll(untimed),
+    );
+  }
+  if (descending) {
+    for (final g in groups) {
+      final reversed = g.paths.reversed.toList();
+      g.paths
+        ..clear()
+        ..addAll(reversed);
+    }
+    return groups.reversed.toList();
+  }
+  return groups;
+}
+
+Widget captionThumbGroupHeader(
+  ThumbGroup g, {
+  required bool byTiming,
+  required FfTokens tokens,
+  double inset = _kThumbGridPad + 2,
+  double scale = 1,
+}) {
+  // Bigger views scale the header up and give it more weight.
+  final big = scale > 1;
+  final count = g.paths.length;
+  final detail = [
+    '$count photo${count == 1 ? '' : 's'}',
+    if (byTiming)
+      g.captions == 0
+          ? 'no timed captions'
+          : 'from ${g.captions} caption${g.captions == 1 ? '' : 's'}',
+  ].join(' · ');
+  return SizedBox(
+    height: kThumbGroupHeaderHeight * scale,
+    child: Padding(
+      padding: EdgeInsets.fromLTRB(inset, 8 * scale, 6, 4 * scale),
+      child: Row(
+        children: [
+          Text(
+            byTiming ? g.title.toUpperCase() : g.title,
+            style: byTiming
+                ? TextStyle(
+                    fontFamily: FfTokens.fontFamily,
+                    fontSize: 10.5 * scale,
+                    fontWeight: big ? FontWeight.w800 : FontWeight.w700,
+                    letterSpacing: 1.1 * scale,
+                    color: big ? tokens.text : tokens.textSecondary,
+                  )
+                : tokens.monoMetaStyle.copyWith(
+                    fontSize: 10.5 * scale,
+                    fontWeight: big ? FontWeight.w700 : FontWeight.w600,
+                    color: big ? tokens.text : tokens.textSecondary,
+                  ),
+          ),
+          SizedBox(width: 8 * scale),
+          Expanded(
+            child: Container(
+              height: big ? 1.5 : 1,
+              color: Colors.white.withValues(alpha: big ? 0.16 : 0.07),
+            ),
+          ),
+          SizedBox(width: 8 * scale),
+          Tooltip(
+            message: byTiming
+                ? 'Grouped by the timing in your captions. Photos without a '
+                    'caption join the captioned photo shot before them.'
+                : 'Photos shot within 8 minutes of each other.',
+            waitDuration: const Duration(milliseconds: 500),
+            child: Text(
+              detail,
+              style: TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 10.5 * (big ? 1.25 : 1),
+                fontWeight: big ? FontWeight.w500 : FontWeight.w400,
+                color: big ? tokens.textSecondary : tokens.textTertiary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+/// Scrubber under the grid: every photo on capture time, labelled with
+/// the game timing your captions state when the caption style uses it.
+Widget captionThumbTimeline({
+  required CaptionV2Controller controller,
+  required FfTokens tokens,
+  required ValueChanged<String> onPick,
+  ValueChanged<bool>? onHoverChanged,
+}) {
+  final shots = <({String path, DateTime at})>[];
+  for (final path in controller.imagePaths) {
+    final at = controller.captureByPath[path];
+    if (at != null) shots.add((path: path, at: at));
+  }
+  if (shots.length < 2) return const SizedBox.shrink();
+  shots.sort((a, b) => a.at.compareTo(b.at));
+  final start = shots.first.at;
+  final span = shots.last.at.difference(start).inMilliseconds;
+  if (span <= 0) return const SizedBox.shrink();
+  // Long stretches with no shots (intermissions, warm-up lulls) shrink to a
+  // short slot so the bar spends its width where photos are.
+  const fullGapMs = 60000;
+  final pos = <double>[0];
+  for (var i = 1; i < shots.length; i++) {
+    final gap = shots[i].at.difference(shots[i - 1].at).inMilliseconds;
+    final scaled = gap <= fullGapMs
+        ? gap.toDouble()
+        : fullGapMs + (gap - fullGapMs) * 0.02;
+    pos.add(pos.last + scaled);
+  }
+  final total = pos.last <= 0 ? 1.0 : pos.last;
+  double frac(DateTime at) {
+    var lo = 0;
+    var hi = shots.length - 1;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (shots[mid].at.isBefore(at)) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return pos[lo] / total;
+  }
+
+  final conflicts = controller.timingOrderConflicts();
+  final ticks = [
+    for (final s in shots)
+      (
+        path: s.path,
+        at: s.at,
+        x: frac(s.at),
+        conflict: conflicts.containsKey(s.path),
+        state: controller.sentImages.contains(s.path)
+            ? FrameState.sent
+            : controller.isFloCaptioned(s.path)
+                ? FrameState.saved
+                : FrameState.todo,
+      ),
+  ];
+
+  final sections = <({double from, double to, String label})>[];
+  if (captionGroupsByTiming(controller)) {
+    final groups = captionThumbGroups(controller, controller.imagePaths);
+    if (groups.any((g) => g.captions > 0)) {
+      for (final g in groups) {
+        if (g.key == 'untimed' || g.key.startsWith('chunk-')) continue;
+        // Photos not captioned yet carry the period before them. Past the
+        // last captioned photo, a long break (an intermission) starts the
+        // next period, so the bar shows the whole game, not just the
+        // periods captioned so far.
+        var lastOwn = 0;
+        for (var i = 0; i < g.paths.length; i++) {
+          if (controller.photoTimingTag(g.paths[i]) != null) lastOwn = i;
+        }
+        var label = g.key;
+        var from = 0;
+        for (var i = 1; i <= g.paths.length; i++) {
+          final end = i == g.paths.length;
+          if (!end && i <= lastOwn) continue;
+          final prevAt = controller.captureByPath[g.paths[i - 1]];
+          final at = end ? null : controller.captureByPath[g.paths[i]];
+          if (!end &&
+              (prevAt == null ||
+                  at == null ||
+                  at.difference(prevAt) <= _kIntermissionGap)) {
+            continue;
+          }
+          final a = controller.captureByPath[g.paths[from]];
+          if (a != null && prevAt != null) {
+            sections.add((from: frac(a), to: frac(prevAt), label: label));
+          }
+          from = i;
+          label = _nextTimingTag(controller, label);
+        }
+      }
+    }
+  }
+
+  final current = controller.currentPath;
+  final currentAt = current == null ? null : controller.captureByPath[current];
+
+  return _GameTimeline(
+    tokens: tokens,
+    start: start,
+    end: shots.last.at,
+    ticks: ticks,
+    sections: sections,
+    playhead: currentAt == null ? null : frac(currentAt).clamp(0.0, 1.0),
+    currentIndex: current == null
+        ? null
+        : (() {
+            final i = ticks.indexWhere((t) => t.path == current);
+            return i < 0 ? null : i;
+          })(),
+    onHoverChanged: onHoverChanged,
+    onPick: onPick,
+  );
+}
+
+class ThumbGroup {
+  ThumbGroup({required this.key, required this.title});
+  final String key;
+  String title;
+  final List<String> paths = [];
+
+  /// Captions in this group that carried timing (game-timing groups).
+  int captions = 0;
+}
+
+/// All / Grouped switch in the thumbnail toolbar.
 class _ThumbnailToolbar extends StatelessWidget {
   const _ThumbnailToolbar({
+    this.split = 0,
     required this.tokens,
+    required this.story,
+    required this.onStoryChanged,
+    required this.onSearch,
+    required this.search,
     required this.sort,
     required this.scope,
     required this.visibleCount,
@@ -2949,11 +5189,23 @@ class _ThumbnailToolbar extends StatelessWidget {
     required this.onScopeChanged,
     required this.onRefresh,
     required this.onOpenOverview,
+    this.showOverviewButton = true,
     required this.onSmaller,
     required this.onLarger,
   });
 
   final FfTokens tokens;
+
+  /// 0 = one toolbar row; 1 = header (switch, sort, filter);
+  /// 2 = footer (grouping, search, size, overview).
+  final int split;
+
+  /// Grid | Story switch; Story swaps the sort / filter / size controls for
+  /// the caption search field.
+  final bool story;
+  final ValueChanged<bool> onStoryChanged;
+  final VoidCallback onSearch;
+  final Widget search;
   final _BrowseSort sort;
   final _BrowseScope scope;
   final int visibleCount;
@@ -2967,54 +5219,112 @@ class _ThumbnailToolbar extends StatelessWidget {
   final ValueChanged<_BrowseScope> onScopeChanged;
   final VoidCallback onRefresh;
   final VoidCallback onOpenOverview;
+  final bool showOverviewButton;
   final VoidCallback? onSmaller;
   final VoidCallback? onLarger;
 
   @override
   Widget build(BuildContext context) {
-    final iconOnly = MediaQuery.sizeOf(context).width < 1100;
+    return LayoutBuilder(
+      builder: (context, constraints) => _build(context, constraints.maxWidth),
+    );
+  }
+
+  Widget _build(BuildContext context, double width) {
+    if (split != 0) return _buildSplit(context, width);
+    // Narrow panel (e.g. beside the photo in the Firebar layout): sort and
+    // filter go to icons, and below ~360px the −/+ size buttons give way.
+    final iconOnly = MediaQuery.sizeOf(context).width < 1100 || width < 420;
+    final tight = width < 360;
+    // Narrow panel: the Grid / Story switch goes to icons and the search
+    // button gives way (⌘F still opens search).
+    final compact = width < 470;
+    final storySwitch = GridStorySwitch(
+      story: story,
+      tokens: tokens,
+      onChanged: onStoryChanged,
+      compact: compact && !story,
+    );
+    if (story) {
+      return Container(
+        padding: const EdgeInsets.fromLTRB(7, 6, 7, 6),
+        child: Row(
+          children: [
+            storySwitch,
+            const SizedBox(width: 8),
+            Expanded(child: search),
+            const SizedBox(width: 6),
+            _ToolbarWell(
+              children: [
+                _ThumbnailSizeButton(
+                  icon: PhosphorIconsRegular.arrowsOutSimple,
+                  tooltip: 'Open Story larger',
+                  tokens: tokens,
+                  onTap: onOpenOverview,
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
     return Container(
-      padding: const EdgeInsets.fromLTRB(8, 5, 6, 5),
+      padding: const EdgeInsets.fromLTRB(7, 6, 7, 6),
       child: Row(
         children: [
-          _ThumbnailMenuTitle(label: 'Sort:', tokens: tokens),
+          storySwitch,
           const SizedBox(width: 6),
-          _ThumbnailSortDropdown(
-            tokens: tokens,
-            sort: sort,
-            iconOnly: iconOnly,
-            onChanged: onSortChanged,
-          ),
-          const SizedBox(width: 10),
-          _ThumbnailMenuTitle(label: 'Filter:', tokens: tokens),
-          const SizedBox(width: 6),
-          _ThumbnailScopeDropdown(
-            tokens: tokens,
-            scope: scope,
-            totalCount: totalCount,
-            captionedCount: captionedCount,
-            sentCount: sentCount,
-            iconOnly: iconOnly,
-            onChanged: onScopeChanged,
+          _ToolbarWell(
+            children: [
+              _ThumbnailSortDropdown(
+                tokens: tokens,
+                sort: sort,
+                iconOnly: iconOnly,
+                onChanged: onSortChanged,
+              ),
+              const _WellDivider(),
+              _ThumbnailScopeDropdown(
+                tokens: tokens,
+                scope: scope,
+                totalCount: totalCount,
+                captionedCount: captionedCount,
+                sentCount: sentCount,
+                iconOnly: iconOnly,
+                onChanged: onScopeChanged,
+              ),
+            ],
           ),
           const Spacer(),
-          _ThumbnailSizeButton(
-            icon: PhosphorIconsRegular.minus,
-            tooltip: 'Smaller',
-            tokens: tokens,
-            onTap: onSmaller,
-          ),
-          _ThumbnailSizeButton(
-            icon: PhosphorIconsRegular.plus,
-            tooltip: 'Larger',
-            tokens: tokens,
-            onTap: onLarger,
-          ),
-          _ThumbnailSizeButton(
-            icon: PhosphorIconsRegular.arrowsOutSimple,
-            tooltip: 'Open larger thumbnails',
-            tokens: tokens,
-            onTap: onOpenOverview,
+          _ToolbarWell(
+            children: [
+              if (!compact)
+                _ThumbnailSizeButton(
+                  icon: kStorySearchIcon,
+                  tooltip: 'Search captions (⌘F)',
+                  tokens: tokens,
+                  onTap: onSearch,
+                ),
+              if (!tight) ...[
+                _ThumbnailSizeButton(
+                  icon: PhosphorIconsRegular.minus,
+                  tooltip: 'Smaller',
+                  tokens: tokens,
+                  onTap: onSmaller,
+                ),
+                _ThumbnailSizeButton(
+                  icon: PhosphorIconsRegular.plus,
+                  tooltip: 'Larger',
+                  tokens: tokens,
+                  onTap: onLarger,
+                ),
+              ],
+              _ThumbnailSizeButton(
+                icon: PhosphorIconsRegular.arrowsOutSimple,
+                tooltip: 'Open larger thumbnails',
+                tokens: tokens,
+                onTap: onOpenOverview,
+              ),
+            ],
           ),
         ],
       ),
@@ -3022,88 +5332,335 @@ class _ThumbnailToolbar extends StatelessWidget {
   }
 }
 
-class _ThumbnailMenuTitle extends StatelessWidget {
-  const _ThumbnailMenuTitle({
-    required this.label,
-    required this.tokens,
-  });
+extension on _ThumbnailToolbar {
+  /// Header / footer bars sized like the photo's (≈44 / 50px), so the two
+  /// panels line up side by side in the Firebar layout.
+  Widget _buildSplit(BuildContext context, double width) {
+    final header = split == 1;
+    final iconOnly = width < 300;
+    final storySwitch = GridStorySwitch(
+      story: story,
+      tokens: tokens,
+      onChanged: onStoryChanged,
+      compact: width < 340 && !story,
+    );
+    Widget scopeDropdown() => _ThumbnailScopeDropdown(
+          tokens: tokens,
+          scope: scope,
+          totalCount: totalCount,
+          captionedCount: captionedCount,
+          sentCount: sentCount,
+          iconOnly: iconOnly,
+          onChanged: onScopeChanged,
+        );
+    Widget overview() => _ThumbnailSizeButton(
+          icon: PhosphorIconsRegular.arrowsOutSimple,
+          tooltip: 'Open larger thumbnails',
+          tokens: tokens,
+          onTap: onOpenOverview,
+        );
+    final List<Widget> children;
+    if (header) {
+      // Story keeps shooting order (its time headings follow it), so only
+      // the filter applies there.
+      children = story
+          ? [
+              storySwitch,
+              const Spacer(),
+              _ToolbarWell(children: [scopeDropdown()]),
+            ]
+          : [
+              storySwitch,
+              const Spacer(),
+              _ToolbarWell(
+                children: [
+                  _ThumbnailSortDropdown(
+                    tokens: tokens,
+                    sort: sort,
+                    iconOnly: iconOnly,
+                    onChanged: onSortChanged,
+                  ),
+                  const _WellDivider(),
+                  scopeDropdown(),
+                ],
+              ),
+            ];
+    } else {
+      children = story
+          ? [
+              Expanded(child: search),
+              if (showOverviewButton) ...[
+                const SizedBox(width: 8),
+                _ToolbarWell(children: [overview()]),
+              ],
+            ]
+          : [
+              Expanded(child: search),
+              const SizedBox(width: 8),
+              _ToolbarWell(
+                children: [
+                  _ThumbnailSizeButton(
+                    icon: PhosphorIconsRegular.minus,
+                    tooltip: 'Smaller',
+                    tokens: tokens,
+                    onTap: onSmaller,
+                  ),
+                  _ThumbnailSizeButton(
+                    icon: PhosphorIconsRegular.plus,
+                    tooltip: 'Larger',
+                    tokens: tokens,
+                    onTap: onLarger,
+                  ),
+                  if (showOverviewButton) ...[
+                    const _WellDivider(),
+                    overview(),
+                  ],
+                ],
+              ),
+            ];
+    }
+    const side = BorderSide(color: FfTokens.glassLine);
+    return Container(
+      height: header ? 44 : 50,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        color: FfTokens.glassBar,
+        border: header ? Border(bottom: side) : Border(top: side),
+      ),
+      child: Row(children: children),
+    );
+  }
+}
 
-  final String label;
-  final FfTokens tokens;
+/// Dark recessed well grouping small icon buttons (matches the
+/// All / Grouped switch).
+class _ToolbarWell extends StatelessWidget {
+  const _ToolbarWell({required this.children});
+
+  final List<Widget> children;
 
   @override
   Widget build(BuildContext context) {
-    return Text(
-      label,
-      softWrap: false,
-      style: TextStyle(
-        color: tokens.textSecondary,
-        fontSize: 12,
-        fontWeight: FontWeight.w500,
-        height: 1.1,
+    return Container(
+      height: 24,
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0C0E11),
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: children),
+    );
+  }
+}
+
+/// Hairline between button groups inside a [_ToolbarWell].
+class _WellDivider extends StatelessWidget {
+  const _WellDivider();
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: 1,
+        height: 12,
+        margin: const EdgeInsets.symmetric(horizontal: 3),
+        color: Colors.white.withValues(alpha: 0.09),
+      );
+}
+
+/// Dropdown segment that sits in a [_ToolbarWell] (sort, filter): ghost
+/// until hovered, accent-tinted when [active] (a filter narrowing the grid).
+class _WellDropSegment extends StatefulWidget {
+  const _WellDropSegment({
+    required this.tokens,
+    required this.icon,
+    required this.onTap,
+    this.label,
+    this.count,
+    this.active = false,
+  });
+
+  final FfTokens tokens;
+  final IconData icon;
+  final VoidCallback onTap;
+  final String? label;
+  final String? count;
+  final bool active;
+
+  @override
+  State<_WellDropSegment> createState() => _WellDropSegmentState();
+}
+
+class _WellDropSegmentState extends State<_WellDropSegment> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.tokens;
+    final active = widget.active;
+    final fg = active || _hover ? t.text : t.textSecondary;
+    final accentish = active ? t.accent : null;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          height: 20,
+          padding: const EdgeInsets.fromLTRB(7, 0, 6, 0),
+          decoration: BoxDecoration(
+            color: active
+                ? t.accent.withValues(alpha: _hover ? 0.24 : 0.16)
+                : (_hover ? const Color(0xFF262A30) : Colors.transparent),
+            borderRadius: BorderRadius.circular(5),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              PhosphorIcon(widget.icon, size: 13, color: accentish ?? fg),
+              if (widget.label != null) ...[
+                const SizedBox(width: 6),
+                Text(
+                  widget.label!,
+                  softWrap: false,
+                  style: TextStyle(
+                    fontFamily: FfTokens.fontFamily,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    height: 1.1,
+                    color: fg,
+                  ),
+                ),
+              ],
+              if (widget.count != null) ...[
+                const SizedBox(width: 5),
+                Text(
+                  widget.count!,
+                  softWrap: false,
+                  style: TextStyle(
+                    fontFamily: FfTokens.fontFamily,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w500,
+                    height: 1.1,
+                    color: accentish ?? t.textTertiary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+              const SizedBox(width: 5),
+              PhosphorIcon(
+                PhosphorIconsBold.caretDown,
+                size: 8,
+                color: accentish ?? t.textTertiary,
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
 }
 
-class _ThumbnailMenuButton extends StatelessWidget {
-  const _ThumbnailMenuButton({
-    required this.tokens,
-    required this.onTap,
-    this.label,
-    this.leading,
-    this.tooltip,
+/// Recessed well for browse controls, shared with other layouts.
+class BrowseWell extends StatelessWidget {
+  const BrowseWell({super.key, required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => _ToolbarWell(children: children);
+}
+
+/// Hairline between controls in a [BrowseWell].
+class BrowseWellDivider extends StatelessWidget {
+  const BrowseWellDivider({super.key});
+
+  @override
+  Widget build(BuildContext context) => const _WellDivider();
+}
+
+/// Sort / filter dropdown in the thumbnail-panel style, for any layout:
+/// icon, short label, optional count, caret; opens a menu of [options].
+class BrowseDropdown<T> extends StatelessWidget {
+  const BrowseDropdown({
+    super.key,
+    required this.value,
+    required this.options,
+    required this.icon,
+    required this.label,
+    required this.onChanged,
+    this.menuLabel,
+    this.count,
+    this.active = false,
+    this.menuWidth = 210,
   });
 
-  final FfTokens tokens;
-  final VoidCallback onTap;
-  final String? label;
-  final Widget? leading;
-  final String? tooltip;
+  final T value;
+  final List<T> options;
+  final IconData icon;
+
+  /// Short label shown on the control.
+  final String Function(T) label;
+
+  /// Longer label in the menu (defaults to [label]).
+  final String Function(T)? menuLabel;
+
+  /// Count beside the label and beside each menu row.
+  final int Function(T)? count;
+  final bool active;
+  final double menuWidth;
+  final ValueChanged<T> onChanged;
+
+  Future<void> _open(BuildContext context) async {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final origin = box.localToGlobal(Offset.zero);
+    final named = menuLabel ?? label;
+    final counted = count;
+    final picked = await showFfMenu<T>(
+      context: context,
+      anchorGlobal: origin & box.size,
+      width: menuWidth,
+      choices: [
+        for (final option in options)
+          FfMenuChoice<T>(
+            value: option,
+            selected: option == value,
+            child: Text(named(option)),
+            trailingBuilder: counted == null
+                ? null
+                : (context, close) => Text(
+                      '${counted(option)}',
+                      style: TextStyle(
+                        fontFamily: FfTokens.fontFamily,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: option == value
+                            ? FfTokens.sessionTx
+                            : FfTokens.sessionT3,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+          ),
+      ],
+    );
+    final picked0 = picked?.value;
+    if (picked0 == null) return;
+    onChanged(picked0 as T);
+  }
 
   @override
   Widget build(BuildContext context) {
-    final button = InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(6),
-      child: Container(
-        height: 24,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: tokens.sunken,
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (leading != null) ...[
-              leading!,
-              if (label != null) const SizedBox(width: 6),
-            ],
-            if (label != null)
-              Text(
-                label!,
-                softWrap: false,
-                style: TextStyle(
-                  color: tokens.textSecondary,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  height: 1.1,
-                ),
-              ),
-            if (label != null) const SizedBox(width: 4),
-            PhosphorIcon(
-              PhosphorIconsRegular.caretDown,
-              size: 12,
-              color: tokens.textSecondary,
-            ),
-          ],
-        ),
-      ),
+    final t = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
+    return _WellDropSegment(
+      tokens: t,
+      icon: icon,
+      label: label(value),
+      count: count == null ? null : '${count!(value)}',
+      active: active,
+      onTap: () => _open(context),
     );
-    if (tooltip == null) return button;
-    return Tooltip(message: tooltip!, child: button);
   }
 }
 
@@ -3123,13 +5680,13 @@ class _ThumbnailSortDropdown extends StatelessWidget {
   String _label(_BrowseSort value) {
     switch (value) {
       case _BrowseSort.captureAscending:
-        return 'Earliest first';
+        return 'Earliest';
       case _BrowseSort.captureDescending:
-        return 'Latest first';
+        return 'Latest';
       case _BrowseSort.filenameAscending:
-        return 'Name A–Z';
+        return 'A–Z';
       case _BrowseSort.filenameDescending:
-        return 'Name Z–A';
+        return 'Z–A';
     }
   }
 
@@ -3170,17 +5727,14 @@ class _ThumbnailSortDropdown extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return _ThumbnailMenuButton(
+    return _WellDropSegment(
       tokens: tokens,
-      tooltip: 'Sort thumbnails',
       label: iconOnly ? null : _label(sort),
-      leading: iconOnly
-          ? PhosphorIcon(
-              PhosphorIconsRegular.sortAscending,
-              size: 14,
-              color: tokens.textSecondary,
-            )
-          : null,
+      icon: switch (sort) {
+        _BrowseSort.captureAscending => PhosphorIconsRegular.sortAscending,
+        _BrowseSort.captureDescending => PhosphorIconsRegular.sortDescending,
+        _ => PhosphorIconsRegular.textAa,
+      },
       onTap: () => _openMenu(context),
     );
   }
@@ -3304,9 +5858,11 @@ class _ThumbnailScopeDropdownState extends State<_ThumbnailScopeDropdown> {
     return Focus(
       focusNode: _focusNode,
       onKeyEvent: _handleKey,
-      child: _ThumbnailMenuButton(
+      child: _WellDropSegment(
         tokens: tokens,
-        tooltip: 'Choose thumbnail scope',
+        icon: PhosphorIconsRegular.funnelSimple,
+        count: '${_count(widget.scope)}',
+        active: widget.scope != _BrowseScope.all,
         label: widget.iconOnly ? null : _label(widget.scope),
         onTap: () {
           _focusNode.requestFocus();
@@ -3764,17 +6320,66 @@ class _ThumbnailSizeButton extends StatelessWidget {
   final VoidCallback? onTap;
 
   @override
+  Widget build(BuildContext context) => _ToolbarIconButton(
+        icon: icon,
+        tooltip: tooltip,
+        tokens: tokens,
+        onTap: onTap,
+      );
+}
+
+class _ToolbarIconButton extends StatefulWidget {
+  const _ToolbarIconButton({
+    required this.icon,
+    required this.tooltip,
+    required this.tokens,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final FfTokens tokens;
+  final VoidCallback? onTap;
+
+  @override
+  State<_ToolbarIconButton> createState() => _ToolbarIconButtonState();
+}
+
+class _ToolbarIconButtonState extends State<_ToolbarIconButton> {
+  bool _hover = false;
+
+  @override
   Widget build(BuildContext context) {
+    final t = widget.tokens;
+    final enabled = widget.onTap != null;
+    final hot = _hover && enabled;
     return Tooltip(
-      message: tooltip,
-      child: Opacity(
-        opacity: onTap == null ? 0.35 : 1,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(5),
-          child: Padding(
-            padding: const EdgeInsets.all(2),
-            child: PhosphorIcon(icon, size: 13, color: tokens.textSecondary),
+      message: widget.tooltip,
+      waitDuration: const Duration(milliseconds: 400),
+      child: MouseRegion(
+        cursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            width: 24,
+            height: 20,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: hot ? const Color(0xFF262A30) : Colors.transparent,
+              borderRadius: BorderRadius.circular(5),
+            ),
+            child: PhosphorIcon(
+              widget.icon,
+              size: 13,
+              color: !enabled
+                  ? t.textTertiary.withValues(alpha: 0.4)
+                  : hot
+                      ? t.text
+                      : t.textSecondary,
+            ),
           ),
         ),
       ),
@@ -3992,9 +6597,7 @@ class MobileFrameBanner extends StatelessWidget {
         final count = paths.isEmpty
             ? ''
             : '${controller.currentIndex + 1} / ${paths.length}';
-        final statusLabel = path == null
-            ? ''
-            : '${controller.currentFileName}';
+        final statusLabel = path == null ? '' : '${controller.currentFileName}';
         final frame = DecoratedBox(
           decoration: BoxDecoration(
             color: t.sunken,

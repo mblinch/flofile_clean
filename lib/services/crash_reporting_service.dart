@@ -203,7 +203,7 @@ class CrashReportingService {
 
     await SentryFlutter.init((options) {
       options.dsn = dsn;
-      options.environment = 'beta';
+      options.environment = _environment;
       options.release = _appVersion;
       options.sendDefaultPii = false;
       options.attachScreenshot = false;
@@ -237,8 +237,16 @@ class CrashReportingService {
 
     _initialized = true;
     if (kDebugMode) {
-      print('[CrashReporting] Sentry initialized (beta).');
+      print('[CrashReporting] Sentry initialized ($_environment).');
     }
+  }
+
+  /// Debug / profile runs (incl. simulators and hot reload) get their own
+  /// environment so they don't mix with real TestFlight / release reports.
+  static String get _environment {
+    if (kDebugMode) return 'debug';
+    if (kProfileMode) return 'profile';
+    return 'beta';
   }
 
   /// Scrub an outbound event: drop user PII and sanitize messages / extras.

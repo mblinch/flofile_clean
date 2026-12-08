@@ -3,6 +3,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 
 import '../services/auth_service.dart';
+import '../services/demo_mode_service.dart';
 import 'photographer_profile_dialog.dart';
 import 'sign_in_screen.dart';
 
@@ -47,6 +48,11 @@ class _AppAuthShellState extends State<AppAuthShell> {
           return SignInScreen(
             onSkipSignIn: () async {
               await AuthService.instance.skipSignIn();
+              if (mounted) setState(() {});
+            },
+            onTryDemo: () async {
+              await AuthService.instance.skipSignIn();
+              await DemoModeService.instance.enable();
               if (mounted) setState(() {});
             },
           );

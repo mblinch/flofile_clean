@@ -10,6 +10,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
   private var jerseyMonitor: Any?
   private var windowControlChannel: FlutterMethodChannel?
   private var filePickerChannel: FlutterMethodChannel?
+  private var updaterChannel: FlutterMethodChannel?
   static var jerseyShortcutsEnabled = true
   static var skipQuitConfirm = false
 
@@ -77,6 +78,28 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
       with: flutterViewController.registrar(forPlugin: "JerseyOcrPlugin"))
     MacAuthKeychainPlugin.register(
       with: flutterViewController.registrar(forPlugin: "MacAuthKeychainPlugin"))
+
+    // Dart drives the "update available" nag; Sparkle still installs.
+    let updater = FlutterMethodChannel(
+      name: "caption_writer/updater",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    updater.setMethodCallHandler { call, result in
+      switch call.method {
+      case "showUpdater":
+        (NSApp.delegate as? AppDelegate)?.checkForUpdates(nil)
+        result(nil)
+      case "setBadge":
+        NSApp.dockTile.badgeLabel = call.arguments as? String
+        result(nil)
+      case "requestAttention":
+        NSApp.requestUserAttention(.informationalRequest)
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    self.updaterChannel = updater
 
     _installJerseyShortcutChannel(flutterViewController)
     _installJerseyEventMonitor()

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../../../services/mlb_api_service.dart';
 import '../../../theme/ff_glow.dart';
+import '../../../theme/ff_panel.dart';
 import '../../../theme/ff_tokens.dart';
 import '../data/caption_v2_controller.dart';
 import '../widgets/custom_name_entry.dart';
@@ -95,10 +96,9 @@ class _RosterColumnState extends State<RosterColumn> {
     CaptionV2Controller c,
     Player player,
   ) async {
-    final teamName =
-        (widget.isHome ? c.homeTeam : c.awayTeam).trim().isEmpty
-            ? (widget.isHome ? c.homeAbbr : c.awayAbbr)
-            : (widget.isHome ? c.homeTeam : c.awayTeam);
+    final teamName = (widget.isHome ? c.homeTeam : c.awayTeam).trim().isEmpty
+        ? (widget.isHome ? c.homeAbbr : c.awayAbbr)
+        : (widget.isHome ? c.homeTeam : c.awayTeam);
     await submitPlayerDataIssueReport(
       context: context,
       teamName: teamName,
@@ -237,179 +237,190 @@ class _RosterColumnState extends State<RosterColumn> {
                 tokens: t,
               )
             : Column(
-          children: [
-            Expanded(
-              child: Listener(
-                onPointerDown: (_) {
-                  _columnFocusNode.requestFocus();
-                  c.setColumnFocus(widget.isHome ? 0 : 2);
-                },
-                child: Column(
-                  children: [
-                    PinnedPlayerBar(
-                        controller: c,
-                        isHome: widget.isHome,
-                        tokens: t,
-                        filter: QuietFilterField(
-                          controller: _filter,
-                          tokens: t,
-                          height: 24,
-                          hideIconWhenFilled: true,
-                          onChanged: (_) => setState(() {}),
-                        ),
-                      ),
-                    _RosterPlayerIssuesBar(
-                        roster: roster,
-                        tokens: t,
-                        onEditPlayer: (player) async {
-                          final result = await showCustomNameEntryDialog(
-                            context: context,
-                            teamLabel: abbr,
-                            title: 'Set jersey number',
-                            confirmLabel: 'Save',
-                            initialName: player.fullName,
-                            initialJersey: player.jerseyNumber,
-                          );
-                          if (!mounted || result == null) return;
-                          final error = c.updatePlayer(
+                children: [
+                  Expanded(
+                    child: Listener(
+                      onPointerDown: (_) {
+                        _columnFocusNode.requestFocus();
+                        c.setColumnFocus(widget.isHome ? 0 : 2);
+                      },
+                      child: Column(
+                        children: [
+                          PinnedPlayerBar(
+                            controller: c,
                             isHome: widget.isHome,
-                            original: player,
-                            fullName: result.name,
-                            jerseyNumber: result.jersey,
-                          );
-                          if (error != null && mounted) {
-                            ScaffoldMessenger.of(context).showTopSnackBar(
-                              SnackBar(
-                                content: Text(error),
-                                duration: const Duration(seconds: 2),
-                              ),
-                            );
-                          }
-                        },
-                      ),
-                    Expanded(
-                      child: LayoutBuilder(
-                        builder: (context, constraints) {
-                    if (filtered.isEmpty) {
-                      return Center(
-                        child: FfGlow(
-                          glowW: 240,
-                          glowH: 150,
-                          child: Text(
-                            q.isNotEmpty ? 'No match' : 'No players',
-                            style: t.metaStyle.copyWith(
-                              color: q.isNotEmpty
-                                  ? t.text.withValues(alpha: 0.34)
-                                  : null,
+                            tokens: t,
+                            filter: QuietFilterField(
+                              controller: _filter,
+                              tokens: t,
+                              height: 24,
+                              hideIconWhenFilled: true,
+                              onChanged: (_) => setState(() {}),
                             ),
                           ),
-                        ),
-                      );
-                    }
-
-                    if (_viewMode == RosterViewMode.wheel) {
-                      return _PlayerWheel(
-                        players: filtered,
-                        controller: c,
-                        isHome: widget.isHome,
-                      );
-                    }
-
-                    // Fit the complete roster whenever a readable row height can
-                    // do so. Only retain scrolling on exceptionally short windows.
-                    final isMobile = MediaQuery.sizeOf(context).width < 1100;
-                    final minRowHeight = isMobile ? 28.0 : 24.0;
-                    // When the roster fits, let each row use the leftover
-                    // height so names can grow instead of sitting in a gap.
-                    final maxRowHeight = isMobile ? 56.0 : 48.0;
-                    final fittedHeight =
-                        (constraints.maxHeight / filtered.length)
-                            .clamp(minRowHeight, maxRowHeight);
-                    final allFit = fittedHeight * filtered.length <=
-                        constraints.maxHeight + 0.5;
-                    return ListView.builder(
-                      controller: _scrollController,
-                      itemCount: filtered.length,
-                      itemExtent: fittedHeight,
-                      physics: allFit
-                          ? const NeverScrollableScrollPhysics()
-                          : const ClampingScrollPhysics(),
-                      itemBuilder: (context, i) {
-                        final pl = filtered[i];
-                        final selected = c.isPlayerSelected(
-                          pl,
-                          isHome: widget.isHome,
-                        );
-                        final selectedRowIndex = c.selectedPlayers.indexWhere(
-                            (row) =>
-                                row.isHome == widget.isHome &&
-                                row.player.fullName == pl.fullName &&
-                                row.player.jerseyNumber == pl.jerseyNumber);
-                        final isOpponent = selectedRowIndex >= 0 &&
-                            c.selectedPlayers.isNotEmpty &&
-                            c.selectedPlayers.first.isHome != widget.isHome;
-                        final roleIndex = selectedRowIndex < 0
-                            ? 0
-                            : c.selectedPlayers
-                                .take(selectedRowIndex + 1)
-                                .where((row) => row.isHome == widget.isHome)
-                                .length;
-                        final isPrimarySelected = selectedRowIndex == 0 &&
-                            c.selectedPlayers.isNotEmpty;
-                        final jersey = pl.jerseyNumber ?? '—';
-                        final listName = c.playerListName(pl);
-                        final side = widget.isHome ? 'Home' : 'Away';
-                        return PlayerRow(
-                          jersey: jersey,
-                          name: listName,
-                          semanticLabel: '$side $jersey $listName',
-                          selected: selected,
-                          pinned: c.isPlayerPinned(
-                            pl,
-                            isHome: widget.isHome,
-                          ),
-                          highlightQuery: q,
-                          primarySelected: isPrimarySelected,
-                          selectionRole: selected
-                              ? (isOpponent
-                                  ? 'OPP $roleIndex'
-                                  : 'SUBJ $roleIndex')
-                              : null,
-                          height: fittedHeight,
-                          onTap: () => c.selectPlayer(pl, isHome: widget.isHome),
-                          onPinTap: () => c.togglePlayerPin(
-                                pl,
+                          _RosterPlayerIssuesBar(
+                            roster: roster,
+                            tokens: t,
+                            onEditPlayer: (player) async {
+                              final result = await showCustomNameEntryDialog(
+                                context: context,
+                                teamLabel: abbr,
+                                title: 'Set jersey number',
+                                confirmLabel: 'Save',
+                                initialName: player.fullName,
+                                initialJersey: player.jerseyNumber,
+                              );
+                              if (!mounted || result == null) return;
+                              final error = c.updatePlayer(
                                 isHome: widget.isHome,
-                                fromMenu: true,
-                              ),
-                          onGoogleTap: () => openPlayerGoogleSearch(
-                                fullName: pl.fullName,
-                                sportId: c.sport,
-                              ),
-                          onReportTap: () =>
-                              _reportPlayerDataIssue(context, c, pl),
-                          onSecondaryTapDown: (details) => _playerContextMenu(
-                            context,
-                            c,
-                            pl,
-                            details.globalPosition,
+                                original: player,
+                                fullName: result.name,
+                                jerseyNumber: result.jersey,
+                              );
+                              if (error != null && mounted) {
+                                ScaffoldMessenger.of(context).showTopSnackBar(
+                                  SnackBar(
+                                    content: Text(error),
+                                    duration: const Duration(seconds: 2),
+                                  ),
+                                );
+                              }
+                            },
                           ),
-                        );
-                      },
-                    );
-                        },
+                          Expanded(
+                            child: LayoutBuilder(
+                              builder: (context, constraints) {
+                                if (filtered.isEmpty) {
+                                  return Center(
+                                    child: FfGlow(
+                                      glowW: 240,
+                                      glowH: 150,
+                                      child: Text(
+                                        q.isNotEmpty
+                                            ? 'No match'
+                                            : 'No players',
+                                        style: t.metaStyle.copyWith(
+                                          color: q.isNotEmpty
+                                              ? t.text.withValues(alpha: 0.34)
+                                              : null,
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                }
+
+                                if (_viewMode == RosterViewMode.wheel) {
+                                  return _PlayerWheel(
+                                    players: filtered,
+                                    controller: c,
+                                    isHome: widget.isHome,
+                                  );
+                                }
+
+                                // Fit the complete roster whenever a readable row height can
+                                // do so. Only retain scrolling on exceptionally short windows.
+                                final isMobile =
+                                    MediaQuery.sizeOf(context).width < 1100;
+                                final minRowHeight = isMobile ? 28.0 : 24.0;
+                                // When the roster fits, let each row use the leftover
+                                // height so names can grow instead of sitting in a gap.
+                                final maxRowHeight = isMobile ? 56.0 : 48.0;
+                                final fittedHeight =
+                                    (constraints.maxHeight / filtered.length)
+                                        .clamp(minRowHeight, maxRowHeight);
+                                final allFit = fittedHeight * filtered.length <=
+                                    constraints.maxHeight + 0.5;
+                                return ListView.builder(
+                                  controller: _scrollController,
+                                  itemCount: filtered.length,
+                                  itemExtent: fittedHeight,
+                                  physics: allFit
+                                      ? const NeverScrollableScrollPhysics()
+                                      : const ClampingScrollPhysics(),
+                                  itemBuilder: (context, i) {
+                                    final pl = filtered[i];
+                                    final selected = c.isPlayerSelected(
+                                      pl,
+                                      isHome: widget.isHome,
+                                    );
+                                    final selectedRowIndex = c.selectedPlayers
+                                        .indexWhere((row) =>
+                                            row.isHome == widget.isHome &&
+                                            row.player.fullName ==
+                                                pl.fullName &&
+                                            row.player.jerseyNumber ==
+                                                pl.jerseyNumber);
+                                    final isOpponent = selectedRowIndex >= 0 &&
+                                        c.selectedPlayers.isNotEmpty &&
+                                        c.selectedPlayers.first.isHome !=
+                                            widget.isHome;
+                                    final roleIndex = selectedRowIndex < 0
+                                        ? 0
+                                        : c.selectedPlayers
+                                            .take(selectedRowIndex + 1)
+                                            .where((row) =>
+                                                row.isHome == widget.isHome)
+                                            .length;
+                                    final isPrimarySelected =
+                                        selectedRowIndex == 0 &&
+                                            c.selectedPlayers.isNotEmpty;
+                                    final jersey = pl.jerseyNumber ?? '—';
+                                    final listName = c.playerListName(pl);
+                                    final side =
+                                        widget.isHome ? 'Home' : 'Away';
+                                    return PlayerRow(
+                                      jersey: jersey,
+                                      name: listName,
+                                      semanticLabel: '$side $jersey $listName',
+                                      selected: selected,
+                                      pinned: c.isPlayerPinned(
+                                        pl,
+                                        isHome: widget.isHome,
+                                      ),
+                                      highlightQuery: q,
+                                      primarySelected: isPrimarySelected,
+                                      selectionRole: selected
+                                          ? (isOpponent
+                                              ? 'OPP $roleIndex'
+                                              : 'SUBJ $roleIndex')
+                                          : null,
+                                      height: fittedHeight,
+                                      onTap: () => c.selectPlayer(pl,
+                                          isHome: widget.isHome),
+                                      onPinTap: () => c.togglePlayerPin(
+                                        pl,
+                                        isHome: widget.isHome,
+                                        fromMenu: true,
+                                      ),
+                                      onGoogleTap: () => openPlayerGoogleSearch(
+                                        fullName: pl.fullName,
+                                        sportId: c.sport,
+                                      ),
+                                      onReportTap: () => _reportPlayerDataIssue(
+                                          context, c, pl),
+                                      onSecondaryTapDown: (details) =>
+                                          _playerContextMenu(
+                                        context,
+                                        c,
+                                        pl,
+                                        details.globalPosition,
+                                      ),
+                                    );
+                                  },
+                                );
+                              },
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                  RosterAlsoRow(
+                    controller: c,
+                    isHome: widget.isHome,
+                  ),
+                ],
               ),
-            ),
-            RosterAlsoRow(
-              controller: c,
-              isHome: widget.isHome,
-            ),
-          ],
-        ),
       ),
     );
   }
@@ -580,9 +591,8 @@ class _FirebarRosterReference extends StatelessWidget {
       selected: committed,
       pinned: controller.isPlayerPinned(player, isHome: isHome),
       dimmed: dimUnmatched && result == null && !committed,
-      firebarSelected: !committed &&
-          result != null &&
-          result.key == selectedKey,
+      firebarSelected:
+          !committed && result != null && result.key == selectedKey,
       jerseyColor: FfTokens.firebar,
       highlightQuery: highlight,
       height: rowHeight,
@@ -848,7 +858,8 @@ class _PlayerWheelState extends State<_PlayerWheel> {
                               return Semantics(
                                 button: true,
                                 selected: selected,
-                                label: '$side $jersey ${player.fullName}'.trim(),
+                                label:
+                                    '$side $jersey ${player.fullName}'.trim(),
                                 child: GestureDetector(
                                   behavior: HitTestBehavior.opaque,
                                   onTap: () async {
@@ -932,7 +943,8 @@ class _PlayerWheelState extends State<_PlayerWheel> {
                                           ),
                                           if (selected) ...[
                                             const SizedBox(width: 6),
-                                            PhosphorIcon(PhosphorIconsRegular.check,
+                                            PhosphorIcon(
+                                              PhosphorIconsRegular.check,
                                               size: 14,
                                               color: t.accent,
                                             ),
@@ -1046,8 +1058,7 @@ class _RosterHeaderBar extends StatelessWidget {
             tokens: tokens,
             onTap: onSortDirection,
           ),
-          if (onEditRosters != null)
-            PlayerGearMenu(onEditTeam: onEditRosters),
+          if (onEditRosters != null) PlayerGearMenu(onEditTeam: onEditRosters),
         ],
       ),
     );
@@ -1078,8 +1089,7 @@ class _RosterGhostIconState extends State<_RosterGhostIcon> {
 
   @override
   Widget build(BuildContext context) {
-    final color =
-        _hovered ? widget.tokens.text : widget.tokens.textSecondary;
+    final color = _hovered ? widget.tokens.text : widget.tokens.textSecondary;
     return Tooltip(
       message: widget.tooltip,
       waitDuration: const Duration(milliseconds: 400),
@@ -1221,7 +1231,8 @@ class _RosterPlayerIssuesBarState extends State<_RosterPlayerIssuesBar> {
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               child: Row(
                 children: [
-                  PhosphorIcon(PhosphorIconsRegular.warning,
+                  PhosphorIcon(
+                    PhosphorIconsRegular.warning,
                     size: 14,
                     color: t.accent,
                   ),
@@ -1236,7 +1247,9 @@ class _RosterPlayerIssuesBarState extends State<_RosterPlayerIssuesBar> {
                     ),
                   ),
                   Icon(
-                    _expanded ? PhosphorIconsRegular.caretUp : PhosphorIconsRegular.caretDown,
+                    _expanded
+                        ? PhosphorIconsRegular.caretUp
+                        : PhosphorIconsRegular.caretDown,
                     size: 16,
                     color: t.textSecondary,
                   ),
@@ -1309,16 +1322,11 @@ class CaptionV2ColumnCard extends StatelessWidget {
     final t = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
     final outlined = accentOutline || focused;
     // Near-black like Big Picture roster card — chips (#242B32) pop harder.
-    return Container(
-      decoration: BoxDecoration(
-        color: const Color(0xFF0C0F12),
-        borderRadius: BorderRadius.circular(FfTokens.radiusCard),
-        border: Border.all(
-          color: outlined ? FfTokens.nocturneHairline : t.divider,
-          width: 1,
-        ),
-        boxShadow: outlined ? FfTokens.panelGlow() : null,
-      ),
+    return FfPanel(
+      color: const Color(0xFF0C0F12),
+      radius: FfTokens.radiusCard,
+      clipBehavior: Clip.none,
+      elevated: outlined,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

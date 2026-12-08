@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -24,6 +25,66 @@ class CameraIngestBridge {
       MethodChannel('caption_writer/camera_ingest');
 
   static bool get supported => !kIsWeb && Platform.isIOS;
+
+  static final StreamController<ConnectedCamera> _attached =
+      StreamController<ConnectedCamera>.broadcast();
+  static void Function(Object? args)? _onImportProgress;
+  static var _listening = false;
+
+  /// Cameras plugged in while the app runs (once access was granted).
+  static Stream<ConnectedCamera> get attached {
+    _ensureHandler();
+    return _attached.stream;
+  }
+
+  /// One handler for everything native sends: plug-in events and import
+  /// progress (only while [importJpegs] runs).
+  /// The camera plugged in right now (USB, access granted), or null.
+  static final ValueNotifier<ConnectedCamera?> connected =
+      ValueNotifier<ConnectedCamera?>(null);
+
+  static void _setAttached(ConnectedCamera camera) {
+    connected.value = camera;
+    _attached.add(camera);
+  }
+
+  static void _ensureHandler() {
+    if (!supported || _listening) return;
+    _listening = true;
+    _channel.setMethodCallHandler((call) async {
+      switch (call.method) {
+        case 'cameraAttached':
+          final args = call.arguments;
+          if (args is Map) {
+            _setAttached(ConnectedCamera(
+              id: args['id']?.toString() ?? '',
+              name: args['name']?.toString() ?? 'Camera',
+            ));
+          }
+        case 'cameraDetached':
+          final args = call.arguments;
+          final id = args is Map ? args['id']?.toString() : null;
+          if (id == null || connected.value?.id == id) connected.value = null;
+        case 'importProgress':
+          _onImportProgress?.call(call.arguments);
+      }
+      return null;
+    });
+    // A camera plugged in before the app was listening: its event was lost.
+    unawaited(() async {
+      try {
+        final raw =
+            await _channel.invokeMethod<List<dynamic>>('connectedCameras');
+        for (final item in raw ?? const []) {
+          if (item is! Map || connected.value != null) continue;
+          _setAttached(ConnectedCamera(
+            id: item['id']?.toString() ?? '',
+            name: item['name']?.toString() ?? 'Camera',
+          ));
+        }
+      } catch (_) {}
+    }());
+  }
 
   /// Cameras attached right now. Waits up to [timeout] for USB enumeration.
   /// Throws [PlatformException] `denied` when camera access was refused.
@@ -82,13 +143,11 @@ class CameraIngestBridge {
       onOutcome?.call(outcome);
     }
 
-    _channel.setMethodCallHandler((call) async {
-      if (call.method == 'importProgress') {
-        final outcome = CardCopyOutcome.fromNative(call.arguments);
-        if (outcome != null) report(outcome);
-      }
-      return null;
-    });
+    _ensureHandler();
+    _onImportProgress = (args) {
+      final outcome = CardCopyOutcome.fromNative(args);
+      if (outcome != null) report(outcome);
+    };
     try {
       final raw = await _channel.invokeMethod<List<dynamic>>('importJpegs', {
         'destFolder': destFolder,
@@ -109,9 +168,19 @@ class CameraIngestBridge {
         ));
       }
     } finally {
-      _channel.setMethodCallHandler(null);
+      _onImportProgress = null;
     }
     return outcomes;
+  }
+
+  /// Small JPEG preview of a photo from the last [listJpegs].
+  static Future<Uint8List?> thumbnail(String path) async {
+    if (!supported) return null;
+    try {
+      return await _channel.invokeMethod<Uint8List>('thumbnail', {'path': path});
+    } catch (_) {
+      return null;
+    }
   }
 
   static Future<void> release() async {

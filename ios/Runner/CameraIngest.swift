@@ -1,5 +1,6 @@
 import Flutter
 import ImageCaptureCore
+import ImageIO
 import UIKit
 
 /// Imports protected (locked) JPEGs straight off a camera plugged into the
@@ -14,6 +15,9 @@ import UIKit
 /// - `importJpegs` {destFolder, items:[{source, dest}]} → outcomes, plus
 ///   `importProgress` callbacks per file (same shape as the card channel)
 /// - `release` → closes the camera session
+/// - native → Dart `cameraAttached` {id, name} when a camera is plugged in
+///   while the app runs (only once access was granted, so launch never
+///   prompts for it)
 final class CameraIngest: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDelegate {
   static let shared = CameraIngest()
 
@@ -28,6 +32,17 @@ final class CameraIngest: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDeleg
   private var catalogReady = Set<String>()
   /// `camera://…` key → file from the last listing.
   private var filesByKey: [String: ICCameraFile] = [:]
+  /// Cameras already announced via `cameraAttached` (cleared on unplug).
+  private var announced = Set<String>()
+  /// Thumbnails go over the camera's single PTP pipe one at a time, and
+  /// never alongside downloads (that made downloads fail with -9934).
+  private let thumbQueue = DispatchQueue(
+    label: "flofile.cameraIngest.thumbs",
+    qos: .userInitiated
+  )
+  /// Bumped when an import starts; queued thumbnail work then skips.
+  private var thumbGeneration = 0
+  private let thumbLock = NSLock()
   private let importQueue = DispatchQueue(
     label: "flofile.cameraIngest.import",
     qos: .userInitiated
@@ -64,6 +79,25 @@ final class CameraIngest: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDeleg
           let out = self.importJpegs(items: items, destFolder: destFolder, files: files)
           DispatchQueue.main.async { result(out) }
         }
+      case "thumbnail":
+        let path = args?["path"] as? String ?? ""
+        guard let file = self.filesByKey[path] else {
+          result(nil)
+          return
+        }
+        self.thumbnail(of: file) { data in
+          DispatchQueue.main.async {
+            result(data.map { FlutterStandardTypedData(bytes: $0) })
+          }
+        }
+      case "connectedCameras":
+        // No prompt: only report what we may already see.
+        if self.browser.contentsAuthorizationStatus == .authorized {
+          self.startBrowsing()
+          result(self.cameraPayload())
+        } else {
+          result([])
+        }
       case "release":
         self.release()
         result(nil)
@@ -71,6 +105,87 @@ final class CameraIngest: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDeleg
         result(FlutterMethodNotImplemented)
       }
     }
+    // Watch for cameras from launch so plugging one in asks for access (and
+    // then offers an import) right away, on any screen.
+    let status = browser.contentsAuthorizationStatus
+    if status != .denied && status != .restricted {
+      startBrowsing()
+    }
+  }
+
+  /// Preview for the review grid. Reads the head of the file and pulls out
+  /// the EXIF thumbnail every camera JPEG carries; falls back to asking
+  /// ImageCaptureCore for one. Serial on [thumbQueue]; skipped once an
+  /// import has started.
+  private func thumbnail(of file: ICCameraFile, done: @escaping (Data?) -> Void) {
+    thumbLock.lock()
+    let generation = thumbGeneration
+    thumbLock.unlock()
+    thumbQueue.async { [weak self] in
+      guard let self else { return done(nil) }
+      self.thumbLock.lock()
+      let stale = generation != self.thumbGeneration
+      self.thumbLock.unlock()
+      if stale { return done(nil) }
+
+      let headLength = min(file.fileSize > 0 ? file.fileSize : 196_608, 196_608)
+      var head: Data?
+      let readDone = DispatchSemaphore(value: 0)
+      file.requestReadData(atOffset: 0, length: headLength) { data, error in
+        if data == nil {
+          NSLog("CameraIngest: head read failed \(file.name ?? "?") error=\(String(describing: error))")
+        }
+        head = data
+        readDone.signal()
+      }
+      _ = readDone.wait(timeout: .now() + 8)
+      if let head, let thumb = embeddedJpegThumbnail(in: head) {
+        return done(thumb)
+      }
+
+      var fallback: Data?
+      let thumbDone = DispatchSemaphore(value: 0)
+      file.requestThumbnailData(options: [.imageSourceThumbnailMaxPixelSize: 320]) { data, error in
+        if data == nil {
+          NSLog("CameraIngest: thumbnail request failed \(file.name ?? "?") error=\(String(describing: error))")
+        }
+        fallback = data
+        thumbDone.signal()
+      }
+      _ = thumbDone.wait(timeout: .now() + 8)
+      done(fallback)
+    }
+  }
+
+  private func startBrowsing() {
+    guard !browsing else { return }
+    browsing = true
+    enumerated = false
+    browser.start()
+  }
+
+  private func announce(_ camera: ICCameraDevice) {
+    guard camera.transportType == ICDeviceTransport.transportTypeUSB.rawValue,
+      !camera.isAccessRestrictedAppleDevice
+    else { return }
+    let key = self.key(for: camera)
+    guard announced.insert(key).inserted else { return }
+    // First camera ever: iOS asks for access now, not at the first Import.
+    authorize { [weak self] granted in
+      guard let self else { return }
+      guard granted else {
+        self.announced.remove(key)
+        return
+      }
+      self.sendAttached(key: key, name: camera.name ?? "Camera")
+    }
+  }
+
+  private func sendAttached(key: String, name: String) {
+    channel?.invokeMethod(
+      "cameraAttached",
+      arguments: ["id": key, "name": name]
+    )
   }
 
   // MARK: - Discovery
@@ -86,11 +201,7 @@ final class CameraIngest: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDeleg
         ))
         return
       }
-      if !self.browsing {
-        self.browsing = true
-        self.enumerated = false
-        self.browser.start()
-      }
+      self.startBrowsing()
       var answered = false
       let answer: () -> Void = { [weak self] in
         guard let self, !answered else { return }
@@ -220,11 +331,24 @@ final class CameraIngest: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDeleg
     destFolder: String,
     files: [String: ICCameraFile]
   ) -> [[String: Any]] {
+    // Stop queued thumbnails and wait out the one in flight, so downloads
+    // have the camera to themselves.
+    thumbLock.lock()
+    thumbGeneration += 1
+    thumbLock.unlock()
+    thumbQueue.sync {}
+
     var out: [[String: Any]] = []
     for item in items {
       let source = item["source"] as? String ?? ""
       let dest = item["dest"] as? String ?? ""
-      let payload = importOne(source: source, dest: dest, file: files[source])
+      var payload = importOne(source: source, dest: dest, file: files[source])
+      // Cameras sometimes refuse a transfer right after another (-9934
+      // "download failed"); a short pause and a retry usually gets it.
+      for delay in [0.6, 1.5] where payload["ok"] as? Bool != true {
+        Thread.sleep(forTimeInterval: delay)
+        payload = importOne(source: source, dest: dest, file: files[source])
+      }
       out.append(payload)
       DispatchQueue.main.async {
         self.channel?.invokeMethod("importProgress", arguments: payload)
@@ -305,6 +429,7 @@ final class CameraIngest: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDeleg
         self.cameras.append(camera)
       }
       NSLog("CameraIngest: found \(camera.name ?? "?") transport=\(camera.transportType ?? "?")")
+      self.announce(camera)
       if !moreComing { self.fireEnumerated() }
     }
   }
@@ -313,6 +438,9 @@ final class CameraIngest: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDeleg
     DispatchQueue.main.async {
       self.cameras.removeAll { $0 === device }
       let key = self.key(for: device)
+      if self.announced.remove(key) != nil {
+        self.channel?.invokeMethod("cameraDetached", arguments: ["id": key])
+      }
       self.catalogReady.remove(key)
       self.finishOpen(key: key, error: "Camera disconnected")
     }
@@ -384,4 +512,58 @@ final class CameraIngest: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDeleg
   func cameraDevice(_ cameraDevice: ICCameraDevice, shouldGetMetadataOf item: ICCameraItem) -> Bool {
     false
   }
+}
+
+/// The EXIF thumbnail (a small JPEG) inside the first bytes of a camera
+/// JPEG, or nil. Shared with [CardVolumePicker].
+func embeddedJpegThumbnail(in data: Data) -> Data? {
+  let bytes = [UInt8](data)
+  guard bytes.count > 4, bytes[0] == 0xFF, bytes[1] == 0xD8 else { return nil }
+  var start: Int?
+  var i = 2
+  while i + 2 < bytes.count {
+    if bytes[i] == 0xFF, bytes[i + 1] == 0xD8, bytes[i + 2] == 0xFF {
+      start = i
+      break
+    }
+    i += 1
+  }
+  guard let start else { return nil }
+  var j = start + 2
+  while j + 1 < bytes.count {
+    if bytes[j] == 0xFF, bytes[j + 1] == 0xD9 {
+      let thumb = Data(bytes[start...(j + 1)])
+      guard let image = UIImage(data: thumb) else { return nil }
+      return uprightThumbnail(image, orientation: exifOrientation(in: data)) ?? thumb
+    }
+    j += 1
+  }
+  return nil
+}
+
+/// EXIF orientation of the main image (1 = upright) from the file head.
+private func exifOrientation(in head: Data) -> UInt32 {
+  guard let source = CGImageSourceCreateWithData(head as CFData, nil),
+    let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+  else { return 1 }
+  if let value = props[kCGImagePropertyOrientation] as? UInt32 { return value }
+  if let value = props[kCGImagePropertyOrientation] as? Int { return UInt32(value) }
+  return 1
+}
+
+/// The EXIF thumbnail is stored as shot (sensor-up); turn portrait shots
+/// upright so the review grid shows them the right way round.
+private func uprightThumbnail(_ image: UIImage, orientation: UInt32) -> Data? {
+  guard orientation > 1, orientation <= 8, let cg = image.cgImage else { return nil }
+  let map: [UInt32: UIImage.Orientation] = [
+    2: .upMirrored, 3: .down, 4: .downMirrored, 5: .leftMirrored,
+    6: .right, 7: .rightMirrored, 8: .left,
+  ]
+  let oriented = UIImage(cgImage: cg, scale: 1, orientation: map[orientation] ?? .up)
+  let format = UIGraphicsImageRendererFormat()
+  format.scale = 1
+  let upright = UIGraphicsImageRenderer(size: oriented.size, format: format).image { _ in
+    oriented.draw(in: CGRect(origin: .zero, size: oriented.size))
+  }
+  return upright.jpegData(compressionQuality: 0.8)
 }

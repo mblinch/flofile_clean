@@ -96,8 +96,7 @@
                                     <action selector="menuSaveNext:" target="Voe-Tx-rLC" id="ff-file-save-act"/>
                                 </connections>
                             </menuItem>
-                            <menuItem title="Save &amp; Previous" keyEquivalent="&#x000d;" id="ff-file-save-prev">
-                                <modifierMask key="keyEquivalentModifierMask" shift="YES" command="YES"/>
+                            <menuItem title="Save &amp; Previous" id="ff-file-save-prev">
                                 <connections>
                                     <action selector="menuSavePrevious:" target="Voe-Tx-rLC" id="ff-file-save-prev-act"/>
                                 </connections>

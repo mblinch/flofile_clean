@@ -4,6 +4,8 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import '../../../caption_style/getty_editors_note.dart';
 import '../../../services/mac_spell_check_service.dart';
 import '../../../services/preferences_service.dart';
+import '../../../caption_style/caption_frame.dart';
+import '../../../theme/ff_panel.dart';
 import '../../../theme/ff_tokens.dart';
 import '../../../widgets/ff_menu.dart';
 import '../data/caption_v2_controller.dart' show CaptionProvenanceSpan;
@@ -38,6 +40,7 @@ class CaptionStrip extends StatelessWidget {
     required this.chips,
     required this.trailing,
     this.fullCaption,
+    this.captionFrame,
     this.highlightPhrases = const [],
     this.verbHighlightPhrases = const [],
     this.pinnedVerbPhrase,
@@ -105,7 +108,12 @@ class CaptionStrip extends StatelessWidget {
     this.onRevertFileCaption,
     this.subjectName = '',
     this.captionFocusRequest = 0,
+    this.captionIdentity,
   });
+
+  /// Which photo the caption belongs to. When it changes the new caption
+  /// appears at once instead of typing in.
+  final Object? captionIdentity;
 
   /// Static text before the first chip (e.g. "Toronto Blue Jays ").
   final String leading;
@@ -121,6 +129,8 @@ class CaptionStrip extends StatelessWidget {
   final String? fullCaption;
 
   /// Phrases within [fullCaption] drawn in Firebar orange (players).
+  /// Template frame used to dim the dateline / venue / credit.
+  final CaptionFrame? captionFrame;
   final List<String> highlightPhrases;
 
   /// Verb / action phrases drawn in a warmer amber orange.
@@ -256,6 +266,7 @@ class CaptionStrip extends StatelessWidget {
       fillHeight: fillHeight,
       multiWriteCount: multiWriteCount,
       resizeGrip: resizeGrip,
+      characterCount: (fullCaption ?? '').trim().length,
       headerTrailing: onPersonalityChanged == null
           ? null
           : _PersonalityBar(
@@ -339,9 +350,11 @@ class CaptionStrip extends StatelessWidget {
             pinnedVerbPhrase: pinnedVerbPhrase,
             provenanceSpans: provenanceSpans,
             unmatchedTip: unmatchedTip,
+            frame: captionFrame,
             onChanged: onCaptionChanged!,
             onEditingComplete: onCaptionEditingComplete,
             captionFocusRequest: captionFocusRequest,
+            identity: captionIdentity,
           )
         : fullCaption != null && fullCaption!.trim().isNotEmpty
             ? Text.rich(
@@ -370,12 +383,10 @@ class CaptionStrip extends StatelessWidget {
                     _CaptionChip(
                       data: chip,
                       tokens: t,
-                      onTap: onChipTap == null
-                          ? null
-                          : () => onChipTap!(chip.id),
+                      onTap:
+                          onChipTap == null ? null : () => onChipTap!(chip.id),
                     ),
-                  if (trailing.isNotEmpty)
-                    Text(trailing, style: captionStyle),
+                  if (trailing.isNotEmpty) Text(trailing, style: captionStyle),
                 ],
               );
     // Fixed-height box (empty hint and full Getty sentence share the same
@@ -526,9 +537,7 @@ class _CompactCaptionStrip extends StatelessWidget {
                   fontFamily: FfTokens.fontFamily,
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
-                  color: strip.freeformOn
-                      ? tokens.textSecondary
-                      : tokens.text,
+                  color: strip.freeformOn ? tokens.textSecondary : tokens.text,
                   height: 1,
                 ),
               ),
@@ -611,6 +620,7 @@ class _CompactCaptionStrip extends StatelessWidget {
                             onChanged: strip.onCaptionChanged!,
                             onEditingComplete: strip.onCaptionEditingComplete,
                             captionFocusRequest: strip.captionFocusRequest,
+                            identity: strip.captionIdentity,
                           )
                         : Text(
                             text.isEmpty ? strip.captionHint : text,
@@ -648,8 +658,7 @@ class _CompactCaptionStrip extends StatelessWidget {
             inningDisabled: strip.inningDisabled,
             onInningActivate: strip.onInningActivate,
             timingPhraseEnabled: strip.timingPhraseEnabled,
-            onTimingPhraseEnabledChanged:
-                strip.onTimingPhraseEnabledChanged,
+            onTimingPhraseEnabledChanged: strip.onTimingPhraseEnabledChanged,
             preSelected: strip.preSelected,
             postSelected: strip.postSelected,
             onPreTap: strip.onPreTap,
@@ -691,21 +700,27 @@ class _CaptionEditor extends StatefulWidget {
     this.onEditingComplete,
     this.fontSize = 17,
     this.freeform = false,
+    this.frame,
     this.highlightPhrases = const [],
     this.verbHighlightPhrases = const [],
     this.pinnedVerbPhrase,
     this.provenanceSpans = const [],
     this.unmatchedTip,
     this.captionFocusRequest = 0,
+    this.identity,
   });
 
   final String value;
+  final Object? identity;
   final String hintText;
   final FfTokens tokens;
   final double fontSize;
   final bool freeform;
   final ValueChanged<String> onChanged;
   final VoidCallback? onEditingComplete;
+
+  /// The template's fixed text, drawn quieter than the live sentence.
+  final CaptionFrame? frame;
   final List<String> highlightPhrases;
   final List<String> verbHighlightPhrases;
   final String? pinnedVerbPhrase;
@@ -717,9 +732,27 @@ class _CaptionEditor extends StatefulWidget {
   State<_CaptionEditor> createState() => _CaptionEditorState();
 }
 
-class _CaptionEditorState extends State<_CaptionEditor> {
+class _CaptionEditorState extends State<_CaptionEditor>
+    with SingleTickerProviderStateMixin {
   late final TextEditingController _controller;
+
+  /// Characters added by the last outside edit, revealed one by one.
+  ({int start, int end})? _typing;
+  late final AnimationController _typeCtrl = AnimationController(vsync: this)
+    ..addStatusListener((status) {
+      if (status == AnimationStatus.completed && mounted) {
+        setState(() => _typing = null);
+      }
+    });
   final _focusNode = FocusNode(debugLabel: 'Caption editor');
+
+  /// Words that changed on the last outside edit (player/verb pick), and a
+  /// serial that restarts the fade each time.
+  ({int start, int end})? _flash;
+  int _flashSerial = 0;
+
+  /// The flash marks typed-in text (white glow) rather than changed words.
+  bool _flashTyped = false;
 
   @override
   void initState() {
@@ -738,6 +771,24 @@ class _CaptionEditorState extends State<_CaptionEditor> {
   @override
   void didUpdateWidget(covariant _CaptionEditor oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.value != widget.value && !_focusNode.hasFocus) {
+      final inserted = _captionInsertedRange(oldWidget.value, widget.value);
+      _flash = inserted;
+      if (inserted != null) _flashSerial++;
+      _startTyping(
+        oldWidget.identity == widget.identity
+            ? _captionTypedRange(oldWidget.value, widget.value)
+            : null,
+      );
+      // Typed-in text arrives with a soft white glow that settles.
+      _flashTyped = _typing != null;
+      if (_typing != null) {
+        _flash = _typing;
+        _flashSerial++;
+      }
+    } else if (oldWidget.value != widget.value) {
+      _startTyping(null);
+    }
     if (oldWidget.value != widget.value && _controller.text != widget.value) {
       // Keep the caret where the user left it while editing. Jumping to the
       // end on every external rewrite (freeform matchup sync, etc.) is jarring.
@@ -767,8 +818,25 @@ class _CaptionEditorState extends State<_CaptionEditor> {
     }
   }
 
+  /// How long the letters take to type in; the cursor then lingers for
+  /// [_cursorTailMs] and fades away.
+  int _typeMs = 0;
+  static const _cursorTailMs = 700;
+
+  void _startTyping(({int start, int end})? range) {
+    _typeCtrl.stop();
+    _typing = range;
+    if (range == null) return;
+    final chars = range.end - range.start;
+    _typeMs = (chars * 26).clamp(180, 1000);
+    _typeCtrl
+      ..duration = Duration(milliseconds: _typeMs + _cursorTailMs)
+      ..forward(from: 0);
+  }
+
   @override
   void dispose() {
+    _typeCtrl.dispose();
     _focusNode.removeListener(_onFocusChanged);
     _controller.dispose();
     _focusNode.dispose();
@@ -796,8 +864,14 @@ class _CaptionEditorState extends State<_CaptionEditor> {
       return _plainField(baseStyle, t);
     }
 
+    final hasBoilerplate =
+        _captionBoilerplateRanges(text, widget.frame).isNotEmpty;
     final showRich = text.trim().isNotEmpty &&
-        (_hasAnnotations || (widget.unmatchedTip?.trim().isNotEmpty ?? false));
+        (_hasAnnotations ||
+            hasBoilerplate ||
+            _flash != null ||
+            _typing != null ||
+            (widget.unmatchedTip?.trim().isNotEmpty ?? false));
 
     // Unfocused: show tip-able highlights. Tap/focus switches to the editor.
     if (showRich) {
@@ -806,20 +880,37 @@ class _CaptionEditorState extends State<_CaptionEditor> {
         child: GestureDetector(
           behavior: HitTestBehavior.translucent,
           onTap: () => _focusNode.requestFocus(),
-          child: Text.rich(
-            _captionAnnotatedSpan(
-              text,
-              firebarPhrases: widget.highlightPhrases,
-              verbPhrases: widget.verbHighlightPhrases,
-              pinnedVerbPhrase: widget.pinnedVerbPhrase,
-              provenance: widget.provenanceSpans,
-              base: baseStyle,
-              firebarColor: FfTokens.firebar,
-              verbColor: FfTokens.captionVerb,
-              provenanceColor: t.accent,
-              tokens: t,
-              interactiveTips: true,
-              unmatchedTip: widget.unmatchedTip,
+          child: TweenAnimationBuilder<double>(
+            key: ValueKey(_flashSerial),
+            tween: Tween(begin: _flash == null ? 0 : 1, end: 0),
+            // Typed-in glow holds bright, then settles; word flash is quick.
+            duration: Duration(milliseconds: _flashTyped ? 3000 : 1400),
+            curve: _flashTyped ? Curves.easeInCubic : Curves.easeOutCubic,
+            builder: (context, strength, _) => AnimatedBuilder(
+              animation: _typeCtrl,
+              builder: (context, _) => Text.rich(
+                _captionAnnotatedSpan(
+                  text,
+                  firebarPhrases: widget.highlightPhrases,
+                  verbPhrases: widget.verbHighlightPhrases,
+                  pinnedVerbPhrase: widget.pinnedVerbPhrase,
+                  provenance: widget.provenanceSpans,
+                  base: baseStyle,
+                  firebarColor: FfTokens.firebar,
+                  verbColor: FfTokens.captionVerb,
+                  provenanceColor: t.accent,
+                  tokens: t,
+                  interactiveTips: true,
+                  unmatchedTip: widget.unmatchedTip,
+                  frame: widget.frame,
+                  flash: _flash,
+                  flashStrength: strength,
+                  flashColor:
+                      _flashTyped ? const Color(0xFFFFFFFF) : FfTokens.firebar,
+                  flashGlow: _flashTyped,
+                  typing: _typingFx(text),
+                ),
+              ),
             ),
           ),
         ),
@@ -827,6 +918,36 @@ class _CaptionEditorState extends State<_CaptionEditor> {
     }
 
     return _plainField(baseStyle, t);
+  }
+
+  /// Where the typewriter is: letters before [at] are typed (the newest few
+  /// still fading in), the rest not yet. The cursor sits at the front while
+  /// typing, then rests after the last letter and fades out.
+  _TypingFx? _typingFx(String text) {
+    final typing = _typing;
+    if (typing == null || typing.end > text.length || _typeMs <= 0) {
+      return null;
+    }
+    final total = _typeMs + _cursorTailMs;
+    final elapsed = _typeCtrl.value * total;
+    final chars = typing.end - typing.start;
+    final reveal = (elapsed / _typeMs).clamp(0.0, 1.0);
+    // Ease in-out: a gentle start, an even run, and a soft landing.
+    final at = typing.start + chars * Curves.easeInOutSine.transform(reveal);
+    double cursorOpacity = 1;
+    if (elapsed > _typeMs) {
+      final tail = (elapsed - _typeMs) / _cursorTailMs;
+      cursorOpacity =
+          tail < 0.3 ? 1 : 1 - Curves.easeOut.transform((tail - 0.3) / 0.7);
+    }
+    final cursorAt = reveal >= 1 ? typing.end : at.ceil().clamp(0, typing.end);
+    return (
+      start: typing.start,
+      end: typing.end,
+      at: reveal >= 1 ? typing.end + _fadeChars : at,
+      cursorAt: cursorAt,
+      cursorOpacity: cursorOpacity.clamp(0.0, 1.0),
+    );
   }
 
   Widget _plainField(TextStyle baseStyle, FfTokens t) {
@@ -870,6 +991,8 @@ class _CaptionAnnoRange {
     this.verb = false,
     this.tip,
     this.fill,
+    this.dim = false,
+    this.flash = false,
   });
 
   final int start;
@@ -878,7 +1001,99 @@ class _CaptionAnnoRange {
   final bool verb;
   final String? tip;
   final Color? fill;
+
+  /// Boilerplate (dateline, photo credit) drawn quieter than the live sentence.
+  final bool dim;
+
+  /// Words that just changed, drawn with a fading highlight.
+  final bool flash;
 }
+
+/// Ranges of [text] that are the caption template's fixed text (dateline,
+/// venue, credit) rather than the live sentence. Empty when [frame] is null
+/// or doesn't match [text] exactly.
+List<_CaptionAnnoRange> _captionBoilerplateRanges(
+  String text,
+  CaptionFrame? frame,
+) {
+  if (frame == null || text.isEmpty) return const [];
+  final at = frame.locate(text);
+  return [
+    if (at.beforeEnd > 0)
+      _CaptionAnnoRange(start: 0, end: at.beforeEnd, dim: true),
+    if (at.afterStart < text.length)
+      _CaptionAnnoRange(start: at.afterStart, end: text.length, dim: true),
+  ];
+}
+
+final _captionWordChar = RegExp(r"[A-Za-z0-9#'’\-]");
+
+/// The words that changed between [before] and [after], widened to whole
+/// words. Null when nothing was added or the caption was mostly replaced
+/// (a new frame), so only edits like picking a player flash.
+({int start, int end})? _captionInsertedRange(String before, String after) {
+  if (before.isEmpty || after.isEmpty || before == after) return null;
+  var prefix = 0;
+  final maxPrefix = before.length < after.length ? before.length : after.length;
+  while (prefix < maxPrefix && before[prefix] == after[prefix]) {
+    prefix++;
+  }
+  var suffix = 0;
+  while (suffix < before.length - prefix &&
+      suffix < after.length - prefix &&
+      before[before.length - 1 - suffix] == after[after.length - 1 - suffix]) {
+    suffix++;
+  }
+  var start = prefix;
+  var end = after.length - suffix;
+  if (end <= start) return null;
+  if (end - start > after.length * 0.6) return null;
+  while (start > 0 && _captionWordChar.hasMatch(after[start - 1])) {
+    start--;
+  }
+  while (end < after.length && _captionWordChar.hasMatch(after[end])) {
+    end++;
+  }
+  while (start < end && after[start] == ' ') {
+    start++;
+  }
+  while (end > start && after[end - 1] == ' ') {
+    end--;
+  }
+  if (end <= start) return null;
+  return (start: start, end: end);
+}
+
+/// The exact characters added between [before] and [after] (no word
+/// widening), for the typewriter reveal. Null when nothing was added.
+({int start, int end})? _captionTypedRange(String before, String after) {
+  if (after.isEmpty || before == after) return null;
+  var prefix = 0;
+  final maxPrefix = before.length < after.length ? before.length : after.length;
+  while (prefix < maxPrefix && before[prefix] == after[prefix]) {
+    prefix++;
+  }
+  var suffix = 0;
+  while (suffix < before.length - prefix &&
+      suffix < after.length - prefix &&
+      before[before.length - 1 - suffix] == after[after.length - 1 - suffix]) {
+    suffix++;
+  }
+  var start = prefix;
+  var end = after.length - suffix;
+  if (end <= start) return null;
+  // The same insert can sit one letter earlier when it ends with the letter
+  // just before it ("#34 [and #16 ]of" == "#34[ and #16] of"). Slide it back
+  // so typing never runs past a word into the gap before the next one.
+  while (start > 0 && after[start - 1] == after[end - 1]) {
+    start--;
+    end--;
+  }
+  return (start: start, end: end);
+}
+
+/// Dateline and credit colour — quieter than the live sentence.
+const _captionBoilerplateColor = Color(0xFF8D959D);
 
 /// Spaces and list glue between player-name, jersey, and team chips.
 final _captionHighlightGlue = RegExp(r'^\s*((of the|and|,)\s*)*$');
@@ -898,6 +1113,8 @@ _CaptionAnnoRange _mergeCaptionAnno(
     verb: prev.verb || range.verb,
     tip: tip.isEmpty ? null : tip,
     fill: prev.fill ?? range.fill,
+    dim: prev.dim || range.dim,
+    flash: prev.flash || range.flash,
   );
 }
 
@@ -914,8 +1131,24 @@ TextSpan _captionAnnotatedSpan(
   required FfTokens tokens,
   required bool interactiveTips,
   String? unmatchedTip,
+  CaptionFrame? frame,
+  ({int start, int end})? flash,
+  double flashStrength = 0,
+  Color flashColor = FfTokens.firebar,
+  bool flashGlow = false,
+  _TypingFx? typing,
 }) {
+  final hiding = typing != null && typing.end <= text.length;
+  if (hiding) interactiveTips = false;
   final ranges = <_CaptionAnnoRange>[];
+  ranges.addAll(_captionBoilerplateRanges(text, frame));
+  if (flash != null && flashStrength > 0 && flash.end <= text.length) {
+    ranges.add(_CaptionAnnoRange(
+      start: flash.start,
+      end: flash.end,
+      flash: true,
+    ));
+  }
   for (final phrase in firebarPhrases) {
     if (phrase.isEmpty) continue;
     var from = 0;
@@ -960,7 +1193,7 @@ TextSpan _captionAnnotatedSpan(
       from = index + phrase.length;
     }
   }
-  if (ranges.isEmpty) {
+  if (ranges.isEmpty && !hiding) {
     final tip = unmatchedTip?.trim() ?? '';
     if (!interactiveTips || tip.isEmpty || text.isEmpty) {
       return TextSpan(text: _captionWithoutDisplayGaps(text), style: base);
@@ -1048,17 +1281,134 @@ TextSpan _captionAnnotatedSpan(
   }
 
   final children = <InlineSpan>[];
+
+  var cursorPlaced = false;
+
+  void addCursor() {
+    cursorPlaced = true;
+    final fx = typing!;
+    if (fx.cursorOpacity <= 0) return;
+    final size = base.fontSize ?? 14;
+    children.add(WidgetSpan(
+      alignment: PlaceholderAlignment.middle,
+      // Zero-width slot: the cursor floats over the text instead of
+      // taking a letter's room, so nothing shifts when it goes away.
+      child: SizedBox(
+        width: 0,
+        height: size * 1.2,
+        child: OverflowBox(
+          minWidth: 1.5,
+          maxWidth: 1.5,
+          child: Opacity(
+            opacity: fx.cursorOpacity,
+            child: Container(
+              width: 1.5,
+              height: size * 1.2,
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFFFFF),
+                borderRadius: BorderRadius.circular(1),
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xFFFFFFFF).withValues(alpha: 0.35),
+                    blurRadius: 5,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    ));
+  }
+
+  /// 0–1 visibility of character [i]: hidden until the typewriter reaches it,
+  /// then fading up over the next few letters.
+  double reveal(int i) {
+    final fx = typing!;
+    if (i < fx.start || i >= fx.end) return 1;
+    return ((fx.at - i) / _fadeChars).clamp(0.0, 1.0);
+  }
+
+  TextStyle faded(TextStyle s, double o) {
+    if (o >= 1) return s;
+    final color = s.color ?? base.color ?? const Color(0xFFE2E7EC);
+    return s.copyWith(
+      color: color.withValues(alpha: color.a * o),
+      shadows: [
+        for (final sh in s.shadows ?? const <Shadow>[])
+          Shadow(
+            color: sh.color.withValues(alpha: sh.color.a * o),
+            blurRadius: sh.blurRadius,
+            offset: sh.offset,
+          ),
+      ],
+    );
+  }
+
+  /// Adds text[from, to). While typing, letters not reached yet are left
+  /// out (so what follows is pushed along), the newest fade in, and the
+  /// cursor rides at the front.
+  void emit(
+    int from,
+    int to, {
+    String? tip,
+    TextStyle? style,
+    bool underlineOnHover = false,
+    Color? underlineColor,
+  }) {
+    final fx = typing;
+    final fxFrom =
+        fx == null ? 0 : (fx.at - _fadeChars).floor().clamp(fx.start, fx.end);
+    final fxTo = fx == null ? 0 : fx.end;
+    final touchesCursor =
+        fx != null && !cursorPlaced && fx.cursorAt >= from && fx.cursorAt < to;
+    if (!hiding || ((to <= fxFrom || from >= fxTo) && !touchesCursor)) {
+      children.addAll(piece(
+        text.substring(from, to),
+        tip: tip,
+        style: style,
+        underlineOnHover: hiding ? false : underlineOnHover,
+        underlineColor: underlineColor,
+      ));
+      return;
+    }
+    final s = style ?? base;
+    final run = StringBuffer();
+    double? runOpacity;
+    void flush() {
+      if (run.isEmpty) return;
+      children.add(TextSpan(
+        text: _captionWithoutDisplayGaps(run.toString()),
+        style: faded(s, runOpacity ?? 1),
+      ));
+      run.clear();
+    }
+
+    for (var i = from; i < to; i++) {
+      if (!cursorPlaced && i == fx!.cursorAt) {
+        flush();
+        addCursor();
+      }
+      final o = reveal(i);
+      if (o <= 0) continue;
+      // Group letters at full strength; fading ones go one by one.
+      final key = o >= 1 ? 1.0 : o;
+      if (runOpacity != key) {
+        flush();
+        runOpacity = key;
+      }
+      run.write(text[i] == '\n' ? ' ' : text[i]);
+    }
+    flush();
+  }
+
   var cursor = 0;
   for (final range in merged) {
     if (range.start < cursor) continue;
     if (range.start > cursor) {
-      children.addAll(piece(
-        text.substring(cursor, range.start),
-        tip: unmatchedTip,
-      ));
+      emit(cursor, range.start, tip: unmatchedTip);
     }
-    final phrase = text.substring(range.start, range.end);
-    final TextStyle style;
+    TextStyle style;
     if (range.verb) {
       style = base.copyWith(color: verbColor);
     } else if (range.firebar) {
@@ -1069,10 +1419,35 @@ TextSpan _captionAnnotatedSpan(
       );
     } else {
       // Match underlines/tints only while hovering (see [_ProvenanceTip]).
-      style = base;
+      style = range.dim && !range.flash
+          ? base.copyWith(color: _captionBoilerplateColor)
+          : base;
     }
-    children.addAll(piece(
-      phrase,
+    if (range.flash && flashStrength > 0) {
+      style = flashGlow
+          // Soft white glow around the new letters that settles away.
+          ? style.copyWith(
+              color: Color.lerp(style.color, flashColor, 0.35 * flashStrength),
+              shadows: [
+                Shadow(
+                  color: flashColor.withValues(alpha: 0.35 * flashStrength),
+                  blurRadius: 10,
+                ),
+                Shadow(
+                  color: flashColor.withValues(alpha: 0.18 * flashStrength),
+                  blurRadius: 3,
+                ),
+              ],
+            )
+          : style.copyWith(
+              backgroundColor: flashColor.withValues(
+                alpha: 0.34 * flashStrength,
+              ),
+            );
+    }
+    emit(
+      range.start,
+      range.end,
       tip: range.tip,
       style: style,
       underlineOnHover: range.tip != null &&
@@ -1080,15 +1455,33 @@ TextSpan _captionAnnotatedSpan(
           !range.firebar &&
           range.fill == null,
       underlineColor: provenanceColor,
-    ));
+    );
     cursor = range.end;
   }
   if (cursor < text.length) {
-    children.addAll(piece(text.substring(cursor), tip: unmatchedTip));
+    emit(cursor, text.length, tip: unmatchedTip);
   }
-  if (children.isEmpty) return TextSpan(text: text, style: base);
+  if (hiding && !cursorPlaced && typing.cursorAt >= text.length) {
+    addCursor();
+  }
+  if (children.isEmpty) {
+    return TextSpan(text: hiding ? '' : text, style: base);
+  }
   return TextSpan(style: base, children: children);
 }
+
+/// Typewriter state for one frame: the typed range, how far it has got
+/// ([at], fractional), and where the cursor sits and how visible it is.
+typedef _TypingFx = ({
+  int start,
+  int end,
+  double at,
+  int cursorAt,
+  double cursorOpacity,
+});
+
+/// Letters over which each new character fades up as it's typed.
+const _fadeChars = 3.0;
 
 /// Newlines and blank lines in a caption become a single space on screen.
 String _captionWithoutDisplayGaps(String text) {
@@ -1334,12 +1727,16 @@ class _CaptionPanel extends StatefulWidget {
     this.fillHeight = false,
     this.multiWriteCount = 0,
     this.resizeGrip,
+    this.characterCount = 0,
   });
 
+  /// Caption length, shown quietly in the header.
+  final int characterCount;
   final FfTokens tokens;
   final Widget Function(double captionSize) childBuilder;
   final Widget? headerTrailing;
   final Widget? headerActions;
+
   /// Period strip flush under the caption body (Big Picture layout).
   final Widget? periodFooter;
   final VoidCallback? onTap;
@@ -1361,6 +1758,7 @@ class _CaptionPanelState extends State<_CaptionPanel> {
   static const _barWash = Color(0x08FFFFFF);
   static const _captionTitle = Color(0xFF9AA0A6);
   static const _multiAlert = Color(0xFFF5D000);
+
   /// Match Big Picture / remote caption card.
   static const _radius = 14.0;
 
@@ -1398,10 +1796,9 @@ class _CaptionPanelState extends State<_CaptionPanel> {
     // Multi-select (after Apply to these photos) → yellow alert.
     final multi = widget.multiWriteCount >= 2;
     final n = widget.multiWriteCount;
-    final multiLabel = (n == 1
-            ? 'Applying to this photo'
-            : 'Applying to these $n photos')
-        .toUpperCase();
+    final multiLabel =
+        (n == 1 ? 'Applying to this photo' : 'Applying to these $n photos')
+            .toUpperCase();
     final sizeStepper = AaTextSizeControl(
       height: 22,
       segmentWidth: 24,
@@ -1516,19 +1913,24 @@ class _CaptionPanelState extends State<_CaptionPanel> {
         color: multi ? _multiAlert.withValues(alpha: 0.07) : _barWash,
         border: Border(
           bottom: BorderSide(
-            color: multi
-                ? _multiAlert.withValues(alpha: 0.25)
-                : _hairline,
+            color: multi ? _multiAlert.withValues(alpha: 0.25) : _hairline,
           ),
         ),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Flexible(child: title),
-          const SizedBox(width: 12),
-          sizeStepper,
-          const Spacer(),
+          // Left group takes all spare width so header actions sit flush
+          // right (a bare Flexible + Spacer splits the space 50/50).
+          Expanded(
+            child: Row(
+              children: [
+                Flexible(child: title),
+                const SizedBox(width: 12),
+                sizeStepper,
+              ],
+            ),
+          ),
           if (widget.headerActions != null) widget.headerActions!,
         ],
       ),
@@ -1564,18 +1966,12 @@ class _CaptionPanelState extends State<_CaptionPanel> {
             ],
           );
 
-    return Container(
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: multi ? _multiAlert.withValues(alpha: 0.10) : t.surface,
-        borderRadius: BorderRadius.circular(_radius),
-        border: Border.all(
-          color: multi
-              ? _multiAlert.withValues(alpha: 0.85)
-              : _hairline,
-          width: multi ? 1.5 : 1.0,
-        ),
-      ),
+    return FfPanel(
+      color: multi
+          ? Color.alphaBlend(_multiAlert.withValues(alpha: 0.10), t.surface)
+          : t.surface,
+      radius: _radius,
+      rimColor: multi ? _multiAlert.withValues(alpha: 0.85) : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: widget.fillHeight ? MainAxisSize.max : MainAxisSize.min,
@@ -1681,7 +2077,8 @@ class _InningCardState extends State<_InningCard> {
     final canSquares = !widget.stepperOnly &&
         widget.inningLabel != null &&
         widget.onInningSelected != null;
-    final showQuarters = widget.onQuarterModeChanged == null || widget.quarterMode;
+    final showQuarters =
+        widget.onQuarterModeChanged == null || widget.quarterMode;
     final periodButtons = <Widget>[
       if (widget.onPreTap != null) ...[
         SizedBox(
@@ -1807,7 +2204,8 @@ class _InningCardState extends State<_InningCard> {
       child: Row(
         children: [
           Padding(
-            padding: EdgeInsets.only(left: footer ? 0 : 8, right: footer ? 8 : 6),
+            padding:
+                EdgeInsets.only(left: footer ? 0 : 8, right: footer ? 8 : 6),
             child: Tooltip(
               message: timingOn
                   ? 'Time of game on — tap to turn off'
@@ -2052,9 +2450,8 @@ class _PersonalityBarState extends State<_PersonalityBar> {
         decoration: BoxDecoration(
           color: editing ? const Color(0xFF262D35) : Colors.transparent,
           borderRadius: BorderRadius.circular(6),
-          border: editing
-              ? Border.all(color: FfTokens.nocturneAccentEdge)
-              : null,
+          border:
+              editing ? Border.all(color: FfTokens.nocturneAccentEdge) : null,
         ),
         child: Stack(
           alignment: Alignment.centerLeft,
@@ -2223,14 +2620,15 @@ class _InningSquaresState extends State<_InningSquares> {
     final showForward = widget.pagesExtras && page < _lastPage;
     final showExtraSlot = !widget.pagesExtras;
 
+    // Pre / Post: the numbers stay readable and clickable (a click picks
+    // that period); only the highlight is off.
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: widget.disabled ? widget.onActivate : null,
       child: AnimatedOpacity(
         duration: const Duration(milliseconds: 120),
-        opacity: widget.disabled ? 0.20 : 1,
+        opacity: 1,
         child: IgnorePointer(
-          ignoring: widget.disabled,
+          ignoring: false,
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -2461,7 +2859,9 @@ class _InningStepper extends StatelessWidget {
             child: Row(
               children: [
                 _StepButton(
-                    icon: PhosphorIconsRegular.minus, onTap: onDecrement, tokens: tokens),
+                    icon: PhosphorIconsRegular.minus,
+                    onTap: onDecrement,
+                    tokens: tokens),
                 Expanded(
                   child: Text(
                     label,
@@ -2470,7 +2870,9 @@ class _InningStepper extends StatelessWidget {
                   ),
                 ),
                 _StepButton(
-                    icon: PhosphorIconsRegular.plus, onTap: onIncrement, tokens: tokens),
+                    icon: PhosphorIconsRegular.plus,
+                    onTap: onIncrement,
+                    tokens: tokens),
               ],
             ),
           ),
@@ -2556,10 +2958,13 @@ class _MlbTimestampChip extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 if (loading)
-                  PhosphorIcon(PhosphorIconsRegular.arrowsClockwise, size: 13, color: labelColor)
+                  PhosphorIcon(PhosphorIconsRegular.arrowsClockwise,
+                      size: 13, color: labelColor)
                 else
                   Icon(
-                    on ? PhosphorIconsRegular.clock : PhosphorIconsRegular.clock,
+                    on
+                        ? PhosphorIconsRegular.clock
+                        : PhosphorIconsRegular.clock,
                     size: 13,
                     color: labelColor,
                   ),
@@ -2856,35 +3261,35 @@ class _ToggleChipState extends State<_ToggleChip> {
       selected: selected,
       label: widget.label,
       child: MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          width: double.infinity,
-          height: double.infinity,
-          alignment: Alignment.center,
-          clipBehavior: Clip.none,
-          decoration: BoxDecoration(
-            color: selected ? tokens.hover : Colors.transparent,
-            borderRadius: BorderRadius.circular(7),
-            border: selected ? Border.all(color: tokens.inputBorder) : null,
-            boxShadow: null,
-          ),
-          child: Text(
-            widget.label,
-            style: TextStyle(
-              fontFamily: FfTokens.fontFamily,
-              fontSize: 12,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-              letterSpacing: 0,
-              color: selected ? tokens.text : tokens.textSecondary,
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            width: double.infinity,
+            height: double.infinity,
+            alignment: Alignment.center,
+            clipBehavior: Clip.none,
+            decoration: BoxDecoration(
+              color: selected ? tokens.hover : Colors.transparent,
+              borderRadius: BorderRadius.circular(7),
+              border: selected ? Border.all(color: tokens.inputBorder) : null,
+              boxShadow: null,
+            ),
+            child: Text(
+              widget.label,
+              style: TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 12,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                letterSpacing: 0,
+                color: selected ? tokens.text : tokens.textSecondary,
+              ),
             ),
           ),
         ),
-      ),
       ),
     );
   }

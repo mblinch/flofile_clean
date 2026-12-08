@@ -723,6 +723,8 @@ void main() {
     });
 
     controller.selectPlayer(player('Jesper Wallstedt', '30'), isHome: false);
+    // Post Game Win is a post-game verb (blocked during play).
+    controller.setPost(true);
     controller.selectVerb('Post Game Win');
     final winBody = controller.buildCaptionBody();
     expect(
@@ -758,6 +760,7 @@ void main() {
       ..homeTeam = 'Toronto Blue Jays'
       ..awayTeam = 'Cincinnati Reds';
     postGame.selectPlayer(player('Bo Bichette', '11'), isHome: true);
+    postGame.setPost(true);
     postGame.selectVerb('Post Game Win');
     final postGameBody = postGame.buildCaptionBody();
     expect(postGameBody, contains('celebrates'));
@@ -3485,7 +3488,13 @@ void main() {
       controller.selectedPlayers.map((row) => row.player.fullName),
       contains('Home Ace'),
     );
-    expect(controller.searchQuery.toLowerCase(), contains('look'));
+    // "looks" now has one match at this timing (National Anthem is
+    // pre-game only), so it may complete straight to Looks On.
+    expect(
+      controller.selectedVerb == 'Looks On' ||
+          controller.searchQuery.toLowerCase().contains('look'),
+      isTrue,
+    );
   });
 
   test('Firebar still asks home or visitor when a longer jersey shares the digits',

@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FloFile — premium polish ideas</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@600;700;800;900&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#0B0E10; --el:#181D22; --sf:#1E242A; --hv:#2A3035; --sunk:#262D35;
+    --hair:rgba(255,255,255,.07); --ln:rgba(232,238,244,.12); --ln2:rgba(232,238,244,.18);
+    --tx:#E8EEF4; --t2:#959AA0; --t3:#6A6E73;
+    --ac:#4A7A96; --ac2:#5A8EAB; --fire:#FF5A1F; --orange:#E8763A; --gold:#E8C547; --ok:#7FD6A0;
+    --tor:#2B5FD9; --fla:#C8102E;
+    --spring:cubic-bezier(.2,.9,.25,1.15); --out:cubic-bezier(.16,1,.3,1);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:#06080A;color:var(--tx);font:14px/1.5 Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1180px;margin:0 auto;padding:56px 32px 120px}
+  h1{font:800 34px/1.1 'Inter Tight',-apple-system,'SF Pro Display',system-ui,sans-serif;letter-spacing:-.02em;margin:0 0 8px}
+  .lede{color:var(--t2);max-width:760px;margin:0 0 48px;font-size:15px}
+  section{margin:0 0 72px}
+  .num{font:600 12px 'JetBrains Mono',ui-monospace,Menlo,monospace;color:var(--orange);letter-spacing:.08em}
+  h2{font:700 22px/1.2 'Inter Tight',-apple-system,'SF Pro Display',system-ui,sans-serif;margin:6px 0 6px;letter-spacing:-.01em}
+  .why{color:var(--t2);max-width:820px;margin:0 0 20px}
+  .why b{color:var(--tx);font-weight:600}
+  .ba{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+  .lbl{font:600 11px Inter,-apple-system,system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;color:var(--t3);margin:0 0 8px}
+  .lbl.after{color:var(--ok)}
+  .stage{background:var(--bg);border:1px solid var(--hair);border-radius:16px;padding:22px;position:relative;overflow:hidden}
+  .try{font:500 12px Inter,-apple-system,system-ui,sans-serif;color:var(--ac2);margin-top:10px}
+  kbd{font:500 11px 'JetBrains Mono',ui-monospace,Menlo,monospace;padding:2px 6px;border-radius:5px;background:var(--sf);border:1px solid var(--ln);border-bottom-width:2px;color:var(--t2)}
+
+  /* premium material: top inner highlight + soft depth */
+  .mat{background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,0) 40%),var(--el);
+       border-radius:14px;box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 0 0 1px rgba(255,255,255,.05),0 10px 30px -12px rgba(0,0,0,.6)}
+
+  /* 1 scoreboard */
+  .sb-old{display:flex;align-items:center;gap:10px;font:700 15px Inter,-apple-system,system-ui,sans-serif}
+  .sb-old small{display:block;font:600 8px Inter,-apple-system,system-ui,sans-serif;color:var(--t2);letter-spacing:.1em}
+  .sb{display:inline-flex;align-items:center;gap:0;padding:6px;border-radius:999px}
+  .sb .team{display:flex;align-items:center;gap:10px;padding:6px 14px}
+  .sb .chip{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;font:800 10px 'Inter Tight',-apple-system,'SF Pro Display',system-ui,sans-serif;color:#fff}
+  .sb .abbr{font:800 18px 'Inter Tight',-apple-system,'SF Pro Display',system-ui,sans-serif;letter-spacing:.02em}
+  .sb .side{font:600 9px Inter,-apple-system,system-ui,sans-serif;letter-spacing:.14em;color:var(--t3);display:block;line-height:1}
+  .sb .mid{display:flex;flex-direction:column;align-items:center;padding:0 18px;border-left:1px solid var(--ln);border-right:1px solid var(--ln)}
+  .sb .per{font:700 12px 'Inter Tight',-apple-system,'SF Pro Display',system-ui,sans-serif;letter-spacing:.08em}
+  .sb .clock{font:500 11px 'JetBrains Mono',ui-monospace,Menlo,monospace;color:var(--t2);font-variant-numeric:tabular-nums}
+  .live{display:inline-flex;align-items:center;gap:6px;font:600 10px Inter,-apple-system,system-ui,sans-serif;color:var(--ok);letter-spacing:.1em;margin-left:14px}
+  .live i{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 0 rgba(127,214,160,.6);animation:pulse 2s infinite}
+  @keyframes pulse{70%{box-shadow:0 0 0 8px rgba(127,214,160,0)}100%{box-shadow:0 0 0 0 rgba(127,214,160,0)}}
+
+  /* 2 jersey tiles */
+  .grid4{display:grid;grid-template-columns:repeat(4,96px);gap:8px}
+  .t-old{background:#1E242A;border-radius:8px;height:96px;display:flex;flex-direction:column;align-items:center;justify-content:center}
+  .t-old .n{font:900 44px/1 Inter,-apple-system,system-ui,sans-serif}
+  .t-old .nm{font:600 10px Inter,-apple-system,system-ui,sans-serif;color:var(--t2);letter-spacing:.06em}
+  .tile{position:relative;height:96px;border-radius:12px;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;
+        background:linear-gradient(180deg,#232a31,#1b2126);box-shadow:inset 0 1px 0 rgba(255,255,255,.07),0 0 0 1px rgba(255,255,255,.04),0 6px 14px -8px rgba(0,0,0,.8);
+        transition:transform .18s var(--spring),box-shadow .2s,background .2s;overflow:hidden;user-select:none}
+  .tile::before{content:"";position:absolute;inset:0 0 auto 0;height:3px;background:var(--team,var(--tor));opacity:.85}
+  .tile:hover{transform:translateY(-2px);background:linear-gradient(180deg,#29313a,#1f262c);box-shadow:inset 0 1px 0 rgba(255,255,255,.1),0 0 0 1px rgba(255,255,255,.08),0 12px 22px -10px rgba(0,0,0,.9)}
+  .tile:active{transform:scale(.95)}
+  .tile .nm{font:600 9.5px Inter,-apple-system,system-ui,sans-serif;letter-spacing:.14em;color:var(--t2);text-transform:uppercase;margin-bottom:2px}
+  .tile .n{font:800 46px/1 'Inter Tight',-apple-system,'SF Pro Display',system-ui,sans-serif;letter-spacing:-.03em;font-variant-numeric:tabular-nums;
+           background:linear-gradient(180deg,#fff 30%,#b9c4cf);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .tile .heat{position:absolute;left:10px;right:10px;bottom:7px;height:2px;border-radius:2px;background:rgba(255,255,255,.06)}
+  .tile .heat b{display:block;height:100%;border-radius:2px;background:var(--team,var(--tor));opacity:.7}
+  .tile .pos{position:absolute;top:8px;right:8px;font:700 8px Inter,-apple-system,system-ui,sans-serif;letter-spacing:.08em;padding:2px 5px;border-radius:4px;background:rgba(232,197,71,.14);color:var(--gold)}
+  .tile .key{position:absolute;top:8px;left:8px;font:500 9px 'JetBrains Mono',ui-monospace,Menlo,monospace;color:var(--t3);opacity:0;transition:opacity .15s}
+  .tile:hover .key{opacity:1}
+  .tile.used{box-shadow:inset 0 1px 0 rgba(255,255,255,.07),0 0 0 1.5px var(--ac2),0 0 22px -4px rgba(90,142,171,.55)}
+  .tile.stamp{animation:stamp .45s var(--spring)}
+  @keyframes stamp{0%{transform:scale(.92)}60%{transform:scale(1.04)}100%{transform:scale(1)}}
+
+  /* 3 caption */
+  .cap-old{background:#181D22;border-radius:10px;padding:16px;font:400 15px/1.6 Inter,-apple-system,system-ui,sans-serif}
+  .cap{padding:18px 20px 14px}
+  .cap .row{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+  .pill{font:600 10px Inter,-apple-system,system-ui,sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--t3)}
+  .pchip{display:inline-flex;align-items:center;gap:6px;font:600 12px Inter,-apple-system,system-ui,sans-serif;padding:3px 10px 3px 4px;border-radius:999px;background:rgba(43,95,217,.16);color:#AFC6FF}
+  .pchip i{width:18px;height:18px;border-radius:50%;background:var(--tor);display:grid;place-items:center;font:800 9px 'Inter Tight',-apple-system,'SF Pro Display',system-ui,sans-serif;color:#fff;font-style:normal}
+  .captext{font:400 15.5px/1.65 Inter,-apple-system,system-ui,sans-serif;color:var(--t2)}
+  .captext .live-part{color:var(--tx)}
+  .captext .tok{color:var(--tx);border-radius:4px;padding:0 2px;margin:0 -2px;transition:background 1.2s var(--out)}
+  .captext .tok.flash{background:rgba(255,90,31,.32)}
+  .captext .verb{color:#7EC8D8}
+  .capfoot{display:flex;justify-content:space-between;align-items:center;margin-top:14px;padding-top:10px;border-top:1px solid var(--hair);font:500 11px 'JetBrains Mono',ui-monospace,Menlo,monospace;color:var(--t3)}
+  .meter{display:flex;align-items:center;gap:8px}
+  .meter .bar{width:80px;height:3px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden}
+  .meter .bar b{display:block;height:100%;width:62%;background:var(--ok)}
+  .caret{display:inline-block;width:2px;height:1.1em;background:var(--fire);vertical-align:-3px;animation:blink 1s steps(1) infinite;margin-left:1px}
+  @keyframes blink{50%{opacity:0}}
+
+  /* 4 transmit */
+  .dock-old{display:flex;gap:8px;align-items:center}
+  .btn-old{background:#1E242A;border-radius:8px;padding:9px 14px;font:600 14px Inter,-apple-system,system-ui,sans-serif;border:1px solid var(--ln)}
+  .dock{display:flex;align-items:center;gap:10px;padding:8px}
+  .ghost{white-space:nowrap;font:500 13px Inter,-apple-system,system-ui,sans-serif;color:var(--t2);padding:8px 10px;border-radius:9px;display:flex;gap:6px;align-items:center;cursor:pointer}
+  .ghost:hover{background:var(--hv);color:var(--tx)}
+  .send{white-space:nowrap;position:relative;display:flex;align-items:center;gap:10px;padding:9px 16px 9px 12px;border-radius:11px;cursor:pointer;
+        background:linear-gradient(180deg,#5a8eab,#3f6c86);box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 8px 20px -8px rgba(74,122,150,.8);font:700 14px Inter,-apple-system,system-ui,sans-serif;overflow:hidden}
+  .send:active{transform:scale(.97)}
+  .ring{width:22px;height:22px}
+  .ring circle{fill:none;stroke-width:2.5}
+  .ring .bgc{stroke:rgba(255,255,255,.22)}
+  .ring .fg{stroke:#fff;stroke-linecap:round;stroke-dasharray:57;stroke-dashoffset:57;transform:rotate(-90deg);transform-origin:center;transition:stroke-dashoffset .1s linear}
+  .dest{display:inline-flex;align-items:center;gap:8px;padding:8px 12px;border-radius:10px;background:var(--sunk);font:600 12.5px Inter,-apple-system,system-ui,sans-serif}
+  .dest .dot{width:7px;height:7px;border-radius:50%;background:var(--ok)}
+  .dest .q{font:500 11px 'JetBrains Mono',ui-monospace,Menlo,monospace;color:var(--t2);padding-left:8px;border-left:1px solid var(--ln)}
+  .toast{position:absolute;right:22px;bottom:22px;display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:12px;background:rgba(30,36,42,.85);backdrop-filter:blur(14px);
+         box-shadow:0 0 0 1px rgba(255,255,255,.08),0 16px 40px -10px rgba(0,0,0,.8);font:500 12.5px Inter,-apple-system,system-ui,sans-serif;transform:translateY(20px);opacity:0;transition:all .4s var(--spring)}
+  .toast.show{transform:none;opacity:1}
+  .toast .thumb{width:36px;height:24px;border-radius:5px;background-image:url(ref.webp);background-size:122px auto;background-position:-1px -14.5px}
+  .flyer{position:absolute;width:60px;height:38px;border-radius:6px;background-image:url(ref.webp);background-size:204px auto;background-position:-1.4px -24px;box-shadow:0 8px 20px rgba(0,0,0,.6);pointer-events:none;opacity:0}
+
+  /* 5 photo stage */
+  .photo-wrap{position:relative;border-radius:16px;overflow:hidden;padding:28px;background:var(--bg)}
+  .photo-wrap .ambient{position:absolute;inset:-40px;background-image:url(ref.webp);background-size:2400px auto;background-position:-17px -283px;filter:blur(60px) saturate(1.6);opacity:.45}
+  .photo{position:relative;width:420px;height:262px;border-radius:10px;background-image:url(ref.webp);background-size:1426px auto;background-position:-10px -168.3px;
+         box-shadow:0 0 0 1px rgba(255,255,255,.08),0 30px 60px -20px rgba(0,0,0,.9)}
+  .photo-old{width:420px;height:262px;background-image:url(ref.webp);background-size:1426px auto;background-position:-10px -168.3px}
+  .exif{position:relative;display:flex;gap:6px;margin-top:14px;flex-wrap:wrap}
+  .exif span{font:500 11px 'JetBrains Mono',ui-monospace,Menlo,monospace;padding:3px 8px;border-radius:6px;background:rgba(0,0,0,.35);color:#cfd6dd;box-shadow:0 0 0 1px rgba(255,255,255,.07)}
+  .counter{position:absolute;top:40px;right:40px;font:600 11px 'JetBrains Mono',ui-monospace,Menlo,monospace;padding:4px 9px;border-radius:999px;background:rgba(0,0,0,.5);backdrop-filter:blur(8px)}
+
+  /* 6 filmstrip */
+  .strip{display:flex;gap:10px;align-items:flex-end}
+  .fr{width:120px}
+  .fr .im{position:relative;height:75px;border-radius:8px;background-image:url(ref.webp);background-size:407px auto;background-position:-2.85px -48.1px;transition:transform .2s var(--spring)}
+  .fr:hover .im{transform:translateY(-3px)}
+  .fr .meta{display:flex;justify-content:space-between;font:500 10px 'JetBrains Mono',ui-monospace,Menlo,monospace;color:var(--t3);margin-top:6px}
+  .fr.sel .im{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--ac2),0 10px 24px -8px rgba(90,142,171,.7)}
+  .fr.sel .meta{color:var(--tx)}
+  .fr.sent .im::after{content:"";position:absolute;right:6px;top:6px;width:16px;height:16px;border-radius:50%;background:var(--ok) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.5l2.5 2.5L12 5.5' stroke='%23062' stroke-width='2' fill='none' stroke-linecap='round'/%3E%3C/svg%3E") center/12px no-repeat;box-shadow:0 2px 6px rgba(0,0,0,.5)}
+  .fr.draft .im::after{content:"";position:absolute;right:6px;top:6px;width:9px;height:9px;border-radius:50%;background:var(--gold);box-shadow:0 0 0 3px rgba(0,0,0,.4)}
+  .fr.dim .im{filter:saturate(.3) brightness(.6)}
+  .timeline{position:relative;height:26px;margin-top:18px}
+  .timeline .track{position:absolute;left:0;right:0;top:12px;height:2px;background:rgba(255,255,255,.08);border-radius:2px}
+  .timeline .tick{position:absolute;top:6px;width:2px;height:14px;background:var(--ln2)}
+  .timeline .tl{position:absolute;top:-8px;font:600 9px Inter,-apple-system,system-ui,sans-serif;letter-spacing:.1em;color:var(--t3);transform:translateX(-50%)}
+  .timeline .shot{position:absolute;top:10px;width:3px;height:6px;border-radius:1px;background:var(--ac2);opacity:.6}
+  .timeline .now{position:absolute;top:6px;width:10px;height:14px;border-radius:3px;background:#fff;transform:translateX(-50%);box-shadow:0 0 10px rgba(255,255,255,.5)}
+
+  /* 7 verbs */
+  .vb{display:grid;grid-template-columns:26px 1fr;gap:2px 10px;font:400 16px/1.9 Inter,-apple-system,system-ui,sans-serif}
+  .vb .L{font:700 11px 'JetBrains Mono',ui-monospace,Menlo,monospace;color:var(--t3);display:grid;place-items:center;height:24px;margin-top:5px;border-radius:6px;background:var(--sunk);box-shadow:inset 0 -1.5px 0 rgba(0,0,0,.4)}
+  .vb .words{display:flex;flex-wrap:wrap;gap:4px}
+  .vtag{padding:1px 10px;border-radius:8px;cursor:pointer;transition:background .12s,color .12s}
+  .vtag:hover{background:rgba(126,200,216,.12);color:#7EC8D8}
+  .vtag.hot{color:#7EC8D8}
+  .vtag.hot::after{content:"";display:inline-block;width:5px;height:5px;border-radius:50%;background:var(--fire);margin-left:6px;vertical-align:3px}
+  .sugg{display:flex;gap:6px;margin-bottom:14px;align-items:center}
+  .sugg .s{font:500 12px Inter,-apple-system,system-ui,sans-serif;padding:4px 10px;border-radius:999px;background:rgba(255,90,31,.1);color:#FFB08F;box-shadow:inset 0 0 0 1px rgba(255,90,31,.25)}
+
+  /* 8 hold-to-reveal */
+  .hold{position:relative}
+  .hold .k{position:absolute;font:600 10px 'JetBrains Mono',ui-monospace,Menlo,monospace;padding:2px 6px;border-radius:5px;background:var(--gold);color:#1A1606;opacity:0;transform:scale(.6) translateY(4px);transition:all .22s var(--spring);box-shadow:0 4px 10px rgba(0,0,0,.5)}
+  .hold.on .k{opacity:1;transform:none}
+  .hold.on .dimmable{filter:brightness(.55);transition:filter .2s}
+
+  /* 9 firebar */
+  .fb{display:flex;align-items:center;gap:10px;padding:11px 14px;border-radius:12px;background:var(--sunk);box-shadow:inset 0 1px 2px rgba(0,0,0,.4),0 0 0 1px rgba(255,90,31,.45),0 0 0 4px rgba(255,90,31,.1);font:400 15px Inter,-apple-system,system-ui,sans-serif}
+  .fb .ghosttxt{color:var(--t3)}
+  .fbmenu{margin-top:8px;padding:6px;border-radius:12px}
+  .fbi{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;font:500 13px Inter,-apple-system,system-ui,sans-serif}
+  .fbi.act{background:rgba(74,122,150,.22)}
+  .fbi .badge{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;font:800 13px 'Inter Tight',-apple-system,'SF Pro Display',system-ui,sans-serif;background:var(--tor)}
+  .fbi .sub{color:var(--t3);font-weight:400;font-size:12px}
+  .fbi kbd{margin-left:auto}
+
+  /* 10 menu */
+  .menu{width:320px;padding:8px;border-radius:16px;background:rgba(28,33,39,.82);backdrop-filter:blur(24px) saturate(1.4);box-shadow:0 0 0 1px rgba(255,255,255,.08),inset 0 1px 0 rgba(255,255,255,.06),0 30px 60px -16px rgba(0,0,0,.9)}
+  .mi{display:flex;align-items:center;gap:12px;padding:8px 10px;border-radius:9px;font:500 13.5px Inter,-apple-system,system-ui,sans-serif;color:#d8dee5}
+  .mi:hover{background:rgba(255,255,255,.06)}
+  .mi .ic{width:18px;color:var(--t2);text-align:center}
+  .mi kbd{margin-left:auto}
+  .sep{height:1px;background:var(--hair);margin:6px 4px}
+  .acct{display:flex;gap:12px;align-items:center;padding:10px}
+  .av{width:40px;height:40px;border-radius:50%;background:conic-gradient(from 200deg,#4A7A96,#7EC8D8,#E8763A,#4A7A96);padding:2px}
+  .av div{width:100%;height:100%;border-radius:50%;background:#1b2228;display:grid;place-items:center;font:700 13px Inter,-apple-system,system-ui,sans-serif}
+  .seg{margin-left:auto;display:flex;padding:2px;border-radius:8px;background:rgba(0,0,0,.3)}
+  .seg span{font:600 11.5px Inter,-apple-system,system-ui,sans-serif;padding:4px 10px;border-radius:6px;color:var(--t2)}
+  .seg span.on{background:var(--hv);color:var(--tx);box-shadow:inset 0 1px 0 rgba(255,255,255,.08)}
+
+  .summary{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  .summary .c{padding:16px;border-radius:12px;background:var(--el);border:1px solid var(--hair)}
+  .summary .c b{display:block;font:700 14px 'Inter Tight',-apple-system,'SF Pro Display',system-ui,sans-serif;margin-bottom:4px}
+  .summary .c span{color:var(--t2);font-size:13px}
+  .tier{font:600 10px Inter,-apple-system,system-ui,sans-serif;letter-spacing:.1em;padding:2px 7px;border-radius:5px;margin-left:6px;vertical-align:2px}
+  .t-q{background:rgba(127,214,160,.14);color:var(--ok)} .t-m{background:rgba(232,197,71,.14);color:var(--gold)} .t-b{background:rgba(255,90,31,.14);color:#FF9A70}
+</style>
+</head>
+<body><div class="wrap">
+
+<h1>Premium polish: ideas for the desktop caption screen</h1>
+<p class="lede">The bones are strong. What makes it read as "tool" rather than "instrument" is mostly flatness: every surface is the same slab, every number the same weight, and nothing reacts when you act. Below are ten ideas, each with a before and after. Several are live: hover, click, and hold keys.</p>
+
+<!-- 1 -->
+<section>
+  <div class="num">01 · MATERIAL<span class="tier t-q">QUICK WIN</span></div>
+  <h2>One material system: lit edges instead of boxes inside boxes</h2>
+  <p class="why">Right now the panels, toolbars and tiles all use flat fills plus outlines, so the screen reads as a grid of boxes. Premium dark UIs (Final Cut, Linear, Arc) use <b>one surface recipe</b>: a 1px top inner highlight, a faint outer hairline, and a soft drop shadow. You remove most borders and depth does the separation.</p>
+  <div class="ba">
+    <div><div class="lbl">Now</div><div class="stage"><div style="background:#181D22;border:1px solid rgba(232,238,244,.12);border-radius:10px;padding:16px"><div style="background:#1E242A;border:1px solid rgba(232,238,244,.12);border-radius:8px;padding:12px;color:var(--t2)">Panel inside panel inside panel</div></div></div></div>
+    <div><div class="lbl after">After</div><div class="stage"><div class="mat" style="padding:16px"><div style="padding:12px;border-radius:10px;background:rgba(0,0,0,.18);box-shadow:inset 0 1px 2px rgba(0,0,0,.35);color:var(--t2)">Raised panel, sunken well, no outlines</div></div></div></div>
+  </div>
+</section>
+
+<!-- 2 -->
+<section>
+  <div class="num">02 · ROSTER TILES<span class="tier t-q">QUICK WIN</span></div>
+  <h2>Jersey tiles that feel like physical keys</h2>
+  <p class="why">These are the most-pressed controls in the app, so they deserve the most craft. <b>Team-colour cap</b> on top (TOR blue, FLA red) so you know which bench you're in without reading. <b>Condensed athletic numerals</b> (Inter Tight 800, tabular) with a subtle top-lit gradient. <b>Spring press</b> and a <b>"just used" ring</b> on the last player you inserted. A hairline <b>usage meter</b> shows who you've captioned most this game. Goalie gets a proper G pill.</p>
+  <div class="ba">
+    <div><div class="lbl">Now</div><div class="stage"><div class="grid4">
+      <div class="t-old"><div class="nm">BLANKENBURG</div><div class="n">3</div></div>
+      <div class="t-old"><div class="nm">SISSONS</div><div class="n">15</div></div>
+      <div class="t-old"><div class="nm">STOLARZ</div><div class="n">41</div></div>
+      <div class="t-old"><div class="nm">MATTHEWS</div><div class="n">34</div></div>
+    </div></div></div>
+    <div><div class="lbl after">After</div><div class="stage"><div class="grid4" id="tiles">
+      <div class="tile" data-name="Blankenburg"><span class="key">3</span><div class="nm">Blankenburg</div><div class="n">3</div><div class="heat"><b style="width:20%"></b></div></div>
+      <div class="tile" data-name="Sissons"><span class="key">15</span><div class="nm">Sissons</div><div class="n">15</div><div class="heat"><b style="width:35%"></b></div></div>
+      <div class="tile" data-name="Stolarz"><span class="key">41</span><span class="pos">G</span><div class="nm">Stolarz</div><div class="n">41</div><div class="heat"><b style="width:60%"></b></div></div>
+      <div class="tile used" data-name="Matthews"><span class="key">34</span><div class="nm">Matthews</div><div class="n">34</div><div class="heat"><b style="width:90%"></b></div></div>
+    </div><div class="try">Click a tile: it springs, takes the "last used" ring, and flashes into the caption in idea 03.</div></div></div>
+  </div>
+</section>
+
+<!-- 3 -->
+<section>
+  <div class="num">03 · CAPTION<span class="tier t-m">MEDIUM</span></div>
+  <h2>The caption reads like a document, and shows what just changed</h2>
+  <p class="why">Today the whole caption is one colour, so your eye has to re-read it after every tap. Instead: <b>boilerplate dims</b> (dateline, credit), the <b>live sentence is bright</b>, inserted names get an <b>ink-flash highlight</b> that fades over a second, and verbs carry their signature teal. A quiet footer gives <b>character count against the agency limit</b> and the save state.</p>
+  <div class="ba">
+    <div><div class="lbl">Now</div><div class="stage"><div class="cap-old">TORONTO, CANADA - DECEMBER 3: Auston Matthews #34 of the Toronto Maple Leafs skates during the first period of the game between the Florida Panthers and the Toronto Maple Leafs at Scotiabank Arena...</div></div></div>
+    <div><div class="lbl after">After</div><div class="stage"><div class="mat cap">
+      <div class="row"><span class="pill">Personality</span><span class="pchip"><i>34</i>Auston Matthews</span></div>
+      <div class="captext">TORONTO, CANADA – DECEMBER 3: <span class="live-part"><span class="tok" id="capname">Auston Matthews #34</span> of the Toronto Maple Leafs <span class="verb">skates</span> during the first period</span> of the game between the Florida Panthers and the Toronto Maple Leafs at Scotiabank Arena on December 3, 2026 in Toronto, Canada. (Photo by Mark Blinch)<span class="caret"></span></div>
+      <div class="capfoot"><span class="meter">312 / 500<span class="bar"><b></b></span></span><span>✓ Saved · IPTC synced</span></div>
+    </div></div></div>
+  </div>
+</section>
+
+<!-- 4 -->
+<section>
+  <div class="num">04 · TRANSMIT<span class="tier t-m">MEDIUM</span></div>
+  <h2>Sending is the payoff moment, so make it feel like one</h2>
+  <p class="why">Copy, Paste, History, Save, FTP and the queue count all currently share equal visual weight. Collapse the secondary actions to <b>ghost buttons</b>, make <b>Save and send</b> the single hero, put a <b>progress ring</b> inside it, and have the <b>photo thumbnail fly to the destination pill</b> on send. Finish with a glass toast that includes the thumbnail and elapsed time. The destination pill gets a live connection dot.</p>
+  <div class="ba">
+    <div><div class="lbl">Now</div><div class="stage"><div class="dock-old"><span class="btn-old">« Save</span><span class="btn-old" style="font-weight:500;color:var(--t2)">Copy · Paste · Paste last · History</span><span class="btn-old">Save »</span><span class="btn-old" style="color:var(--t2)">FTP: <b style="color:var(--tx)">Photoshelter</b> 14</span></div></div></div>
+    <div><div class="lbl after">After</div><div class="stage" id="sendstage" style="min-height:230px"><div class="mat dock" style="display:inline-flex">
+      <span class="ghost">⟲ Prev</span><span class="ghost">⧉ Copy</span><span class="ghost">⎘ Paste</span><span class="ghost">⏱ History</span>
+      <span class="send" id="send"><svg class="ring" viewBox="0 0 22 22"><circle class="bgc" cx="11" cy="11" r="9"/><circle class="fg" id="ringfg" cx="11" cy="11" r="9"/></svg><span id="sendlbl">Save and send</span><kbd style="background:rgba(0,0,0,.2);border-color:rgba(255,255,255,.2);color:#e6eef5">⌘↵</kbd></span>
+    </div>
+    <div style="margin-top:12px"><span class="dest" id="dest"><span class="dot"></span>Photoshelter<span class="q" id="qn">14 sent</span></span></div>
+    <div class="flyer" id="flyer"></div>
+    <div class="toast" id="toast"><span class="thumb"></span><span>Sent to Photoshelter · <span style="color:var(--t2)">MDB-261203-287271 · 1.8s</span></span></div>
+    <div class="try">Click "Save and send".</div></div></div>
+  </div>
+</section>
+
+<!-- 5 -->
+<section>
+  <div class="num">05 · PHOTO STAGE<span class="tier t-m">MEDIUM</span></div>
+  <h2>Ambient colour from the photo itself</h2>
+  <p class="why">The photo sits on dead black. Sample the image and let a <b>heavily blurred copy glow behind the stage</b> (the Apple Music / Photos trick). It changes per frame, so the app subtly feels alive as you scrub, and the photo gets real depth. EXIF moves to <b>quiet mono chips</b>; the counter becomes a frosted pill on the image.</p>
+  <div class="ba">
+    <div><div class="lbl">Now</div><div class="stage" style="padding:28px;background:#0B0E10"><div class="photo-old"></div><div style="margin-top:14px;color:var(--t2);font-size:13px">Dec 3, 2026 · 7:08:08 PM · ISO 2000 · 1/500 · f/2.0 · 42mm</div></div></div>
+    <div><div class="lbl after">After</div><div class="photo-wrap"><div class="ambient"></div><div class="photo"></div><span class="counter">31 / 73</span>
+      <div class="exif"><span>7:08:08 PM</span><span>ISO 2000</span><span>1/500</span><span>ƒ2.0</span><span>42mm</span></div></div></div>
+  </div>
+</section>
+
+<!-- 6 -->
+<section>
+  <div class="num">06 · FILMSTRIP<span class="tier t-m">MEDIUM</span></div>
+  <h2>Filmstrip with clear states and a game timeline</h2>
+  <p class="why">Distinct, glanceable states: <b>selected</b> (lifted, accent ring), <b>sent</b> (green check), <b>captioned but unsent</b> (gold dot), and <b>skipped</b> (desaturated). Under it, a <b>period-aware timeline</b>: each tick is a shot, periods are labelled, and the white playhead shows where you are in the game. Great for jumping to "that goal in the second".</p>
+  <div class="stage">
+    <div class="strip">
+      <div class="fr sent"><div class="im"></div><div class="meta"><span>287199</span><span>7:07:34</span></div></div>
+      <div class="fr sent"><div class="im" style="background-position:-30px -40px"></div><div class="meta"><span>287214</span><span>7:07:43</span></div></div>
+      <div class="fr sel"><div class="im"></div><div class="meta"><span>287271</span><span>7:08:08</span></div></div>
+      <div class="fr draft"><div class="im" style="background-position:-50px -55px"></div><div class="meta"><span>287275</span><span>7:08:17</span></div></div>
+      <div class="fr dim"><div class="im" style="background-position:-20px -60px"></div><div class="meta"><span>287285</span><span>7:08:20</span></div></div>
+      <div class="fr"><div class="im" style="background-position:-60px -45px"></div><div class="meta"><span>287363</span><span>7:08:30</span></div></div>
+    </div>
+    <div class="timeline" id="tl"><div class="track"></div></div>
+  </div>
+</section>
+
+<!-- 7 -->
+<section>
+  <div class="num">07 · VERBS<span class="tier t-q">QUICK WIN</span></div>
+  <h2>Verbs as keycapped, hoverable tokens, with smart suggestions</h2>
+  <p class="why">The A–W letters become <b>keycaps</b> (they are shortcuts, so show it). Each verb is a <b>hover target with its own pill</b> instead of a dot-separated sentence. Verbs used this game get a small fire dot. A <b>suggestion row</b> up top offers the likeliest verbs for the current period ("Pre" suggests Warm Ups, Anthem, Walks to the Ice).</p>
+  <div class="ba">
+    <div><div class="lbl">Now</div><div class="stage" style="font:400 16px/1.9 Inter,-apple-system,system-ui,sans-serif"><div><b style="display:inline-block;width:24px">A</b>Arrivals</div><div><b style="display:inline-block;width:24px">B</b>Battles · Bench · Blocks</div><div><b style="display:inline-block;width:24px">C</b>Celebrates a Goal · Checks · Clears</div><div><b style="display:inline-block;width:24px">S</b>Saves · Scores · Shoots · Skates</div></div></div>
+    <div><div class="lbl after">After</div><div class="stage">
+      <div class="sugg"><span class="pill">Likely in P1</span><span class="s">Skates</span><span class="s">Faceoff</span><span class="s">Shoots</span></div>
+      <div class="vb">
+        <div class="L">A</div><div class="words"><span class="vtag">Arrivals</span></div>
+        <div class="L">B</div><div class="words"><span class="vtag">Battles</span><span class="vtag">Bench</span><span class="vtag">Blocks</span></div>
+        <div class="L">C</div><div class="words"><span class="vtag hot">Celebrates a Goal</span><span class="vtag">Checks</span><span class="vtag">Clears</span></div>
+        <div class="L">S</div><div class="words"><span class="vtag">Saves</span><span class="vtag">Scores</span><span class="vtag">Shoots</span><span class="vtag hot">Skates</span></div>
+      </div></div></div>
+  </div>
+</section>
+
+<!-- 8 -->
+<section>
+  <div class="num">08 · KEYBOARD<span class="tier t-m">MEDIUM</span></div>
+  <h2>Hold ⌥ to reveal every shortcut on screen</h2>
+  <p class="why">Pro tools teach their shortcuts in place. Holding <kbd>⌥</kbd> for ~300ms dims the UI and pops <b>gold keycaps</b> over every actionable control, then they spring away on release. Zero clutter normally, instant discoverability on demand. This replaces a lot of what the shortcuts sheet does today.</p>
+  <div class="stage hold" id="hold" style="height:170px">
+    <div class="dimmable" style="display:flex;gap:10px;align-items:center">
+      <div class="mat dock" style="display:inline-flex"><span class="ghost">⟲ Prev</span><span class="ghost">⧉ Copy</span><span class="ghost">⎘ Paste</span><span class="send" style="pointer-events:none">Save and send</span></div>
+    </div>
+    <div class="dimmable" style="display:flex;gap:8px;margin-top:16px"><span class="pchip" style="padding:6px 12px">Pre</span><span class="pchip" style="padding:6px 12px;background:var(--hv);color:var(--tx)">1</span><span class="pchip" style="padding:6px 12px">2</span><span class="pchip" style="padding:6px 12px">3</span><span class="pchip" style="padding:6px 12px">OT</span></div>
+    <span class="k" style="left:46px;top:14px">⌘[</span><span class="k" style="left:118px;top:14px">⌘C</span><span class="k" style="left:190px;top:14px">⌘V</span><span class="k" style="left:300px;top:14px">⌘↵</span>
+    <span class="k" style="left:30px;top:84px">⌥0</span><span class="k" style="left:80px;top:84px">⌥1</span><span class="k" style="left:122px;top:84px">⌥2</span><span class="k" style="left:164px;top:84px">⌥3</span><span class="k" style="left:206px;top:84px">⌥4</span>
+    <div class="try" style="position:absolute;bottom:18px">Press and hold <kbd>Alt / ⌥</kbd> (or hold the mouse down on this box).</div>
+  </div>
+</section>
+
+<!-- 9 -->
+<section>
+  <div class="num">09 · FIREBAR<span class="tier t-m">MEDIUM</span></div>
+  <h2>Firebar as a real command palette</h2>
+  <p class="why">It already behaves like one; it should look like one. A <b>fire-orange focus halo</b> when active, <b>inline ghost completion</b> (type "mat", see "thews" in grey, Tab accepts), and a result list with <b>team-coloured number badges</b>, secondary info, and the key that commits.</p>
+  <div class="stage" style="max-width:560px">
+    <div class="fb">🔥<span>mat<span class="ghosttxt">thews</span></span><span class="caret"></span><kbd style="margin-left:auto">Tab</kbd></div>
+    <div class="mat fbmenu">
+      <div class="fbi act"><span class="badge">34</span><div>Auston Matthews <div class="sub">TOR · C · personality</div></div><kbd>↵</kbd></div>
+      <div class="fbi"><span class="badge" style="background:var(--fla)">19</span><div>Matthew Tkachuk <div class="sub">FLA · LW</div></div></div>
+      <div class="fbi"><span class="badge" style="background:#2c4a57;color:#7EC8D8;font-size:10px">V</span><div>Matches up against <div class="sub">verb</div></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- 10 -->
+<section>
+  <div class="num">10 · CHROME<span class="tier t-q">QUICK WIN</span></div>
+  <h2>Scoreboard header and a glass account menu</h2>
+  <p class="why">The AWAY/HOME text becomes a <b>scoreboard capsule</b>: team colour chips, current period and a live sync heartbeat, which doubles as orientation. The settings menu becomes <b>frosted glass</b> with an accent-ring avatar, keycaps right-aligned, and a proper segmented control for Layout.</p>
+  <div class="ba">
+    <div><div class="lbl">Now</div><div class="stage"><div class="sb-old"><div><small>AWAY</small>FLA</div><span style="color:var(--t2)">@</span><div><small>HOME</small>TOR</div></div></div></div>
+    <div><div class="lbl after">After</div><div class="stage"><div class="mat sb">
+      <div class="team"><span class="chip" style="background:var(--fla)">FLA</span><div><span class="side">AWAY</span><span class="abbr">FLA</span></div></div>
+      <div class="mid"><span class="per">1ST</span><span class="clock">7:08 PM</span></div>
+      <div class="team"><div style="text-align:right"><span class="side">HOME</span><span class="abbr">TOR</span></div><span class="chip" style="background:var(--tor)">TOR</span></div>
+    </div><span class="live"><i></i>SYNCED</span></div></div>
+  </div>
+  <div style="margin-top:20px;display:flex;justify-content:flex-end"><div class="stage" style="width:100%;display:flex;justify-content:flex-end;background:
+    radial-gradient(circle at 20% 40%,rgba(43,95,217,.35),transparent 50%),radial-gradient(circle at 70% 70%,rgba(200,16,46,.25),transparent 50%),var(--bg)">
+    <div class="menu">
+      <div class="acct"><div class="av"><div>MB</div></div><div><div style="font:600 14px Inter,-apple-system,system-ui,sans-serif">Mark B.</div><div style="font:400 12px Inter,-apple-system,system-ui,sans-serif;color:var(--t2)">Pro · synced 4s ago</div></div><span class="live" style="margin-left:auto"><i></i></span></div>
+      <div class="sep"></div>
+      <div class="mi"><span class="ic">＋</span>New session<kbd>⌘N</kbd></div>
+      <div class="mi"><span class="ic">⚙</span>Settings<kbd>⌘,</kbd></div>
+      <div class="mi"><span class="ic">▭</span>Account and billing</div>
+      <div class="mi"><span class="ic">⌨</span>Keyboard shortcuts<kbd>?</kbd></div>
+      <div class="sep"></div>
+      <div class="mi"><span class="ic">▦</span>Layout<span class="seg"><span class="on">Info</span><span>Visual</span></span></div>
+      <div class="sep"></div>
+      <div class="mi" style="color:#FF8A7A"><span class="ic" style="color:#FF8A7A">⏻</span>Sign out</div>
+    </div></div></div>
+</section>
+
+<section>
+  <div class="num">ALSO WORTH DOING</div>
+  <h2>Smaller touches that add up</h2>
+  <div class="summary">
+    <div class="c"><b>Tabular numerals everywhere</b><span>Times, counters, queue counts stop jittering as they change.</span></div>
+    <div class="c"><b>One motion curve</b><span>Every hover, press and panel uses the same 180ms spring. Consistency reads as quality.</span></div>
+    <div class="c"><b>Trackpad haptic on send</b><span>NSHapticFeedbackManager "levelChange" tap when a transmit completes.</span></div>
+    <div class="c"><b>Skeleton shimmer, not spinners</b><span>Filmstrip thumbs fade in from a shimmer as they decode.</span></div>
+    <div class="c"><b>Period-change moment</b><span>Switching to 2nd briefly sweeps the period pill and the scoreboard.</span></div>
+    <div class="c"><b>Focus rings that match</b><span>Keyboard focus uses the accent halo from the Firebar, not the default.</span></div>
+  </div>
+</section>
+
+</div>
+<script>
+  const name=document.getElementById('capname');
+  document.querySelectorAll('.tile').forEach(t=>t.addEventListener('click',()=>{
+    document.querySelectorAll('.tile').forEach(x=>x.classList.remove('used'));
+    t.classList.add('used');t.classList.remove('stamp');void t.offsetWidth;t.classList.add('stamp');
+    const n=t.querySelector('.n').textContent, nm=t.dataset.name;
+    name.textContent=nm+' #'+n; name.classList.add('flash'); setTimeout(()=>name.classList.remove('flash'),120);
+    name.style.transition='none';name.style.background='rgba(255,90,31,.38)';requestAnimationFrame(()=>{name.style.transition='background 1.4s cubic-bezier(.16,1,.3,1)';name.style.background='transparent'});
+    name.scrollIntoView({behavior:'smooth',block:'center'});
+  }));
+  const send=document.getElementById('send'),fg=document.getElementById('ringfg'),lbl=document.getElementById('sendlbl'),toast=document.getElementById('toast'),flyer=document.getElementById('flyer'),stage=document.getElementById('sendstage'),dest=document.getElementById('dest'),qn=document.getElementById('qn');
+  let busy=false,count=14;
+  send.addEventListener('click',()=>{ if(busy)return; busy=true; lbl.textContent='Sending…'; toast.classList.remove('show');
+    const sr=stage.getBoundingClientRect(),a=send.getBoundingClientRect(),b=dest.getBoundingClientRect();
+    flyer.style.transition='none';flyer.style.opacity=1;flyer.style.transform=`translate(${a.left-sr.left+10}px,${a.top-sr.top-40}px) scale(1)`;
+    requestAnimationFrame(()=>{flyer.style.transition='transform .7s cubic-bezier(.5,0,.2,1),opacity .7s';flyer.style.transform=`translate(${b.left-sr.left+30}px,${b.top-sr.top-6}px) scale(.3)`;flyer.style.opacity=.2});
+    let p=0;const iv=setInterval(()=>{p+=4;fg.style.strokeDashoffset=57-57*p/100;if(p>=100){clearInterval(iv);lbl.textContent='Sent ✓';count++;qn.textContent=count+' sent';toast.classList.add('show');flyer.style.opacity=0;
+      setTimeout(()=>{fg.style.strokeDashoffset=57;lbl.textContent='Save and send';busy=false},1400);setTimeout(()=>toast.classList.remove('show'),3200)}},36);
+  });
+  const tl=document.getElementById('tl'),labels=['PRE','1ST','2ND','3RD'];
+  labels.forEach((l,i)=>{const x=i*25;tl.insertAdjacentHTML('beforeend',`<div class="tick" style="left:${x}%"></div><div class="tl" style="left:${x+12.5}%">${l}</div>`)});
+  for(let i=0;i<70;i++){const x=Math.random()<.5?Math.random()*25:25+Math.random()*18;tl.insertAdjacentHTML('beforeend',`<div class="shot" style="left:${x}%"></div>`)}
+  tl.insertAdjacentHTML('beforeend','<div class="now" style="left:31%"></div>');
+  const hold=document.getElementById('hold');let ht;
+  const on=()=>{ht=setTimeout(()=>hold.classList.add('on'),250)},off=()=>{clearTimeout(ht);hold.classList.remove('on')};
+  addEventListener('keydown',e=>{if(e.key==='Alt'&&!e.repeat){e.preventDefault();on()}});addEventListener('keyup',e=>{if(e.key==='Alt')off()});
+  hold.addEventListener('mousedown',on);addEventListener('mouseup',off);
+</script>
+</body></html>
+<script>
+if(location.hash.startsWith('#only')){
+  const i=+location.hash.slice(5);
+  document.querySelector('h1').style.display='none';document.querySelector('.lede').style.display='none';
+  document.querySelectorAll('section').forEach((s,j)=>{if(j!==i)s.style.display='none'});
+  document.querySelector('.wrap').style.padding='32px 32px 24px';
+  document.getElementById('hold').classList.add('on');
+  document.getElementById('toast').classList.add('show');
+  document.getElementById('ringfg').style.strokeDashoffset=20;
+  document.querySelectorAll('.try').forEach(t=>t.style.display='none');
+  const n=document.getElementById('capname');n.style.background='rgba(255,90,31,.32)';
+}
+</script>

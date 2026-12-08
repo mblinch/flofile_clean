@@ -23,11 +23,15 @@ class PhotoEditModeButton extends StatelessWidget {
     required this.session,
     required this.controller,
     this.compact = false,
+    this.dense = false,
   });
 
   final PhotoEditSession session;
   final CaptionV2Controller controller;
   final bool compact;
+
+  /// Slim (22px) button for the 30px photo bars.
+  final bool dense;
 
   @override
   Widget build(BuildContext context) {
@@ -49,6 +53,7 @@ class PhotoEditModeButton extends StatelessWidget {
                 icon: PhosphorIconsRegular.slidersHorizontal,
                 label: on ? 'Done' : 'Edit',
                 emphasized: emphasized,
+                dense: dense,
                 onTap: enabled ? session.toggleEditing : null,
               ),
             ),
@@ -364,6 +369,33 @@ class PhotoRotateButtons extends StatelessWidget {
   }
 }
 
+/// Same look as the Edit button, for other photo-bar actions (IPTC).
+class PhotoBarButton extends StatelessWidget {
+  const PhotoBarButton({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.dense = false,
+    this.emphasized = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+  final bool dense;
+  final bool emphasized;
+
+  @override
+  Widget build(BuildContext context) => _ViewerBarActionButton(
+        icon: icon,
+        label: label,
+        emphasized: emphasized,
+        dense: dense,
+        onTap: onTap,
+      );
+}
+
 /// Crop / Edit control for the main photo viewer bar.
 class _ViewerBarActionButton extends StatefulWidget {
   const _ViewerBarActionButton({
@@ -373,8 +405,10 @@ class _ViewerBarActionButton extends StatefulWidget {
     required this.onTap,
     this.kbd,
     this.showDot = false,
+    this.dense = false,
   });
 
+  final bool dense;
   final IconData icon;
   final String label;
   final String? kbd;
@@ -408,16 +442,16 @@ class _ViewerBarActionButtonState extends State<_ViewerBarActionButton> {
       onExit: (_) => setState(() => _hover = false),
       child: Material(
         color: fill,
-        borderRadius: BorderRadius.circular(9),
+        borderRadius: BorderRadius.circular(widget.dense ? 6 : 9),
         child: InkWell(
           onTap: widget.onTap,
-          borderRadius: BorderRadius.circular(9),
+          borderRadius: BorderRadius.circular(widget.dense ? 6 : 9),
           hoverColor: Colors.transparent,
           child: Container(
-            height: 34,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            height: widget.dense ? 22 : 34,
+            padding: EdgeInsets.symmetric(horizontal: widget.dense ? 8 : 12),
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(9),
+              borderRadius: BorderRadius.circular(widget.dense ? 6 : 9),
               border: Border.all(color: edge),
             ),
             child: Row(
@@ -425,15 +459,15 @@ class _ViewerBarActionButtonState extends State<_ViewerBarActionButton> {
               children: [
                 PhosphorIcon(
                   widget.icon,
-                  size: 16,
+                  size: widget.dense ? 13 : 16,
                   color: emphasized ? FfTokens.nocturneTx : FfTokens.nocturneT2,
                 ),
-                const SizedBox(width: 7),
+                SizedBox(width: widget.dense ? 5 : 7),
                 Text(
                   widget.label,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
-                    fontSize: 13,
+                    fontSize: widget.dense ? 11.5 : 13,
                     fontWeight: FontWeight.w600,
                     height: 1,
                     color: FfTokens.nocturneTx,
@@ -514,8 +548,7 @@ class _PhotoEditWorkspaceState extends State<PhotoEditWorkspace> {
   bool get _handActive =>
       !widget.session.cropping && !_zoomTool && _zoomScale != null;
 
-  bool get _zoomToolActive =>
-      !widget.session.cropping && _zoomTool;
+  bool get _zoomToolActive => !widget.session.cropping && _zoomTool;
 
   void _ensureZoomedForNav() {
     if (_zoomScale == null) _setZoomScale(1.0);
@@ -557,8 +590,8 @@ class _PhotoEditWorkspaceState extends State<PhotoEditWorkspace> {
   void _applyZoomMatrix(double scale) {
     final vp = _zoomViewport;
     if (vp.isEmpty) {
-      _zoomTransform.value =
-          Matrix4.identity()..scaleByDouble(scale, scale, 1, 1);
+      _zoomTransform.value = Matrix4.identity()
+        ..scaleByDouble(scale, scale, 1, 1);
       return;
     }
     final cx = vp.width / 2;
@@ -1015,14 +1048,11 @@ class _EditStage extends StatelessWidget {
                                     fit: BoxFit.contain,
                                     cacheWidth:
                                         PhotoAdjustConfig.previewLongEdge,
-                                    adjustments:
-                                        grade.isNeutral ? null : grade,
+                                    adjustments: grade.isNeutral ? null : grade,
                                     compareOriginal: session.comparing,
                                   );
                                   final preview = StraightenPhotoLayer(
-                                    crop: cropping
-                                        ? PhotoCrop.full
-                                        : draftCrop,
+                                    crop: cropping ? PhotoCrop.full : draftCrop,
                                     degrees: straighten,
                                     imageAspect: imageAspect,
                                     editingCrop: cropping,
@@ -1079,8 +1109,8 @@ class _EditStage extends StatelessWidget {
                                                 cursor:
                                                     SystemMouseCursors.zoomIn,
                                                 child: GestureDetector(
-                                                  behavior:
-                                                      HitTestBehavior.translucent,
+                                                  behavior: HitTestBehavior
+                                                      .translucent,
                                                   onDoubleTap: () =>
                                                       onZoomScaleChanged(null),
                                                   // onTap so double-tap can still win.
@@ -1099,8 +1129,7 @@ class _EditStage extends StatelessWidget {
                                               // must sit here — InteractiveViewer
                                               // swallows the outer stage detector.
                                               viewer = MouseRegion(
-                                                cursor:
-                                                    SystemMouseCursors.grab,
+                                                cursor: SystemMouseCursors.grab,
                                                 child: GestureDetector(
                                                   behavior: HitTestBehavior
                                                       .translucent,
@@ -1234,8 +1263,7 @@ class _EditStage extends StatelessWidget {
                           _CropBarButton(
                             active: cropping,
                             enabled: path != null && !saving,
-                            onTap:
-                                path == null || saving ? null : onToggleCrop,
+                            onTap: path == null || saving ? null : onToggleCrop,
                           ),
                           const SizedBox(width: 8),
                           _StageNavToolButton(
@@ -1324,10 +1352,9 @@ Future<void> _showBackdropMenu(
                 if (i > 0) const SizedBox(width: 6),
                 _BackdropSwatch(
                   option: PhotoEditBackdrop.values[i],
-                  selected:
-                      session.backdrop == PhotoEditBackdrop.values[i],
-                  onTap: () => Navigator.of(context)
-                      .pop(PhotoEditBackdrop.values[i]),
+                  selected: session.backdrop == PhotoEditBackdrop.values[i],
+                  onTap: () =>
+                      Navigator.of(context).pop(PhotoEditBackdrop.values[i]),
                 ),
               ],
             ],
@@ -1718,9 +1745,7 @@ class _CropBarButton extends StatelessWidget {
     return Opacity(
       opacity: enabled ? 1 : 0.45,
       child: Material(
-        color: active
-            ? FfTokens.nocturneAccentSoft
-            : FfTokens.nocturneSf,
+        color: active ? FfTokens.nocturneAccentSoft : FfTokens.nocturneSf,
         borderRadius: BorderRadius.circular(9),
         child: InkWell(
           onTap: onTap,
@@ -1732,9 +1757,8 @@ class _CropBarButton extends StatelessWidget {
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(9),
               border: Border.all(
-                color: active
-                    ? FfTokens.nocturneAccentEdge
-                    : FfTokens.nocturneLn,
+                color:
+                    active ? FfTokens.nocturneAccentEdge : FfTokens.nocturneLn,
               ),
             ),
             child: Row(
@@ -1791,9 +1815,7 @@ class _StageNavToolButton extends StatelessWidget {
       child: Opacity(
         opacity: enabled ? 1 : 0.45,
         child: Material(
-          color: active
-              ? FfTokens.nocturneAccentSoft
-              : FfTokens.nocturneSf,
+          color: active ? FfTokens.nocturneAccentSoft : FfTokens.nocturneSf,
           borderRadius: BorderRadius.circular(9),
           child: InkWell(
             onTap: onTap,
@@ -2091,8 +2113,7 @@ class _EditFilmstripBar extends StatelessWidget {
           child: Row(
             children: [
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
                   color: FfTokens.nocturneSunken,
                   borderRadius: BorderRadius.circular(6),
@@ -2486,18 +2507,14 @@ class _EditSidePanel extends StatelessWidget {
                     _IconChip(
                       icon: PhosphorIconsRegular.arrowUUpLeft,
                       tip: 'Undo (⌘Z)',
-                      onTap: path != null &&
-                              session.canUndo(path) &&
-                              !saving
+                      onTap: path != null && session.canUndo(path) && !saving
                           ? () => session.undo(path)
                           : null,
                     ),
                     _IconChip(
                       icon: PhosphorIconsRegular.arrowUUpRight,
                       tip: 'Redo (⇧⌘Z)',
-                      onTap: path != null &&
-                              session.canRedo(path) &&
-                              !saving
+                      onTap: path != null && session.canRedo(path) && !saving
                           ? () => session.redo(path)
                           : null,
                     ),
@@ -2707,7 +2724,6 @@ class _PhotoEditSheet extends StatelessWidget {
   }
 }
 
-
 enum _GradeTrack { plain, temp, tint }
 
 class _GradeSlider extends StatefulWidget {
@@ -2836,8 +2852,7 @@ class _GradeSliderState extends State<_GradeSlider> {
   @override
   Widget build(BuildContext context) {
     final changed = widget.value.abs() > 1e-9;
-    final labelColor =
-        changed ? FfTokens.nocturneTx : FfTokens.nocturneT2;
+    final labelColor = changed ? FfTokens.nocturneTx : FfTokens.nocturneT2;
     final t = ((widget.value - widget.min) / (widget.max - widget.min))
         .clamp(0.0, 1.0);
     final gradient = switch (widget.track) {
@@ -2966,22 +2981,18 @@ class _GradeSliderState extends State<_GradeSlider> {
                             activeTrackColor: Colors.transparent,
                             inactiveTrackColor: Colors.transparent,
                             thumbColor: FfTokens.nocturneTx,
-                            overlayColor: FfTokens.nocturneAc
-                                .withValues(alpha: 0.22),
+                            overlayColor:
+                                FfTokens.nocturneAc.withValues(alpha: 0.22),
                           ),
                           child: Slider(
-                            value:
-                                widget.value.clamp(widget.min, widget.max),
+                            value: widget.value.clamp(widget.min, widget.max),
                             min: widget.min,
                             max: widget.max,
-                            onChangeStart: widget.enabled
-                                ? (_) => _beginEdit()
-                                : null,
-                            onChanged:
-                                widget.enabled ? widget.onChanged : null,
-                            onChangeEnd: widget.enabled
-                                ? (_) => _endEdit()
-                                : null,
+                            onChangeStart:
+                                widget.enabled ? (_) => _beginEdit() : null,
+                            onChanged: widget.enabled ? widget.onChanged : null,
+                            onChangeEnd:
+                                widget.enabled ? (_) => _endEdit() : null,
                           ),
                         ),
                       ],

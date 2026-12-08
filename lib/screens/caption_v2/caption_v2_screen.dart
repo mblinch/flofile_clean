@@ -7,8 +7,10 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../photo_edit/photo_edit_panel.dart';
 import '../../photo_edit/photo_edit_session.dart';
@@ -18,6 +20,8 @@ import '../../services/verb_admin_choice.dart';
 import '../../services/auth_service.dart';
 import '../../services/mlb_api_service.dart';
 import '../../flo_layout_constants.dart';
+import '../../theme/ff_backdrop.dart';
+import '../../theme/ff_panel.dart';
 import '../../theme/ff_tokens.dart';
 import '../../widgets/admin_screen.dart';
 import '../../widgets/app_styled_dialogs.dart';
@@ -41,6 +45,7 @@ import 'data/caption_v2_controller.dart';
 import 'data/team_abbrev.dart';
 import 'layout/duplicate_jersey_dialog.dart';
 import 'layout/caption_v2_search.dart';
+import 'layout/caption_v2_story_view.dart' show storyIsCaptioned;
 import 'layout/caption_v2_iptc_dialog.dart';
 import 'layout/caption_v2_photo_actions.dart';
 import 'layout/caption_v2_startup_screen.dart';
@@ -61,7 +66,10 @@ import '../../services/bluetooth_remote/bluetooth_remote_host.dart';
 import '../../services/bluetooth_remote/remote_protocol.dart';
 import 'mobile/mobile_bluetooth_remote.dart';
 import 'mobile/mobile_caption_workspace.dart';
+import 'mobile/mobile_camera_import_sheet.dart';
 import 'mobile/mobile_card_ingest_page.dart';
+import '../../utils/camera_ingest_bridge.dart';
+import 'mobile/tag_to_ftp_page.dart';
 import 'mobile/mobile_edit_photo.dart';
 import 'mobile/mobile_phone_frame.dart';
 import 'mobile/mobile_settings.dart';
@@ -86,9 +94,12 @@ class CaptionV2Screen extends StatefulWidget {
   State<CaptionV2Screen> createState() => _CaptionV2ScreenState();
 }
 
-enum DesktopLayoutMode { captioning, bigPicture }
+/// Desktop layouts: Info (rosters + verbs), Visual (big picture) and
+/// Firebar (type-only command palette).
+enum DesktopLayoutMode { captioning, bigPicture, firebar }
 
-enum _BigPictureBrowseScope { all, toCaption, captioned, toFtp, ftp }
+/// Visual-mode stages: a photo is in exactly one (sent wins over captioned).
+enum _BigPictureBrowseScope { all, toCaption, ready, sent }
 
 enum _BigPictureBrowseSort {
   captureAscending,
@@ -113,6 +124,16 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
   String? _lastObservedStatus;
   int _lastShownTipId = 0;
   double? _photoWidth;
+
+  /// Firebar layout: photo column width the user dragged to (else auto).
+  double? _firebarPhotoWidth;
+  LayerLink? _minimalBarLinkStore;
+  bool? _minimalListOpen;
+
+  /// Firebar layout pop-up tab: 'teams' or 'verbs'.
+  String? _minimalListTab;
+
+  LayerLink get _minimalBarLink => _minimalBarLinkStore ??= LayerLink();
   double? _captionBoxHeight;
   final _captionMeasureKey = GlobalKey();
   Timer? _jerseyBufferTimer;
@@ -130,6 +151,12 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
   );
   bool _burstSaveDialogOpen = false;
   StreamSubscription<List<String>>? _incomingFilesSub;
+  StreamSubscription<ConnectedCamera>? _cameraAttachedSub;
+  bool _ingestPageOpen = false;
+  bool _cameraPromptOpen = false;
+
+  /// Plugged in outside a session; offered once a session opens.
+  ConnectedCamera? _pendingCamera;
   bool _incomingIngestInFlight = false;
   bool _incomingNeedsSessionSnackShown = false;
 
@@ -171,10 +198,35 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
   /// Hold the loading pane after load ends so the rocket can fly off.
   bool _sessionRocketDeparting = false;
 
+  /// True from the land handoff until the workspace has fully faded up.
+  /// The camera import prompt waits for this.
+  bool _revealSettling = false;
+
   /// Set when the moon-land finale hands off; the workspace fades in once.
   bool _revealFromLand = false;
   final ValueNotifier<DesktopLayoutMode> _desktopLayoutMode =
       ValueNotifier(DesktopLayoutMode.captioning);
+
+  /// Mode whose palette the ground shows. Leads [_desktopLayoutMode] on a
+  /// mode switch, so the old layout slides out over the new background.
+  final ValueNotifier<DesktopLayoutMode> _backdropMode =
+      ValueNotifier(DesktopLayoutMode.captioning);
+
+  /// Every mode change goes through here so the ground follows it.
+  void _applyDesktopLayoutMode(DesktopLayoutMode mode) {
+    _desktopLayoutMode.value = mode;
+    _backdropMode.value = mode;
+  }
+
+  /// Slides the workspace out/in around a desktop mode switch.
+  final GlobalKey<_LayoutSlideState> _layoutSlide = GlobalKey();
+  bool _layoutSwitchBusy = false;
+
+  /// Latest mode clicked while a slide was running; played after it lands.
+  DesktopLayoutMode? _queuedLayoutMode;
+
+  /// Mode toggle crossfade: a frozen picture of the old layout drawn over
+  /// the new one, faded away once the new layout has painted.
   _BigPictureBrowseScope _bigPictureScope = _BigPictureBrowseScope.all;
   _BigPictureBrowseSort _bigPictureSort =
       _BigPictureBrowseSort.captureAscending;
@@ -258,6 +310,10 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     _syncNativeJerseyShortcuts();
     _installMacMenuHandlers();
     _installIncomingFilesListener();
+    if (CameraIngestBridge.supported) {
+      _cameraAttachedSub =
+          CameraIngestBridge.attached.listen(_onCameraAttached);
+    }
     PreferencesService.getInstance().then((prefs) {
       if (!mounted) return;
       prefs.applicationModesRevision.addListener(_syncBluetoothRemoteHost);
@@ -515,10 +571,19 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
           if (!mounted) return;
           setState(() {
             _revealFromLand = true;
+            _revealSettling = true;
             _sessionRocketDeparting = false;
             _sessionHadRocket = false;
           });
+          // Matches _LandReveal: 220 ms hold + 1800 ms fade, plus a beat.
+          Future<void>.delayed(const Duration(milliseconds: 2400), () {
+            if (!mounted) return;
+            _revealSettling = false;
+            _offerPendingCamera();
+          });
         });
+      } else {
+        _sessionRocketDeparting = false;
       }
     }
     if (!sessionLoading && !_sessionRocketDeparting) {
@@ -526,6 +591,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     }
     _wasSessionLoading = sessionLoading;
     if (_wasSessionReady && !sessionReady) {
+      _revealSettling = false;
       _mobileCaptionSetup = false;
       _desktopCaptionSetup = false;
       _sessionRocketDeparting = false;
@@ -542,11 +608,12 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       if (BluetoothRemoteHost.instance.isConnected ||
           _pendingBigPictureForRemote) {
         unawaited(_enterBigPictureForRemote());
-      } else {
-        _desktopLayoutMode.value = DesktopLayoutMode.captioning;
+      } else if (_desktopLayoutMode.value != DesktopLayoutMode.firebar) {
+        _applyDesktopLayoutMode(DesktopLayoutMode.captioning);
       }
     }
     _wasSessionReady = sessionReady;
+    _offerPendingCamera();
     _flushPendingBigPictureForRemote();
     final ready = sessionReady && !_controller.sessionLoading;
     if (_lastBluetoothHostSessionReady != ready) {
@@ -906,6 +973,8 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     _playerCodes.dispose();
     unawaited(_incomingFilesSub?.cancel());
     _incomingFilesSub = null;
+    unawaited(_cameraAttachedSub?.cancel());
+    _cameraAttachedSub = null;
     HardwareKeyboard.instance.removeHandler(_handleHardwareKey);
     GestureBinding.instance.pointerRouter
         .removeGlobalRoute(_onGlobalPointerEvent);
@@ -921,6 +990,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     unawaited(_stopHubRemoteProbe());
     unawaited(BluetoothRemoteClient.instance.shutdown());
     _desktopLayoutMode.dispose();
+    _backdropMode.dispose();
     unawaited(BluetoothRemoteHost.instance.stopListening());
     unawaited(BluetoothRemoteHost.instance.detachController());
     _controller.onSaveTransmit = null;
@@ -1096,14 +1166,21 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
   bool get _desktopBigPicture =>
       !_phoneUi && _desktopLayoutModeValue == DesktopLayoutMode.bigPicture;
 
+  bool get _desktopFirebarLayout =>
+      !_phoneUi && _desktopLayoutModeValue == DesktopLayoutMode.firebar;
+
+  /// Photo the Firebar layout last auto-armed the palette for.
+  String? _firebarAutoPath;
+
   Future<void> _loadDesktopLayoutPreference() async {
     if (_phoneUi) return;
     final prefs = await PreferencesService.getInstance();
     final saved = await prefs.getDesktopCaptionLayoutMode();
     if (!mounted) return;
-    _desktopLayoutMode.value = saved == DesktopLayoutMode.bigPicture.name
-        ? DesktopLayoutMode.bigPicture
-        : DesktopLayoutMode.captioning;
+    _applyDesktopLayoutMode(DesktopLayoutMode.values.firstWhere(
+      (m) => m.name == saved,
+      orElse: () => DesktopLayoutMode.captioning,
+    ));
   }
 
   Future<void> _setDesktopLayoutMode(
@@ -1118,18 +1195,69 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       }
       return;
     }
+    // Only the Firebar layout has a Firebar; leaving it closes the search.
+    if (mode != DesktopLayoutMode.firebar && _controller.searchOpen) {
+      _closeSearch();
+    }
+    _firebarAutoPath = null;
     // Big Picture Save/FTP follow selection — never carry a sticky select-all.
     if (mode == DesktopLayoutMode.bigPicture) {
       _controller.clearSelectedImagePaths();
       unawaited(_controller.reclassifyAllFolderCaptions());
     }
-    _desktopLayoutMode.value = mode;
+    _applyDesktopLayoutMode(mode);
+    // Switch on this frame; saving the choice must not hold up the click.
+    if (mounted) setState(() {});
     if (persist) {
       final prefs = await PreferencesService.getInstance();
       await prefs.saveDesktopCaptionLayoutMode(mode.name);
     }
-    if (mounted) setState(() {});
   }
+
+  /// Mode toggle: slide the old layout out toward the picked mode, build
+  /// the new one just off-screen (that first frame is the heavy one, and
+  /// it lands in the gap), then slide it in from the other side. Clicks
+  /// during a slide queue up; only the latest one plays.
+  Future<void> _switchDesktopLayoutModeWithLoader(
+      DesktopLayoutMode mode) async {
+    final slide = _layoutSlide.currentState;
+    if (_phoneUi || slide == null) return _setDesktopLayoutMode(mode);
+    if (_layoutSwitchBusy) {
+      _queuedLayoutMode = mode;
+      _backdropMode.value = mode;
+      return;
+    }
+    final from = _desktopLayoutMode.value;
+    if (from == mode) return _setDesktopLayoutMode(mode);
+    _layoutSwitchBusy = true;
+    try {
+      final dir = mode.index > from.index ? 1.0 : -1.0;
+      // New palette first: the old layout leaves over the new ground.
+      _backdropMode.value = mode;
+      await slide.slideOut(dir);
+      if (!mounted) return;
+      slide.parkOpposite(dir);
+      final saving = _setDesktopLayoutMode(mode);
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+      await slide.slideIn();
+      await saving;
+    } finally {
+      _layoutSwitchBusy = false;
+    }
+    if (!mounted) return;
+    final queued = _queuedLayoutMode;
+    _queuedLayoutMode = null;
+    if (queued != null && queued != _desktopLayoutMode.value) {
+      await _switchDesktopLayoutModeWithLoader(queued);
+    } else {
+      _backdropMode.value = _desktopLayoutMode.value;
+    }
+  }
+
+  // TEMP: timing probe stand-in for this running session; remove next edit.
+  // ignore: unused_element
+  static void _perfLog(String m) {}
 
   void _onRemoteOpenedFromPhone() {
     debugPrint('REMOTE: phone opened remote (phoneUi=$_phoneUi)');
@@ -1412,6 +1540,10 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       return false;
     }
     _controller.noteShortcutUsed(ShortcutTip.firebar);
+    // The Firebar lives in its own layout on desktop: ⌘K goes there.
+    if (!_phoneUi && !_desktopFirebarLayout) {
+      unawaited(_setDesktopLayoutMode(DesktopLayoutMode.firebar));
+    }
     _openSearch();
     return true;
   }
@@ -1496,7 +1628,8 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       return true;
     }
     if (query.isEmpty && key == LogicalKeyboardKey.backspace) {
-      _controller.backspaceFirebarChip();
+      // One chip per press: holding the key doesn't clear the bar.
+      if (event is KeyDownEvent) _controller.backspaceFirebarChip();
       return true;
     }
     return false;
@@ -1573,7 +1706,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
   }
 
   Future<void> _mouseSavePrevious() {
-    _controller.noteMouseAction(ShortcutTip.savePrevious);
+    // No keyboard chord for this one any more (⌘⇧↵ is FTP), so no tip.
     return _saveAndPrevious();
   }
 
@@ -1644,7 +1777,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       _ => ShortcutTip.saveNext,
     });
 
-    // ⌘↵ / ⌘S / ⇧↵ → save; ⌘⇧↵ → save & prev; ⌘E / ⌘U → FTP; ⌘B → burst.
+    // ⌘↵ / ⌘S / ⇧↵ → save; ⌘⇧↵ / ⌘E / ⌘U → FTP; ⌘B → burst.
     // Dismiss an open burst popover first so Save & next never confirms it.
     if (chord == CaptionV2SaveChord.transmit) {
       _dismissBurstPopover();
@@ -1848,6 +1981,8 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
   }
 
   void _closeSearch() {
+    // The Firebar's full list closes with the bar.
+    if (_minimalListOpen == true) setState(() => _minimalListOpen = false);
     _searchText.clear();
     _controller.setSearchQuery('');
     _controller.setSearchOpen(false);
@@ -2709,9 +2844,80 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     captionV2ForceMobilePreview.value = next;
   }
 
-  Future<void> _openMobileIngestFromHub(BuildContext context) async {
+  /// Imports go into the open game only. The caption workspace shows
+  /// exactly when a session is ready; the hub and setup screens show when
+  /// it is not, even if a past game folder is still remembered.
+  bool get _inCaptionSession {
     final folder = _controller.sessionFolderPath;
-    if (folder == null || folder.isEmpty) {
+    if (folder == null || folder.isEmpty) return false;
+    return _controller.sessionReady && !_controller.sessionLoading;
+  }
+
+  /// In a session with the landing animation over and the workspace fully
+  /// faded in: safe to put a prompt on top.
+  bool get _sessionSettled =>
+      _inCaptionSession &&
+      !_sessionRocketDeparting &&
+      !_sessionHadRocket &&
+      !_revealSettling;
+
+  /// A camera was plugged in while the app runs: offer to import from it,
+  /// but only inside a caption session.
+  Future<void> _onCameraAttached(ConnectedCamera camera) async {
+    if (!mounted || _ingestPageOpen || _cameraPromptOpen) return;
+    if (_controller.cardIngestBusy) return;
+    if (!_sessionSettled) {
+      _pendingCamera = camera;
+      return;
+    }
+    _pendingCamera = null;
+    _cameraPromptOpen = true;
+    bool go;
+    try {
+      go = await showMobileCameraImportSheet(
+        context,
+        cameraName: camera.name,
+      );
+    } finally {
+      _cameraPromptOpen = false;
+    }
+    if (!go || !mounted) return;
+    await _openMobileIngestFromHub(context, autoStart: true);
+  }
+
+  /// A camera plugged in on the hub: once a session is open (and the
+  /// landing animation is done), offer it if it is still connected.
+  void _offerPendingCamera() {
+    final camera = _pendingCamera;
+    if (camera == null || !_sessionSettled) return;
+    _pendingCamera = null;
+    unawaited(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      if (!mounted) return;
+      if (!_sessionSettled) {
+        _pendingCamera ??= camera;
+        return;
+      }
+      List<ConnectedCamera> attached;
+      try {
+        attached = await CameraIngestBridge.findCameras(
+          timeout: const Duration(milliseconds: 800),
+        );
+      } catch (_) {
+        return;
+      }
+      if (attached.any((c) => c.id == camera.id)) {
+        await _onCameraAttached(camera);
+      }
+    }());
+  }
+
+  Future<void> _openMobileIngestFromHub(
+    BuildContext context, {
+    bool autoStart = false,
+  }) async {
+    if (_ingestPageOpen) return;
+    if (!_inCaptionSession) {
       final startSetup = await showAppConfirmDialog(
         context: context,
         title: 'Ingest needs a session',
@@ -2726,11 +2932,19 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       return;
     }
     if (!context.mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => MobileCardIngestPage(controller: _controller),
-      ),
-    );
+    _ingestPageOpen = true;
+    try {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => MobileCardIngestPage(
+            controller: _controller,
+            autoStart: autoStart,
+          ),
+        ),
+      );
+    } finally {
+      _ingestPageOpen = false;
+    }
   }
 
   /// Reopen a FloFile game folder straight into captioning from the hub.
@@ -2788,7 +3002,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
             onToggleMobileLayout: _toggleMobileLayoutPreview,
             desktopLayoutMode: _desktopLayoutMode,
             onDesktopLayoutModeChanged: (mode) =>
-                unawaited(_setDesktopLayoutMode(mode)),
+                unawaited(_switchDesktopLayoutModeWithLoader(mode)),
           )
         else if (!mobile && !sessionActive)
           _TopChrome(
@@ -2913,9 +3127,15 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
             );
             // Stay clear for the land beat even after sessionReady flips true.
             if (startupChrome || landing || clearBg) {
-              return ColoredBox(
-                color: clearBg ? Colors.transparent : FfTokens.nocturneBg,
-                child: loading,
+              if (clearBg) return loading;
+              // Loading: drift through the three layout palettes.
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  const ColoredBox(color: FfTokens.nocturneBg),
+                  const FfBackdropCycle(),
+                  loading,
+                ],
               );
             }
             return _onGround(t, loading);
@@ -2955,6 +3175,11 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
                     onIngest: () {
                       unawaited(_openMobileIngestFromHub(context));
                     },
+                    onTagToFtp: () {
+                      unawaited(
+                        TagToFtpPage.open(context, controller: _controller),
+                      );
+                    },
                     onOpenGameFolder: (path) {
                       unawaited(_openGameFolderFromHub(path));
                     },
@@ -2986,6 +3211,11 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
                     DesktopStartScreen(
                       onNewSession: () {
                         setState(() => _desktopCaptionSetup = true);
+                      },
+                      onTagToFtp: () {
+                        unawaited(
+                          TagToFtpPage.open(context, controller: _controller),
+                        );
                       },
                       onOpenSession: (result) {
                         unawaited(_onStartupComplete(result));
@@ -3206,7 +3436,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
               return null;
             },
           ),
-          FocusVerbsIntent: CallbackAction<FocusVerbsIntent>(
+          FocusVerbsIntent: CaptionV2EditorPassThroughAction<FocusVerbsIntent>(
             onInvoke: (intent) {
               if (captionV2FocusIsEditable()) return null;
               if (_phoneUi || _desktopBigPicture) return null;
@@ -3257,8 +3487,15 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
                           useMobile: useMobile,
                           forceMobile: forceMobile,
                           maxWidth: constraints.maxWidth,
-                          buildDesktop: (width) =>
-                              _buildDesktopWorkspace(c, t, width),
+                          buildDesktop: (width) => Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              _LayoutSlide(
+                                key: _layoutSlide,
+                                child: _buildDesktopWorkspace(c, t, width),
+                              ),
+                            ],
+                          ),
                           buildMobile: () => _buildMobileWorkspace(c),
                         ),
                         sessionActive: true,
@@ -3284,7 +3521,23 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
   }
 
   Widget _onGround(FfTokens t, Widget child) {
-    return ColoredBox(color: t.bg, child: child);
+    // Stylised gradient ground; the frosted panels blur it.
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Positioned.fill(
+          child: ValueListenableBuilder<DesktopLayoutMode>(
+            valueListenable: _backdropMode,
+            builder: (context, m, __) => FfBackdrop(
+              ember: !_phoneUi && m == DesktopLayoutMode.firebar,
+              teal: !_phoneUi && m == DesktopLayoutMode.bigPicture,
+              fade: const Duration(milliseconds: 200),
+            ),
+          ),
+        ),
+        child,
+      ],
+    );
   }
 
   Widget _buildDesktopWorkspace(
@@ -3342,8 +3595,9 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
         onEditVerbs: () => unawaited(_editVerbs(c)),
       );
     }
-    const pad = 4.0;
-    const bottomPad = 2.0;
+    if (_desktopFirebarLayout) return _buildMinimalFirebarWorkspace(c, t);
+    const pad = 10.0;
+    const bottomPad = 10.0;
     final inner = math.max(0.0, workspaceWidth - pad * 2 - _gap);
     final preferred = inner * 0.30;
     final double minPhotoWidth;
@@ -3362,60 +3616,495 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     }
     final photoWidth =
         (_photoWidth ?? defaultPhotoWidth).clamp(minPhotoWidth, maxPhotoWidth);
+    final firebar = _desktopFirebarLayout;
+    final aspect = firebar ? _currentPhotoAspect(c) : null;
     // Near-black ground behind grey cards — same as Big Picture / remote.
     return ColoredBox(
-      color: FfTokens.nocturneDeep,
+      color: Colors.transparent,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(pad, 0, pad, bottomPad),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SizedBox(
-              width: photoWidth,
-              child: Stack(
+        padding: const EdgeInsets.fromLTRB(pad, 10, pad, bottomPad),
+        child: LayoutBuilder(builder: (context, box) {
+          // Firebar layout: give the photo all the width it can use. The
+          // palette keeps ~760px (Save dock stays on one row); the column is as wide as the photo can be
+          // at ~72% of the height (thumbnails get the rest).
+          var colW = photoWidth;
+          var colMin = minPhotoWidth;
+          var colMax = maxPhotoWidth;
+          if (firebar) {
+            colMax = math.max(360.0, inner - 760);
+            colMin = math.min(320.0, colMax);
+            final photoH = math.max(0.0, box.maxHeight * 0.72 - 108);
+            colW =
+                (_firebarPhotoWidth ?? photoH * aspect!).clamp(colMin, colMax);
+          }
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              AnimatedContainer(
+                duration: firebar && _firebarPhotoWidth == null
+                    ? const Duration(milliseconds: 280)
+                    : Duration.zero,
+                curve: Curves.easeOutCubic,
+                width: colW,
+                child: Stack(
+                  children: [
+                    PhotoColumn(
+                      key: const ValueKey('photo-column-preview-60'),
+                      fitAspect: aspect,
+                      controller: c,
+                      editSession: _photoEdit,
+                      focused: c.columnFocus == 3,
+                      onSavePrevious: _mouseSavePrevious,
+                      onSaveNext: _mouseSaveNext,
+                      onEditMissing: () {
+                        c.noteMouseAction(ShortcutTip.iptc);
+                        unawaited(_openCaptionIptcEditor(force: true));
+                      },
+                    ),
+                  ],
+                ),
+              ),
+              _WorkspaceResizeHandle(
+                onDrag: (delta) => setState(() {
+                  if (firebar) {
+                    _firebarPhotoWidth = (colW + delta).clamp(colMin, colMax);
+                  } else {
+                    _photoWidth = (photoWidth + delta)
+                        .clamp(minPhotoWidth, maxPhotoWidth);
+                  }
+                }),
+                onReset: () => setState(() {
+                  if (firebar) {
+                    _firebarPhotoWidth = null;
+                  } else {
+                    _photoWidth = null;
+                  }
+                }),
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        _resizableCaption(c),
+                        if (_playerCodes.buffer.isNotEmpty ||
+                            _playerCodes.errorMessage != null)
+                          Positioned(
+                            right: 8,
+                            bottom: 18,
+                            child: _PlayerCodeBox(
+                              code: _playerCodes.buffer,
+                              error: _playerCodes.errorMessage,
+                            ),
+                          ),
+                      ],
+                    ),
+                    if (c.hasInlineSaveWarning)
+                      _IncompleteCaptionWarning(
+                        tokens: t,
+                        message: c.statusMessage ??
+                            CaptionV2Controller.incompleteCaptionWarning,
+                        onSaveAnyway: () => unawaited(
+                          _saveInDirection(next: true, allowIncomplete: true),
+                        ),
+                      ),
+                    const SizedBox(height: 8),
+                    _buildSearchBlock(c),
+                    const SizedBox(height: 8),
+                    Expanded(
+                      child: _DesktopBody(
+                        controller: c,
+                        gap: _gap,
+                        onEditRosters: _editRosters,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          );
+        }),
+      ),
+    );
+  }
+
+  /// Width ÷ height of the current photo as shown (EXIF rotation applied).
+  double _currentPhotoAspect(CaptionV2Controller c) {
+    final meta = c.currentIptcMeta;
+    double? px(List<String> keys) {
+      for (final k in keys) {
+        final m = RegExp(r'\d+').firstMatch(meta[k] ?? '');
+        final v = m == null ? null : double.tryParse(m.group(0)!);
+        if (v != null && v > 0) return v;
+      }
+      return null;
+    }
+
+    final w = px(const ['ImageWidth', 'ExifImageWidth']);
+    final h = px(const ['ImageHeight', 'ExifImageHeight']);
+    if (w == null || h == null) return 1.5;
+    final o = (meta['Orientation'] ?? '').toLowerCase();
+    final turned = o.contains('90') ||
+        o.contains('270') ||
+        o.trim() == '6' ||
+        o.trim() == '8';
+    return (turned ? h / w : w / h).clamp(0.4, 3.0);
+  }
+
+  /// Minimal Firebar layout: photo on the left; caption card, verbs, the
+  /// Firebar and Save on the right. Matches show over the caption card.
+  /// Widest the Firebar layout's caption, bar and buttons grow.
+  static const double _kMinimalBandMax = 1440;
+
+  Widget _buildMinimalFirebarWorkspace(CaptionV2Controller c, FfTokens t) {
+    final path = c.currentPath;
+    _firebarAutoPath = path;
+    // Firebar mode keeps the bar on: whenever it closes (Esc, a dialog
+    // taking focus), it comes back once this screen is on top again.
+    if (!c.searchOpen && path != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_desktopFirebarLayout || _photoEdit.editing) return;
+        if (_controller.searchOpen) return;
+        if (ModalRoute.of(context)?.isCurrent == false) return;
+        _openSearch();
+      });
+    }
+    const g = SizedBox(width: 6);
+    final listOpen = _minimalListOpen == true && c.searchOpen;
+    final listTab = _minimalListTab ?? 'teams';
+    // Verbs / Teams open the one pop-up on their tab; again closes it.
+    void toggleList(String tab) {
+      final showing = listOpen && listTab == tab;
+      if (!showing && !c.searchOpen) _openSearch();
+      setState(() {
+        _minimalListTab = tab;
+        _minimalListOpen = !showing;
+      });
+      _searchFocus.requestFocus();
+    }
+
+    // Verbs and Teams sit to the right of the Firebar, its height.
+    Widget listToggle(String label, IconData icon, String tab, String tip,
+            {double? height = 54}) =>
+        TapRegion(
+          // Same group as the pop-up: clicking here isn't "outside".
+          groupId: _minimalBarLink,
+          child: _MinimalBarButton(
+            label: label,
+            icon: icon,
+            tooltip: tip,
+            small: true,
+            accent: true,
+            height: height,
+            on: listOpen && listTab == tab,
+            onTap: () => toggleList(tab),
+          ),
+        );
+    final listToggles = <Widget>[
+      listToggle('Verbs', Icons.bolt_rounded, 'verbs', 'Show the verbs'),
+      g,
+      listToggle('Teams', Icons.groups_rounded, 'teams', 'Show both rosters'),
+    ];
+    // Bottom dock: one rounded tray, centred. Solid Save at each end of the
+    // quiet caption tools (Info layout order), then the FTP box and FTP.
+    const dockH = 42.0;
+    Widget tool(String label, IconData icon, String tip, VoidCallback onTap) =>
+        _MinimalBarButton(
+          label: label,
+          icon: icon,
+          tooltip: tip,
+          onTap: onTap,
+          small: true,
+          ghost: true,
+          height: dockH,
+        );
+    Widget save(IconData icon, String tip, VoidCallback onTap,
+            {bool iconAfter = false}) =>
+        SizedBox(
+          width: 92,
+          child: _MinimalBarButton(
+            label: 'Save',
+            icon: icon,
+            tooltip: tip,
+            onTap: onTap,
+            iconAfter: iconAfter,
+            height: dockH,
+          ),
+        );
+    // Each cluster is its own tray; a gap (no line) between them.
+    Widget tray(List<Widget> children, {bool expand = false}) => Container(
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            color: const Color(0xFF0F1215),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: FfTokens.nocturneLn),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x66000000),
+                blurRadius: 16,
+                offset: Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Row(
+            mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+            children: children,
+          ),
+        );
+    // The two trays span the window up to [_kMinimalBandMax]; the Save
+    // tray stretches and its tools share the extra width. With [rightW]
+    // (thumbs showing) the FTP tray is exactly the right column's width and
+    // the Save tray the photo's.
+    // FTP box: fills the tray when it matches the right column, else
+    // capped at its natural size.
+    Widget ftpBox(bool fill, Widget child) => fill
+        ? Expanded(child: child)
+        : ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 380),
+            child: child,
+          );
+    Widget buttons(double? rightW) => LayoutBuilder(
+          builder: (context, b) => Center(
+            child: SizedBox(
+              width: rightW != null
+                  ? b.maxWidth
+                  : math.min(b.maxWidth, _kMinimalBandMax),
+              child: Row(
                 children: [
-                  PhotoColumn(
-                    key: const ValueKey('photo-column-preview-60'),
-                    controller: c,
-                    editSession: _photoEdit,
-                    focused: c.columnFocus == 3,
-                    onSavePrevious: _mouseSavePrevious,
-                    onSaveNext: _mouseSaveNext,
-                    onEditMissing: () {
-                      c.noteMouseAction(ShortcutTip.iptc);
-                      unawaited(_openCaptionIptcEditor(force: true));
-                    },
+                  Expanded(
+                    child: tray(expand: true, [
+                      save(Icons.chevron_left_rounded, 'Save and go back',
+                          () => unawaited(_mouseSavePrevious())),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: tool('Copy', Icons.copy_rounded, 'Copy caption',
+                            () => unawaited(_copySelection())),
+                      ),
+                      Expanded(
+                        child: tool(
+                            'Paste',
+                            Icons.content_paste_rounded,
+                            'Paste caption',
+                            () => unawaited(_pasteSelection())),
+                      ),
+                      Expanded(
+                        child: tool(
+                            'Paste last',
+                            Icons.subdirectory_arrow_left_rounded,
+                            'Paste the last caption',
+                            () => unawaited(_pastePreviousSelection())),
+                      ),
+                      Expanded(
+                        child:
+                            _minimalHistoryMenu(c, ghost: true, height: dockH),
+                      ),
+                      const SizedBox(width: 4),
+                      save(
+                          Icons.chevron_right_rounded,
+                          'Save and go to the next photo',
+                          () => unawaited(_mouseSaveNext()),
+                          iconAfter: true),
+                    ]),
                   ),
+                  if (c.ftpModeEnabled) ...[
+                    SizedBox(width: rightW != null ? 10 : 28),
+                    SizedBox(
+                      width: rightW,
+                      child: tray(expand: rightW != null, [
+                        // Same FTP box as the Info layout; click it for FTP history.
+                        ftpBox(
+                          rightW != null,
+                          SizedBox(
+                            height: dockH,
+                            child: Align(
+                              widthFactor: 1,
+                              child: FtpInfoBar(
+                                plain: true,
+                                height: dockH,
+                                radius: 12,
+                                info: FtpInfoSummary(
+                                  profile: c.ftpProfileName ?? '',
+                                  sent: c.sentCount,
+                                  toSend: c.savedNotSentCount,
+                                  failed: c.ftpUnresolvedFailedPaths.length,
+                                  onTap: () => showFtpHistoryDialog(context, c),
+                                  justSentCount: c.ftpJustSentCount,
+                                  justSentAt: c.ftpJustSentAt,
+                                  justSentPath: c.ftpJustSentPath,
+                                  justSentElapsed: c.ftpJustSentElapsed,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        SizedBox(
+                          width: rightW != null
+                              ? 74
+                              : 92, // narrower so FTP History fits
+                          child: _MinimalBarButton(
+                            label: 'FTP',
+                            icon: Icons.rocket_launch_rounded,
+                            tooltip: 'Save and send by FTP',
+                            onTap: () => unawaited(_saveAndFtpCurrent()),
+                            height: dockH,
+                          ),
+                        ),
+                      ]),
+                    ),
+                  ],
                 ],
               ),
             ),
-            _WorkspaceResizeHandle(
-              onDrag: (delta) => setState(() {
-                _photoWidth =
-                    (photoWidth + delta).clamp(minPhotoWidth, maxPhotoWidth);
-              }),
-              onReset: () => setState(() => _photoWidth = null),
-            ),
-            Expanded(
+          ),
+        );
+    return ColoredBox(
+      color: Colors.transparent,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+        child: LayoutBuilder(builder: (context, box) {
+          // One centred column: photo, caption, Firebar, buttons.
+          // Full window width: no side gutters.
+          final contentW = box.maxWidth;
+          final showThumbs = c.imagePaths.length > 1 && !_photoEdit.editing;
+          final captionH =
+              (box.maxHeight * 0.34).clamp(220.0, 320.0).toDouble();
+          // Caption, Firebar and buttons stop growing on very wide windows.
+          Widget band(Widget child) => Center(
+                child: SizedBox(
+                  width: math.min(contentW, _kMinimalBandMax),
+                  child: child,
+                ),
+              );
+          // Info-style thumbnail grid beside the photo: about a quarter of
+          // the width, two or three across. The period picker and the
+          // Verbs / Teams buttons sit under it at the same width; the
+          // caption and Firebar match the photo.
+          final thumbsW = (contentW * 0.37).clamp(380.0, 560.0).toDouble();
+          // [stretch] only inside an IntrinsicHeight (caption + period).
+          Widget split(Widget left, Widget right, {bool stretch = false}) =>
+              showThumbs
+                  ? Row(
+                      crossAxisAlignment: stretch
+                          ? CrossAxisAlignment.stretch
+                          : CrossAxisAlignment.center,
+                      children: [
+                        Expanded(child: left),
+                        const SizedBox(width: 10),
+                        SizedBox(width: thumbsW, child: right),
+                      ],
+                    )
+                  : band(Row(children: [Expanded(child: left), g, right]));
+          return Align(
+            alignment: Alignment.topCenter,
+            child: SizedBox(
+              width: contentW,
               child: Column(
+                mainAxisAlignment: MainAxisAlignment.start,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      _resizableCaption(c),
-                      if (_playerCodes.buffer.isNotEmpty ||
-                          _playerCodes.errorMessage != null)
-                        Positioned(
-                          right: 8,
-                          bottom: 18,
-                          child: _PlayerCodeBox(
-                            code: _playerCodes.buffer,
-                            error: _playerCodes.errorMessage,
+                  Expanded(
+                    // Photo row takes whatever height the rest leaves. The
+                    // photo gets the width a 3:2 frame needs at this height
+                    // (no dead letterbox at the sides); the thumbs take the
+                    // rest as a grid.
+                    child: Builder(builder: (context) {
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(
+                            child: PhotoColumn(
+                              key: const ValueKey('photo-column-minimal'),
+                              minimal: true,
+                              controller: c,
+                              editSession: _photoEdit,
+                              focused: c.columnFocus == 3,
+                              onSavePrevious: _mouseSavePrevious,
+                              onSaveNext: _mouseSaveNext,
+                              onEditMissing: () {
+                                c.noteMouseAction(ShortcutTip.iptc);
+                                unawaited(_openCaptionIptcEditor(force: true));
+                              },
+                            ),
+                          ),
+                          if (showThumbs) ...[
+                            const SizedBox(width: 10),
+                            SizedBox(
+                              width: thumbsW,
+                              child: ClipRRect(
+                                borderRadius:
+                                    BorderRadius.circular(FfTokens.radiusCard),
+                                child: PhotoThumbnailGrid(
+                                  controller: c,
+                                  editSession: _photoEdit,
+                                  // −/+ steps 1…4 across; starts at 2
+                                  // (3 on a wide panel).
+                                  minColumns: 1,
+                                  maxColumns: 4,
+                                  focused: c.columnFocus == 3,
+                                  splitBars: true,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      );
+                    }),
+                  ),
+                  // Thumbs sit beside the photo; no timeline here.
+                  const SizedBox(height: 12),
+                  // Caption card; matches show over it while you type.
+                  if (showThumbs)
+                    // The caption card sets the height; Verbs / Teams fill
+                    // it as tall tiles in the right column (a Stack, since
+                    // the buttons can't report intrinsic height).
+                    Stack(
+                      children: [
+                        Padding(
+                          padding: EdgeInsets.only(right: thumbsW + 10),
+                          child: CompositedTransformTarget(
+                            link: _minimalBarLink,
+                            child: _MinimalCaptionCard(
+                              controller: c,
+                              compact: true,
+                              showChips: false,
+                            ),
                           ),
                         ),
-                    ],
-                  ),
+                        Positioned(
+                          top: 0,
+                          bottom: 0,
+                          right: 0,
+                          width: thumbsW,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Expanded(
+                                child: listToggle('Verbs', Icons.bolt_rounded,
+                                    'verbs', 'Show the verbs',
+                                    height: null),
+                              ),
+                              g,
+                              Expanded(
+                                child: listToggle('Teams', Icons.groups_rounded,
+                                    'teams', 'Show both rosters',
+                                    height: null),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    )
+                  else
+                    band(
+                      CompositedTransformTarget(
+                        link: _minimalBarLink,
+                        child:
+                            _MinimalCaptionCard(controller: c, compact: true),
+                      ),
+                    ),
                   if (c.hasInlineSaveWarning)
                     _IncompleteCaptionWarning(
                       tokens: t,
@@ -3425,20 +4114,89 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
                         _saveInDirection(next: true, allowIncomplete: true),
                       ),
                     ),
-                  _buildSearchBlock(c),
-                  const SizedBox(height: 6),
-                  Expanded(
-                    child: _DesktopBody(
-                      controller: c,
-                      gap: _gap,
-                      onEditRosters: _editRosters,
-                    ),
-                  ),
+                  const SizedBox(height: 12),
+                  split(
+                      CaptionV2SearchBar(
+                        key: const ValueKey('firebar-minimal'),
+                        controller: c,
+                        focusNode: _searchFocus,
+                        textController: _searchText,
+                        onActivate: () {
+                          c.noteMouseAction(ShortcutTip.firebar);
+                          _openSearch();
+                        },
+                        onExit: _closeSearch,
+                        onSave: () => unawaited(_saveAndNext()),
+                        onTransmit: () => unawaited(_saveTransmitAndNext()),
+                        palette: true,
+                        minimal: true,
+                        overlayLink: _minimalBarLink,
+                        listOpen: _minimalListOpen == true,
+                        listTapGroup: _minimalBarLink,
+                        listTab: listTab,
+                        // Pop-up: about half the window, over the photo.
+                        listHeight: box.maxHeight * 0.5,
+                        onListTab: (t) => setState(() => _minimalListTab = t),
+                        // Matches grow up from the caption card to this height.
+                        overlayHeight: captionH,
+                        onToggleList: () => setState(
+                          () => _minimalListOpen = !(_minimalListOpen ?? false),
+                        ),
+                      ),
+                      showThumbs
+                          // Game timing beside the Firebar, its height.
+                          ? _MinimalPeriodCard(controller: c, inline: true)
+                          : Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: listToggles,
+                            )),
+                  const SizedBox(height: 12),
+                  buttons(showThumbs ? thumbsW : null),
                 ],
               ),
             ),
-          ],
-        ),
+          );
+        }),
+      ),
+    );
+  }
+
+  Widget _minimalHistoryMenu(
+    CaptionV2Controller c, {
+    bool ghost = false,
+    double height = 44,
+  }) {
+    final history = c.captionHistory.take(10).toList();
+    const style = TextStyle(fontSize: 13, color: Color(0xFFA9B1B9));
+    return MenuAnchor(
+      style: const MenuStyle(
+        backgroundColor: WidgetStatePropertyAll(Color(0xF0181C20)),
+      ),
+      menuChildren: [
+        if (history.isEmpty)
+          const MenuItemButton(child: Text('No captions yet', style: style)),
+        for (final entry in history)
+          MenuItemButton(
+            onPressed: () => unawaited(_applyCaptionHistoryEntry(entry)),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: Text(
+                entry.body,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: style,
+              ),
+            ),
+          ),
+      ],
+      builder: (context, menu, _) => _MinimalBarButton(
+        small: true,
+        ghost: ghost,
+        height: height,
+        label: 'History',
+        icon: Icons.schedule_rounded,
+        tooltip: 'Recent captions',
+        onTap: () => menu.isOpen ? menu.close() : menu.open(),
       ),
     );
   }
@@ -3554,6 +4312,10 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
               toSend: c.savedNotSentCount,
               failed: c.ftpUnresolvedFailedPaths.length,
               onTap: () => showFtpHistoryDialog(context, c),
+              justSentCount: c.ftpJustSentCount,
+              justSentAt: c.ftpJustSentAt,
+              justSentPath: c.ftpJustSentPath,
+              justSentElapsed: c.ftpJustSentElapsed,
             )
           : null,
       ftpQueued: c.transmitting ? c.queuedCount : 0,
@@ -3580,6 +4342,8 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     CaptionV2Controller c, {
     bool inningStepperOnly = false,
   }) {
+    // Desktop Info / Firebar layouts: the Firebar is never in the caption
+    // card (Firebar layout has its own palette panel).
     final height = _captionBoxHeight;
     // Grip is an invisible strip overlaid on the box's bottom edge.
     const absorbedGrip = 0.0;
@@ -3601,6 +4365,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
               c,
               inningStepperOnly: inningStepperOnly,
               resizeGrip: grip,
+              hideFirebarFooter: true,
             )
           : SizedBox(
               height: height + absorbedGrip,
@@ -3609,6 +4374,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
                 inningStepperOnly: inningStepperOnly,
                 fillHeight: true,
                 resizeGrip: grip,
+                hideFirebarFooter: true,
               ),
             ),
     );
@@ -3701,6 +4467,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
         height: 24,
       ),
       fullCaption: captionText,
+      captionFrame: c.captionFrame(),
       multiWriteCount: multiWriteCount,
       highlightPhrases: c.firebarInsertedHighlights,
       verbHighlightPhrases: c.firebarInsertedVerbHighlights,
@@ -3715,6 +4482,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       onCaptionChanged: (value) => c.setManualCaption(value, notify: false),
       onCaptionEditingComplete: c.commitManualCaptionEdits,
       captionFocusRequest: _captionFocusRequest,
+      captionIdentity: c.currentPath,
       personality: c.personality,
       onPersonalityChanged: c.showPersonalityField ? c.setPersonality : null,
       headline: compact ? null : c.headline,
@@ -4037,35 +4805,35 @@ class _WorkspaceResizeHandle extends StatelessWidget {
   final VoidCallback onReset;
 
   @override
+  Widget build(BuildContext context) =>
+      _WorkspaceResizeGrip(onDrag: onDrag, onReset: onReset);
+}
+
+/// No visible divider: the gap between the preview and the workspace is the
+/// grab area. The resize cursor shows where it is.
+class _WorkspaceResizeGrip extends StatefulWidget {
+  const _WorkspaceResizeGrip({required this.onDrag, required this.onReset});
+
+  final ValueChanged<double> onDrag;
+  final VoidCallback onReset;
+
+  @override
+  State<_WorkspaceResizeGrip> createState() => _WorkspaceResizeGripState();
+}
+
+class _WorkspaceResizeGripState extends State<_WorkspaceResizeGrip> {
+  @override
   Widget build(BuildContext context) {
     return MouseRegion(
       cursor: SystemMouseCursors.resizeLeftRight,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onHorizontalDragUpdate: (details) => onDrag(details.delta.dx),
-        onDoubleTap: onReset,
-        child: Tooltip(
+        onHorizontalDragUpdate: (details) => widget.onDrag(details.delta.dx),
+        onDoubleTap: widget.onReset,
+        child: const Tooltip(
           message: 'Drag to resize the preview. Double-click to reset.',
-          waitDuration: const Duration(milliseconds: 400),
-          child: SizedBox(
-            width: 22,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const SizedBox(width: 10),
-                const SizedBox(
-                  width: 2,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: FfTokens.sessionLn2,
-                      borderRadius: BorderRadius.all(Radius.circular(1)),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-              ],
-            ),
-          ),
+          waitDuration: Duration(milliseconds: 400),
+          child: SizedBox(width: 8),
         ),
       ),
     );
@@ -4073,6 +4841,20 @@ class _WorkspaceResizeHandle extends StatelessWidget {
 }
 
 /// Flutter controls drawn into the macOS unified title bar.
+/// Title bar ground: lit from the top like the panels, fading into the
+/// workspace ground so there is no seam between bar and app.
+final BoxDecoration _titleBarWash = BoxDecoration(
+  gradient: LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: [
+      Color.lerp(FfTokens.nocturneBg, Colors.white, 0.045)!
+          .withValues(alpha: 0.55),
+      FfTokens.nocturneDeep.withValues(alpha: 0),
+    ],
+  ),
+);
+
 class _UnifiedTitleBar extends StatelessWidget {
   const _UnifiedTitleBar({
     required this.controller,
@@ -4135,18 +4917,11 @@ class _UnifiedTitleBar extends StatelessWidget {
       builder: (context, _) {
         final topInset = MediaQuery.viewPaddingOf(context).top;
         return Material(
-          color: FfTokens.nocturneBg,
+          color: Colors.transparent,
           child: Container(
             height: kFloUnifiedTitleBarHeight + topInset,
             padding: EdgeInsets.only(top: topInset),
-            decoration: BoxDecoration(
-              color: FfTokens.nocturneBg,
-              border: Border(
-                bottom: BorderSide(
-                  color: FfTokens.nocturneTx.withValues(alpha: 0.08),
-                ),
-              ),
-            ),
+            decoration: _titleBarWash,
             child: Row(
               children: [
                 SizedBox(width: trafficInset),
@@ -4181,6 +4956,11 @@ class _UnifiedTitleBar extends StatelessWidget {
                 ),
                 _TitleRemoteReadyButton(controller: controller),
                 const SizedBox(width: 12),
+                _TitleLayoutToggle(
+                  mode: desktopLayoutMode,
+                  onChanged: onDesktopLayoutModeChanged,
+                ),
+                const SizedBox(width: 8),
                 _TitleAccountChip(
                   tokens: t,
                   controller: controller,
@@ -4533,14 +5313,7 @@ class _TopChrome extends StatelessWidget {
     return Container(
       height: kFloUnifiedTitleBarHeight + topInset,
       padding: EdgeInsets.fromLTRB(trafficInset, topInset, 10, 0),
-      decoration: BoxDecoration(
-        color: FfTokens.nocturneBg,
-        border: Border(
-          bottom: BorderSide(
-            color: FfTokens.nocturneTx.withValues(alpha: 0.08),
-          ),
-        ),
-      ),
+      decoration: _titleBarWash,
       child: Row(
         children: [
           if (c != null) ...[
@@ -4623,14 +5396,7 @@ class _TopChrome extends StatelessWidget {
     return Container(
       height: kFloUnifiedTitleBarHeight + topInset,
       padding: EdgeInsets.fromLTRB(trafficInset, topInset, 10, 0),
-      decoration: BoxDecoration(
-        color: FfTokens.nocturneBg,
-        border: Border(
-          bottom: BorderSide(
-            color: FfTokens.nocturneTx.withValues(alpha: 0.08),
-          ),
-        ),
-      ),
+      decoration: _titleBarWash,
       child: Row(
         children: [
           Expanded(
@@ -4805,39 +5571,19 @@ class _TitleMatchup extends StatelessWidget {
     final enabled = query.isNotEmpty;
     final glassColor = enabled ? FfTokens.nocturneT2 : FfTokens.nocturneT3;
 
-    Widget teamStack(String micro, String code) {
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            micro,
-            style: const TextStyle(
-              fontFamily: FfTokens.fontFamily,
-              fontSize: 8,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 0.8,
-              height: 1,
-              color: FfTokens.nocturneT3,
-            ),
+    Widget teamCode(String code) => Text(
+          code,
+          style: const TextStyle(
+            fontFamily: FfTokens.fontFamily,
+            fontSize: 13.5,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 0.4,
+            height: 1,
+            color: FfTokens.nocturneTx,
           ),
-          const SizedBox(height: 1),
-          Text(
-            code,
-            style: const TextStyle(
-              fontFamily: FfTokens.fontFamily,
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.6,
-              height: 1,
-              color: FfTokens.nocturneTx,
-            ),
-          ),
-        ],
-      );
-    }
+        );
 
-    return Tooltip(
+    final matchup = Tooltip(
       message: enabled
           ? 'Search this game on Google'
           : 'Pick teams to search for game info',
@@ -4851,21 +5597,21 @@ class _TitleMatchup extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            teamStack('AWAY', awayLabel),
+            teamCode(awayLabel),
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 6),
               child: Text(
                 '@',
                 style: TextStyle(
                   fontFamily: FfTokens.fontFamily,
-                  fontSize: 11,
+                  fontSize: 11.5,
                   fontWeight: FontWeight.w500,
                   height: 1,
                   color: FfTokens.nocturneT3,
                 ),
               ),
             ),
-            teamStack('HOME', homeLabel),
+            teamCode(homeLabel),
             const SizedBox(width: 8),
             PhosphorIcon(
               PhosphorIconsRegular.magnifyingGlass,
@@ -4875,6 +5621,112 @@ class _TitleMatchup extends StatelessWidget {
           ],
         ),
       ),
+    );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        matchup,
+        const SizedBox(width: 10),
+        _TitleShootMeter(controller: controller),
+      ],
+    );
+  }
+}
+
+/// Header progress for the night's shoot: photos sent and captioned out of
+/// the total, as a two-tone bar (light = captioned, teal = sent).
+class _TitleShootMeter extends StatelessWidget {
+  const _TitleShootMeter({required this.controller});
+
+  final CaptionV2Controller controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        final paths = controller.imagePaths;
+        final total = paths.length;
+        if (total == 0) return const SizedBox.shrink();
+        var captioned = 0;
+        var sent = 0;
+        for (final path in paths) {
+          if (controller.sentImages.contains(path)) {
+            sent++;
+            captioned++;
+          } else if (storyIsCaptioned(controller, path)) {
+            captioned++;
+          }
+        }
+        const num = TextStyle(
+          fontFamily: FfTokens.fontFamily,
+          fontSize: 10,
+          fontWeight: FontWeight.w600,
+          height: 1,
+          color: FfTokens.nocturneT2,
+          fontFeatures: [ui.FontFeature.tabularFigures()],
+        );
+        const word = TextStyle(
+          fontFamily: FfTokens.fontFamily,
+          fontSize: 10,
+          fontWeight: FontWeight.w500,
+          height: 1,
+          color: FfTokens.nocturneT3,
+        );
+        const ease = Cubic(0.2, 0.8, 0.2, 1);
+        const ms = Duration(milliseconds: 450);
+        Widget fill(double f, Color color) => AnimatedFractionallySizedBox(
+              duration: ms,
+              curve: ease,
+              alignment: Alignment.centerLeft,
+              widthFactor: f.clamp(0.0, 1.0),
+              heightFactor: 1,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: color,
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              ),
+            );
+        return Tooltip(
+          message: '$sent sent · $captioned captioned · $total photos',
+          waitDuration: const Duration(milliseconds: 350),
+          child: SizedBox(
+            width: 150,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(3),
+                  child: SizedBox(
+                    height: 5,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        const ColoredBox(color: Color(0xFF1D2328)),
+                        fill(captioned / total, const Color(0xFF3A4651)),
+                        fill(sent / total, FfTokens.accentHover),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    Text('$sent', style: num),
+                    const Text(' sent · ', style: word),
+                    Text('$captioned', style: num),
+                    const Text(' captioned', style: word),
+                    const Spacer(),
+                    Text('$total', style: word),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -5241,11 +6093,11 @@ class _AccountMenuDivider extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return const Padding(
-      padding: EdgeInsets.symmetric(vertical: 5, horizontal: 4),
+      padding: EdgeInsets.symmetric(vertical: 6, horizontal: 4),
       child: SizedBox(
         height: 1,
         width: double.infinity,
-        child: ColoredBox(color: FfTokens.nocturneLn),
+        child: ColoredBox(color: Color(0x12FFFFFF)),
       ),
     );
   }
@@ -5519,6 +6371,349 @@ class _TitleHoverChipState extends State<_TitleHoverChip> {
   }
 }
 
+/// Horizontal slide for desktop mode switches. The controller value is
+/// the workspace's offset in widths (0 = in place, ±1 = fully off-screen).
+///
+/// What moves is a snapshot, not the live workspace: the frosted panels
+/// re-blur the ground every frame they move, which stutters. The live
+/// workspace is hidden (not painted, state kept) while a picture of it
+/// slides, and comes back the moment the picture lands.
+class _LayoutSlide extends StatefulWidget {
+  const _LayoutSlide({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<_LayoutSlide> createState() => _LayoutSlideState();
+}
+
+class _LayoutSlideState extends State<_LayoutSlide>
+    with SingleTickerProviderStateMixin {
+  // Out: gentle acceleration so it visibly starts moving on the click.
+  // In: longer, with a soft settle, so the new layout glides to rest.
+  static const _out = Duration(milliseconds: 300);
+  static const _in = Duration(milliseconds: 520);
+
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    lowerBound: -1,
+    upperBound: 1,
+    value: 0,
+  );
+
+  final GlobalKey _boundary = GlobalKey();
+
+  /// Picture currently sliding in place of the live workspace.
+  ui.Image? _picture;
+
+  Future<void> _to(double target, Duration d, Curve curve) async {
+    if (!mounted) return;
+    final dist = (target - _c.value).abs();
+    if (dist == 0) return;
+    await _c
+        .animateTo(target, duration: d * dist, curve: curve)
+        .orCancel
+        .catchError((_) {});
+  }
+
+  /// Picture of the live workspace as last painted, or null.
+  ui.Image? _capture() {
+    final ro = _boundary.currentContext?.findRenderObject();
+    if (ro is! RenderRepaintBoundary || !ro.hasSize) return null;
+    try {
+      return ro.toImageSync(
+        pixelRatio: MediaQuery.devicePixelRatioOf(context),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _showPicture(ui.Image? image) {
+    final old = _picture;
+    setState(() => _picture = image);
+    if (old != null && old != image) {
+      // Drop it after the frame that stops drawing it.
+      WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+    }
+  }
+
+  /// Slide off toward [dir] (+1 = content leaves to the left).
+  Future<void> slideOut(double dir) {
+    _showPicture(_capture());
+    return _to(-dir, _out, Curves.easeInQuad);
+  }
+
+  /// Jump to the far side and show the live workspace there (off-screen),
+  /// so the new layout's heavy first frame paints out of sight.
+  void parkOpposite(double dir) {
+    _c.stop();
+    _c.value = dir;
+    _showPicture(null);
+  }
+
+  /// Picture the freshly built layout and slide that in, then hand back
+  /// to the live workspace.
+  Future<void> slideIn() async {
+    _showPicture(_capture());
+    await _to(0, _in, Curves.easeOutQuart);
+    if (mounted) _showPicture(null);
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    _picture?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final picture = _picture;
+    final live = RepaintBoundary(key: _boundary, child: widget.child);
+    return AnimatedBuilder(
+      animation: _c,
+      child: live,
+      builder: (context, live) {
+        final v = _c.value;
+        final moving = v != 0 || picture != null;
+        // Spinner in the gap, only while the workspace is (almost) gone —
+        // a fast switch never shows it.
+        final spin = ((v.abs() - 0.85) / 0.15).clamp(0.0, 1.0);
+        // Same tree shape at rest and mid-slide, so the workspace's state
+        // is never torn down by the transition itself.
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            spin == 0
+                ? const SizedBox.shrink()
+                : Center(
+                    child: Opacity(
+                      opacity: spin,
+                      child: const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.2,
+                          color: FfTokens.nocturneTx,
+                          backgroundColor: Color(0x1FE8EEF4),
+                        ),
+                      ),
+                    ),
+                  ),
+            ClipRect(
+              clipBehavior: moving ? Clip.hardEdge : Clip.none,
+              child: AbsorbPointer(
+                absorbing: moving,
+                child: FractionalTranslation(
+                  translation: Offset(v, 0),
+                  // Hidden while its picture stands in: not painted at all.
+                  child: Opacity(
+                    opacity: picture == null ? 1 : 0,
+                    child: live,
+                  ),
+                ),
+              ),
+            ),
+            picture == null
+                ? const SizedBox.shrink()
+                : IgnorePointer(
+                    child: ClipRect(
+                      child: FractionalTranslation(
+                        translation: Offset(v, 0),
+                        child: RawImage(
+                          image: picture,
+                          fit: BoxFit.fill,
+                          filterQuality: FilterQuality.low,
+                        ),
+                      ),
+                    ),
+                  ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Title-bar view switch beside the gear: Info / Visual / Firebar.
+/// A frosted track with a lit pill that glides to the active view.
+class _TitleLayoutToggle extends StatefulWidget {
+  const _TitleLayoutToggle({required this.mode, required this.onChanged});
+
+  final ValueListenable<DesktopLayoutMode> mode;
+  final ValueChanged<DesktopLayoutMode> onChanged;
+
+  @override
+  State<_TitleLayoutToggle> createState() => _TitleLayoutToggleState();
+}
+
+class _TitleLayoutToggleState extends State<_TitleLayoutToggle> {
+  static const _segW = 30.0;
+  static const _h = 28.0;
+  static const _pad = 2.0;
+
+  static const _items = <(DesktopLayoutMode, IconData, IconData, String)>[
+    (
+      DesktopLayoutMode.captioning,
+      PhosphorIconsRegular.squaresFour,
+      PhosphorIconsFill.squaresFour,
+      'Info view — roster & caption details',
+    ),
+    (
+      DesktopLayoutMode.bigPicture,
+      PhosphorIconsRegular.image,
+      PhosphorIconsFill.image,
+      'Visual view — big picture',
+    ),
+    (
+      DesktopLayoutMode.firebar,
+      PhosphorIconsRegular.lightning,
+      PhosphorIconsFill.lightning,
+      'Firebar view  ⌘K',
+    ),
+  ];
+
+  int? _hover;
+
+  /// Picked but not yet applied (the layout is still fading out).
+  DesktopLayoutMode? _pending;
+
+  void _pick(DesktopLayoutMode value) {
+    setState(() => _pending = value);
+    widget.onChanged(value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<DesktopLayoutMode>(
+      valueListenable: widget.mode,
+      builder: (context, applied, _) {
+        if (_pending == applied) _pending = null;
+        final mode = _pending ?? applied;
+        final index = _items.indexWhere((e) => e.$1 == mode).clamp(0, 2);
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Mode:',
+              style: TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                letterSpacing: 0.2,
+                color: FfTokens.nocturneT2,
+              ),
+            ),
+            const SizedBox(width: 8),
+            _track(index),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _track(int index) {
+    return Container(
+      height: _h,
+      padding: const EdgeInsets.all(_pad),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(9),
+        gradient: const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF12161A), FfTokens.nocturneEl],
+        ),
+        border: Border.all(color: FfTokens.nocturneLn),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x33000000),
+            blurRadius: 1,
+            offset: Offset(0, 1),
+          ),
+        ],
+      ),
+      child: SizedBox(
+        width: _segW * _items.length,
+        child: Stack(
+          children: [
+            // Gliding lit pill under the active view.
+            Positioned(
+              left: _segW * index,
+              top: 0,
+              bottom: 0,
+              width: _segW,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(7),
+                  gradient: const LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0xFF3A4148), Color(0xFF2A3035)],
+                  ),
+                  border: Border.all(
+                    color: const Color(0x38FFFFFF),
+                    width: 0.8,
+                  ),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x66000000),
+                      blurRadius: 3,
+                      offset: Offset(0, 1),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Row(
+              children: [
+                for (var i = 0; i < _items.length; i++)
+                  _segment(i, selected: i == index),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _segment(int i, {required bool selected}) {
+    final (value, icon, iconOn, tip) = _items[i];
+    final hovered = _hover == i && !selected;
+    return Tooltip(
+      message: tip,
+      waitDuration: const Duration(milliseconds: 350),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = i),
+        onExit: (_) => setState(() => _hover = null),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: selected ? null : () => _pick(value),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            width: _segW,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: hovered ? FfTokens.nocturneHairline : Colors.transparent,
+              borderRadius: BorderRadius.circular(7),
+            ),
+            child: Icon(
+              selected ? iconOn : icon,
+              size: 15,
+              color: selected
+                  ? FfTokens.nocturneTx
+                  : hovered
+                      ? FfTokens.nocturneTx.withValues(alpha: 0.85)
+                      : FfTokens.nocturneT2,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Avatar + gear pill — opens account / settings menu.
 class _TitleAccountChip extends StatefulWidget {
   const _TitleAccountChip({
@@ -5688,7 +6883,7 @@ class _TitleAccountChipState extends State<_TitleAccountChip> {
       bool closeOnActivate = true,
       Widget? trailing,
       double height = 32,
-      double fontSize = 13.5,
+      double fontSize = 13,
       required VoidCallback onTap,
     }) {
       final fg = color ?? FfTokens.nocturneTx;
@@ -5699,12 +6894,19 @@ class _TitleAccountChipState extends State<_TitleAccountChip> {
         style: ButtonStyle(
           minimumSize: WidgetStatePropertyAll(Size(0, height)),
           padding: const WidgetStatePropertyAll(
-            EdgeInsets.symmetric(horizontal: 8),
+            EdgeInsets.symmetric(horizontal: 10),
           ),
           shape: WidgetStatePropertyAll(
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
           ),
-          overlayColor: const WidgetStatePropertyAll(FfTokens.nocturneHv),
+          // MenuItemButton grabs focus on hover; a constant overlay would
+          // keep the last-hovered row lit after the pointer leaves it.
+          overlayColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.hovered) ||
+                    states.contains(WidgetState.pressed)
+                ? Colors.white.withValues(alpha: 0.07)
+                : Colors.transparent,
+          ),
         ),
         child: SizedBox(
           height: height,
@@ -5731,26 +6933,24 @@ class _TitleAccountChipState extends State<_TitleAccountChip> {
       );
     }
 
-    final showLayout = widget.desktopLayoutMode != null &&
-        widget.onDesktopLayoutModeChanged != null;
-    final layoutMode = widget.desktopLayoutMode?.value;
-    final isVisual = layoutMode == DesktopLayoutMode.bigPicture;
-
     return MenuAnchor(
       controller: _menu,
-      alignmentOffset: const Offset(0, 6),
+      // Right edge lines up with the gear (28px), so the menu reaches to the
+      // window edge instead of hanging to the left of it.
+      alignmentOffset: const Offset(28 - 360 - 2, 6),
       consumeOutsideTap: true,
+      // Frosted glass: the menu is clear; [_AccountMenuGlass] blurs the app
+      // behind it and tints it.
       style: const MenuStyle(
-        backgroundColor: WidgetStatePropertyAll(FfTokens.nocturneSf),
+        backgroundColor: WidgetStatePropertyAll(Colors.transparent),
         surfaceTintColor: WidgetStatePropertyAll(Colors.transparent),
-        elevation: WidgetStatePropertyAll(18),
-        padding: WidgetStatePropertyAll(EdgeInsets.all(6)),
-        minimumSize: WidgetStatePropertyAll(Size(296, 0)),
-        maximumSize: WidgetStatePropertyAll(Size(296, double.infinity)),
+        elevation: WidgetStatePropertyAll(22),
+        padding: WidgetStatePropertyAll(EdgeInsets.zero),
+        minimumSize: WidgetStatePropertyAll(Size(360, 0)),
+        maximumSize: WidgetStatePropertyAll(Size(360, double.infinity)),
         shape: WidgetStatePropertyAll(
           RoundedRectangleBorder(
-            borderRadius: BorderRadius.all(Radius.circular(14)),
-            side: BorderSide(color: FfTokens.nocturneLn2),
+            borderRadius: BorderRadius.all(Radius.circular(16)),
           ),
         ),
         shadowColor: WidgetStatePropertyAll(FfTokens.sessionMenuShadow),
@@ -5800,367 +7000,527 @@ class _TitleAccountChipState extends State<_TitleAccountChip> {
         );
       },
       menuChildren: [
-        if (signedIn)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 8, 8, 10),
-            child: Row(
-              children: [
-                avatar(size: 34, fontSize: 11.5),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        _displayName(user),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontFamily: FfTokens.fontFamily,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                          color: FfTokens.nocturneTx,
-                        ),
-                      ),
-                      Text(
-                        user.email?.trim() ?? '',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontFamily: FfTokens.fontFamily,
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w500,
-                          color: FfTokens.nocturneT2,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.fromLTRB(7, 3, 8, 3),
-                  decoration: BoxDecoration(
-                    color: FfTokens.sessionOk.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      SizedBox(
-                        width: 6,
-                        height: 6,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: FfTokens.sessionOk,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                      ),
-                      SizedBox(width: 5),
-                      Text(
-                        'Synced',
-                        style: TextStyle(
-                          fontFamily: FfTokens.fontFamily,
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w600,
-                          height: 1,
-                          color: FfTokens.sessionOk,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        if (widget.onNewSession != null)
-          _AccountMenuNewSessionButton(
-            onTap: () {
-              _menu.close();
-              widget.onNewSession!();
-            },
-          ),
-        if (signedIn || widget.onNewSession != null)
-          const _AccountMenuDivider(),
-        menuItem(
-          label: 'Settings…',
-          icon: PhosphorIconsRegular.gearSix,
-          shortcut: '$mod,',
-          onTap: widget.onOpenSettings,
-        ),
-        menuItem(
-          label: 'Account & billing…',
-          icon: PhosphorIconsRegular.creditCard,
-          onTap: () => unawaited(
-            _TopChrome._openPreferences(
-              context,
-              widget.controller,
-              openAccount: true,
-            ),
-          ),
-        ),
-        menuItem(
-          label: 'Keyboard shortcuts',
-          icon: PhosphorIconsRegular.keyboard,
-          shortcut: '?',
-          onTap: () => unawaited(
-            showCaptionV2ShortcutsDialog(context, ftpMode: ftpMode),
-          ),
-        ),
-        menuItem(
-          label: 'Report a problem…',
-          icon: PhosphorIconsRegular.bug,
-          onTap: () => unawaited(
-            showBugReportDialog(context, screen: 'caption_v2'),
-          ),
-        ),
-        if (showLayout) ...[
-          const _AccountMenuDivider(),
-          // Not a menu item, so hovering it doesn't close an open sibling
-          // submenu on its own — close the Admin submenu explicitly.
-          MouseRegion(
-            onEnter: (_) => _adminMenu.close(),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(8, 4, 8, 6),
-              child: Row(
-                children: [
-                  const Icon(
-                    PhosphorIconsRegular.layout,
-                    size: 16,
-                    color: FfTokens.nocturneT2,
-                  ),
-                  const SizedBox(width: 10),
-                  const Text(
-                    'Layout',
-                    style: TextStyle(
-                      fontFamily: FfTokens.fontFamily,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w500,
-                      color: FfTokens.nocturneTx,
-                    ),
-                  ),
-                  const Spacer(),
-                  _AccountMenuSegSwitch(
-                    segments: [
-                      _AccountMenuSeg(
-                        label: 'Info',
-                        selected: !isVisual,
-                        onTap: () => widget.onDesktopLayoutModeChanged!(
-                          DesktopLayoutMode.captioning,
-                        ),
-                      ),
-                      _AccountMenuSeg(
-                        label: 'Visual',
-                        selected: isVisual,
-                        onTap: () => widget.onDesktopLayoutModeChanged!(
-                          DesktopLayoutMode.bigPicture,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-        if (actuallyAdmin) ...[
-          const _AccountMenuDivider(),
-          // Admin / dev controls live one level down so the main menu stays
-          // the same short list regular users see.
-          SubmenuButton(
-            controller: _adminMenu,
-            onOpen: () => setState(() => _adminMenuOpen = true),
-            onClose: () {
-              if (mounted) setState(() => _adminMenuOpen = false);
-            },
-            menuStyle: const MenuStyle(
-              backgroundColor: WidgetStatePropertyAll(FfTokens.nocturneSf),
-              surfaceTintColor: WidgetStatePropertyAll(Colors.transparent),
-              elevation: WidgetStatePropertyAll(18),
-              padding: WidgetStatePropertyAll(EdgeInsets.all(6)),
-              minimumSize: WidgetStatePropertyAll(Size(296, 0)),
-              maximumSize: WidgetStatePropertyAll(Size(296, double.infinity)),
-              shape: WidgetStatePropertyAll(
-                RoundedRectangleBorder(
-                  borderRadius: BorderRadius.all(Radius.circular(14)),
-                  side: BorderSide(color: FfTokens.nocturneLn2),
-                ),
-              ),
-              shadowColor: WidgetStatePropertyAll(FfTokens.sessionMenuShadow),
-            ),
-            style: ButtonStyle(
-              minimumSize: const WidgetStatePropertyAll(Size(0, 32)),
-              padding: const WidgetStatePropertyAll(
-                EdgeInsets.symmetric(horizontal: 8),
-              ),
-              shape: WidgetStatePropertyAll(
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-              ),
-              // Highlight only while hovered or while the submenu is open —
-              // not on lingering focus after the pointer moves elsewhere.
-              overlayColor: WidgetStateProperty.resolveWith(
-                (states) => _adminMenuOpen ||
-                        states.contains(WidgetState.hovered) ||
-                        states.contains(WidgetState.pressed)
-                    ? FfTokens.nocturneHv
-                    : Colors.transparent,
-              ),
-              iconColor: const WidgetStatePropertyAll(FfTokens.nocturneT2),
-            ),
-            menuChildren: [
-              menuItem(
-                label: 'Admin tools…',
-                icon: PhosphorIconsRegular.wrench,
-                onTap: () => unawaited(
-                  AdminScreen.open(
-                    context,
-                    onClosed: widget.onAdminClosed,
-                  ),
-                ),
-              ),
+        _AccountMenuGlass(
+          children: [
+            if (signedIn)
               Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 5,
-                ),
+                padding: const EdgeInsets.fromLTRB(8, 8, 8, 10),
                 child: Row(
                   children: [
-                    const SizedBox(
-                      width: 58,
-                      child: Text(
-                        'PREVIEW',
-                        style: TextStyle(
-                          fontFamily: FfTokens.fontFamily,
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.13 * 10.5,
-                          color: FfTokens.nocturneT3,
-                        ),
+                    avatar(size: 34, fontSize: 11.5),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            _displayName(user),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontFamily: FfTokens.fontFamily,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: FfTokens.nocturneTx,
+                            ),
+                          ),
+                          Text(
+                            user.email?.trim() ?? '',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontFamily: FfTokens.fontFamily,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w500,
+                              color: FfTokens.nocturneT2,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    Expanded(
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: _AccountMenuSegSwitch(
-                          denseWell: true,
-                          segments: [
-                            _AccountMenuSeg(
-                              label: 'Desktop',
-                              icon: PhosphorIconsRegular.desktop,
-                              selected: !mobileOn,
-                              onTap: () {
-                                if (mobileOn) {
-                                  widget.onToggleMobileLayout?.call();
-                                }
-                              },
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(7, 3, 8, 3),
+                      decoration: BoxDecoration(
+                        color: FfTokens.sessionOk.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 6,
+                            height: 6,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: FfTokens.sessionOk,
+                                shape: BoxShape.circle,
+                              ),
                             ),
-                            _AccountMenuSeg(
-                              label: 'Mobile',
-                              icon: PhosphorIconsRegular.deviceMobile,
-                              selected: mobileOn,
-                              onTap: () {
-                                if (!mobileOn) {
-                                  widget.onToggleMobileLayout?.call();
-                                }
-                              },
+                          ),
+                          SizedBox(width: 5),
+                          Text(
+                            'Synced',
+                            style: TextStyle(
+                              fontFamily: FfTokens.fontFamily,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              height: 1,
+                              color: FfTokens.sessionOk,
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
                 ),
               ),
-              if (defaultTargetPlatform == TargetPlatform.macOS)
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 5,
+            if (widget.controller != null)
+              _AccountMenuGameCard(controller: widget.controller!),
+            if (widget.onNewSession != null)
+              _AccountMenuNewSessionButton(
+                onTap: () {
+                  _menu.close();
+                  widget.onNewSession!();
+                },
+              ),
+            if (widget.desktopLayoutMode != null &&
+                widget.onDesktopLayoutModeChanged != null &&
+                !mobileOn)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 4, 6, 4),
+                child: Row(
+                  children: [
+                    const Icon(
+                      PhosphorIconsRegular.squaresFour,
+                      size: 16,
+                      color: FfTokens.nocturneT2,
+                    ),
+                    const SizedBox(width: 10),
+                    const Text(
+                      'Layout',
+                      style: TextStyle(
+                        fontFamily: FfTokens.fontFamily,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w500,
+                        color: FfTokens.nocturneTx,
+                      ),
+                    ),
+                    const Spacer(),
+                    _AccountMenuSegSwitch(
+                      denseWell: true,
+                      segments: [
+                        for (final (mode, label) in const [
+                          (DesktopLayoutMode.captioning, 'Info'),
+                          (DesktopLayoutMode.bigPicture, 'Visual'),
+                          (DesktopLayoutMode.firebar, 'Firebar'),
+                        ])
+                          _AccountMenuSeg(
+                            label: label,
+                            selected: widget.desktopLayoutMode!.value == mode,
+                            onTap: () =>
+                                widget.onDesktopLayoutModeChanged!(mode),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            const _AccountMenuGroupLabel('App'),
+            menuItem(
+              label: 'Settings…',
+              icon: PhosphorIconsRegular.gearSix,
+              shortcut: '$mod,',
+              onTap: widget.onOpenSettings,
+            ),
+            menuItem(
+              label: 'Keyboard shortcuts',
+              icon: PhosphorIconsRegular.keyboard,
+              shortcut: '?',
+              onTap: () => unawaited(
+                showCaptionV2ShortcutsDialog(context, ftpMode: ftpMode),
+              ),
+            ),
+            menuItem(
+              label: 'Report a problem…',
+              icon: PhosphorIconsRegular.bug,
+              onTap: () => unawaited(
+                showBugReportDialog(context, screen: 'caption_v2'),
+              ),
+            ),
+            if (actuallyAdmin) ...[
+              const _AccountMenuDivider(),
+              // Admin / dev controls live one level down so the main menu stays
+              // the same short list regular users see.
+              SubmenuButton(
+                controller: _adminMenu,
+                onOpen: () => setState(() => _adminMenuOpen = true),
+                onClose: () {
+                  if (mounted) setState(() => _adminMenuOpen = false);
+                },
+                menuStyle: const MenuStyle(
+                  backgroundColor: WidgetStatePropertyAll(FfTokens.nocturneSf),
+                  surfaceTintColor: WidgetStatePropertyAll(Colors.transparent),
+                  elevation: WidgetStatePropertyAll(18),
+                  padding: WidgetStatePropertyAll(EdgeInsets.all(6)),
+                  minimumSize: WidgetStatePropertyAll(Size(296, 0)),
+                  maximumSize:
+                      WidgetStatePropertyAll(Size(296, double.infinity)),
+                  shape: WidgetStatePropertyAll(
+                    RoundedRectangleBorder(
+                      borderRadius: BorderRadius.all(Radius.circular(14)),
+                      side: BorderSide(color: FfTokens.nocturneLn2),
+                    ),
                   ),
-                  child: Row(
-                    children: [
-                      const SizedBox(
-                        width: 58,
-                        child: Text(
-                          'WINDOW',
-                          style: TextStyle(
-                            fontFamily: FfTokens.fontFamily,
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.13 * 10.5,
-                            color: FfTokens.nocturneT3,
+                  shadowColor:
+                      WidgetStatePropertyAll(FfTokens.sessionMenuShadow),
+                ),
+                style: ButtonStyle(
+                  minimumSize: const WidgetStatePropertyAll(Size(0, 32)),
+                  padding: const WidgetStatePropertyAll(
+                    EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  shape: WidgetStatePropertyAll(
+                    RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8)),
+                  ),
+                  // Highlight only while hovered or while the submenu is open —
+                  // not on lingering focus after the pointer moves elsewhere.
+                  overlayColor: WidgetStateProperty.resolveWith(
+                    (states) => _adminMenuOpen ||
+                            states.contains(WidgetState.hovered) ||
+                            states.contains(WidgetState.pressed)
+                        ? FfTokens.nocturneHv
+                        : Colors.transparent,
+                  ),
+                  iconColor: const WidgetStatePropertyAll(FfTokens.nocturneT2),
+                ),
+                menuChildren: [
+                  menuItem(
+                    label: 'Admin tools…',
+                    icon: PhosphorIconsRegular.wrench,
+                    onTap: () => unawaited(
+                      AdminScreen.open(
+                        context,
+                        onClosed: widget.onAdminClosed,
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 5,
+                    ),
+                    child: Row(
+                      children: [
+                        const SizedBox(
+                          width: 58,
+                          child: Text(
+                            'PREVIEW',
+                            style: TextStyle(
+                              fontFamily: FfTokens.fontFamily,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.13 * 10.5,
+                              color: FfTokens.nocturneT3,
+                            ),
                           ),
                         ),
-                      ),
-                      Expanded(
-                        child: Align(
-                          alignment: Alignment.centerRight,
-                          child: _AccountMenuSegSwitch(
-                            denseWell: true,
-                            segments: [
-                              for (final option in _windowSizeOptions)
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: _AccountMenuSegSwitch(
+                              denseWell: true,
+                              segments: [
                                 _AccountMenuSeg(
-                                  label: option.$1.split('x').first,
-                                  selected: option.$2 == sizeLabel,
-                                  onTap: () => unawaited(
-                                    _resizeWindow(
-                                      context,
-                                      option.$1,
-                                    ),
-                                  ),
+                                  label: 'Desktop',
+                                  icon: PhosphorIconsRegular.desktop,
+                                  selected: !mobileOn,
+                                  onTap: () {
+                                    if (mobileOn) {
+                                      widget.onToggleMobileLayout?.call();
+                                    }
+                                  },
                                 ),
-                            ],
+                                _AccountMenuSeg(
+                                  label: 'Mobile',
+                                  icon: PhosphorIconsRegular.deviceMobile,
+                                  selected: mobileOn,
+                                  onTap: () {
+                                    if (!mobileOn) {
+                                      widget.onToggleMobileLayout?.call();
+                                    }
+                                  },
+                                ),
+                              ],
+                            ),
                           ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (defaultTargetPlatform == TargetPlatform.macOS)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 5,
+                      ),
+                      child: Row(
+                        children: [
+                          const SizedBox(
+                            width: 58,
+                            child: Text(
+                              'WINDOW',
+                              style: TextStyle(
+                                fontFamily: FfTokens.fontFamily,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.13 * 10.5,
+                                color: FfTokens.nocturneT3,
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.centerRight,
+                              child: _AccountMenuSegSwitch(
+                                denseWell: true,
+                                segments: [
+                                  for (final option in _windowSizeOptions)
+                                    _AccountMenuSeg(
+                                      label: option.$1.split('x').first,
+                                      selected: option.$2 == sizeLabel,
+                                      onTap: () => unawaited(
+                                        _resizeWindow(
+                                          context,
+                                          option.$1,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+                child: const SizedBox(
+                  height: 32,
+                  child: Row(
+                    children: [
+                      Icon(
+                        PhosphorIconsRegular.wrench,
+                        size: 16,
+                        color: FfTokens.nocturneT2,
+                      ),
+                      SizedBox(width: 10),
+                      Text(
+                        'Admin',
+                        style: TextStyle(
+                          fontFamily: FfTokens.fontFamily,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                          color: FfTokens.nocturneTx,
                         ),
                       ),
                     ],
                   ),
                 ),
+              ),
             ],
-            child: const SizedBox(
-              height: 32,
-              child: Row(
-                children: [
-                  Icon(
-                    PhosphorIconsRegular.wrench,
-                    size: 16,
-                    color: FfTokens.nocturneT2,
-                  ),
-                  SizedBox(width: 10),
-                  Text(
-                    'Admin',
-                    style: TextStyle(
-                      fontFamily: FfTokens.fontFamily,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w500,
-                      color: FfTokens.nocturneTx,
-                    ),
-                  ),
-                ],
+            const _AccountMenuGroupLabel('Account'),
+            menuItem(
+              label: 'Account & billing…',
+              icon: PhosphorIconsRegular.creditCard,
+              onTap: () => unawaited(
+                _TopChrome._openPreferences(
+                  context,
+                  widget.controller,
+                  openAccount: true,
+                ),
+              ),
+            ),
+            if (signedIn) ...[
+              menuItem(
+                label: 'Switch account',
+                icon: PhosphorIconsRegular.arrowsLeftRight,
+                onTap: () => unawaited(_switchAccount()),
+              ),
+              menuItem(
+                label: 'Sign out',
+                icon: PhosphorIconsRegular.signOut,
+                color: FfTokens.danger,
+                onTap: () => unawaited(AuthService.instance.signOut()),
+              ),
+            ] else
+              menuItem(
+                label: 'Sign in',
+                icon: PhosphorIconsRegular.signIn,
+                onTap: () => unawaited(AuthService.instance.signInWithGoogle()),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// Frosted-glass body for the account menu: blurs what's behind and tints it.
+class _AccountMenuGlass extends StatelessWidget {
+  const _AccountMenuGlass({required this.children});
+
+  final List<Widget> children;
+
+  /// Matches the menu's min/max width so the glass fills it.
+  static const width = 360.0;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: width,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(16),
+        child: BackdropFilter(
+          filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: const Color(0xFF181D22).withValues(alpha: 0.62),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(8),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: children,
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AccountMenuGroupLabel extends StatelessWidget {
+  const _AccountMenuGroupLabel(this.label);
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
+      child: Text(
+        label.toUpperCase(),
+        style: const TextStyle(
+          fontFamily: FfTokens.fontFamily,
+          fontSize: 9.5,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 1.2,
+          height: 1,
+          color: FfTokens.nocturneT3,
+        ),
+      ),
+    );
+  }
+}
+
+/// Current game at a glance: matchup, venue, photos, sent, FTP destination.
+class _AccountMenuGameCard extends StatelessWidget {
+  const _AccountMenuGameCard({required this.controller});
+
+  final CaptionV2Controller controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final away = mlbTeamAbbreviation(c.awayTeam);
+    final home = mlbTeamAbbreviation(c.homeTeam);
+    if (away.isEmpty && home.isEmpty && c.imagePaths.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final ftp = (c.ftpProfileName ?? '').trim();
+    Widget chip(String text) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.06),
+            borderRadius: BorderRadius.circular(7),
+          ),
+          child: Text(
+            text,
+            style: const TextStyle(
+              fontFamily: FfTokens.fontFamily,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+              height: 1.1,
+              color: FfTokens.nocturneT2,
+            ),
+          ),
+        );
+    return Container(
+      margin: const EdgeInsets.fromLTRB(4, 2, 4, 8),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.22),
+        borderRadius: BorderRadius.circular(11),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(text: away.isEmpty ? '—' : away),
+                const TextSpan(
+                  text: '  @  ',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: FfTokens.nocturneT3,
+                  ),
+                ),
+                TextSpan(text: home.isEmpty ? '—' : home),
+              ],
+            ),
+            style: const TextStyle(
+              fontFamily: FfTokens.fontFamily,
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+              height: 1.1,
+              color: FfTokens.nocturneTx,
+            ),
+          ),
+          if (c.venue.trim().isNotEmpty) ...[
+            const SizedBox(height: 3),
+            Text(
+              c.venue.trim(),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+                color: FfTokens.nocturneT3,
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              chip('${c.imagePaths.length} photos'),
+              chip('${c.sentCount} sent'),
+              if (ftp.isNotEmpty) chip(ftp),
+            ],
+          ),
         ],
-        const _AccountMenuDivider(),
-        if (signedIn) ...[
-          menuItem(
-            label: 'Switch account',
-            icon: PhosphorIconsRegular.arrowsLeftRight,
-            onTap: () => unawaited(_switchAccount()),
-          ),
-          menuItem(
-            label: 'Sign out',
-            icon: PhosphorIconsRegular.signOut,
-            color: FfTokens.danger,
-            onTap: () => unawaited(AuthService.instance.signOut()),
-          ),
-        ] else
-          menuItem(
-            label: 'Sign in',
-            icon: PhosphorIconsRegular.signIn,
-            onTap: () => unawaited(AuthService.instance.signInWithGoogle()),
-          ),
-      ],
+      ),
     );
   }
 }
@@ -6499,18 +7859,163 @@ class _BigPictureWorkspaceState extends State<_BigPictureWorkspace> {
   int? _trackedIndex;
   bool _repairScheduled = false;
 
+  /// Rows of thumbnails in the bottom strip; drag the strip's top edge to
+  /// add or remove rows. One row scrolls sideways, more rows scroll down.
+  static const _thumbH = 86.0;
+  static const _thumbGap = 8.0;
+  static const _rowPitch = _thumbH + _thumbGap;
+  static const _stripPadV = 16.0;
+  static const _maxThumbRows = 8;
+  static const _thumbRowsPrefKey = 'bigPicture.thumbRows';
+  int _thumbRows = 1;
+  int _maxRowsForLayout = _maxThumbRows;
+  int _dragStartRows = 1;
+  double _dragDelta = 0;
+  final ScrollController _gridScroll = ScrollController();
+  String _gridScrollSignature = '';
+
   CaptionV2Controller get c => widget.controller;
 
   @override
   void initState() {
     super.initState();
     _thumbScroll.addListener(_syncThumbScrollArrows);
+    unawaited(_loadThumbRows());
+  }
+
+  Future<void> _loadThumbRows() async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getInt(_thumbRowsPrefKey);
+    if (saved == null || !mounted) return;
+    setState(() => _thumbRows = saved.clamp(1, _maxThumbRows));
+  }
+
+  Future<void> _saveThumbRows() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_thumbRowsPrefKey, _thumbRows);
+  }
+
+  void _onStripDragStart() {
+    _dragStartRows = math.min(_thumbRows, _maxRowsForLayout);
+    _dragDelta = 0;
+  }
+
+  void _onStripDrag(double dy) {
+    _dragDelta -= dy;
+    final next = (_dragStartRows + (_dragDelta / _rowPitch).round())
+        .clamp(1, _maxRowsForLayout);
+    if (next == _thumbRows) return;
+    setState(() {
+      _thumbRows = next;
+      _scrollSignature = '';
+      _gridScrollSignature = '';
+    });
+  }
+
+  void _setThumbRows(int rows) {
+    setState(() {
+      _thumbRows = rows;
+      _scrollSignature = '';
+      _gridScrollSignature = '';
+    });
+    unawaited(_saveThumbRows());
+  }
+
+  /// Greedy-packs thumbs into rows that fit [width] (portrait 62, landscape
+  /// 128, same as the single-row strip).
+  List<List<String>> _packThumbRows(List<String> paths, double width) {
+    final rows = <List<String>>[];
+    var row = <String>[];
+    var used = 0.0;
+    for (final path in paths) {
+      final w = _isVertical(path) ? 62.0 : 128.0;
+      final needed = row.isEmpty ? w : used + _thumbGap + w;
+      if (row.isNotEmpty && needed > width) {
+        rows.add(row);
+        row = <String>[path];
+        used = w;
+      } else {
+        row.add(path);
+        used = needed;
+      }
+    }
+    if (row.isNotEmpty) rows.add(row);
+    return rows;
+  }
+
+  void _keepCurrentRowVisible(List<List<String>> rows) {
+    final current = c.currentPath;
+    if (current == null) return;
+    final rowIndex = rows.indexWhere((r) => r.contains(current));
+    if (rowIndex < 0) return;
+    final signature = '$current:$rowIndex:${rows.length}:$_thumbRows';
+    if (_gridScrollSignature == signature) return;
+    _gridScrollSignature = signature;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_gridScroll.hasClients) return;
+      final pos = _gridScroll.position;
+      final top = _stripPadV + rowIndex * _rowPitch;
+      final bottom = top + _thumbH;
+      double? target;
+      if (top < pos.pixels + _stripPadV) {
+        target = top - _stripPadV;
+      } else if (bottom > pos.pixels + pos.viewportDimension - _stripPadV) {
+        target = bottom - pos.viewportDimension + _stripPadV;
+      }
+      if (target == null) return;
+      unawaited(
+        _gridScroll.animateTo(
+          target.clamp(0.0, pos.maxScrollExtent),
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+        ),
+      );
+    });
+  }
+
+  Widget _buildThumbGrid(List<String> paths, String? currentPath) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final rows = _packThumbRows(paths, constraints.maxWidth - 8);
+        _keepCurrentRowVisible(rows);
+        return ListView.builder(
+          controller: _gridScroll,
+          padding: const EdgeInsets.fromLTRB(4, _stripPadV, 4, _stripPadV),
+          itemExtent: _rowPitch,
+          itemCount: rows.length,
+          itemBuilder: (context, rowIndex) {
+            return Align(
+              alignment: Alignment.topLeft,
+              child: Row(
+                children: [
+                  for (final itemPath in rows[rowIndex]) ...[
+                    _BigPictureThumb(
+                      path: itemPath,
+                      height: _thumbH,
+                      controller: c,
+                      vertical: _isVertical(itemPath),
+                      selected: itemPath == currentPath,
+                      onTap: () {
+                        final i = c.imagePaths.indexOf(itemPath);
+                        if (i >= 0) c.goToIndex(i);
+                      },
+                    ),
+                    const SizedBox(width: _thumbGap),
+                  ],
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   @override
   void dispose() {
     _thumbScroll.removeListener(_syncThumbScrollArrows);
     _thumbScroll.dispose();
+    _gridScroll.dispose();
     _ocrHover.dispose();
     super.dispose();
   }
@@ -6549,14 +8054,29 @@ class _BigPictureWorkspaceState extends State<_BigPictureWorkspace> {
       case _BigPictureBrowseScope.all:
         return true;
       case _BigPictureBrowseScope.toCaption:
-        return !c.isFloCaptioned(path);
-      case _BigPictureBrowseScope.captioned:
-        return c.isFloCaptioned(path);
-      case _BigPictureBrowseScope.toFtp:
-        return !c.sentImages.contains(path);
-      case _BigPictureBrowseScope.ftp:
-        return c.sentImages.contains(path);
+      case _BigPictureBrowseScope.ready:
+      case _BigPictureBrowseScope.sent:
+        return _stageOf(path) == widget.scope;
     }
+  }
+
+  _BigPictureBrowseScope _stageOf(String path) {
+    if (c.sentImages.contains(path)) return _BigPictureBrowseScope.sent;
+    if (c.isFloCaptioned(path)) return _BigPictureBrowseScope.ready;
+    return _BigPictureBrowseScope.toCaption;
+  }
+
+  Map<_BigPictureBrowseScope, int> get _stageCounts {
+    final counts = <_BigPictureBrowseScope, int>{
+      _BigPictureBrowseScope.toCaption: 0,
+      _BigPictureBrowseScope.ready: 0,
+      _BigPictureBrowseScope.sent: 0,
+    };
+    for (final path in c.imagePaths) {
+      final stage = _stageOf(path);
+      counts[stage] = counts[stage]! + 1;
+    }
+    return counts;
   }
 
   int _comparePaths(String a, String b) {
@@ -6669,11 +8189,9 @@ class _BigPictureWorkspaceState extends State<_BigPictureWorkspace> {
         return 'No photos';
       case _BigPictureBrowseScope.toCaption:
         return 'Nothing needs a caption';
-      case _BigPictureBrowseScope.captioned:
-        return 'No captioned photos';
-      case _BigPictureBrowseScope.toFtp:
-        return 'Nothing needs FTP';
-      case _BigPictureBrowseScope.ftp:
+      case _BigPictureBrowseScope.ready:
+        return 'No captioned photos waiting';
+      case _BigPictureBrowseScope.sent:
         return 'No sent photos';
     }
   }
@@ -6764,6 +8282,15 @@ class _BigPictureWorkspaceState extends State<_BigPictureWorkspace> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final remoteW = constraints.maxWidth * _remoteFrac;
+        // Leave the photo at least ~40% of the height.
+        _maxRowsForLayout = (((constraints.maxHeight * 0.6) -
+                    40 -
+                    10 -
+                    _stripPadV * 2 +
+                    _thumbGap) ~/
+                _rowPitch)
+            .clamp(1, _maxThumbRows);
+        final rowsShown = math.min(_thumbRows, _maxRowsForLayout);
         return Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -6771,255 +8298,331 @@ class _BigPictureWorkspaceState extends State<_BigPictureWorkspace> {
               child: Column(
                 children: [
                   Expanded(
-                    child: Container(
-                      padding: const EdgeInsets.fromLTRB(48, 14, 24, 12),
-                      decoration: const BoxDecoration(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
+                      // Glass stage, with the photo's own glow inside it.
+                      child: FfPanel(
                         color: FfTokens.nocturneStage,
-                      ),
-                      child: Stack(
-                        children: [
-                          // Photo first so its MouseRegion owns hover (captioning
-                          // path). Chrome above uses IgnorePointer / tight targets.
-                          Positioned.fill(
-                            child: path == null
-                                ? const Center(
-                                    child: Icon(
-                                      PhosphorIconsRegular.image,
-                                      size: 52,
-                                      color: FfTokens.nocturneT3,
+                        radius: 14,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            if (path != null)
+                              AmbientPhotoGlow(
+                                path: path,
+                                version: c.imageContentStamp(path),
+                              ),
+                            Container(
+                              padding:
+                                  const EdgeInsets.fromLTRB(48, 14, 24, 12),
+                              // Clear: the photo floats on the gradient ground.
+                              decoration: const BoxDecoration(
+                                color: Colors.transparent,
+                              ),
+                              child: Stack(
+                                children: [
+                                  // Photo first so its MouseRegion owns hover (captioning
+                                  // path). Chrome above uses IgnorePointer / tight targets.
+                                  Positioned.fill(
+                                    child: path == null
+                                        ? const Center(
+                                            child: Icon(
+                                              PhosphorIconsRegular.image,
+                                              size: 52,
+                                              color: FfTokens.nocturneT3,
+                                            ),
+                                          )
+                                        : ClipRRect(
+                                            borderRadius:
+                                                BorderRadius.circular(3),
+                                            child: PhotoLoupePreview(
+                                              key:
+                                                  ValueKey('big-picture-$path'),
+                                              path: path,
+                                              version:
+                                                  c.imageContentStamp(path),
+                                              tokens: widget.tokens,
+                                              controller: c,
+                                              editSession: widget.editSession,
+                                              ocrHover: _ocrHover,
+                                              onOpenZoom: () =>
+                                                  showCaptionV2Zoom(
+                                                      context, path),
+                                              onSecondaryTapDown: (details) =>
+                                                  showCaptionV2PhotoMenu(
+                                                context: context,
+                                                controller: c,
+                                                imagePath: path,
+                                                position:
+                                                    details.globalPosition,
+                                              ),
+                                            ),
+                                          ),
+                                  ),
+                                  if (_shotInfo().isNotEmpty)
+                                    Positioned(
+                                      left: 0,
+                                      top: 0,
+                                      child: IgnorePointer(
+                                        child: _BigPicturePill(
+                                          icon: PhosphorIconsRegular.clock,
+                                          label: _shotInfo(),
+                                          mutedIcon: true,
+                                        ),
+                                      ),
                                     ),
-                                  )
-                                : ClipRRect(
-                                    borderRadius: BorderRadius.circular(3),
-                                    child: PhotoLoupePreview(
-                                      key: ValueKey('big-picture-$path'),
-                                      path: path,
-                                      version: c.imageContentStamp(path),
-                                      tokens: widget.tokens,
-                                      controller: c,
-                                      editSession: widget.editSession,
-                                      ocrHover: _ocrHover,
-                                      onOpenZoom: () =>
-                                          showCaptionV2Zoom(context, path),
-                                      onSecondaryTapDown: (details) =>
-                                          showCaptionV2PhotoMenu(
-                                        context: context,
-                                        controller: c,
-                                        imagePath: path,
-                                        position: details.globalPosition,
+                                  Positioned(
+                                    right: 0,
+                                    top: 0,
+                                    child: IgnorePointer(
+                                      child: _BigPicturePill(
+                                        label: current >= 0
+                                            ? '${current + 1} / ${c.imagePaths.length}'
+                                            : '0 / 0',
                                       ),
                                     ),
                                   ),
-                          ),
-                          if (_shotInfo().isNotEmpty)
-                            Positioned(
-                              left: 0,
-                              top: 0,
-                              child: IgnorePointer(
-                                child: _BigPicturePill(
-                                  icon: PhosphorIconsRegular.clock,
-                                  label: _shotInfo(),
-                                  mutedIcon: true,
-                                ),
-                              ),
-                            ),
-                          Positioned(
-                            right: 0,
-                            top: 0,
-                            child: IgnorePointer(
-                              child: _BigPicturePill(
-                                label: current >= 0
-                                    ? '${current + 1} / ${c.imagePaths.length}'
-                                    : '0 / 0',
-                              ),
-                            ),
-                          ),
-                          if (widget.onPrevious != null)
-                            Positioned(
-                              left: 0,
-                              top: 0,
-                              bottom: 0,
-                              width: 44,
-                              child: Align(
-                                alignment: Alignment.centerLeft,
-                                child: _BigPictureNavButton(
-                                  icon: PhosphorIconsRegular.caretLeft,
-                                  onTap: widget.onPrevious!,
-                                ),
-                              ),
-                            ),
-                          if (widget.onNext != null)
-                            Positioned(
-                              right: 0,
-                              top: 0,
-                              bottom: 0,
-                              width: 44,
-                              child: Align(
-                                alignment: Alignment.centerRight,
-                                child: _BigPictureNavButton(
-                                  icon: PhosphorIconsRegular.caretRight,
-                                  onTap: widget.onNext!,
-                                ),
-                              ),
-                            ),
-                          if (path != null)
-                            Positioned(
-                              right: 0,
-                              bottom: 0,
-                              child: Row(
-                                children: [
-                                  _BigPictureActionButton(
-                                    icon: PhosphorIconsRegular.tag,
-                                    label: 'IPTC',
-                                    onTap: () => showCaptionV2MetadataEditor(
-                                      context,
-                                      c,
-                                      path,
+                                  if (widget.onPrevious != null)
+                                    Positioned(
+                                      left: 0,
+                                      top: 0,
+                                      bottom: 0,
+                                      width: 44,
+                                      child: Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: _BigPictureNavButton(
+                                          icon: PhosphorIconsRegular.caretLeft,
+                                          onTap: widget.onPrevious!,
+                                        ),
+                                      ),
                                     ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  _BigPictureActionButton(
-                                    icon:
-                                        PhosphorIconsRegular.slidersHorizontal,
-                                    label: 'Edit',
-                                    onTap: widget.editSession.toggleEditing,
-                                  ),
+                                  if (widget.onNext != null)
+                                    Positioned(
+                                      right: 0,
+                                      top: 0,
+                                      bottom: 0,
+                                      width: 44,
+                                      child: Align(
+                                        alignment: Alignment.centerRight,
+                                        child: _BigPictureNavButton(
+                                          icon: PhosphorIconsRegular.caretRight,
+                                          onTap: widget.onNext!,
+                                        ),
+                                      ),
+                                    ),
+                                  if (path != null)
+                                    Positioned(
+                                      right: 0,
+                                      bottom: 0,
+                                      child: Row(
+                                        children: [
+                                          _BigPictureActionButton(
+                                            icon: PhosphorIconsRegular.tag,
+                                            label: 'IPTC',
+                                            onTap: () =>
+                                                showCaptionV2MetadataEditor(
+                                              context,
+                                              c,
+                                              path,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          _BigPictureActionButton(
+                                            icon: PhosphorIconsRegular
+                                                .slidersHorizontal,
+                                            label: 'Edit',
+                                            onTap: widget
+                                                .editSession.toggleEditing,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
                                 ],
                               ),
                             ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                  Container(
-                    decoration: const BoxDecoration(
-                      color: FfTokens.nocturneBg,
-                      border:
-                          Border(top: BorderSide(color: FfTokens.nocturneLn)),
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _BigPictureFilterBar(
-                          scope: widget.scope,
-                          sort: widget.sort,
-                          onScopeChanged: widget.onScopeChanged,
-                          onSortChanged: widget.onSortChanged,
-                        ),
-                        SizedBox(
-                          height: 118,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                            child: paths.isEmpty
-                                ? Center(
-                                    child: TextButton(
-                                      onPressed: () => widget.onScopeChanged(
-                                        _BigPictureBrowseScope.all,
-                                      ),
-                                      child: Text(
-                                        widget.scope ==
-                                                _BigPictureBrowseScope.all
-                                            ? _emptyFilterLabel
-                                            : '$_emptyFilterLabel — show all',
-                                        style: const TextStyle(
-                                          fontFamily: FfTokens.fontFamily,
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w600,
-                                          color: FfTokens.nocturneT2,
-                                        ),
-                                      ),
-                                    ),
-                                  )
-                                : Row(
-                                    children: [
-                                      _BigPictureStripArrow(
-                                        icon: PhosphorIconsRegular.caretLeft,
-                                        enabled: _canScrollThumbsBack,
-                                        onTap: () => _scrollThumbs(-1),
-                                      ),
-                                      Expanded(
-                                        child: ShaderMask(
-                                          shaderCallback: (rect) {
-                                            return const LinearGradient(
-                                              begin: Alignment.centerLeft,
-                                              end: Alignment.centerRight,
-                                              colors: [
-                                                Colors.transparent,
-                                                Colors.white,
-                                                Colors.white,
-                                                Colors.transparent,
-                                              ],
-                                              stops: [0, 0.04, 0.96, 1],
-                                            ).createShader(rect);
-                                          },
-                                          blendMode: BlendMode.dstIn,
-                                          child: ListView.separated(
-                                            controller: _thumbScroll,
-                                            scrollDirection: Axis.horizontal,
-                                            padding: const EdgeInsets.symmetric(
-                                              vertical: 16,
-                                              horizontal: 4,
-                                            ),
-                                            itemCount: paths.length,
-                                            separatorBuilder: (_, __) =>
-                                                const SizedBox(width: 8),
-                                            itemBuilder: (context, index) {
-                                              final itemPath = paths[index];
-                                              final vertical =
-                                                  _isVertical(itemPath);
-                                              final selected = itemPath == path;
-                                              final absoluteIndex = c.imagePaths
-                                                  .indexOf(itemPath);
-                                              return _BigPictureThumb(
-                                                path: itemPath,
-                                                controller: c,
-                                                vertical: vertical,
-                                                selected: selected,
-                                                onTap: () => c.goToIndex(
-                                                  absoluteIndex >= 0
-                                                      ? absoluteIndex
-                                                      : index,
+                  // Filmstrip: its own glass panel, inset like the stage
+                  // so its foot lines up with the remote's.
+                  Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+                      child: FfPanel(
+                          color: FfTokens.nocturneDeep,
+                          radius: 14,
+                          child: SizedBox(
+                            width: double.infinity,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _BigPictureStripResizeHandle(
+                                  onDragStart: _onStripDragStart,
+                                  onDrag: _onStripDrag,
+                                  onDragEnd: () => unawaited(_saveThumbRows()),
+                                  onReset: () => _setThumbRows(1),
+                                ),
+                                _BigPictureFilterBar(
+                                  scope: widget.scope,
+                                  sort: widget.sort,
+                                  counts: _stageCounts,
+                                  total: c.imagePaths.length,
+                                  onScopeChanged: widget.onScopeChanged,
+                                  onSortChanged: widget.onSortChanged,
+                                ),
+                                SizedBox(
+                                  height: rowsShown * _rowPitch -
+                                      _thumbGap +
+                                      _stripPadV * 2,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10),
+                                    child: paths.isEmpty
+                                        ? Center(
+                                            child: TextButton(
+                                              onPressed: () =>
+                                                  widget.onScopeChanged(
+                                                _BigPictureBrowseScope.all,
+                                              ),
+                                              child: Text(
+                                                widget.scope ==
+                                                        _BigPictureBrowseScope
+                                                            .all
+                                                    ? _emptyFilterLabel
+                                                    : '$_emptyFilterLabel — show all',
+                                                style: const TextStyle(
+                                                  fontFamily:
+                                                      FfTokens.fontFamily,
+                                                  fontSize: 13,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: FfTokens.nocturneT2,
                                                 ),
-                                              );
-                                            },
-                                          ),
-                                        ),
-                                      ),
-                                      _BigPictureStripArrow(
-                                        icon: PhosphorIconsRegular.caretRight,
-                                        enabled: _canScrollThumbsForward,
-                                        onTap: () => _scrollThumbs(1),
-                                      ),
-                                    ],
+                                              ),
+                                            ),
+                                          )
+                                        : rowsShown > 1
+                                            ? _buildThumbGrid(paths, path)
+                                            : Row(
+                                                children: [
+                                                  _BigPictureStripArrow(
+                                                    icon: PhosphorIconsRegular
+                                                        .caretLeft,
+                                                    enabled:
+                                                        _canScrollThumbsBack,
+                                                    onTap: () =>
+                                                        _scrollThumbs(-1),
+                                                  ),
+                                                  Expanded(
+                                                    child: ShaderMask(
+                                                      shaderCallback: (rect) {
+                                                        return const LinearGradient(
+                                                          begin: Alignment
+                                                              .centerLeft,
+                                                          end: Alignment
+                                                              .centerRight,
+                                                          colors: [
+                                                            Colors.transparent,
+                                                            Colors.white,
+                                                            Colors.white,
+                                                            Colors.transparent,
+                                                          ],
+                                                          stops: [
+                                                            0,
+                                                            0.04,
+                                                            0.96,
+                                                            1
+                                                          ],
+                                                        ).createShader(rect);
+                                                      },
+                                                      blendMode:
+                                                          BlendMode.dstIn,
+                                                      child: ListView.separated(
+                                                        controller:
+                                                            _thumbScroll,
+                                                        scrollDirection:
+                                                            Axis.horizontal,
+                                                        padding:
+                                                            const EdgeInsets
+                                                                .symmetric(
+                                                          vertical: 16,
+                                                          horizontal: 4,
+                                                        ),
+                                                        itemCount: paths.length,
+                                                        separatorBuilder: (_,
+                                                                __) =>
+                                                            const SizedBox(
+                                                                width: 8),
+                                                        itemBuilder:
+                                                            (context, index) {
+                                                          final itemPath =
+                                                              paths[index];
+                                                          final vertical =
+                                                              _isVertical(
+                                                                  itemPath);
+                                                          final selected =
+                                                              itemPath == path;
+                                                          final absoluteIndex =
+                                                              c.imagePaths
+                                                                  .indexOf(
+                                                                      itemPath);
+                                                          return _BigPictureThumb(
+                                                            path: itemPath,
+                                                            height: _thumbH,
+                                                            controller: c,
+                                                            vertical: vertical,
+                                                            selected: selected,
+                                                            onTap: () =>
+                                                                c.goToIndex(
+                                                              absoluteIndex >= 0
+                                                                  ? absoluteIndex
+                                                                  : index,
+                                                            ),
+                                                          );
+                                                        },
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  _BigPictureStripArrow(
+                                                    icon: PhosphorIconsRegular
+                                                        .caretRight,
+                                                    enabled:
+                                                        _canScrollThumbsForward,
+                                                    onTap: () =>
+                                                        _scrollThumbs(1),
+                                                  ),
+                                                ],
+                                              ),
                                   ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                                ),
+                              ],
+                            ),
+                          ))),
                 ],
               ),
             ),
             SizedBox(
               width: remoteW,
-              child: DecoratedBox(
-                decoration: const BoxDecoration(
-                  // Near-black behind the grey Big Picture remote cards.
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(0, 10, 10, 10),
+                // One glass pane behind the remote cards.
+                child: FfPanel(
                   color: FfTokens.nocturneDeep,
-                ),
-                child: ScrollConfiguration(
-                  behavior: const MobileDragScrollBehavior(),
-                  child: MobileBluetoothRemotePage(
-                    localController: c,
-                    onEditCaptionStyle: widget.onEditCaptionStyle,
-                    onEditRosters: widget.onEditRosters,
-                    onEditVerbs: widget.onEditVerbs,
-                    onCopy: widget.onCopy,
-                    onPaste: widget.onPaste,
-                    onPasteLast: widget.onPasteLast,
-                    onRefresh: widget.onClear,
-                    captionHistory: widget.captionHistory,
-                    onCaptionHistorySelect: widget.onCaptionHistorySelect,
+                  radius: 14,
+                  child: ScrollConfiguration(
+                    behavior: const MobileDragScrollBehavior(),
+                    child: MobileBluetoothRemotePage(
+                      localController: c,
+                      onEditCaptionStyle: widget.onEditCaptionStyle,
+                      onEditRosters: widget.onEditRosters,
+                      onEditVerbs: widget.onEditVerbs,
+                      onCopy: widget.onCopy,
+                      onPaste: widget.onPaste,
+                      onPasteLast: widget.onPasteLast,
+                      onRefresh: widget.onClear,
+                      captionHistory: widget.captionHistory,
+                      onCaptionHistorySelect: widget.onCaptionHistorySelect,
+                    ),
                   ),
                 ),
               ),
@@ -7035,120 +8638,79 @@ class _BigPictureFilterBar extends StatelessWidget {
   const _BigPictureFilterBar({
     required this.scope,
     required this.sort,
+    required this.counts,
+    required this.total,
     required this.onScopeChanged,
     required this.onSortChanged,
   });
 
   final _BigPictureBrowseScope scope;
   final _BigPictureBrowseSort sort;
+  final Map<_BigPictureBrowseScope, int> counts;
+  final int total;
   final ValueChanged<_BigPictureBrowseScope> onScopeChanged;
   final ValueChanged<_BigPictureBrowseSort> onSortChanged;
 
-  static const _scopes = <(_BigPictureBrowseScope, String)>[
-    (_BigPictureBrowseScope.all, 'All'),
-    (_BigPictureBrowseScope.toCaption, 'Needs caption'),
-    (_BigPictureBrowseScope.captioned, 'Captioned'),
-    (_BigPictureBrowseScope.toFtp, 'Needs FTP'),
-    (_BigPictureBrowseScope.ftp, 'Sent'),
-  ];
+  static String _scopeLabel(_BigPictureBrowseScope s) => switch (s) {
+        _BigPictureBrowseScope.all => 'All',
+        _BigPictureBrowseScope.toCaption => 'Needs caption',
+        _BigPictureBrowseScope.ready => 'Captioned',
+        _BigPictureBrowseScope.sent => 'Sent',
+      };
+
+  static String _sortLabel(_BigPictureBrowseSort s) => switch (s) {
+        _BigPictureBrowseSort.captureAscending => 'Earliest',
+        _BigPictureBrowseSort.captureDescending => 'Latest',
+        _BigPictureBrowseSort.filenameAscending => 'A–Z',
+        _BigPictureBrowseSort.filenameDescending => 'Z–A',
+      };
+
+  static String _sortMenuLabel(_BigPictureBrowseSort s) => switch (s) {
+        _BigPictureBrowseSort.captureAscending => 'Earliest first',
+        _BigPictureBrowseSort.captureDescending => 'Latest first',
+        _BigPictureBrowseSort.filenameAscending => 'Filename · A–Z',
+        _BigPictureBrowseSort.filenameDescending => 'Filename · Z–A',
+      };
 
   @override
   Widget build(BuildContext context) {
+    // Same sort / filter dropdowns as the thumbnail panel.
     return Container(
       height: 40,
-      padding: const EdgeInsets.fromLTRB(14, 0, 12, 0),
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 0),
+      alignment: Alignment.centerLeft,
       decoration: const BoxDecoration(
         border: Border(bottom: BorderSide(color: FfTokens.nocturneLn)),
       ),
-      child: Row(
+      child: BrowseWell(
         children: [
-          const Text(
-            'FILTER',
-            style: TextStyle(
-              fontFamily: FfTokens.fontFamily,
-              fontSize: 10.5,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 1.2,
-              color: FfTokens.nocturneT3,
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final item in _scopes) ...[
-                    _BigPictureFilterChip(
-                      label: item.$2,
-                      selected: scope == item.$1,
-                      onTap: () => onScopeChanged(item.$1),
-                    ),
-                    const SizedBox(width: 6),
-                  ],
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          _BigPictureMenuButton<_BigPictureBrowseSort>(
-            icon: PhosphorIconsRegular.sortAscending,
-            tooltip: 'Sort',
+          BrowseDropdown<_BigPictureBrowseSort>(
             value: sort,
-            onSelected: onSortChanged,
-            items: const [
-              (_BigPictureBrowseSort.captureAscending, 'Capture ↑'),
-              (_BigPictureBrowseSort.captureDescending, 'Capture ↓'),
-              (_BigPictureBrowseSort.filenameAscending, 'Filename A-Z'),
-              (_BigPictureBrowseSort.filenameDescending, 'Filename Z-A'),
-            ],
+            options: _BigPictureBrowseSort.values,
+            icon: switch (sort) {
+              _BigPictureBrowseSort.captureAscending =>
+                PhosphorIconsRegular.sortAscending,
+              _BigPictureBrowseSort.captureDescending =>
+                PhosphorIconsRegular.sortDescending,
+              _ => PhosphorIconsRegular.textAa,
+            },
+            label: _sortLabel,
+            menuLabel: _sortMenuLabel,
+            menuWidth: 200,
+            onChanged: onSortChanged,
+          ),
+          const BrowseWellDivider(),
+          BrowseDropdown<_BigPictureBrowseScope>(
+            value: scope,
+            options: _BigPictureBrowseScope.values,
+            icon: PhosphorIconsRegular.funnelSimple,
+            label: _scopeLabel,
+            count: (s) =>
+                s == _BigPictureBrowseScope.all ? total : counts[s] ?? 0,
+            active: scope != _BigPictureBrowseScope.all,
+            onChanged: onScopeChanged,
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _BigPictureFilterChip extends StatelessWidget {
-  const _BigPictureFilterChip({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: selected ? FfTokens.nocturneAccentSoft : FfTokens.nocturneEl,
-      borderRadius: BorderRadius.circular(8),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
-        child: Container(
-          height: 28,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color:
-                  selected ? FfTokens.nocturneAccentEdge : FfTokens.nocturneLn,
-            ),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontFamily: FfTokens.fontFamily,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: selected ? FfTokens.nocturneTx : FfTokens.nocturneT2,
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -7181,57 +8743,6 @@ class _BigPictureStripArrow extends StatelessWidget {
               icon,
               size: 18,
               color: enabled ? FfTokens.nocturneTx : FfTokens.nocturneT3,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _BigPictureMenuButton<T> extends StatelessWidget {
-  const _BigPictureMenuButton({
-    required this.icon,
-    required this.tooltip,
-    required this.value,
-    required this.onSelected,
-    required this.items,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final T value;
-  final ValueChanged<T> onSelected;
-  final List<(T, String)> items;
-
-  @override
-  Widget build(BuildContext context) {
-    return MenuAnchor(
-      menuChildren: [
-        for (final item in items)
-          MenuItemButton(
-            onPressed: () => onSelected(item.$1),
-            child: Text(item.$2),
-          ),
-      ],
-      builder: (context, controller, _) => Tooltip(
-        message: tooltip,
-        waitDuration: const Duration(milliseconds: 350),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: () =>
-                controller.isOpen ? controller.close() : controller.open(),
-            borderRadius: BorderRadius.circular(7),
-            child: Container(
-              width: 30,
-              height: 30,
-              decoration: BoxDecoration(
-                color: FfTokens.nocturneEl,
-                borderRadius: BorderRadius.circular(7),
-                border: Border.all(color: FfTokens.nocturneLn),
-              ),
-              child: Icon(icon, size: 14, color: FfTokens.nocturneT2),
             ),
           ),
         ),
@@ -7693,9 +9204,75 @@ class _BigPicturePeriodRow extends StatelessWidget {
   }
 }
 
+class _BigPictureStripResizeHandle extends StatefulWidget {
+  const _BigPictureStripResizeHandle({
+    required this.onDragStart,
+    required this.onDrag,
+    required this.onDragEnd,
+    required this.onReset,
+  });
+
+  final VoidCallback onDragStart;
+  final ValueChanged<double> onDrag;
+  final VoidCallback onDragEnd;
+  final VoidCallback onReset;
+
+  @override
+  State<_BigPictureStripResizeHandle> createState() =>
+      _BigPictureStripResizeHandleState();
+}
+
+class _BigPictureStripResizeHandleState
+    extends State<_BigPictureStripResizeHandle> {
+  bool _hover = false;
+  bool _dragging = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final active = _hover || _dragging;
+    return MouseRegion(
+      cursor: SystemMouseCursors.resizeRow,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: Tooltip(
+        message: 'Drag for more rows of thumbnails · double-click for one row',
+        waitDuration: const Duration(milliseconds: 800),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onVerticalDragStart: (_) {
+            setState(() => _dragging = true);
+            widget.onDragStart();
+          },
+          onVerticalDragUpdate: (d) => widget.onDrag(d.delta.dy),
+          onVerticalDragEnd: (_) {
+            setState(() => _dragging = false);
+            widget.onDragEnd();
+          },
+          onDoubleTap: widget.onReset,
+          child: SizedBox(
+            height: 10,
+            child: Center(
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 120),
+                width: active ? 44 : 32,
+                height: 3,
+                decoration: BoxDecoration(
+                  color: active ? FfTokens.nocturneT2 : FfTokens.nocturneLn,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _BigPictureThumb extends StatelessWidget {
   const _BigPictureThumb({
     required this.path,
+    required this.height,
     required this.controller,
     required this.vertical,
     required this.selected,
@@ -7703,6 +9280,7 @@ class _BigPictureThumb extends StatelessWidget {
   });
 
   final String path;
+  final double height;
   final CaptionV2Controller controller;
   final bool vertical;
   final bool selected;
@@ -7710,7 +9288,8 @@ class _BigPictureThumb extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final width = vertical ? 62.0 : 128.0;
+    // Same proportions as the original 62/128 × 86 thumbs.
+    final width = height * (vertical ? 62 / 86 : 128 / 86);
     final state = controller.frameStateFor(path);
     return Material(
       color: Colors.transparent,
@@ -7719,7 +9298,7 @@ class _BigPictureThumb extends StatelessWidget {
         borderRadius: BorderRadius.circular(6),
         child: Container(
           width: width,
-          height: 86,
+          height: height,
           decoration: BoxDecoration(
             color: FfTokens.nocturneStage,
             borderRadius: BorderRadius.circular(6),
@@ -8826,6 +10405,803 @@ class _RemoteVisualNoticeState extends State<_RemoteVisualNotice>
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Minimal Firebar: the caption as a quiet line, Firebar words in white,
+/// with faint period chips at the end. A chip only lights once your own
+/// caption carries a timing phrase.
+class _MinimalCaptionLine extends StatelessWidget {
+  const _MinimalCaptionLine({
+    required this.controller,
+    this.stacked = false,
+    this.showChips = true,
+  });
+
+  final CaptionV2Controller controller;
+
+  /// Off when the period picker has its own card beside the caption.
+  final bool showChips;
+
+  /// Card form: bigger text that fills the card, chips along the bottom.
+  final bool stacked;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final caption = c.displayedCaption.trim();
+    const base = TextStyle(
+      fontSize: 15,
+      height: 1.4,
+      color: Color(0xFF8B939B),
+    );
+    final spans = <TextSpan>[];
+    if (caption.isEmpty) {
+      spans.add(const TextSpan(
+        text: 'Type a player and a verb in the Firebar…',
+        style: TextStyle(color: Color(0xFF5C636A)),
+      ));
+    } else {
+      final marks = c.firebarInsertedHighlights
+          .where((h) => h.trim().isNotEmpty)
+          .toList();
+      var i = 0;
+      while (i < caption.length) {
+        var hit = -1;
+        var len = 0;
+        for (final m in marks) {
+          final at = caption.indexOf(m, i);
+          if (at >= 0 && (hit < 0 || at < hit)) {
+            hit = at;
+            len = m.length;
+          }
+        }
+        if (hit < 0) {
+          spans.add(TextSpan(text: caption.substring(i)));
+          break;
+        }
+        if (hit > i) spans.add(TextSpan(text: caption.substring(i, hit)));
+        spans.add(TextSpan(
+          text: caption.substring(hit, hit + len),
+          style: const TextStyle(
+            color: Color(0xFFF2F5F8),
+            fontWeight: FontWeight.w600,
+          ),
+        ));
+        i = hit + len;
+      }
+    }
+    final chips = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: _minimalPeriodChips(c),
+    );
+    if (stacked) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              child: Text.rich(
+                TextSpan(
+                  style: base.copyWith(
+                    fontSize: 16.5,
+                    height: 1.5,
+                    color: const Color(0xFFB4BBC2),
+                  ),
+                  children: spans,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Container(height: 1, color: const Color(0x10E8EEF4)),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              const Text(
+                'PERIOD',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 1.1,
+                  color: Color(0xFF4A5057),
+                ),
+              ),
+              const Spacer(),
+              chips,
+            ],
+          ),
+        ],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Text.rich(
+            TextSpan(style: base, children: spans),
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        if (showChips) ...[
+          const SizedBox(width: 14),
+          Padding(padding: const EdgeInsets.only(top: 1), child: chips),
+        ],
+      ],
+    );
+  }
+}
+
+/// Pre · 1…n · extra · Post chips, lit from the current game timing.
+List<Widget> _minimalPeriodChips(CaptionV2Controller c, {bool fill = false}) {
+  // Lit from the game timing, like Info's period row, so a click shows.
+  final reg = c.timingRegulationCount;
+  final between = !c.preGame && !c.postGame;
+  return [
+    _MinimalPeriodChip(
+      fill: fill,
+      label: 'Pre',
+      on: c.preGame,
+      onTap: () => c.setPre(!c.preGame),
+    ),
+    for (var p = 1; p <= reg; p++)
+      _MinimalPeriodChip(
+        fill: fill,
+        label: '$p',
+        on: between && c.inning == p,
+        onTap: () => c.setInning(p),
+      ),
+    _MinimalPeriodChip(
+      fill: fill,
+      label: c.timingExtraLabel,
+      on: between && c.inning > reg,
+      onTap: () => c.setInning(reg + 1),
+    ),
+    _MinimalPeriodChip(
+      fill: fill,
+      label: 'Post',
+      on: c.postGame,
+      onTap: () => c.setPost(!c.postGame),
+    ),
+  ];
+}
+
+/// Firebar layout: the period picker as its own card beside the caption,
+/// the width of the thumbs column above it.
+class _MinimalPeriodCard extends StatelessWidget {
+  const _MinimalPeriodCard({required this.controller, this.inline = false});
+
+  final CaptionV2Controller controller;
+
+  /// One slim row the Firebar's height (no PERIOD title).
+  final bool inline;
+
+  @override
+  Widget build(BuildContext context) {
+    if (inline) {
+      final chips = _minimalPeriodChips(controller, fill: true);
+      return SizedBox(
+        height: 54,
+        child: FfPanel(
+          color: const Color(0xFF13171A),
+          radius: 14,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Row(
+              children: [for (final chip in chips) Expanded(child: chip)],
+            ),
+          ),
+        ),
+      );
+    }
+    return FfPanel(
+      color: const Color(0xFF13171A),
+      radius: 16,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'PERIOD',
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1.1,
+                color: Color(0xFF4A5057),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Expanded(
+              child: Center(
+                child: Builder(builder: (context) {
+                  final chips = _minimalPeriodChips(controller, fill: true);
+                  // Hockey / football fit one spread row; baseball wraps.
+                  if (chips.length <= 7) {
+                    return Row(
+                      children: [
+                        for (final chip in chips) Expanded(child: chip)
+                      ],
+                    );
+                  }
+                  return Wrap(
+                    alignment: WrapAlignment.center,
+                    runSpacing: 6,
+                    children: chips,
+                  );
+                }),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MinimalPeriodChip extends StatefulWidget {
+  const _MinimalPeriodChip({
+    this.fill = false,
+    required this.label,
+    required this.on,
+    required this.onTap,
+  });
+
+  /// Period card: taller, bigger, centred in its share of the row.
+  final bool fill;
+  final String label;
+  final bool on;
+  final VoidCallback onTap;
+
+  @override
+  State<_MinimalPeriodChip> createState() => _MinimalPeriodChipState();
+}
+
+class _MinimalPeriodChipState extends State<_MinimalPeriodChip> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final on = widget.on;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          margin: widget.fill
+              ? const EdgeInsets.symmetric(horizontal: 2)
+              : const EdgeInsets.only(left: 4),
+          height: widget.fill ? 32 : null,
+          alignment: widget.fill ? Alignment.center : null,
+          padding: EdgeInsets.symmetric(
+            horizontal: widget.fill ? 2 : 7,
+            vertical: widget.fill ? 0 : 3,
+          ),
+          decoration: BoxDecoration(
+            color: on
+                ? const Color(0x26E8EEF4)
+                : (_hover ? const Color(0x14E8EEF4) : Colors.transparent),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Text(
+            widget.label,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.fade,
+            style: TextStyle(
+              fontSize: widget.fill ? 13.5 : 11.5,
+              fontWeight: on ? FontWeight.w600 : FontWeight.w500,
+              color: on
+                  ? const Color(0xFFE8EEF4)
+                  : (_hover
+                      ? const Color(0xFFA9B1B9)
+                      : const Color(0xFF5C636A)),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Quiet button for the ends of the minimal Firebar.
+class _MinimalBarButton extends StatefulWidget {
+  const _MinimalBarButton({
+    this.label,
+    this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.primary = false,
+    this.small = false,
+    this.on = false,
+    this.iconAfter = false,
+    this.accent = false,
+    this.height = 44,
+    this.ghost = false,
+  });
+
+  final String? label;
+  final IconData? icon;
+  final String tooltip;
+  final VoidCallback onTap;
+  final bool primary;
+
+  /// Secondary tool: smaller, quieter label and icon.
+  final bool small;
+
+  /// Toggle that is on (its list is showing): Firebar orange.
+  final bool on;
+
+  /// Icon after the label (Save ›), not before.
+  final bool iconAfter;
+
+  /// Firebar-orange toggle (Verbs, Teams); brighter while [on].
+  final bool accent;
+
+  /// Null: fill the height the parent gives (tall tiles beside the caption).
+  final double? height;
+
+  /// No fill or border until hovered (tools inside the dock).
+  final bool ghost;
+
+  @override
+  State<_MinimalBarButton> createState() => _MinimalBarButtonState();
+}
+
+class _MinimalBarButtonState extends State<_MinimalBarButton> {
+  bool _hover = false;
+
+  Widget _label(Color fg, bool small) => Text(
+        widget.label!,
+        maxLines: 1,
+        softWrap: false,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: small ? 11.5 : 13,
+          fontWeight: FontWeight.w600,
+          color: fg,
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = widget.primary;
+    final small = widget.small;
+    final on = widget.on;
+    final accent = widget.accent;
+    final fg = primary
+        ? const Color(0xFF0E1114)
+        : on || accent
+            ? FfTokens.firebar
+            : (_hover
+                ? const Color(0xFFE8EEF4)
+                : (small ? const Color(0xFF858D95) : const Color(0xFFA9B1B9)));
+    return LayoutBuilder(builder: (context, box) {
+      // Unbounded (hugging its word): the label can't flex, so it's plain.
+      return _buildButton(primary, small, on, fg, !box.maxWidth.isFinite);
+    });
+  }
+
+  Widget _buildButton(
+    bool primary,
+    bool small,
+    bool on,
+    Color fg,
+    bool hug,
+  ) {
+    // Accent (Verbs / Teams): only the word is orange; the icon stays quiet
+    // unless the list is open.
+    final iconFg = widget.accent && !on
+        ? (_hover ? const Color(0xFFE8EEF4) : const Color(0xFF858D95))
+        : fg;
+    return Tooltip(
+      message: widget.tooltip,
+      waitDuration: const Duration(milliseconds: 500),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          // Frosted glass behind the tile (skipped for ghost / primary).
+          child: _GlassClip(
+            enabled: !widget.ghost && !primary,
+            radius: (widget.height ?? 54) < 44 ? 12 : 14,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 140),
+              height: widget.height,
+              padding: EdgeInsets.symmetric(
+                horizontal: widget.label == null ? 0 : (small ? 11 : 8),
+              ),
+              width: widget.label != null ? null : 44,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: primary
+                    ? (_hover
+                        ? const Color(0xFFFFFFFF)
+                        : const Color(0xFFE8EEF4))
+                    : on
+                        ? FfTokens.firebar
+                            .withValues(alpha: widget.accent ? 0.2 : 0.12)
+                        : (_hover
+                            ? const Color(0xFF1E2429).withValues(alpha: 0.7)
+                            : widget.ghost
+                                ? Colors.transparent
+                                : (small
+                                    ? const Color(0xFF121619)
+                                        .withValues(alpha: 0.5)
+                                    : const Color(0xFF1A1F24)
+                                        .withValues(alpha: 0.55))),
+                borderRadius:
+                    BorderRadius.circular((widget.height ?? 54) < 44 ? 12 : 14),
+                border: Border.all(
+                  color: primary
+                      ? Colors.transparent
+                      : on
+                          ? FfTokens.firebar
+                              .withValues(alpha: widget.accent ? 0.7 : 0.45)
+                          : widget.ghost
+                              ? Colors.transparent
+                              : FfTokens.nocturneLn2,
+                ),
+              ),
+              child: widget.label != null
+                  ? Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (widget.icon != null && !widget.iconAfter) ...[
+                          Icon(widget.icon,
+                              size: small ? 13 : 15, color: iconFg),
+                          SizedBox(width: small ? 4 : 5),
+                        ],
+                        if (hug)
+                          _label(fg, small)
+                        else
+                          Flexible(child: _label(fg, small)),
+                        if (widget.icon != null && widget.iconAfter) ...[
+                          SizedBox(width: small ? 4 : 5),
+                          Icon(widget.icon,
+                              size: small ? 13 : 15, color: iconFg),
+                        ],
+                      ],
+                    )
+                  : Icon(widget.icon, size: small ? 15 : 18, color: fg),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Clips [child] to a rounded rect and blurs what's behind it.
+class _GlassClip extends StatelessWidget {
+  const _GlassClip({
+    required this.child,
+    required this.radius,
+    this.enabled = true,
+  });
+
+  final Widget child;
+  final double radius;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!enabled) return child;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+        child: child,
+      ),
+    );
+  }
+}
+
+/// Minimal Firebar: a simple card for the caption, period chips at the foot.
+class _MinimalCaptionCard extends StatelessWidget {
+  const _MinimalCaptionCard({
+    required this.controller,
+    this.compact = false,
+    this.showChips = true,
+  });
+
+  final CaptionV2Controller controller;
+  final bool showChips;
+
+  /// Sizes to the caption (no fixed height); chips beside the text.
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    return FfPanel(
+      color: const Color(0xFF13171A),
+      radius: 16,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
+        child: Column(
+          mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (controller.showPersonalityField) ...[
+              _MinimalPersonality(value: controller.personality),
+              SizedBox(height: compact ? 8 : 10),
+            ],
+            if (compact)
+              _MinimalCaptionLine(controller: controller, showChips: showChips)
+            else
+              Expanded(
+                child:
+                    _MinimalCaptionLine(controller: controller, stacked: true),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Minimal Firebar: a slim strip of thumbnails under the photo, the current
+/// frame kept in the middle.
+class _MinimalFilmstrip extends StatefulWidget {
+  const _MinimalFilmstrip({
+    required this.controller,
+    this.vertical = false,
+    this.width,
+  });
+
+  final CaptionV2Controller controller;
+
+  /// Vertical only: panel width. Wide enough for more than one thumb a row,
+  /// the thumbs fill it as a grid (rows of 2, 3…), biggest that fit.
+  final double? width;
+
+  /// A column of thumbs (beside the photo) instead of a row under it.
+  final bool vertical;
+
+  @override
+  State<_MinimalFilmstrip> createState() => _MinimalFilmstripState();
+}
+
+class _MinimalFilmstripState extends State<_MinimalFilmstrip> {
+  static const double _h = 58;
+  static const double _gap = 6;
+
+  /// Thumb height in the vertical column (width follows, 128:86).
+  static const double _vh = 64;
+  static const double vWidth = _vh * 128 / 86;
+
+  /// Thumbs per row in the vertical panel.
+  int get _cols {
+    final w = widget.width;
+    if (!widget.vertical || w == null) return 1;
+    return math.max(1, ((w + _gap) / (150 + _gap)).floor());
+  }
+
+  /// Thumb height in the vertical panel (fills the width, 128:86).
+  double get _thumbH {
+    final w = widget.width;
+    if (!widget.vertical || w == null) return widget.vertical ? _vh : _h;
+    final cols = _cols;
+    final tw = (w - _gap * (cols - 1)) / cols;
+    return tw * 86 / 128;
+  }
+
+  double get _extent => widget.vertical ? _thumbH + _gap : _h * 128 / 86 + _gap;
+
+  ScrollController? _scroll;
+  int? _centred;
+
+  ScrollController get _ctrl => _scroll ??= ScrollController();
+
+  @override
+  void dispose() {
+    _scroll?.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(covariant _MinimalFilmstrip old) {
+    super.didUpdateWidget(old);
+    if (old.vertical != widget.vertical || old.width != widget.width) {
+      _centred = null;
+    }
+  }
+
+  @override
+  void reassemble() {
+    super.reassemble();
+    _centred = null;
+  }
+
+  void _centre(int index, double viewport, {bool animate = true}) {
+    if (_centred == index) return;
+    _centred = index;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (!_ctrl.hasClients) {
+        // Not laid out yet: try again on the next build.
+        _centred = null;
+        return;
+      }
+      final pos = _ctrl.position;
+      final target = (index * _extent - (viewport - _extent) / 2)
+          .clamp(0.0, pos.maxScrollExtent);
+      if (animate) {
+        _ctrl.animateTo(
+          target,
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic,
+        );
+      } else {
+        _ctrl.jumpTo(target);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.controller;
+    final paths = c.imagePaths;
+    final current = c.currentIndex;
+    final vertical = widget.vertical;
+    final cols = _cols;
+    final th = _thumbH;
+    final rows = (paths.length / cols).ceil();
+    Widget thumb(int i) {
+      final selected = i == current;
+      return AnimatedOpacity(
+        duration: const Duration(milliseconds: 160),
+        opacity: selected ? 1 : 0.6,
+        child: _BigPictureThumb(
+          path: paths[i],
+          height: th,
+          controller: c,
+          vertical: false,
+          selected: selected,
+          onTap: () {
+            if (selected) return;
+            c.clearSelectedImagePaths();
+            c.goToIndex(i);
+          },
+        ),
+      );
+    }
+
+    return SizedBox(
+      height: vertical ? null : _h,
+      width: vertical ? (widget.width ?? vWidth) : null,
+      child: LayoutBuilder(builder: (context, box) {
+        _centre(
+          vertical ? current ~/ cols : current,
+          vertical ? box.maxHeight : box.maxWidth,
+          animate: _centred != null,
+        );
+        return ShaderMask(
+          // Soft fade at both ends.
+          shaderCallback: (rect) => LinearGradient(
+            begin: vertical ? Alignment.topCenter : Alignment.centerLeft,
+            end: vertical ? Alignment.bottomCenter : Alignment.centerRight,
+            colors: const [
+              Color(0x00000000),
+              Color(0xFF000000),
+              Color(0xFF000000),
+              Color(0x00000000),
+            ],
+            stops: [0, 0.04, 0.96, 1],
+          ).createShader(rect),
+          blendMode: BlendMode.dstIn,
+          child: ScrollConfiguration(
+            behavior:
+                ScrollConfiguration.of(context).copyWith(scrollbars: false),
+            child: ListView.builder(
+              controller: _ctrl,
+              scrollDirection: vertical ? Axis.vertical : Axis.horizontal,
+              itemExtent: _extent,
+              itemCount: vertical ? rows : paths.length,
+              itemBuilder: (context, i) {
+                if (vertical) {
+                  // One row of [cols] thumbs.
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: _gap),
+                    child: Row(
+                      children: [
+                        for (var k = 0; k < cols; k++) ...[
+                          if (k > 0) const SizedBox(width: _gap),
+                          Expanded(
+                            child: i * cols + k < paths.length
+                                ? thumb(i * cols + k)
+                                : const SizedBox.shrink(),
+                          ),
+                        ],
+                      ],
+                    ),
+                  );
+                }
+                final selected = i == current;
+                return Padding(
+                  padding: vertical
+                      ? const EdgeInsets.only(bottom: _gap)
+                      : const EdgeInsets.only(right: _gap),
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 160),
+                    opacity: selected ? 1 : 0.55,
+                    child: _BigPictureThumb(
+                      path: paths[i],
+                      height: vertical ? _vh : _h,
+                      controller: c,
+                      vertical: false,
+                      selected: selected,
+                      onTap: () {
+                        if (selected) return;
+                        c.clearSelectedImagePaths();
+                        c.goToIndex(i);
+                      },
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+      }),
+    );
+  }
+}
+
+/// Personality (the people in the photo) at the top of the caption card.
+class _MinimalPersonality extends StatelessWidget {
+  const _MinimalPersonality({required this.value});
+
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final names = value
+        .split(RegExp(r'[;,]'))
+        .map((n) => n.trim())
+        .where((n) => n.isNotEmpty)
+        .join('  ·  ');
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.baseline,
+      textBaseline: TextBaseline.alphabetic,
+      children: [
+        const Text(
+          'PERSONALITY',
+          style: TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 1.1,
+            color: Color(0xFF4A5057),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Tooltip(
+            message: names,
+            waitDuration: const Duration(milliseconds: 600),
+            child: Text(
+              names.isEmpty ? '—' : names,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                height: 1.35,
+                color: names.isEmpty
+                    ? const Color(0xFF4A5057)
+                    : const Color(0xFFDCE1E6),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

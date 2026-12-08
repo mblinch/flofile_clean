@@ -7,6 +7,7 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../caption_style/sport_verb_categories.dart';
 import '../services/app_defaults_firestore_service.dart';
+import '../caption_style/verb_game_timing.dart';
 import '../caption_style/verb_authoring_model.dart';
 import '../caption_style/verb_caption_wording.dart';
 import '../caption_style/verb_defaults_bundle.dart';
@@ -5445,6 +5446,7 @@ class _VerbEditorPaneState extends State<_VerbEditorPane> {
   late bool _useSingularPhrase;
   late bool _usePluralPhrase;
   late bool _withTeammates;
+  late Set<GamePhase> _gameTiming;
   late VerbSubOptions _subOptions;
   final Map<String, String?> _selections = {};
   String _lastAutoIng = '';
@@ -5493,6 +5495,7 @@ class _VerbEditorPaneState extends State<_VerbEditorPane> {
     _useSingularPhrase = verb.useSingularPhrase;
     _usePluralPhrase = verb.usePluralPhrase;
     _withTeammates = verb.withTeammates;
+    _gameTiming = Set<GamePhase>.from(verb.gameTiming);
     final mateJoiner = verb.teammateJoiner.trim().isEmpty
         ? 'with'
         : verb.teammateJoiner.trim();
@@ -5599,6 +5602,7 @@ class _VerbEditorPaneState extends State<_VerbEditorPane> {
       teammateJoiner: mateJoiner,
       subOptions: _subOptions,
       authoring: authoring ?? _authoring,
+      gameTiming: _gameTiming,
     );
   }
 
@@ -5754,6 +5758,99 @@ class _VerbEditorPaneState extends State<_VerbEditorPane> {
                 hintText: hintText,
                 outlinedWhenDisabled: preferencesStyle,
                 onChanged: onChanged,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// When in a game the verb can be picked. At least one stays on.
+  Widget _gameTimingRow({required FfTokens t, required double labelWidth}) {
+    final preferencesStyle = widget.preferencesStyle;
+    Widget chip(GamePhase phase) {
+      final on = _gameTiming.contains(phase);
+      return Padding(
+        padding: const EdgeInsets.only(right: 6),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(7),
+            onTap: () {
+              if (on && _gameTiming.length == 1) return;
+              setState(() {
+                on ? _gameTiming.remove(phase) : _gameTiming.add(phase);
+              });
+              _emitDraft();
+            },
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              height: preferencesStyle ? 28 : 24,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color:
+                    on ? t.accent.withValues(alpha: 0.18) : Colors.transparent,
+                borderRadius: BorderRadius.circular(7),
+                border: Border.all(
+                  color: on ? t.accent : const Color(0x24E8EEF4),
+                ),
+              ),
+              child: Text(
+                phase.label,
+                style: verbEditorFieldLabel(t).copyWith(
+                  fontSize: preferencesStyle ? 13 : 12,
+                  fontWeight: on ? FontWeight.w700 : FontWeight.w500,
+                  color: on ? null : const Color(0xFF8B939B),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return SizedBox(
+      height: preferencesStyle ? 48 : 32,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          preferencesStyle ? 16 : 8,
+          0,
+          preferencesStyle ? 12 : 4,
+          0,
+        ),
+        child: Row(
+          children: [
+            SizedBox(
+              width: labelWidth,
+              child: Tooltip(
+                message: 'When in a game this verb can be used. Outside '
+                    'these it shows dimmed and can\'t be picked.',
+                child: Text(
+                  'When',
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                  style: verbEditorFieldLabel(t).copyWith(
+                    fontSize: preferencesStyle ? 13 : 12,
+                    fontWeight:
+                        preferencesStyle ? FontWeight.w600 : FontWeight.w500,
+                  ),
+                ),
+              ),
+            ),
+            SizedBox(width: preferencesStyle ? 60 : 46),
+            for (final phase in GamePhase.values) chip(phase),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(
+                VerbGameTiming.describe(_gameTiming),
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
+                style: verbEditorFieldLabel(t).copyWith(
+                  fontSize: 11.5,
+                  color: const Color(0xFF6A7279),
+                ),
               ),
             ),
           ],
@@ -5973,6 +6070,8 @@ class _VerbEditorPaneState extends State<_VerbEditorPane> {
                           _emitDraft();
                         },
                       ),
+                      const Divider(height: 1, color: Color(0x12E8EEF4)),
+                      _gameTimingRow(t: t, labelWidth: labelWidth),
                     ],
                   ),
                 ),
@@ -6585,7 +6684,11 @@ class _VerbDraft {
     this.isHidden = false,
     required this.authoring,
     required this.record,
+    this.gameTiming = VerbGameTiming.all,
   });
+
+  /// When in a game the verb can be picked (Pre / During / Post).
+  final Set<GamePhase> gameTiming;
 
   final String key;
   final String label;
@@ -6700,6 +6803,12 @@ class _VerbDraft {
         subOptions: subOptions,
       ),
       record: record,
+      gameTiming: VerbGameTiming.fromRecord(
+        record,
+        key: key,
+        category: category,
+        isCustom: isCustom,
+      ),
     );
   }
 
@@ -6721,6 +6830,7 @@ class _VerbDraft {
     VerbSubOptions? subOptions,
     bool? isHidden,
     VerbAuthoringData? authoring,
+    Set<GamePhase>? gameTiming,
   }) {
     return _VerbDraft(
       key: key ?? this.key,
@@ -6742,6 +6852,7 @@ class _VerbDraft {
       isHidden: isHidden ?? this.isHidden,
       authoring: authoring ?? this.authoring,
       record: record,
+      gameTiming: gameTiming ?? this.gameTiming,
     );
   }
 
@@ -6764,6 +6875,7 @@ class _VerbDraft {
         'subOptions': subOptions.toJson(),
         'category': category,
         'isCustom': isCustom,
+        VerbGameTiming.recordKey: VerbGameTiming.toJson(gameTiming),
         ...authoring.toRecordFields(),
       };
 }

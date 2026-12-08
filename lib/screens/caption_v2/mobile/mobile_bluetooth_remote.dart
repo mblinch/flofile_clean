@@ -13,12 +13,15 @@ import '../../../services/bluetooth_remote/local_remote_facade.dart';
 import '../../../services/bluetooth_remote/remote_protocol.dart';
 import '../../../services/bluetooth_remote/wheel_categories.dart';
 import '../../../services/preferences_service.dart';
+import '../../../theme/ff_glass_sheen.dart';
 import '../../../theme/ff_tokens.dart';
 import '../../../widgets/flo_loading_rocket.dart';
 import '../data/caption_history.dart';
 import '../data/caption_v2_controller.dart';
 import '../widgets/aa_text_size_control.dart';
 import '../widgets/freeform_pill.dart';
+import '../widgets/ftp_history_dialog.dart';
+import '../widgets/transmit_dock.dart' show FtpInfoBar, FtpInfoSummary;
 import 'mobile_design.dart';
 import 'mobile_phone_frame.dart';
 import '../../../widgets/top_toast.dart';
@@ -265,6 +268,10 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
   PreferencesService? _prefs;
 
   bool get _isLocal => widget.localController != null;
+
+  /// In-app (Visual layout) the remote sits on a frosted panel: its boxes
+  /// turn translucent so the glass shows through. The phone keeps solids.
+  Color _glass(Color c) => _isLocal ? c.withValues(alpha: 0.3) : c;
 
   /// Last view sent to the desktop (phone) so only changes go over BLE.
   RemoteViewState? _lastSentView;
@@ -782,6 +789,8 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     // Coalesce on the client write queue — push every keystroke live.
     _lastSyncedCaption = value;
     unawaited(_client.setCaption(value));
+    // Re-fit the box height to the text as it grows (Visual mode).
+    if (_isLocal && mounted) setState(() {});
   }
 
   void _flushCaptionToDesktop() {
@@ -1333,7 +1342,8 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
         return KeyEventResult.ignored;
       },
       child: ColoredBox(
-        color: _panelBg,
+        // Desktop Visual: clear so the glass pane behind shows through.
+        color: _isLocal ? Colors.transparent : _panelBg,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -1413,7 +1423,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         // Near-black — close to the panel bg so chips (#242B32) pop harder.
-        color: const Color(0xFF0C0F12),
+        color: _glass(const Color(0xFF0C0F12)),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: _hairline),
       ),
@@ -2154,7 +2164,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
   Widget _actionDock(RemoteSessionState s, {required double bottomInset}) {
     final saveError = (_client.lastError as String?)?.trim();
     return Container(
-      color: _panelBg,
+      color: _isLocal ? Colors.transparent : _panelBg,
       padding: EdgeInsets.fromLTRB(4, 4, 4, 6 + bottomInset),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -2179,9 +2189,53 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
             ),
           ],
           const SizedBox(height: 4),
+          if (_localFtpInfo() case final info?) ...[
+            info,
+            const SizedBox(height: 5),
+          ],
           _dock(s),
         ],
       ),
+    );
+  }
+
+  /// Desktop visual layout (local session, FTP on): the same FTP info as
+  /// the Firebar dock — profile, sent · to send · failed, History — in a
+  /// quiet tray above ‹ Save · FTP · Save ›.
+  Widget? _localFtpInfo() {
+    final c = widget.localController;
+    if (c == null) return null;
+    return ListenableBuilder(
+      listenable: c,
+      builder: (context, _) {
+        if (!c.ftpModeEnabled) return const SizedBox.shrink();
+        return Container(
+          width: double.infinity,
+          alignment: Alignment.center,
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            color: _glass(const Color(0xFF0F1215)),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: FfTokens.nocturneLn),
+          ),
+          child: FtpInfoBar(
+            plain: true,
+            height: 36,
+            radius: 10,
+            info: FtpInfoSummary(
+              profile: c.ftpProfileName ?? '',
+              sent: c.sentCount,
+              toSend: c.savedNotSentCount,
+              failed: c.ftpUnresolvedFailedPaths.length,
+              onTap: () => showFtpHistoryDialog(context, c),
+              justSentCount: c.ftpJustSentCount,
+              justSentAt: c.ftpJustSentAt,
+              justSentPath: c.ftpJustSentPath,
+              justSentElapsed: c.ftpJustSentElapsed,
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -2349,7 +2403,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
 
   Widget _verbsScreen(RemoteSessionState s) {
     return ColoredBox(
-      color: const Color(0xFF0F1316),
+      color: _glass(const Color(0xFF0F1316)),
       child: Padding(
         // List is full-bleed; CUSTOM keeps its own side inset.
         padding: const EdgeInsets.fromLTRB(0, 4, 0, 4),
@@ -3187,7 +3241,8 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     final focused = _captionFocus.hasFocus;
     final personality = _personalityLabel(s);
     final showPersonality = s.showPersonalityField;
-    final focusBoost = focused ? 24.0 : 0.0;
+    // Phone remote only — in desktop Visual mode the box stays put on focus.
+    final focusBoost = focused && !_isLocal ? 24.0 : 0.0;
     // Resize grip is an invisible strip on the body's bottom edge.
     const absorbedGrip = 0.0;
     final bodyH = (_captionBoxHeight + focusBoost + absorbedGrip).clamp(
@@ -3200,7 +3255,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
       width: double.infinity,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: MobileDesign.panel,
+        color: _glass(MobileDesign.panel),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: borderColor, width: borderWidth),
       ),
@@ -3300,7 +3355,9 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
                 width: box.maxWidth,
                 maxH: bodyH,
                 showPersonality: showPersonality,
-                focused: focused,
+                // Visual mode: stay fitted to the text while typing instead
+                // of jumping to the full dragged height on focus.
+                focused: focused && !_isLocal,
               ),
               width: double.infinity,
               child: Stack(
@@ -3494,7 +3551,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     return Container(
       height: toolH,
       decoration: BoxDecoration(
-        color: MobileDesign.panel,
+        color: _glass(MobileDesign.panel),
         borderRadius: BorderRadius.circular(9),
         border: Border.all(color: _hairline),
       ),
@@ -4059,64 +4116,72 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
 
     Widget tileFace() {
       return SizedBox.expand(
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(radius),
-            border: Border.all(
-              color: borderColor,
-              width: held ? 1.5 : 1,
-            ),
-            boxShadow: held
-                ? const [
-                    BoxShadow(
-                      color: Color(0x595AC8FA),
-                      blurRadius: 7,
-                    ),
-                  ]
-                : null,
+        child: CustomPaint(
+          // Frosted glass + reflection; off while held (it glows instead).
+          painter: FfGlassSheen(
+            radius: radius,
+            strength: held ? 0 : 1.0,
+            selected: on,
           ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 3),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _RemoteFitText(
-                  short,
-                  maxLines: 1,
-                  textAlign: TextAlign.center,
-                  minFontSize: 6.5,
-                  style: TextStyle(
-                    fontFamily: MobileDesign.font,
-                    fontSize: nameSize,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 0.45,
-                    height: 1.05,
-                    color: held
-                        ? const Color(0xFF9FC7DB)
-                        : (on ? _selectedName : const Color(0xFF959AA0)),
-                  ),
-                ),
-                const SizedBox(height: 1),
-                Text(
-                  p.jersey,
-                  maxLines: 1,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontFamily: MobileDesign.font,
-                    fontSize: numberSize,
-                    fontWeight: FontWeight.w800,
-                    height: 1.08,
-                    letterSpacing: -0.02 * numberSize,
-                    fontFeatures: MobileDesign.tabular,
-                    color: numberColor,
-                    shadows: FfTokens.jerseyGlow(
-                      color: numberColor,
-                      selected: on || held,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(radius),
+              border: Border.all(
+                color: borderColor,
+                width: held ? 1.5 : 1,
+              ),
+              boxShadow: held
+                  ? const [
+                      BoxShadow(
+                        color: Color(0x595AC8FA),
+                        blurRadius: 7,
+                      ),
+                    ]
+                  : null,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 3),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _RemoteFitText(
+                    short,
+                    maxLines: 1,
+                    textAlign: TextAlign.center,
+                    minFontSize: 6.5,
+                    style: TextStyle(
+                      fontFamily: MobileDesign.font,
+                      fontSize: nameSize,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0.45,
+                      height: 1.05,
+                      color: held
+                          ? const Color(0xFF9FC7DB)
+                          : (on ? _selectedName : const Color(0xFF959AA0)),
                     ),
                   ),
-                ),
-              ],
+                  const SizedBox(height: 1),
+                  Text(
+                    p.jersey,
+                    maxLines: 1,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontFamily: _isLocal ? 'InterTight' : MobileDesign.font,
+                      fontSize: _isLocal ? numberSize * 1.06 : numberSize,
+                      fontWeight: FontWeight.w800,
+                      height: _isLocal ? 1.04 : 1.08,
+                      letterSpacing: (_isLocal ? -0.035 : -0.02) * numberSize,
+                      fontFeatures: MobileDesign.tabular,
+                      color: numberColor,
+                      shadows: FfTokens.jerseyGlow(
+                        color: numberColor,
+                        selected: on || held,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -4272,16 +4337,49 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
       );
     }
 
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        Material(
+    // In-app (Visual layout): the Info roster's tile — lit from above, a
+    // soft shadow, lifts on hover and springs back from a press.
+    Widget surface(bool hovered) {
+      if (!_isLocal || held) {
+        return Material(
           color: fill,
           borderRadius: BorderRadius.circular(radius),
           elevation: held ? 8 : 0,
           shadowColor: held ? const Color(0x595AC8FA) : Colors.transparent,
           child: gestures(),
+        );
+      }
+      final base = FfGlassSheen.tint(
+        on
+            ? MobileDesign.accentSoft
+            : (hovered ? const Color(0xFF283039) : const Color(0xFF1F262D)),
+        selected: on,
+      );
+      return AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        curve: Curves.easeOut,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color.lerp(base, Colors.white, 0.06)!, base],
+            stops: const [0, 0.6],
+          ),
+          borderRadius: BorderRadius.circular(radius),
+          boxShadow: [FfGlassSheen.chipShadow(hovered: hovered, selected: on)],
         ),
+        child: Material(
+          type: MaterialType.transparency,
+          borderRadius: BorderRadius.circular(radius),
+          child: gestures(),
+        ),
+      );
+    }
+
+    final tile = Stack(
+      clipBehavior: Clip.none,
+      children: [
+        _isLocal ? _LiftTile(builder: surface) : surface(false),
         if (pinned)
           const Positioned(
             top: -5,
@@ -4318,6 +4416,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
           ),
       ],
     );
+    return tile;
   }
 
   Widget _footballRail(
@@ -4726,32 +4825,35 @@ class _AlsoChip extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(9),
-        child: Container(
-          height: 30,
-          padding: const EdgeInsets.symmetric(horizontal: 4),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(9),
-            border: Border.all(
-              color: selected
-                  ? MobileDesign.accentBright
-                  : const Color(0x12FFFFFF),
-            ),
-          ),
-          child: child ??
-              Text(
-                label!,
-                maxLines: 1,
-                softWrap: false,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontFamily: MobileDesign.font,
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  color: MobileDesign.text,
-                ),
+        child: CustomPaint(
+          painter: FfGlassSheen(radius: 9, selected: selected),
+          child: Container(
+            height: 30,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(9),
+              border: Border.all(
+                color: selected
+                    ? MobileDesign.accentBright
+                    : const Color(0x12FFFFFF),
               ),
+            ),
+            child: child ??
+                Text(
+                  label!,
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontFamily: MobileDesign.font,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: MobileDesign.text,
+                  ),
+                ),
+          ),
         ),
       ),
     );
@@ -5216,6 +5318,15 @@ class _VerbTileState extends State<_VerbTile> {
             ),
             child: Stack(
               children: [
+                // Glass face under the label, same as the roster tiles.
+                Positioned.fill(
+                  child: CustomPaint(
+                    painter: FfGlassSheen(
+                      radius: radius.topLeft.x,
+                      selected: selected,
+                    ),
+                  ),
+                ),
                 Positioned.fill(
                   child: Padding(
                     padding: EdgeInsets.symmetric(
@@ -6027,7 +6138,7 @@ class _VerbIndexList extends StatelessWidget {
 
   Widget _tile(_VerbTileItem item, double fs, [String? label]) {
     final key = item.verb.key;
-    return _VerbTile(
+    final tile = _VerbTile(
       label: label ?? item.verb.label,
       selected: selectedKey == key,
       pinned: pinnedKey == key,
@@ -6036,6 +6147,9 @@ class _VerbIndexList extends StatelessWidget {
       onLongPress: () => onLongPress(key),
       onSecondaryTap: () => onSecondaryTap(key),
     );
+    // Wrong game timing: dimmed (the host refuses the pick).
+    if (!item.verb.blocked || selectedKey == key) return tile;
+    return Opacity(opacity: 0.3, child: tile);
   }
 }
 
@@ -8658,6 +8772,52 @@ class RemoteVerbIndexList extends StatelessWidget {
       onTap: onTap,
       onLongPress: onLongPress,
       onSecondaryTap: onLongPress,
+    );
+  }
+}
+
+/// Hover lift and press spring for an in-app roster tile, as in the Info
+/// layout's roster: rises a touch on hover, dips to 94% while pressed and
+/// springs back on release. [builder] gets the hover state for its fill.
+class _LiftTile extends StatefulWidget {
+  const _LiftTile({required this.builder});
+
+  final Widget Function(bool hovered) builder;
+
+  @override
+  State<_LiftTile> createState() => _LiftTileState();
+}
+
+class _LiftTileState extends State<_LiftTile> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() {
+        _hovered = false;
+        _pressed = false;
+      }),
+      child: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (_) => setState(() => _pressed = true),
+        onPointerUp: (_) => setState(() => _pressed = false),
+        onPointerCancel: (_) => setState(() => _pressed = false),
+        child: AnimatedScale(
+          scale: _pressed ? 0.94 : 1,
+          duration: Duration(milliseconds: _pressed ? 70 : 320),
+          curve: _pressed ? Curves.easeOut : Curves.easeOutBack,
+          child: AnimatedSlide(
+            offset: Offset(0, _hovered && !_pressed ? -0.02 : 0),
+            duration: const Duration(milliseconds: 160),
+            curve: Curves.easeOut,
+            child: widget.builder(_hovered),
+          ),
+        ),
+      ),
     );
   }
 }

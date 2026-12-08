@@ -91,10 +91,8 @@ class AppDelegate: FlutterAppDelegate {
 
   override func applicationDidFinishLaunching(_ notification: Notification) {
     super.applicationDidFinishLaunching(notification)
-    // Check for updates shortly after launch so the window is up first
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-      self?.updaterController.checkForUpdates(nil)
-    }
+    // Launch update check lives in Dart (AppUpdateCoordinator): it shows the
+    // takeover + banner and calls checkForUpdates via caption_writer/updater.
     // Install channel + flush launch-opened files once Flutter is ready.
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
       self?.ensureIncomingFilesChannel()

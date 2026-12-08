@@ -68,6 +68,11 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
   final _duplicateFolderController = TextEditingController();
   final _renameFocus = FocusNode();
   bool _serialBylines = false;
+
+  /// App-wide "rename files on FTP upload" switch (same preference as the
+  /// start screen / Preferences toggle). Off → files go up with their
+  /// original names and the rename pattern is ignored.
+  bool _renameEnabled = true;
   String _dateFormat = FtpRenameDateFormats.defaultFormat;
   String _timeFormat = FtpRenameTimeFormats.defaultFormat;
 
@@ -133,19 +138,20 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
     final current = await _prefs.getCurrentFtpProfile();
     final serialOn = await _prefs.getSerialNumberBylines();
     final initials = await _prefs.getRenameInitials();
+    final renameOn = await _prefs.getFileRenamingEnabled();
     await NumberSequenceService.instance.ensureLoaded();
     if (!mounted) return;
     setState(() {
       _profiles = Map.from(profiles);
-      _defaultProfile = current != null && profiles.containsKey(current)
-          ? current
-          : null;
-      _currentProfile = _defaultProfile != null &&
-              profiles.containsKey(_defaultProfile)
-          ? _defaultProfile
-          : (profiles.isNotEmpty ? profiles.keys.first : null);
+      _defaultProfile =
+          current != null && profiles.containsKey(current) ? current : null;
+      _currentProfile =
+          _defaultProfile != null && profiles.containsKey(_defaultProfile)
+              ? _defaultProfile
+              : (profiles.isNotEmpty ? profiles.keys.first : null);
       _creatingNew = _currentProfile == null;
       _serialBylines = serialOn;
+      _renameEnabled = renameOn;
       _initialsController.text = initials;
       _applyProfile(_currentProfile);
       _statusNeutral = true;
@@ -162,10 +168,12 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
     _portController.text = (p?['port'] ?? 21).toString();
     _remotePathController.text = p?['remotePath']?.toString() ?? '';
     _renameController.text = p?['renameAs']?.toString() ?? '';
-    _dateFormat = FtpRenameDateFormats.formatInTemplate(_renameController.text) ??
-        FtpRenameDateFormats.defaultFormat;
-    _timeFormat = FtpRenameTimeFormats.formatInTemplate(_renameController.text) ??
-        FtpRenameTimeFormats.defaultFormat;
+    _dateFormat =
+        FtpRenameDateFormats.formatInTemplate(_renameController.text) ??
+            FtpRenameDateFormats.defaultFormat;
+    _timeFormat =
+        FtpRenameTimeFormats.formatInTemplate(_renameController.text) ??
+            FtpRenameTimeFormats.defaultFormat;
     _duplicateFolderController.text = p?['duplicateFolder']?.toString() ?? '';
     _passiveMode = p?['passiveMode'] as bool? ?? true;
     // New profiles try FTPS; older ones keep plain FTP until changed here.
@@ -224,6 +232,13 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
   Future<void> _persist() async {
     await _prefs.saveFtpProfiles(_profiles);
     await _prefs.saveCurrentFtpProfile(_defaultProfile);
+    widget.onProfilesChanged?.call();
+  }
+
+  Future<void> _setRenameEnabled(bool enabled) async {
+    if (enabled == _renameEnabled) return;
+    setState(() => _renameEnabled = enabled);
+    await _prefs.saveFileRenamingEnabled(enabled);
     widget.onProfilesChanged?.call();
   }
 
@@ -350,19 +365,46 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
     await _persist();
   }
 
+  /// A name for a profile the user left unnamed: the host, made unique
+  /// against the other saved profiles.
+  String _defaultNameFor(String host, String? previous) {
+    final base = host.isEmpty ? 'FTP profile' : host;
+    bool taken(String n) => n != previous && _profiles.containsKey(n);
+    if (!taken(base)) return base;
+    var i = 2;
+    while (taken('$base $i')) {
+      i++;
+    }
+    return '$base $i';
+  }
+
   Future<bool> _save() async {
-    final name = _nameController.text.trim();
     final host = _hostController.text.trim();
     final username = _usernameController.text.trim();
     final password = _passwordController.text;
-    if (name.isEmpty || host.isEmpty || username.isEmpty || password.isEmpty) {
+    final missing = [
+      if (host.isEmpty) 'host',
+      if (username.isEmpty) 'username',
+      if (password.isEmpty) 'password',
+    ];
+    if (missing.isNotEmpty) {
+      final list = missing.length == 1
+          ? missing.first
+          : '${missing.sublist(0, missing.length - 1).join(', ')} and '
+              '${missing.last}';
       setState(() {
         _statusNeutral = false;
         _statusError = true;
-        _statusMessage =
-            'Profile name, host, username, and password are required.';
+        _statusMessage = 'Enter a $list to save this profile.';
       });
       return false;
+    }
+    var name = _nameController.text.trim();
+    if (name.isEmpty) {
+      // The name field is easy to miss on a new profile: name it after the
+      // host rather than refusing to save a profile that connects.
+      name = _defaultNameFor(host, _creatingNew ? null : _currentProfile);
+      _nameController.text = name;
     }
     final previous = _creatingNew ? null : _currentProfile;
     final existing = previous != null ? _profiles[previous] : null;
@@ -374,11 +416,12 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
       'remotePath': _remotePathController.text.trim(),
       'passiveMode': _passiveMode,
       'tls': _tls.storageValue,
-      'renameAs': FtpRenameTemplate.ensureSequenceToken(
-        _renameController.text,
-      ),
+      'renameAs': _renameEnabled
+          ? FtpRenameTemplate.ensureSequenceToken(_renameController.text)
+          : _renameController.text.trim(),
       'duplicateFolder': _duplicateFolderController.text.trim(),
-      if (existing?['lastTestOk'] is bool) 'lastTestOk': existing!['lastTestOk'],
+      if (existing?['lastTestOk'] is bool)
+        'lastTestOk': existing!['lastTestOk'],
     };
     await _prefs.saveRenameInitials(_initialsController.text);
     setState(() {
@@ -480,8 +523,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
       _testing = false;
       _statusNeutral = false;
       _statusError = !result.success;
-      _statusMessage =
-          result.success ? 'Connected' : _ftpFailureText(result);
+      _statusMessage = result.success ? 'Connected' : _ftpFailureText(result);
       if (name != null && _profiles.containsKey(name)) {
         _profiles = {
           ..._profiles,
@@ -657,7 +699,8 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
     final profile = !_creatingNew && _currentProfile != null
         ? _profiles[_currentProfile]
         : null;
-    final savedAt = profile == null ? null : _coerceDateTime(profile['lastTestAt']);
+    final savedAt =
+        profile == null ? null : _coerceDateTime(profile['lastTestAt']);
     if (_statusNeutral || _statusMessage == null || _statusMessage!.isEmpty) {
       if (profile == null || profile['lastTestOk'] is! bool) {
         return (
@@ -690,7 +733,8 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
         detail: _statusMessage,
       );
     }
-    if (_statusMessage != null && _statusMessage!.startsWith('Default profile set')) {
+    if (_statusMessage != null &&
+        _statusMessage!.startsWith('Default profile set')) {
       return (
         color: FfTokens.sessionOk,
         title: 'Default set',
@@ -785,7 +829,8 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
     );
   }
 
-  Widget _twoUp({required Widget left, required Widget right, double rightWidth = 0}) {
+  Widget _twoUp(
+      {required Widget left, required Widget right, double rightWidth = 0}) {
     return LayoutBuilder(
       builder: (context, constraints) {
         final stack = constraints.maxWidth < 420;
@@ -934,6 +979,8 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                         decoration: const InputDecoration(
                           isDense: true,
                           border: InputBorder.none,
+                          hintText: 'Profile name',
+                          hintStyle: TextStyle(color: FfTokens.sessionT3),
                           contentPadding:
                               EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                         ),
@@ -1078,90 +1125,97 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                 ],
               ),
               const SizedBox(height: 14),
-              _fieldLabel(
-                'Rename uploaded file',
-                opt: 'Initials + sequence required',
+              _RenameToggleRow(
+                value: _renameEnabled,
+                onChanged: (v) => unawaited(_setRenameEnabled(v)),
               ),
-              const SizedBox(height: 5),
-              _RenameSequenceRow(
-                preview: FtpRenameTemplate.formatSequence(
-                  NumberSequenceService.instance.nextOrDefault,
-                  width: NumberSequenceService.instance.digitsOrDefault,
+              if (_renameEnabled) ...[
+                const SizedBox(height: 10),
+                _fieldLabel(
+                  'Rename pattern',
+                  opt: 'Initials + sequence required',
                 ),
-                included: _renameHasSequence,
-                onConfigure: () => unawaited(_configureRenameSequence()),
-                onAdd: _renameHasSequence
-                    ? null
-                    : () => _insertRenameToken(FtpRenameTokens.n),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Optional variables',
-                style: TextStyle(
-                  fontFamily: FfTokens.fontFamily,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: FfTokens.sessionT2,
+                const SizedBox(height: 5),
+                _RenameSequenceRow(
+                  preview: FtpRenameTemplate.formatSequence(
+                    NumberSequenceService.instance.nextOrDefault,
+                    width: NumberSequenceService.instance.digitsOrDefault,
+                  ),
+                  included: _renameHasSequence,
+                  onConfigure: () => unawaited(_configureRenameSequence()),
+                  onAdd: _renameHasSequence
+                      ? null
+                      : () => _insertRenameToken(FtpRenameTokens.n),
                 ),
-              ),
-              const SizedBox(height: 5),
-              Wrap(
-                spacing: 4,
-                runSpacing: 4,
-                children: [
-                  for (final token in FtpRenameTokens.chipTokens)
-                    if (token == FtpRenameTokens.date)
-                      _DateFormatChip(
-                        format: _dateFormat,
-                        sample: FtpRenameDateFormats.formatDate(
-                          DateTime.now(),
-                          _dateFormat,
-                        ),
-                        onInsert: () =>
-                            _insertRenameToken(FtpRenameTokens.date),
-                        onCycle: _cycleDateFormat,
-                      )
-                    else
-                      _TokenChip(
-                        label: FtpRenameTokens.brace(token),
-                        onTap: () => _insertRenameToken(token),
-                      ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              _RenameInitialsConfig(
-                serialBylines: _serialBylines,
-                controller: _initialsController,
-                onOpenCameraSerials: () => unawaited(_openCameraSerials()),
-              ),
-              const SizedBox(height: 6),
-              AppDialogFfStyle(
-                enabled: true,
-                child: AppDialogControlShell(
-                  child: TextField(
-                    controller: _renameController,
-                    focusNode: _renameFocus,
-                    style: const TextStyle(
-                      fontFamily: 'JetBrains Mono',
-                      fontSize: 12.5,
-                      color: FfTokens.sessionTx,
-                    ),
-                    decoration: appDialogBareFieldDecoration(),
+                const SizedBox(height: 8),
+                const Text(
+                  'Optional variables',
+                  style: TextStyle(
+                    fontFamily: FfTokens.fontFamily,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: FfTokens.sessionT2,
                   ),
                 ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                _renamePreview,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontFamily: 'JetBrains Mono',
-                  fontSize: 11,
-                  fontWeight: FontWeight.w500,
-                  color: FfTokens.sessionT3,
+                const SizedBox(height: 5),
+                Wrap(
+                  spacing: 4,
+                  runSpacing: 4,
+                  children: [
+                    for (final token in FtpRenameTokens.chipTokens)
+                      if (token == FtpRenameTokens.date)
+                        _DateFormatChip(
+                          format: _dateFormat,
+                          sample: FtpRenameDateFormats.formatDate(
+                            DateTime.now(),
+                            _dateFormat,
+                          ),
+                          onInsert: () =>
+                              _insertRenameToken(FtpRenameTokens.date),
+                          onCycle: _cycleDateFormat,
+                        )
+                      else
+                        _TokenChip(
+                          label: FtpRenameTokens.brace(token),
+                          onTap: () => _insertRenameToken(token),
+                        ),
+                  ],
                 ),
-              ),
+                const SizedBox(height: 10),
+                _RenameInitialsConfig(
+                  serialBylines: _serialBylines,
+                  controller: _initialsController,
+                  onOpenCameraSerials: () => unawaited(_openCameraSerials()),
+                ),
+                const SizedBox(height: 6),
+                AppDialogFfStyle(
+                  enabled: true,
+                  child: AppDialogControlShell(
+                    child: TextField(
+                      controller: _renameController,
+                      focusNode: _renameFocus,
+                      style: const TextStyle(
+                        fontFamily: 'JetBrains Mono',
+                        fontSize: 12.5,
+                        color: FfTokens.sessionTx,
+                      ),
+                      decoration: appDialogBareFieldDecoration(),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  _renamePreview,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontFamily: 'JetBrains Mono',
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: FfTokens.sessionT3,
+                  ),
+                ),
+              ],
             ],
           ),
         );
@@ -1364,11 +1418,15 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                     child: const Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _LegendRow(color: FfTokens.sessionOk, label: 'Last test connected'),
+                        _LegendRow(
+                            color: FfTokens.sessionOk,
+                            label: 'Last test connected'),
                         SizedBox(height: 5),
-                        _LegendRow(color: FfTokens.danger, label: 'Last test failed'),
+                        _LegendRow(
+                            color: FfTokens.danger, label: 'Last test failed'),
                         SizedBox(height: 5),
-                        _LegendRow(color: FfTokens.sessionT3, label: 'Not tested'),
+                        _LegendRow(
+                            color: FfTokens.sessionT3, label: 'Not tested'),
                       ],
                     ),
                   ),
@@ -1404,6 +1462,9 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                                   decoration: const InputDecoration(
                                     isDense: true,
                                     border: InputBorder.none,
+                                    hintText: 'Profile name',
+                                    hintStyle:
+                                        TextStyle(color: FfTokens.sessionT3),
                                     contentPadding: EdgeInsets.zero,
                                   ),
                                 ),
@@ -1558,176 +1619,188 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: 10),
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Expanded(
-                                    child: _DesktopField(
-                                      label: 'Rename uploaded file',
-                                      labelNote: 'Needs {n} and {initials}',
-                                      controller: _renameController,
-                                      mono: true,
-                                      focusNode: _renameFocus,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  SizedBox(
-                                    width: 120,
-                                    child: _DesktopDropdownField(
-                                      label: 'Sequence digits',
-                                      value: _sequenceDigitsLabel,
-                                      onTap: () => unawaited(
-                                        _configureRenameSequence(),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  SizedBox(
-                                    width: 110,
-                                    child: _DesktopField(
-                                      label: 'Your initials',
-                                      controller: _initialsController,
-                                      mono: true,
-                                      labelAction: _serialBylines
-                                          ? PreferencesTextLink(
-                                              label: 'Cameras',
-                                              onPressed: () => unawaited(
-                                                _openCameraSerials(),
-                                              ),
-                                            )
-                                          : null,
-                                      labelTooltip:
-                                          'Used for {initials}. Leave blank to use the first letter of every name in Creator.',
-                                    ),
-                                  ),
-                                ],
+                              const SizedBox(height: 14),
+                              _RenameToggleRow(
+                                value: _renameEnabled,
+                                onChanged: (v) =>
+                                    unawaited(_setRenameEnabled(v)),
                               ),
-                              const SizedBox(height: 10),
-                              Wrap(
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                spacing: 5,
-                                runSpacing: 5,
-                                children: [
-                                  const Padding(
-                                    padding: EdgeInsets.only(right: 3),
-                                    child: Text(
-                                      'Insert',
-                                      style: TextStyle(
-                                        fontFamily: FfTokens.fontFamily,
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                        color: FfTokens.sessionT3,
+                              if (_renameEnabled) ...[
+                                const SizedBox(height: 10),
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(
+                                      child: _DesktopField(
+                                        label: 'Rename pattern',
+                                        labelNote: 'Needs {n} and {initials}',
+                                        controller: _renameController,
+                                        mono: true,
+                                        focusNode: _renameFocus,
                                       ),
                                     ),
-                                  ),
-                                  _InsertTokenChip(
-                                    label: '{n}',
-                                    selected: _renameHasSequence,
-                                    requiredToken: true,
-                                    onTap: () => _insertRenameToken(
-                                      FtpRenameTokens.n,
-                                    ),
-                                  ),
-                                  _InsertTokenChip(
-                                    label: '{initials}',
-                                    selected: _renameHasInitials,
-                                    requiredToken: true,
-                                    onTap: () => _insertRenameToken(
-                                      FtpRenameTokens.initials,
-                                    ),
-                                  ),
-                                  _InsertFormatChip(
-                                    label: '{date}',
-                                    sample: _dateFormat,
-                                    selected: FtpRenameDateFormats.hasDateToken(
-                                      _renameController.text,
-                                    ),
-                                    onTap: () => _insertRenameToken(
-                                      FtpRenameTokens.date,
-                                    ),
-                                    onFormatTap: _cycleDateFormat,
-                                  ),
-                                  _InsertFormatChip(
-                                    label: '{time}',
-                                    sample: _timeFormat,
-                                    selected: FtpRenameTimeFormats.hasTimeToken(
-                                      _renameController.text,
-                                    ),
-                                    onTap: () => _insertRenameToken(
-                                      FtpRenameTokens.time,
-                                    ),
-                                    onFormatTap: _cycleTimeFormat,
-                                  ),
-                                  for (final token in const [
-                                    FtpRenameTokens.away,
-                                    FtpRenameTokens.home,
-                                    FtpRenameTokens.original,
-                                    FtpRenameTokens.photographer,
-                                  ])
-                                    _InsertTokenChip(
-                                      label: FtpRenameTokens.brace(token),
-                                      selected: _renameController.text.contains(
-                                        FtpRenameTokens.brace(token),
-                                      ),
-                                      onTap: () => _insertRenameToken(token),
-                                    ),
-                                ],
-                              ),
-                              const SizedBox(height: 10),
-                              Builder(
-                                builder: (context) {
-                                  final requirement = _renameRequirementMessage;
-                                  if (requirement != null) {
-                                    return Align(
-                                      alignment: Alignment.centerLeft,
-                                      child: Text(
-                                        requirement,
-                                        style: const TextStyle(
-                                          fontFamily: FfTokens.fontFamily,
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w600,
-                                          color: FfTokens.danger,
+                                    const SizedBox(width: 10),
+                                    SizedBox(
+                                      width: 120,
+                                      child: _DesktopDropdownField(
+                                        label: 'Sequence digits',
+                                        value: _sequenceDigitsLabel,
+                                        onTap: () => unawaited(
+                                          _configureRenameSequence(),
                                         ),
                                       ),
-                                    );
-                                  }
-                                  return Row(
-                                    children: [
-                                      const Text(
-                                        'Next file',
+                                    ),
+                                    const SizedBox(width: 10),
+                                    SizedBox(
+                                      width: 110,
+                                      child: _DesktopField(
+                                        label: 'Your initials',
+                                        controller: _initialsController,
+                                        mono: true,
+                                        labelAction: _serialBylines
+                                            ? PreferencesTextLink(
+                                                label: 'Cameras',
+                                                onPressed: () => unawaited(
+                                                  _openCameraSerials(),
+                                                ),
+                                              )
+                                            : null,
+                                        labelTooltip:
+                                            'Used for {initials}. Leave blank to use the first letter of every name in Creator.',
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 10),
+                                Wrap(
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  spacing: 5,
+                                  runSpacing: 5,
+                                  children: [
+                                    const Padding(
+                                      padding: EdgeInsets.only(right: 3),
+                                      child: Text(
+                                        'Insert',
                                         style: TextStyle(
                                           fontFamily: FfTokens.fontFamily,
-                                          fontSize: 12,
-                                          color: FfTokens.sessionT2,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Text(
-                                          _renamePreview,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontFamily: 'JetBrains Mono',
-                                            fontSize: 12.5,
-                                            color: FfTokens.sessionTx,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        '· sequence at ${FtpRenameTemplate.formatSequence(NumberSequenceService.instance.nextOrDefault, width: NumberSequenceService.instance.digitsOrDefault)}',
-                                        style: const TextStyle(
-                                          fontFamily: FfTokens.fontFamily,
-                                          fontSize: 12,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
                                           color: FfTokens.sessionT3,
                                         ),
                                       ),
-                                    ],
-                                  );
-                                },
-                              ),
+                                    ),
+                                    _InsertTokenChip(
+                                      label: '{n}',
+                                      selected: _renameHasSequence,
+                                      requiredToken: true,
+                                      onTap: () => _insertRenameToken(
+                                        FtpRenameTokens.n,
+                                      ),
+                                    ),
+                                    _InsertTokenChip(
+                                      label: '{initials}',
+                                      selected: _renameHasInitials,
+                                      requiredToken: true,
+                                      onTap: () => _insertRenameToken(
+                                        FtpRenameTokens.initials,
+                                      ),
+                                    ),
+                                    _InsertFormatChip(
+                                      label: '{date}',
+                                      sample: _dateFormat,
+                                      selected:
+                                          FtpRenameDateFormats.hasDateToken(
+                                        _renameController.text,
+                                      ),
+                                      onTap: () => _insertRenameToken(
+                                        FtpRenameTokens.date,
+                                      ),
+                                      onFormatTap: _cycleDateFormat,
+                                    ),
+                                    _InsertFormatChip(
+                                      label: '{time}',
+                                      sample: _timeFormat,
+                                      selected:
+                                          FtpRenameTimeFormats.hasTimeToken(
+                                        _renameController.text,
+                                      ),
+                                      onTap: () => _insertRenameToken(
+                                        FtpRenameTokens.time,
+                                      ),
+                                      onFormatTap: _cycleTimeFormat,
+                                    ),
+                                    for (final token in const [
+                                      FtpRenameTokens.away,
+                                      FtpRenameTokens.home,
+                                      FtpRenameTokens.original,
+                                      FtpRenameTokens.photographer,
+                                    ])
+                                      _InsertTokenChip(
+                                        label: FtpRenameTokens.brace(token),
+                                        selected:
+                                            _renameController.text.contains(
+                                          FtpRenameTokens.brace(token),
+                                        ),
+                                        onTap: () => _insertRenameToken(token),
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 10),
+                                Builder(
+                                  builder: (context) {
+                                    final requirement =
+                                        _renameRequirementMessage;
+                                    if (requirement != null) {
+                                      return Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: Text(
+                                          requirement,
+                                          style: const TextStyle(
+                                            fontFamily: FfTokens.fontFamily,
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                            color: FfTokens.danger,
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                    return Row(
+                                      children: [
+                                        const Text(
+                                          'Next file',
+                                          style: TextStyle(
+                                            fontFamily: FfTokens.fontFamily,
+                                            fontSize: 12,
+                                            color: FfTokens.sessionT2,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            _renamePreview,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontFamily: 'JetBrains Mono',
+                                              fontSize: 12.5,
+                                              color: FfTokens.sessionTx,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Text(
+                                          '· sequence at ${FtpRenameTemplate.formatSequence(NumberSequenceService.instance.nextOrDefault, width: NumberSequenceService.instance.digitsOrDefault)}',
+                                          style: const TextStyle(
+                                            fontFamily: FfTokens.fontFamily,
+                                            fontSize: 12,
+                                            color: FfTokens.sessionT3,
+                                          ),
+                                        ),
+                                      ],
+                                    );
+                                  },
+                                ),
+                              ],
                             ],
                           ),
                         ),
@@ -2102,7 +2175,8 @@ class _DesktopGroup extends StatelessWidget {
             ),
             const SizedBox(width: 8),
             const Expanded(
-              child: Divider(height: 1, thickness: 1, color: FfTokens.sessionLn),
+              child:
+                  Divider(height: 1, thickness: 1, color: FfTokens.sessionLn),
             ),
           ],
         ),
@@ -2416,6 +2490,55 @@ class _EncryptionField extends StatelessWidget {
   }
 }
 
+/// "Rename uploaded files" switch with a one-line explanation of each state.
+class _RenameToggleRow extends StatelessWidget {
+  const _RenameToggleRow({required this.value, required this.onChanged});
+
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Rename uploaded files',
+                style: TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: FfTokens.sessionTx,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                value
+                    ? 'Files are renamed with your initials and a sequence '
+                        'number so uploads never overwrite each other.'
+                    : 'Files upload with their original camera names.',
+                style: const TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: 12,
+                  height: 1.3,
+                  color: FfTokens.sessionT2,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 12),
+        PreferencesToggle(value: value, onChanged: onChanged),
+      ],
+    );
+  }
+}
+
 class _DesktopToggleField extends StatelessWidget {
   const _DesktopToggleField({
     required this.label,
@@ -2561,8 +2684,9 @@ class _InsertFormatChip extends StatelessWidget {
                     style: TextStyle(
                       fontFamily: 'JetBrains Mono',
                       fontSize: 11.5,
-                      color:
-                          selected ? const Color(0xFFCFE2EE) : FfTokens.sessionT2,
+                      color: selected
+                          ? const Color(0xFFCFE2EE)
+                          : FfTokens.sessionT2,
                     ),
                   ),
                   const SizedBox(width: 5),
@@ -3137,9 +3261,7 @@ class _PassiveToggleState extends State<_PassiveToggle> {
                 decoration: BoxDecoration(
                   color: widget.value ? t.accent : t.hover,
                   borderRadius: BorderRadius.circular(10),
-                  border: widget.value
-                      ? null
-                      : Border.all(color: t.divider),
+                  border: widget.value ? null : Border.all(color: t.divider),
                 ),
                 alignment:
                     widget.value ? Alignment.centerRight : Alignment.centerLeft,

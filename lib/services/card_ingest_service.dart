@@ -17,12 +17,17 @@ class CardIngestResult {
     required this.skippedExisting,
     this.cancelled = false,
     this.error,
+    this.declined = 0,
   });
 
   final int scanned;
   final int matched;
   final List<String> copiedPaths;
   final int skippedExisting;
+
+  /// Locked photos on the card the user declined (now or on an earlier
+  /// import) and that were not imported.
+  final int declined;
   final bool cancelled;
   final String? error;
 
@@ -81,6 +86,40 @@ class CardIngestItem {
 
 typedef CardIngestItemUpdate = void Function(CardIngestItem item);
 
+/// A locked photo offered in the review step before anything is copied.
+class CardReviewPhoto {
+  const CardReviewPhoto({
+    required this.sourcePath,
+    required this.name,
+  });
+
+  final String sourcePath;
+  final String name;
+}
+
+/// What the review step shows: photos never offered before, plus ones the
+/// user declined earlier (only shown on request).
+class CardReviewRequest {
+  const CardReviewRequest({
+    required this.fresh,
+    required this.declined,
+    this.thumbnail,
+  });
+
+  final List<CardReviewPhoto> fresh;
+  final List<CardReviewPhoto> declined;
+
+  /// Preview bytes for a source path, when Dart cannot read the card
+  /// itself (iOS camera or card). Null means [File] reads work.
+  final Future<Uint8List?> Function(String sourcePath)? thumbnail;
+}
+
+/// Asks which photos to import. Returns the chosen source paths, or null
+/// when the user backs out (nothing is copied or declined then).
+typedef CardIngestReview = Future<Set<String>?> Function(
+  CardReviewRequest request,
+);
+
 /// Copies a batch of card files and reports each one as it finishes.
 typedef CardBatchImport = Future<List<CardCopyOutcome>> Function(
   List<CardCopyJob> jobs,
@@ -97,6 +136,34 @@ class CardIngestLedger {
   static const fileName = '.flofile_card_ingested';
 
   static String id(String fileName, int size) => '$fileName|$size';
+
+  static Future<Set<String>> load(String folder) async {
+    final file = File(p.join(folder, fileName));
+    if (!await file.exists()) return <String>{};
+    try {
+      final lines = await file.readAsLines();
+      return {
+        for (final line in lines)
+          if (line.trim().isNotEmpty) line.trim(),
+      };
+    } catch (_) {
+      return <String>{};
+    }
+  }
+
+  static Future<void> save(String folder, Set<String> ids) async {
+    final file = File(p.join(folder, fileName));
+    final sorted = ids.toList()..sort();
+    await file.writeAsString(sorted.isEmpty ? '' : '${sorted.join('\n')}\n');
+  }
+}
+
+/// Locked card photos the user chose not to import (`name|size`). They are
+/// not offered again unless the user opens the declined list.
+class CardDeclinedLedger {
+  CardDeclinedLedger._();
+
+  static const fileName = '.flofile_card_declined';
 
   static Future<Set<String>> load(String folder) async {
     final file = File(p.join(folder, fileName));
@@ -139,6 +206,8 @@ class CardIngestService {
     VoidCallback? onVolumeReady,
     void Function(String cameraName)? onCamera,
     bool forcePicker = false,
+    CardIngestReview? review,
+    bool alwaysReview = false,
   }) async {
     await NativeFilePicker.ensureMediaReadPermission();
 
@@ -161,6 +230,8 @@ class CardIngestService {
           onProgress: onProgress,
           onItem: onItem,
           onVolumeReady: onVolumeReady,
+          review: review,
+          alwaysReview: alwaysReview,
         );
       }
     }
@@ -174,6 +245,8 @@ class CardIngestService {
           destFolder: destFolder,
           onProgress: onProgress,
           onItem: onItem,
+          review: review,
+          alwaysReview: alwaysReview,
         );
       }
     }
@@ -226,6 +299,9 @@ class CardIngestService {
             jobs: jobs,
             onOutcome: onOutcome,
           ),
+          review: review,
+          alwaysReview: alwaysReview,
+          thumbnail: NativeFilePicker.cardThumbnail,
         );
       } finally {
         await NativeFilePicker.releaseCardVolumeAccess();
@@ -246,6 +322,8 @@ class CardIngestService {
       destFolder: destFolder,
       onProgress: onProgress,
       onItem: onItem,
+      review: review,
+      alwaysReview: alwaysReview,
     );
   }
 
@@ -256,6 +334,8 @@ class CardIngestService {
     CardIngestProgress? onProgress,
     CardIngestItemUpdate? onItem,
     VoidCallback? onVolumeReady,
+    CardIngestReview? review,
+    bool alwaysReview = false,
   }) async {
     try {
       onVolumeReady?.call();
@@ -283,6 +363,9 @@ class CardIngestService {
           jobs: jobs,
           onOutcome: onOutcome,
         ),
+        review: review,
+        alwaysReview: alwaysReview,
+        thumbnail: CameraIngestBridge.thumbnail,
       );
     } on PlatformException catch (e) {
       return CardIngestResult(
@@ -308,9 +391,22 @@ class CardIngestService {
   /// Removable USB/SD roots the process can already read (mainly Android).
   /// Empty on iOS — Apple does not expose OTG mounts as plain paths.
   static Future<List<String>> discoverRemovableCardRoots() async {
-    if (kIsWeb || Platform.isIOS || Platform.isMacOS) return const [];
+    if (kIsWeb || Platform.isIOS) return const [];
 
     final found = <String>{};
+
+    if (Platform.isMacOS) {
+      // Mounted cards show up under /Volumes; only take ones with DCIM/M4ROOT
+      // so the boot disk and backup drives are never scanned.
+      final volumes = Directory('/Volumes');
+      try {
+        await for (final entity in volumes.list(followLinks: false)) {
+          if (entity is! Directory) continue;
+          if (_looksLikeCameraCard(entity)) found.add(entity.path);
+        }
+      } catch (_) {}
+      return found.toList()..sort();
+    }
 
     Future<void> consider(String path) async {
       final dir = Directory(path);
@@ -439,6 +535,8 @@ class CardIngestService {
     required String destFolder,
     CardIngestProgress? onProgress,
     CardIngestItemUpdate? onItem,
+    CardIngestReview? review,
+    bool alwaysReview = false,
   }) async {
     if (sourceRoots.isEmpty) {
       return const CardIngestResult(
@@ -453,6 +551,7 @@ class CardIngestService {
     var scanned = 0;
     var matched = 0;
     var skippedExisting = 0;
+    var declined = 0;
     final copied = <String>[];
 
     for (final root in sourceRoots) {
@@ -463,6 +562,8 @@ class CardIngestService {
         sourceRoot: root,
         destFolder: destFolder,
         onItem: onItem,
+        review: review,
+        alwaysReview: alwaysReview,
         onProgress: ({
           required int scanned,
           required int matched,
@@ -483,6 +584,8 @@ class CardIngestService {
           scanned == 0) {
         return part;
       }
+      if (part.cancelled) return part;
+      declined += part.declined;
       scanned += part.scanned;
       matched += part.matched;
       skippedExisting += part.skippedExisting;
@@ -494,6 +597,7 @@ class CardIngestService {
       matched: matched,
       copiedPaths: copied,
       skippedExisting: skippedExisting,
+      declined: declined,
     );
   }
 
@@ -502,6 +606,8 @@ class CardIngestService {
     required String destFolder,
     CardIngestProgress? onProgress,
     CardIngestItemUpdate? onItem,
+    CardIngestReview? review,
+    bool alwaysReview = false,
   }) async {
     try {
       await NativeFilePicker.ensureMediaReadPermission();
@@ -523,6 +629,8 @@ class CardIngestService {
         onProgress: onProgress,
         onItem: onItem,
         lockedOnly: true,
+        review: review,
+        alwaysReview: alwaysReview,
       );
     } catch (e) {
       return CardIngestResult(
@@ -551,6 +659,9 @@ class CardIngestService {
     Map<String, int>? sizeByPath,
     bool lockedOnly = false,
     CardBatchImport? importFiles,
+    CardIngestReview? review,
+    bool alwaysReview = false,
+    Future<Uint8List?> Function(String sourcePath)? thumbnail,
   }) async {
     try {
       final dest = Directory(destFolder);
@@ -559,6 +670,11 @@ class CardIngestService {
       }
       final ledger = await CardIngestLedger.load(destFolder);
       var ledgerDirty = false;
+      final declinedIds = review == null
+          ? <String>{}
+          : await CardDeclinedLedger.load(destFolder);
+      var declinedDirty = false;
+      var declinedLeft = 0;
 
       var scanned = 0;
       var matched = 0;
@@ -628,10 +744,61 @@ class CardIngestService {
         plannedDests.add(destPath);
         jobs.add(CardCopyJob(source: srcPath, dest: destPath));
         identityBySource[srcPath] = identity;
+      }
+
+      // Review: the user imports all new locked photos or picks some. New
+      // ones left out are declined and not offered again; declined ones are
+      // shown only when the user asks for them.
+      if (review != null && jobs.isNotEmpty) {
+        final fresh = <CardReviewPhoto>[];
+        final declined = <CardReviewPhoto>[];
+        for (final job in jobs) {
+          final photo = CardReviewPhoto(
+            sourcePath: job.source,
+            name: p.basename(job.source),
+          );
+          if (declinedIds.contains(identityBySource[job.source])) {
+            declined.add(photo);
+          } else {
+            fresh.add(photo);
+          }
+        }
+        Set<String> chosen;
+        if (fresh.isEmpty && !alwaysReview) {
+          chosen = const {};
+        } else {
+          final picked = await review(CardReviewRequest(
+            fresh: fresh,
+            declined: declined,
+            thumbnail: thumbnail,
+          ));
+          if (picked == null) {
+            if (ledgerDirty) await CardIngestLedger.save(destFolder, ledger);
+            return CardIngestResult.cancelledResult;
+          }
+          chosen = picked;
+          for (final photo in fresh) {
+            if (chosen.contains(photo.sourcePath)) continue;
+            if (declinedIds.add(identityBySource[photo.sourcePath]!)) {
+              declinedDirty = true;
+            }
+          }
+          for (final photo in declined) {
+            if (!chosen.contains(photo.sourcePath)) continue;
+            if (declinedIds.remove(identityBySource[photo.sourcePath])) {
+              declinedDirty = true;
+            }
+          }
+        }
+        declinedLeft = jobs.where((j) => !chosen.contains(j.source)).length;
+        jobs.removeWhere((j) => !chosen.contains(j.source));
+      }
+
+      for (final job in jobs) {
         onItem?.call(
           CardIngestItem(
-            sourcePath: srcPath,
-            name: name,
+            sourcePath: job.source,
+            name: p.basename(job.source),
             phase: CardIngestItemPhase.copying,
           ),
         );
@@ -700,12 +867,16 @@ class CardIngestService {
       if (ledgerDirty) {
         await CardIngestLedger.save(destFolder, ledger);
       }
+      if (declinedDirty) {
+        await CardDeclinedLedger.save(destFolder, declinedIds);
+      }
 
       return CardIngestResult(
         scanned: scanned,
         matched: matched,
         copiedPaths: copied,
         skippedExisting: skippedExisting,
+        declined: declinedLeft,
       );
     } catch (e) {
       return CardIngestResult(

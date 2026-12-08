@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -5,14 +6,24 @@ import 'package:flutter/material.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../../services/card_ingest_service.dart';
+import '../../../utils/camera_ingest_bridge.dart';
 import '../data/caption_v2_controller.dart';
+import 'mobile_card_ingest_widgets.dart';
+import 'mobile_card_review_page.dart';
 import 'mobile_design.dart';
 
 /// Card ingest: Files instructions, then a live list of locked photos.
 class MobileCardIngestPage extends StatefulWidget {
-  const MobileCardIngestPage({super.key, required this.controller});
+  const MobileCardIngestPage({
+    super.key,
+    required this.controller,
+    this.autoStart = false,
+  });
 
   final CaptionV2Controller controller;
+
+  /// Start importing right away (camera plug-in prompt already said yes).
+  final bool autoStart;
 
   @override
   State<MobileCardIngestPage> createState() => _MobileCardIngestPageState();
@@ -22,12 +33,21 @@ class _MobileCardIngestPageState extends State<MobileCardIngestPage> {
   CardIngestResult? _result;
   var _running = false;
 
+  /// Previews loaded by the review step, keyed by card source path; the
+  /// import rows show them before (or instead of) the copied file.
+  final _thumbCache = <String, Future<Uint8List?>>{};
+
   CaptionV2Controller get controller => widget.controller;
 
   @override
   void initState() {
     super.initState();
     controller.addListener(_onController);
+    if (widget.autoStart) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_start());
+      });
+    }
   }
 
   @override
@@ -42,24 +62,45 @@ class _MobileCardIngestPageState extends State<MobileCardIngestPage> {
 
   bool get _ios => !kIsWeb && Platform.isIOS;
 
+  /// Only this visit's import (or one still running) shows the list. Items
+  /// left on the controller by an earlier visit must not hide the Import
+  /// button, or the page reopens stuck on the last import.
   bool get _showImport {
-    if (controller.cardIngestItems.isNotEmpty) return true;
-    final status = controller.cardIngestStatus ?? '';
-    if (status.startsWith('Reading') || status.startsWith('Importing')) {
-      return true;
-    }
-    if (status.startsWith('Looking')) return true;
+    if (_running || controller.cardIngestBusy) return true;
     final result = _result;
     return result != null && !result.cancelled && result.error == null;
   }
 
-  Future<void> _start() async {
+  void _close() {
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) {
+      navigator.pop();
+    } else {
+      navigator.maybePop();
+    }
+  }
+
+  /// [showDeclined] opens the review even when nothing new is on the card,
+  /// so photos declined earlier can still be imported.
+  Future<void> _start({bool showDeclined = false}) async {
     if (_running || controller.cardIngestBusy) return;
     setState(() {
       _running = true;
       _result = null;
+      _thumbCache.clear();
     });
-    final result = await controller.ingestFromCard(forcePicker: _ios);
+    final result = await controller.ingestFromCard(
+      forcePicker: _ios,
+      alwaysReview: showDeclined,
+      review: (request) async {
+        if (!mounted) return null;
+        return MobileCardReviewPage.open(
+          context,
+          request,
+          thumbCache: _thumbCache,
+        );
+      },
+    );
     if (!mounted) return;
     setState(() {
       _running = false;
@@ -82,7 +123,7 @@ class _MobileCardIngestPageState extends State<MobileCardIngestPage> {
               child: Row(
                 children: [
                   IconButton(
-                    onPressed: _running ? null : () => Navigator.pop(context),
+                    onPressed: _running ? null : _close,
                     icon: const Icon(
                       PhosphorIconsRegular.caretLeft,
                       color: MobileDesign.text,
@@ -117,52 +158,61 @@ class _MobileCardIngestPageState extends State<MobileCardIngestPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            _ios
-                ? 'Plug in your Canon, Nikon or Sony camera (turned on), or a card reader. For a card reader: in Files, tap Locations, select it, then tap Open on the card folder.'
-                : 'Choose the USB or SD card folder, then tap Open.',
-            style: MobileDesign.textStyle(
-              size: 15,
-              weight: FontWeight.w600,
-              height: 1.35,
+          Expanded(
+            child: ListView(
+              padding: EdgeInsets.zero,
+              children: [
+                Text(
+                  _ios
+                      ? 'Plug in your camera (turned on) or a card reader, then tap Import.'
+                      : 'Choose the USB or SD card folder, then tap Open.',
+                  style: MobileDesign.textStyle(
+                    size: 15,
+                    weight: FontWeight.w600,
+                    height: 1.35,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'Flo File comes back here and imports locked photos only. A photo already in this session is skipped.',
+                  style: MobileDesign.textStyle(
+                    size: 13,
+                    weight: FontWeight.w500,
+                    color: MobileDesign.textSecondary,
+                    height: 1.35,
+                  ),
+                ),
+                if (error != null && error.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  Text(
+                    error,
+                    style: MobileDesign.textStyle(
+                      size: 13,
+                      weight: FontWeight.w600,
+                      color: MobileDesign.danger,
+                      height: 1.35,
+                    ),
+                  ),
+                ],
+                if (_ios)
+                  ValueListenableBuilder<ConnectedCamera?>(
+                    valueListenable: CameraIngestBridge.connected,
+                    builder: (context, camera, _) {
+                      if (camera != null) return const SizedBox.shrink();
+                      return const Padding(
+                        padding: EdgeInsets.only(top: 20),
+                        child: CameraSetupGuideRow(),
+                      );
+                    },
+                  ),
+              ],
             ),
           ),
           const SizedBox(height: 12),
-          Text(
-            'Flo File comes back here and imports locked photos only. A photo already in this session is skipped.',
-            style: MobileDesign.textStyle(
-              size: 13,
-              weight: FontWeight.w500,
-              color: MobileDesign.textSecondary,
-              height: 1.35,
-            ),
-          ),
-          if (error != null && error.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            Text(
-              error,
-              style: MobileDesign.textStyle(
-                size: 13,
-                weight: FontWeight.w600,
-                color: MobileDesign.danger,
-                height: 1.35,
-              ),
-            ),
-          ],
-          const Spacer(),
-          SizedBox(
-            height: 48,
-            child: FilledButton(
-              onPressed: _running ? null : _start,
-              style: FilledButton.styleFrom(
-                backgroundColor: MobileDesign.accentBright,
-                foregroundColor: MobileDesign.bg,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-              child: Text(_ios ? 'Import' : 'Choose card'),
-            ),
+          MobileBarButton(
+            label: _ios ? 'Import' : 'Choose card',
+            primary: true,
+            onTap: _running ? null : _start,
           ),
         ],
       ),
@@ -178,6 +228,8 @@ class _MobileCardIngestPageState extends State<MobileCardIngestPage> {
         .length;
     final result = _result;
     final busy = _running || controller.cardIngestBusy;
+    final failed =
+        items.where((item) => item.phase == CardIngestItemPhase.failed).length;
 
     String summary;
     final source = controller.cardIngestSourceName;
@@ -185,18 +237,32 @@ class _MobileCardIngestPageState extends State<MobileCardIngestPage> {
       summary = controller.cardIngestStatus ?? 'Reading locked photos…';
     } else if (result != null && result.error != null && items.isEmpty) {
       summary = result.error!;
+    } else if (!busy && result != null && result.copied == 0 && failed > 0) {
+      summary = failed == 1
+          ? '1 photo could not be read'
+          : '$failed photos could not be read';
+      if (skipped > 0) summary += ' · $skipped already in session';
     } else if (!busy && result != null && result.copied == 0 && skipped > 0) {
       summary = skipped == 1
           ? 'That locked photo is already in this session'
           : 'Those $skipped locked photos are already in this session';
+    } else if (!busy &&
+        result != null &&
+        result.copied == 0 &&
+        result.declined > 0) {
+      summary = result.declined == 1
+          ? 'Nothing new to import · 1 declined photo'
+          : 'Nothing new to import · ${result.declined} declined photos';
     } else if (!busy && result != null && result.matched == 0) {
       summary = source == null
           ? 'No locked photos on this card'
           : 'No locked photos on $source';
     } else if (!busy && result != null) {
-      summary = skipped > 0
-          ? 'Imported ${result.copied} · $skipped already in session'
-          : 'Imported ${result.copied} locked photo${result.copied == 1 ? '' : 's'}';
+      summary =
+          'Imported ${result.copied} locked photo${result.copied == 1 ? '' : 's'}';
+      if (failed > 0) summary += ' · $failed could not be read';
+      if (skipped > 0) summary += ' · $skipped already in session';
+      if (result.declined > 0) summary += ' · ${result.declined} declined';
     } else {
       final copied = items
           .where((item) => item.phase == CardIngestItemPhase.copied)
@@ -206,62 +272,96 @@ class _MobileCardIngestPageState extends State<MobileCardIngestPage> {
           : 'Importing locked photos…';
     }
 
+    final empty = !busy && result != null && items.isEmpty;
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-          child: Row(
-            children: [
-              if (busy)
-                const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
+        if (empty)
+          Expanded(
+            child: CardIngestResultCard(
+              result: result,
+              summary: summary,
+              cameraSource: source,
+              onSeeDeclined:
+                  result.declined > 0 ? () => _start(showDeclined: true) : null,
+            ),
+          )
+        else ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+            child: Row(
+              children: [
+                if (busy)
+                  const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: MobileDesign.accentBright,
+                    ),
+                  ),
+                if (busy) const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    summary,
+                    style: MobileDesign.textStyle(
+                      size: 13,
+                      weight: FontWeight.w600,
+                      color: MobileDesign.textSecondary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: ListView.separated(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+              itemCount: items.length,
+              separatorBuilder: (context, index) => const SizedBox(height: 6),
+              itemBuilder: (context, index) => _IngestRow(
+                item: items[index],
+                thumb: _thumbCache[items[index].sourcePath],
+              ),
+            ),
+          ),
+          if (!busy && (result?.declined ?? 0) > 0)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+              child: TextButton(
+                onPressed: () => _start(showDeclined: true),
+                child: Text(
+                  'See declined photos (${result!.declined})',
+                  style: MobileDesign.textStyle(
+                    size: 14,
+                    weight: FontWeight.w600,
                     color: MobileDesign.accentBright,
                   ),
                 ),
-              if (busy) const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  summary,
-                  style: MobileDesign.textStyle(
-                    size: 13,
-                    weight: FontWeight.w600,
-                    color: MobileDesign.textSecondary,
-                  ),
-                ),
               ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: ListView.separated(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-            itemCount: items.length,
-            separatorBuilder: (context, index) => const SizedBox(height: 6),
-            itemBuilder: (context, index) => _IngestRow(item: items[index]),
-          ),
-        ),
+            ),
+        ],
         if (!busy)
           SafeArea(
             top: false,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-              child: SizedBox(
-                height: 48,
-                width: double.infinity,
-                child: FilledButton(
-                  onPressed: () => Navigator.pop(context),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: MobileDesign.accentBright,
-                    foregroundColor: MobileDesign.bg,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: MobileBarButton(
+                      label: failed > 0 ? 'Try again' : 'Import more',
+                      onTap: _start,
                     ),
                   ),
-                  child: const Text('Done'),
-                ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: MobileBarButton(
+                      label: 'Done',
+                      primary: true,
+                      onTap: _close,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -271,9 +371,48 @@ class _MobileCardIngestPageState extends State<MobileCardIngestPage> {
 }
 
 class _IngestRow extends StatelessWidget {
-  const _IngestRow({required this.item});
+  const _IngestRow({required this.item, this.thumb});
 
   final CardIngestItem item;
+
+  /// Preview from the review step, shown until the copy lands on disk.
+  final Future<Uint8List?>? thumb;
+
+  Widget _thumbnail(String? path) {
+    const placeholder = ColoredBox(
+      color: MobileDesign.input,
+      child: Icon(
+        PhosphorIconsRegular.image,
+        size: 18,
+        color: MobileDesign.textMuted,
+      ),
+    );
+    Widget fromThumb() {
+      final future = thumb;
+      if (future == null) return placeholder;
+      return FutureBuilder<Uint8List?>(
+        future: future,
+        builder: (context, snapshot) {
+          final bytes = snapshot.data;
+          if (bytes == null || bytes.isEmpty) return placeholder;
+          return Image.memory(
+            bytes,
+            fit: BoxFit.contain,
+            gaplessPlayback: true,
+            errorBuilder: (context, error, stackTrace) => placeholder,
+          );
+        },
+      );
+    }
+
+    if (path == null) return fromThumb();
+    return Image.file(
+      File(path),
+      fit: BoxFit.contain,
+      cacheWidth: 132,
+      errorBuilder: (context, error, stackTrace) => fromThumb(),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -310,24 +449,10 @@ class _IngestRow extends StatelessWidget {
             child: SizedBox(
               width: 44,
               height: 44,
-              child: path == null
-                  ? const ColoredBox(
-                      color: MobileDesign.input,
-                      child: Icon(
-                        PhosphorIconsRegular.image,
-                        size: 18,
-                        color: MobileDesign.textMuted,
-                      ),
-                    )
-                  : Image.file(
-                      File(path),
-                      fit: BoxFit.cover,
-                      cacheWidth: 132,
-                      errorBuilder: (context, error, stackTrace) =>
-                          const ColoredBox(
-                        color: MobileDesign.input,
-                      ),
-                    ),
+              child: ColoredBox(
+                color: Colors.black,
+                child: _thumbnail(path),
+              ),
             ),
           ),
           const SizedBox(width: 10),

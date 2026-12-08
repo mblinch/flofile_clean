@@ -98,22 +98,28 @@ class RemoteVerbInfo {
     required this.key,
     required this.label,
     this.favorite = false,
+    this.blocked = false,
   });
 
   final String key;
   final String label;
   final bool favorite;
 
+  /// Can't be used at the current game timing (dimmed; host refuses it).
+  final bool blocked;
+
   Map<String, dynamic> toJson() => {
         'key': key,
         'label': label,
         if (favorite) 'favorite': true,
+        if (blocked) 'blocked': true,
       };
 
   factory RemoteVerbInfo.fromJson(Map<String, dynamic> json) => RemoteVerbInfo(
         key: json['key']?.toString() ?? '',
         label: json['label']?.toString() ?? '',
         favorite: json['favorite'] == true,
+        blocked: json['blocked'] == true,
       );
 }
 
@@ -464,7 +470,7 @@ class RemoteSessionState {
       '${away.map((e) => '${e.code}:${e.name}:${e.favorite ? 1 : 0}').join(',')}|'
       '${homeStaff.map((e) => e.code).join(',')}|'
       '${awayStaff.map((e) => e.code).join(',')}|'
-      '${verbs.map((e) => '${e.key}:${e.favorite ? 1 : 0}').join(',')}|'
+      '${verbs.map((e) => '${e.key}:${e.favorite ? 1 : 0}${e.blocked ? 'x' : ''}').join(',')}|'
       '${verbHistory.join(',')}|'
       '${quickVerbs.join(',')}|'
       '${wheelCategories.map((e) => '${e.id}:${e.name}:${e.verbKeys.join('+')}').join(';')}';

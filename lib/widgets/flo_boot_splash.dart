@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../theme/ff_backdrop.dart';
 import '../theme/ff_tokens.dart';
 import 'flo_loading_caption.dart';
 import 'flo_loading_rocket.dart';
@@ -36,6 +37,7 @@ class FloBootSplash extends StatelessWidget {
         body: Stack(
           fit: StackFit.expand,
           children: [
+            const FfBackdropCycle(),
             if (showRocket) const FloLoadingRocket(),
             _SplashBottomCopy(
               message: message,
@@ -176,6 +178,10 @@ class FloLaunchRoot extends StatefulWidget {
   /// True while a [replayIntro] cycle is mid-flight (options should hide).
   static final ValueNotifier<bool> replaying = ValueNotifier<bool>(false);
 
+  /// True once the boot rocket is out of the way (hub exit or hero faded),
+  /// so app-level dialogs aren't drawn underneath it.
+  static final ValueNotifier<bool> settled = ValueNotifier<bool>(false);
+
   /// Cold-start status line under the brand (what is loading right now).
   static final ValueNotifier<String> status =
       ValueNotifier<String>('Starting…');
@@ -279,6 +285,7 @@ class _FloLaunchRootState extends State<FloLaunchRoot>
     if (!mounted || _hubSignaled) return;
     _hubSignaled = true;
     FloLaunchRoot.replaying.value = false;
+    FloLaunchRoot.settled.value = true;
     // Fallback dismiss may have already torn the hero down (auth/profile held
     // longer than the short desktop timer, or race). Still acknowledge the hub
     // so options can paint on a solid panel instead of a permanent blank.
@@ -344,6 +351,7 @@ class _FloLaunchRootState extends State<FloLaunchRoot>
     await _heroFade.forward();
     if (!mounted) return;
     FloLoadingRocket.pauseHeavyWork();
+    FloLaunchRoot.settled.value = true;
     setState(() {
       _showHero = false;
       _showChrome = false;
@@ -374,6 +382,9 @@ class _FloLaunchRootState extends State<FloLaunchRoot>
         fit: StackFit.expand,
         children: [
           const ColoredBox(color: FfTokens.nocturneBg),
+          // The three layout palettes drift behind the rocket; still once
+          // the hero is gone (the app paints its own ground on top).
+          if (_showHero) FfBackdropCycle(animate: !_dismissing),
           // After depart: same GlobalKey rocket sits under the transparent hub.
           if (_showHero && _rocketBehind)
             FadeTransition(opacity: heroOpacity, child: rocket),

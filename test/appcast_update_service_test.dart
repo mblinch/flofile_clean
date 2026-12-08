@@ -42,4 +42,23 @@ void main() {
 ''';
     expect(AppcastUpdateService.newestFromAppcastXml(xml), isNull);
   });
+
+  test('parses release notes and pubDate', () {
+    const xml = '''
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+  <channel>
+    <item>
+      <title>Version 3.0.1</title>
+      <pubDate>Mon, 07 Dec 2026 05:07:54 +0000</pubDate>
+      <description><![CDATA[<ul><li>Faster FTP</li><li>Roster &amp; search fixes</li></ul>]]></description>
+      <sparkle:version>280</sparkle:version>
+      <sparkle:shortVersionString>3.0.1</sparkle:shortVersionString>
+      <enclosure url="https://example.com/new.zip" length="10" />
+    </item>
+  </channel>
+</rss>''';
+    final r = AppcastUpdateService.newestFromAppcastXml(xml)!;
+    expect(r.notes, '• Faster FTP\n• Roster & search fixes');
+    expect(r.publishedAt, DateTime.utc(2026, 12, 7, 5, 7, 54));
+  });
 }

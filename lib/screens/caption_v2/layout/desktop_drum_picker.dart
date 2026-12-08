@@ -8,8 +8,11 @@ import 'package:flutter/services.dart';
 import '../../../caption_style/verb_index_filter_mode.dart';
 import '../../../services/mlb_api_service.dart';
 import '../../../services/mac_spell_check_service.dart';
+import '../../../theme/ff_panel.dart';
+import '../../../theme/ff_glass_sheen.dart';
 import '../../../theme/ff_tokens.dart';
 import '../data/caption_v2_controller.dart';
+import '../data/staff_line.dart';
 import '../data/effective_verb_catalog.dart';
 import '../widgets/aa_text_size_control.dart';
 import '../widgets/base_row.dart';
@@ -921,19 +924,29 @@ class _DrumPickerState extends State<DrumPicker> {
     bool accentOutline = false,
     bool whiteOutline = false,
   }) {
-    return Container(
-      decoration: BoxDecoration(
-        color: _rosterCardBg,
-        borderRadius: BorderRadius.circular(FfTokens.radiusCard),
-        border: armed
-            ? Border.all(
-                color: tokens.accent, width: FfTokens.focusOutlineWidth)
-            : Border.all(color: FfTokens.nocturneHairline),
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(FfTokens.radiusCard),
-        child: child,
-      ),
+    final panel = FfPanel(
+      color: _rosterCardBg,
+      radius: FfTokens.radiusCard,
+      child: child,
+    );
+    if (!armed) return panel;
+    return Stack(
+      children: [
+        Positioned.fill(child: panel),
+        Positioned.fill(
+          child: IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(FfTokens.radiusCard),
+                border: Border.all(
+                  color: tokens.accent,
+                  width: FfTokens.focusOutlineWidth,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -1022,10 +1035,16 @@ class _DrumPickerState extends State<DrumPicker> {
               item.jerseyNumber == player.jerseyNumber,
         );
 
-    Widget subjectDock() => RosterAlsoRow(
+    Widget subjectDock({bool showStaff = true}) => RosterAlsoRow(
           controller: controller,
           isHome: isHome,
+          showStaff: showStaff,
         );
+    // Number grid shows coaches as tiles (not while filtering / favourites).
+    final gridStaff =
+        _favoritesFilterOn || _filterFor(lane).text.trim().isNotEmpty
+            ? const <StaffLine>[]
+            : controller.staffForSide(isHome: isHome);
 
     Widget playerList() {
       return Expanded(
@@ -1045,7 +1064,8 @@ class _DrumPickerState extends State<DrumPicker> {
             return false;
           },
           child: SizeChangedLayoutNotifier(
-            child: visiblePlayers.isEmpty
+            child: visiblePlayers.isEmpty &&
+                    !(_numberMode && gridStaff.isNotEmpty)
                 ? Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -1089,7 +1109,26 @@ class _DrumPickerState extends State<DrumPicker> {
                         jerseyFontSize: _jerseyFontSize,
                         groupByPosition: _groupByPosition,
                         tokens: tokens,
-                        footer: subjectDock(),
+                        footer: subjectDock(showStaff: gridStaff.isEmpty),
+                        staff: gridStaff,
+                        isStaffSelected: (line) =>
+                            controller.isStaffSelected(line, isHome: isHome),
+                        onStaffTap: (line) =>
+                            controller.toggleStaffLine(line, isHome: isHome),
+                        isLastUsed: (player) => controller.isLastPickedPlayer(
+                          player,
+                          isHome: isHome,
+                        ),
+                        usage: (player) {
+                          final max =
+                              controller.maxPlayerPickCount(isHome: isHome);
+                          if (max == 0) return 0;
+                          return controller.playerPickCount(
+                                player,
+                                isHome: isHome,
+                              ) /
+                              max;
+                        },
                         favoritesMode: _favoritesFilterOn,
                         isFavorite: (player) => _isPlayerFavorite(
                           player,
@@ -3761,13 +3800,44 @@ class _PolishNumberRoster extends StatelessWidget {
     this.onSecondaryTap,
     this.favoritesMode = false,
     this.isFavorite,
+    this.teamColor = FfTokens.accentHover,
+    this.isLastUsed,
+    this.usage,
+    this.staff = const [],
+    this.isStaffSelected,
+    this.onStaffTap,
   });
 
+  final Color teamColor;
+  final bool Function(Player player)? isLastUsed;
+  final double Function(Player player)? usage;
   final List<Player> players;
   final int columns;
   final double tileHeight;
   final double jerseyFontSize;
   final bool groupByPosition;
+
+  /// Coaching staff, drawn as player tiles after the roster.
+  final List<StaffLine> staff;
+  final bool Function(StaffLine line)? isStaffSelected;
+  final ValueChanged<StaffLine>? onStaffTap;
+
+  Widget _staffGrid(int cols) => _PolishTileGrid(
+        players: const [],
+        columns: cols,
+        tileHeight: tileHeight,
+        jerseyFontSize: jerseyFontSize,
+        tokens: tokens,
+        isSelected: isSelected,
+        isPinned: isPinned,
+        onCommit: onCommit,
+        favoritesMode: favoritesMode,
+        teamColor: teamColor,
+        staff: staff,
+        isStaffSelected: isStaffSelected,
+        onStaffTap: onStaffTap,
+      );
+
   final FfTokens tokens;
   final bool Function(Player player) isSelected;
   final bool Function(Player player) isPinned;
@@ -3816,7 +3886,18 @@ class _PolishNumberRoster extends StatelessWidget {
                   onCommit: onCommit,
                   onPin: onPin,
                   onSecondaryTap: onSecondaryTap,
+                  teamColor: teamColor,
+                  isLastUsed: isLastUsed,
+                  usage: usage,
                 ),
+              ],
+              if (staff.isNotEmpty) ...[
+                _RosterSectionHeader(
+                  title: 'Coaches',
+                  tokens: tokens,
+                  topPad: sections.isEmpty ? 0 : 4,
+                ),
+                _staffGrid(cols),
               ],
             ],
           ),
@@ -3849,9 +3930,17 @@ class _PolishNumberRoster extends StatelessWidget {
                 onCommit: onCommit,
                 onPin: onPin,
                 onSecondaryTap: onSecondaryTap,
+                teamColor: teamColor,
+                isLastUsed: isLastUsed,
+                usage: usage,
+                // Coaches continue straight after the last player.
+                staff: i == rows.length - 1 ? staff : const [],
+                isStaffSelected: isStaffSelected,
+                onStaffTap: onStaffTap,
               ),
               if (i < rows.length - 1) const SizedBox(height: 3),
             ],
+            if (rows.isEmpty && staff.isNotEmpty) _staffGrid(cols),
           ],
         ),
       ),
@@ -3873,13 +3962,27 @@ class _PolishTileGrid extends StatelessWidget {
     this.onSecondaryTap,
     this.favoritesMode = false,
     this.isFavorite,
+    this.teamColor = FfTokens.accentHover,
+    this.isLastUsed,
+    this.usage,
+    this.staff = const [],
+    this.isStaffSelected,
+    this.onStaffTap,
   });
 
+  final Color teamColor;
+  final bool Function(Player player)? isLastUsed;
+  final double Function(Player player)? usage;
   final List<Player> players;
   final int columns;
   final double tileHeight;
   final double jerseyFontSize;
   final FfTokens tokens;
+
+  /// Coaching staff tiles appended after [players].
+  final List<StaffLine> staff;
+  final bool Function(StaffLine line)? isStaffSelected;
+  final ValueChanged<StaffLine>? onStaffTap;
   final bool Function(Player player) isSelected;
   final bool Function(Player player) isPinned;
   final ValueChanged<Player> onCommit;
@@ -3903,12 +4006,31 @@ class _PolishTileGrid extends StatelessWidget {
           pinned: isPinned(player),
           favorite: isFavorite?.call(player) ?? false,
           favoritesMode: favoritesMode,
+          teamColor: teamColor,
+          lastUsed: isLastUsed?.call(player) ?? false,
+          usage: usage?.call(player) ?? 0,
           tokens: tokens,
           onTap: () => onCommit(player),
           onPin: onPin == null ? null : () => onPin!(player),
           onSecondaryTap: onSecondaryTap == null
               ? null
               : (position) => onSecondaryTap!(player, position),
+        ),
+      for (final line in staff)
+        _PolishGridTile(
+          key: ValueKey(line.playerId),
+          player: line.toSyntheticPlayer(),
+          height: tileHeight,
+          jerseyFontSize: jerseyFontSize,
+          selected: isStaffSelected?.call(line) ?? false,
+          pinned: false,
+          favoritesMode: favoritesMode,
+          teamColor: teamColor,
+          coach: true,
+          nameOverride: line.shortLastName,
+          labelOverride: line.roleAbbrev,
+          tokens: tokens,
+          onTap: () => onStaffTap?.call(line),
         ),
     ];
     final rowCount = cells.isEmpty ? 0 : (cells.length / columns).ceil();
@@ -3952,7 +4074,20 @@ class _PolishGridTile extends StatefulWidget {
     this.onSecondaryTap,
     this.favorite = false,
     this.favoritesMode = false,
+    this.teamColor = FfTokens.accentHover,
+    this.lastUsed = false,
+    this.usage = 0,
+    this.nameOverride,
+    this.labelOverride,
+    this.coach = false,
   });
+
+  /// Coaching-staff tile: slightly different chip colour.
+  final bool coach;
+
+  /// Coach tiles: surname / role abbreviation instead of player data.
+  final String? nameOverride;
+  final String? labelOverride;
 
   final Player player;
   final double height;
@@ -3966,31 +4101,52 @@ class _PolishGridTile extends StatefulWidget {
   final VoidCallback? onPin;
   final ValueChanged<Offset>? onSecondaryTap;
 
+  /// Accent for the last-used ring and usage meter.
+  final Color teamColor;
+
+  /// The most recently picked player — gets a team-coloured ring.
+  final bool lastUsed;
+
+  /// 0–1 share of this bench's most-picked player, for the usage meter.
+  final double usage;
+
   @override
   State<_PolishGridTile> createState() => _PolishGridTileState();
 }
 
 class _PolishGridTileState extends State<_PolishGridTile> {
   bool _hovered = false;
+  bool _pressed = false;
 
   /// Match Desktop captioning clean number chips.
   static const _chip = Color(0xFF1F262D);
-  static const _chipHover = Color(0xFF262D35);
+  static const _chipHover = Color(0xFF283039);
+  static const _coachChip = Color(0xFF252C34);
+  static const _coachChipHover = Color(0xFF2D353F);
   static const _selectedLabel = Color(0xFFCFE7F3);
   static const _selectedName = Color(0xFF9FC7DB);
   static const _radius = 10.0;
 
   @override
   Widget build(BuildContext context) {
-    // Pin badge stays; selection highlight only when actually selected.
     final selected = widget.selected;
-    final goalie = _RosterPolish.isGoalie(widget.player);
-    final fill = selected
-        ? FfTokens.nocturneAccentSoft
-        : (_hovered ? _chipHover : _chip);
+    final goalie =
+        widget.labelOverride == null && _RosterPolish.isGoalie(widget.player);
+    final team = widget.teamColor;
+    final fill = FfGlassSheen.tint(
+      selected
+          ? FfTokens.nocturneAccentSoft
+          : widget.coach
+              ? (_hovered ? _coachChipHover : _coachChip)
+              : (_hovered ? _chipHover : _chip),
+      selected: selected,
+    );
+    final lastUsedRing = widget.lastUsed && !selected;
     Color borderColor = Colors.transparent;
     if (selected) {
       borderColor = FfTokens.accentHover; // bright accent ring
+    } else if (lastUsedRing) {
+      borderColor = team.withValues(alpha: 0.9);
     } else if (widget.pinned) {
       borderColor = FfTokens.nocturneAccentEdge;
     }
@@ -3999,106 +4155,153 @@ class _PolishGridTileState extends State<_PolishGridTile> {
     final numberColor = favGlow
         ? FfTokens.gold
         : (selected ? _selectedLabel : FfTokens.nocturneTx);
-    final last = _RosterPolish.lastName(widget.player).toUpperCase();
+    final last = (widget.nameOverride ?? _RosterPolish.lastName(widget.player))
+        .toUpperCase();
     final jersey = widget.player.jerseyNumber?.trim();
-    final jerseyLabel = (jersey == null || jersey.isEmpty) ? '—' : jersey;
+    final jerseyLabel = widget.labelOverride ??
+        ((jersey == null || jersey.isEmpty) ? '—' : jersey);
     final faded = widget.favoritesMode && !widget.favorite;
+
+    final face = AnimatedContainer(
+      duration: const Duration(milliseconds: 140),
+      curve: Curves.easeOut,
+      height: widget.height,
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(3, 8, 3, 5),
+      decoration: BoxDecoration(
+        // Lit from above: a touch lighter at the top edge.
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color.lerp(fill, Colors.white, 0.06)!, fill],
+          stops: const [0, 0.6],
+        ),
+        borderRadius: BorderRadius.circular(_radius),
+        border: Border.all(
+          color: borderColor,
+          width: lastUsedRing ? 1.5 : 1,
+        ),
+        boxShadow: [
+          FfGlassSheen.chipShadow(hovered: _hovered, selected: selected),
+          if (lastUsedRing)
+            BoxShadow(
+              color: team.withValues(alpha: 0.35),
+              blurRadius: 14,
+              spreadRadius: -2,
+            ),
+        ],
+      ),
+      // Soft clip so jersey text-shadow glow can bloom past the tile.
+      clipBehavior: Clip.none,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _FittingLastName(
+            text: last,
+            color: nameColor,
+            letterSpacing: 0.8,
+            weight: FontWeight.w700,
+          ),
+          const SizedBox(height: 1),
+          // Scale the number down to the tile — never clip digits.
+          Expanded(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.center,
+              child: Text(
+                jerseyLabel,
+                maxLines: 1,
+                softWrap: false,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontFamily: 'InterTight',
+                  fontSize: widget.jerseyFontSize * 1.06,
+                  fontWeight: FontWeight.w800,
+                  height: 1.04,
+                  letterSpacing: -0.035 * widget.jerseyFontSize,
+                  color: numberColor,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  shadows: FfTokens.jerseyGlow(
+                    color: numberColor,
+                    selected: selected,
+                    favourite: favGlow,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
 
     final tile = MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: CmdClick(
-        onTap: widget.onTap,
-        onCmdTap: widget.onPin,
-        onSecondaryTapDown: widget.onSecondaryTap == null
-            ? null
-            : (details) => widget.onSecondaryTap!(details.globalPosition),
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 120),
-              height: widget.height,
-              width: double.infinity,
-              padding: const EdgeInsets.fromLTRB(3, 7, 3, 4),
-              decoration: BoxDecoration(
-                color: fill,
-                borderRadius: BorderRadius.circular(_radius),
-                border: Border.all(color: borderColor, width: 1),
-              ),
-              // Soft clip so jersey text-shadow glow can bloom past the tile.
-              clipBehavior: Clip.none,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+      onExit: (_) => setState(() {
+        _hovered = false;
+        _pressed = false;
+      }),
+      child: Listener(
+        onPointerDown: (_) => setState(() => _pressed = true),
+        onPointerUp: (_) => setState(() => _pressed = false),
+        onPointerCancel: (_) => setState(() => _pressed = false),
+        child: CmdClick(
+          onTap: widget.onTap,
+          onCmdTap: widget.onPin,
+          onSecondaryTapDown: widget.onSecondaryTap == null
+              ? null
+              : (details) => widget.onSecondaryTap!(details.globalPosition),
+          child: AnimatedScale(
+            scale: _pressed ? 0.94 : 1,
+            duration: Duration(milliseconds: _pressed ? 70 : 320),
+            curve: _pressed ? Curves.easeOut : Curves.easeOutBack,
+            child: AnimatedSlide(
+              offset: Offset(0, _hovered && !_pressed ? -0.02 : 0),
+              duration: const Duration(milliseconds: 160),
+              curve: Curves.easeOut,
+              child: Stack(
+                clipBehavior: Clip.none,
                 children: [
-                  _FittingLastName(
-                    text: last,
-                    color: nameColor,
-                    letterSpacing: 0.5,
-                    weight: FontWeight.w700,
+                  // Frosted glass + reflection over the lit face.
+                  CustomPaint(
+                    foregroundPainter: FfGlassSheen(
+                      radius: _radius,
+                      pressed: _pressed,
+                      selected: selected,
+                    ),
+                    child: face,
                   ),
-                  const SizedBox(height: 2),
-                  // Scale the number down to the tile — never clip digits.
-                  Expanded(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.center,
-                      child: Text(
-                        jerseyLabel,
-                        maxLines: 1,
-                        softWrap: false,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontFamily: FfTokens.fontFamily,
-                          fontSize: widget.jerseyFontSize,
-                          fontWeight: FontWeight.w800,
-                          height: 1.08,
-                          letterSpacing: -0.02 * widget.jerseyFontSize,
-                          color: numberColor,
-                          fontFeatures: const [
-                            FontFeature.tabularFigures(),
-                          ],
-                          shadows: FfTokens.jerseyGlow(
-                            color: numberColor,
-                            selected: selected,
-                            favourite: favGlow,
+                  if (goalie)
+                    Positioned(
+                      right: 3,
+                      bottom: 3,
+                      child: IgnorePointer(
+                        child: Container(
+                          height: 13,
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: FfTokens.gold.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: const Text(
+                            'G',
+                            style: TextStyle(
+                              fontFamily: FfTokens.fontFamily,
+                              fontSize: 8.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.4,
+                              height: 1,
+                              color: FfTokens.gold,
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
                 ],
               ),
             ),
-            if (goalie)
-              Positioned(
-                right: 2,
-                bottom: 2,
-                child: Opacity(
-                  opacity: 0.7,
-                  child: Container(
-                    width: 10,
-                    height: 10,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: FfTokens.nocturneAccentEdge,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                    child: const Text(
-                      'G',
-                      style: TextStyle(
-                        fontFamily: FfTokens.fontFamily,
-                        fontSize: 7,
-                        fontWeight: FontWeight.w800,
-                        height: 1,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
+          ),
         ),
       ),
     );

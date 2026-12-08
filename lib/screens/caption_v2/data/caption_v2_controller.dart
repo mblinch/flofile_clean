@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../caption_style/caption_frame.dart';
 import '../../../caption_style/caption_formula_renderer.dart';
 import '../../../caption_style/caption_session_context.dart';
 import '../../../caption_style/caption_style_catalog.dart';
@@ -21,6 +22,7 @@ import '../../../caption_style/sport_verb_categories.dart';
 import '../../../caption_style/verb_authoring_model.dart';
 import '../../../caption_style/verb_category_colors.dart';
 import '../../../caption_style/verb_caption_wording.dart';
+import '../../../caption_style/verb_game_timing.dart';
 import '../../../caption_style/verb_index_filter_mode.dart';
 import '../../../caption_style/verb_sort_mode.dart';
 import '../../../caption_style/verb_sub_options.dart';
@@ -51,7 +53,9 @@ import '../../../services/camera_serial_service.dart';
 import '../../../services/admin_service.dart';
 import '../../../services/crash_reporting_service.dart';
 import '../../../config/tank01_config.dart';
+import '../../../utils/background_task_bridge.dart';
 import '../../../utils/exiftool_helper.dart';
+import '../../../utils/live_activity_bridge.dart';
 import '../../../utils/default_verb_keywords.dart';
 import '../../../utils/image_file_operations.dart';
 import 'staff_line.dart';
@@ -629,9 +633,11 @@ class CaptionV2Controller extends ChangeNotifier {
   PreferencesService? _prefs;
   EffectiveVerbRepository? _verbRepository;
   EffectiveVerbCatalog _verbCatalog = EffectiveVerbCatalog.factory('baseball');
+
   /// Bumps on each editor preview so a disk reload cannot paint over a newer save.
   int _verbPreviewToken = 0;
   VerbSortMode verbSortMode = VerbSortMode.alphabetical;
+
   /// How many verb categories can stay open at once.
   /// 0 is none, [verbCascadeAll] is every category.
   int verbCascadeLimit = 1;
@@ -656,6 +662,7 @@ class CaptionV2Controller extends ChangeNotifier {
 
   /// Verb Index type size in px. Gear stepper moves by 1. Fit uses 0.1px.
   double verbIndexFontSize = verbIndexFontSizeDefault;
+
   /// Last auto-fit size. aA stepping pauses here so you can return to Fit.
   double? verbIndexFitFontSize;
 
@@ -689,6 +696,10 @@ class CaptionV2Controller extends ChangeNotifier {
 
   /// Faint caption preview while searching or burst-remembering a verb.
   String? verbGhostPreview;
+
+  /// Verb Index panels on screen. The ghost is that panel's preview: with
+  /// none showing (Firebar layout) a stale ghost must not touch the caption.
+  int verbIndexPanelsShown = 0;
 
   /// Last verb picked in the current burst (pre-highlight on next frame).
   String? burstMemoryVerb;
@@ -755,6 +766,14 @@ class CaptionV2Controller extends ChangeNotifier {
   final Set<String> _baseKeywordKeys = {};
   int _iptcLoadGen = 0;
 
+  /// Frame whose IPTC finished loading. Between frames the metadata is
+  /// empty while it loads, which must not read as "fields missing".
+  String? _iptcLoadedPath;
+
+  /// True once the current frame's IPTC has loaded (or failed to).
+  bool get frameIptcLoaded =>
+      currentPath != null && _iptcLoadedPath == currentPath;
+
   /// How [photographerName] was resolved for the current frame (hover tips).
   _BylineProvenance _photographerProvenance = _BylineProvenance.none;
   String? _photographerSerialUsed;
@@ -765,9 +784,8 @@ class CaptionV2Controller extends ChangeNotifier {
   String? pendingSerialBylinesPrompt;
 
   /// Photo the current prompt's serial was read from.
-  String? get pendingSerialBylinesImagePath => _serialBylinesQueue.isEmpty
-      ? null
-      : _serialBylinesQueue.first.imagePath;
+  String? get pendingSerialBylinesImagePath =>
+      _serialBylinesQueue.isEmpty ? null : _serialBylinesQueue.first.imagePath;
 
   /// Camera body (make/model) read from the same EXIF as the pending serial.
   String? get pendingSerialBylinesBody {
@@ -886,6 +904,7 @@ class CaptionV2Controller extends ChangeNotifier {
   /// frame. Never auto-enabled from classification, and never carried onto
   /// the next frame after Save.
   bool freeformMode = false;
+
   /// User-typed freeform lead (primary colour). Empty → placeholder in UI.
   String freeformLead = '';
 
@@ -940,14 +959,23 @@ class CaptionV2Controller extends ChangeNotifier {
   /// picture, copy, and paste press the same buttons again.
   final Map<String, CaptionClickSnapshot> _clicksByPath = {};
 
+  /// Story view log: the buttons each photo's caption was saved with, kept
+  /// per folder across launches (unlike [_clicksByPath]). Lazy so a live
+  /// controller survives hot reload.
+  Map<String, CaptionClickSnapshot>? _storyClicksStore;
+  Map<String, CaptionClickSnapshot> get _storyClicks =>
+      _storyClicksStore ??= {};
+
   /// Pictures that should press their saved clicks when that frame is opened.
   final Set<String> _restoreClicksOnOpen = {};
   int rbi = 0;
+
   /// Running-verb base: `1B`, `2B`, `3B`, `Home`, or null.
   String? selectedBase;
   int inning = 2;
   bool preGame = false;
   bool postGame = false;
+
   /// True when this game offered a game-date roster that differs from today.
   bool rosterHistoryCanSwitch = false;
 
@@ -957,8 +985,10 @@ class CaptionV2Controller extends ChangeNotifier {
   bool _awayRosterPasted = false;
   String? _rosterHistoryGameDate;
   bool _rosterHistoryApplied = false;
+
   /// Basketball/WNBA half selection (`1H` / `2H`); null = use quarter/OT via [inning].
   String? timingHalf;
+
   /// Basketball/WNBA period bar. True shows quarters; false shows halves.
   bool timingByQuarter = false;
 
@@ -988,6 +1018,7 @@ class CaptionV2Controller extends ChangeNotifier {
   final Map<String, JpegPickFlags> pickFlagsByPath = {};
   bool cardIngestBusy = false;
   String? cardIngestStatus;
+
   /// Camera name when the last ingest read a USB camera (null for a card).
   String? cardIngestSourceName;
 
@@ -1052,6 +1083,34 @@ class CaptionV2Controller extends ChangeNotifier {
   /// Recent confirmed picks (newest last) for shift continuity across frames.
   final List<_RecentPick> _recentPicks = [];
 
+  /// Frames each player has been picked on this session (player key → paths).
+  /// Nullable backing store so hot reload can add it to a live controller.
+  Map<String, Set<String>>? _playerPickFramesStore;
+  Map<String, Set<String>> get _playerPickFrames =>
+      _playerPickFramesStore ??= <String, Set<String>>{};
+
+  /// Key of the most recently picked player (any bench).
+  String? _lastPickedPlayerKey;
+
+  /// Distinct frames [player] has been picked on this session.
+  int playerPickCount(Player player, {required bool isHome}) =>
+      _playerPickFrames[_ocrPlayerKey(player, isHome: isHome)]?.length ?? 0;
+
+  /// Highest [playerPickCount] on one bench, for scaling usage meters.
+  int maxPlayerPickCount({required bool isHome}) {
+    final prefix = isHome ? 'h|' : 'a|';
+    var best = 0;
+    for (final e in _playerPickFrames.entries) {
+      if (e.key.startsWith(prefix) && e.value.length > best) {
+        best = e.value.length;
+      }
+    }
+    return best;
+  }
+
+  bool isLastPickedPlayer(Player player, {required bool isHome}) =>
+      _lastPickedPlayerKey == _ocrPlayerKey(player, isHome: isHome);
+
   /// True when the user answered the jersey-colour question at startup
   /// (even with "not sure") — then the sport default is not assumed.
   bool _homeWearsDarkAnswered = false;
@@ -1081,10 +1140,12 @@ class CaptionV2Controller extends ChangeNotifier {
     jerseySuggestions = _matchJerseyOcrHits(jerseyOcrHits);
     notifyListeners();
   }
+
   /// Eyedropper swatches. Compared to the torso colour on each OCR hit so
   /// two dark kits (navy vs black) can still be told apart.
   ui.Color? homeJerseySwatch;
   ui.Color? awayJerseySwatch;
+
   /// Store a colour the user sampled from a jersey, and say which bench it is.
   void setJerseySwatch({required bool isHome, required ui.Color color}) {
     if (isHome) {
@@ -1112,9 +1173,11 @@ class CaptionV2Controller extends ChangeNotifier {
     jerseySuggestions = _matchJerseyOcrHits(jerseyOcrHits);
     notifyListeners();
   }
+
   static double _swatchLuma(ui.Color color) {
     return 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b;
   }
+
   /// 0 = same colour, 1 = opposite.
   static double _jerseyColorDistance(ui.Color sample, ui.Color swatch) {
     final dr = sample.r - swatch.r;
@@ -1131,6 +1194,7 @@ class CaptionV2Controller extends ChangeNotifier {
 
   /// Frame-scan generation; bumped on frame change / full rescan.
   int _jerseyOcrToken = 0;
+
   /// Loupe-scan generation; a newer loupe position cancels the older one
   /// without touching the frame scan.
   int _loupeOcrToken = 0;
@@ -1288,6 +1352,8 @@ class CaptionV2Controller extends ChangeNotifier {
       for (final verb
           in verbDefinitionsByCategory[category] ?? const <EffectiveVerb>[]) {
         if (!seen.add(verb.key)) continue;
+        // Wrong game timing: typing it can't complete it into a chip.
+        if (!verb.fitsPhase(gamePhase)) continue;
         verbEntries.add(
           FirebarVerbCatalogEntry(
             key: verb.key,
@@ -1417,7 +1483,17 @@ class CaptionV2Controller extends ChangeNotifier {
         }
       }
     }
-    return results;
+    // Verbs that fit the game timing first; the rest show dimmed after.
+    final fit = [
+      for (final r in results)
+        if (verbFitsTiming(r.verbKey)) r
+    ];
+    if (fit.length == results.length) return results;
+    return [
+      ...fit,
+      for (final r in results)
+        if (!verbFitsTiming(r.verbKey)) r,
+    ];
   }
 
   List<FirebarResult> get firebarOrderedResults {
@@ -1524,6 +1600,99 @@ class CaptionV2Controller extends ChangeNotifier {
       firebarCanQuickSavePlayer ||
       firebarCanQuickSaveVerb ||
       firebarShowingDestinationOptions;
+
+  /// Players named in the caption on screen when the bar has no player of
+  /// its own (e.g. a caption saved earlier). Shown as chips so the bar says
+  /// who's in it; read-only, they don't change the caption.
+  List<FirebarResult> get firebarCaptionPlayers {
+    if (!searchOpen) return const [];
+    // Once anything is picked in the bar, the bar's own chips are the
+    // truth: names left in the old caption text don't come back as chips.
+    if (_firebarCommitted.isNotEmpty) return const [];
+    final text = displayedCaption;
+    if (text.trim().isEmpty) return const [];
+    final dismissed = _dismissedCaptionChips[currentPath] ?? const <String>{};
+    final hits = <(int, FirebarResult)>[];
+    void scan(List<Player> roster, bool isHome) {
+      for (final p in roster) {
+        final name = p.fullName.trim();
+        if (name.isEmpty) continue;
+        final at = text.indexOf(name);
+        if (at < 0) continue;
+        final r = FirebarResult.player(player: p, isHome: isHome);
+        if (dismissed.contains(r.key)) continue;
+        hits.add((at, r));
+      }
+    }
+
+    scan(homeRoster, true);
+    if (!singleTeamMode) scan(awayRoster, false);
+    hits.sort((a, b) => a.$1.compareTo(b.$1));
+    return [for (final h in hits) h.$2];
+  }
+
+  /// Caption-player chips closed with × on a frame whose caption keeps
+  /// that name (nothing left to rebuild the caption from).
+  final Map<String?, Set<String>> _dismissedCaptionChips = {};
+
+  /// × on a caption-player chip: the other players named in the caption
+  /// become the bar's picks, so the caption is rebuilt without this one.
+  /// With no one else to keep, the chip just closes for this frame.
+  void dropFirebarCaptionPlayer(FirebarResult drop) {
+    final keep = [
+      for (final r in firebarCaptionPlayers)
+        if (r.key != drop.key) r,
+    ];
+    if (keep.isEmpty) {
+      (_dismissedCaptionChips[currentPath] ??= <String>{}).add(drop.key);
+      notifyListeners();
+      return;
+    }
+    _pushFirebarUndoSnapshot();
+    _adoptFirebarCaptionPlayers(exceptKey: drop.key);
+    selectedPlayers.removeWhere(
+      (row) =>
+          row.isHome == drop.isHome && _samePlayer(row.player, drop.player!),
+    );
+    _syncPrimaryPlayer();
+    _syncPersonality();
+    _syncKeywords();
+    notifyListeners();
+  }
+
+  /// Turn the read-only caption-player chips into real chips, so editing
+  /// the bar (a new verb, Backspace, ×) keeps the players the caption
+  /// already names instead of wiping them.
+  void _adoptFirebarCaptionPlayers({String? exceptKey}) {
+    final players = firebarCaptionPlayers;
+    if (players.isEmpty) return;
+    var at = 0;
+    for (final r in players) {
+      if (r.key == exceptKey) continue;
+      if (_firebarCommitted.any((c) => c.key == r.key)) continue;
+      _firebarCommitted.insert(at++, r);
+      if (!isPlayerSelected(r.player!, isHome: r.isHome!)) {
+        selectedPlayers.add(RosterHit(player: r.player!, isHome: r.isHome!));
+      }
+    }
+    if (at == 0) return;
+    captionSelectionStarted = true;
+    manualCaptionOverride = null;
+    _syncPrimaryPlayer();
+    _syncPersonality();
+  }
+
+  /// A finished verb/name still held in the field (until Space) — drawn as
+  /// a chip so it doesn't read as loose text.
+  FirebarResult? get firebarHeldChip {
+    final line = _firebarLine;
+    if (line == null || line.tokens.length != 1 || line.trailingSpace) {
+      return null;
+    }
+    final t = line.tokens.single;
+    if (!t.completed || t.error || t.resolved == null) return null;
+    return _firebarResultFromMatch(t.resolved!);
+  }
 
   List<FirebarResult> get firebarCommitted =>
       List.unmodifiable(_firebarCommitted);
@@ -1652,11 +1821,10 @@ class CaptionV2Controller extends ChangeNotifier {
 
     final agency = agencyName.trim();
     if (agency.isNotEmpty) {
-      final fromIptc = (currentIptcMeta['IPTC:Credit'] ??
-              currentIptcMeta['Credit'] ??
-              '')
-          .trim()
-          .isNotEmpty;
+      final fromIptc =
+          (currentIptcMeta['IPTC:Credit'] ?? currentIptcMeta['Credit'] ?? '')
+              .trim()
+              .isNotEmpty;
       add(
         agency,
         fromIptc ? 'Photo IPTC · Credit' : 'Caption style · Agency',
@@ -1722,10 +1890,8 @@ class CaptionV2Controller extends ChangeNotifier {
               : _playerLead(captionTemplate))
           .replaceAll(RegExp(r'\s+'), ' ')
           .trim();
-      final subjectTip = subjectPlayers
-          .map(_playerProvenanceTip)
-          .toSet()
-          .join('\n');
+      final subjectTip =
+          subjectPlayers.map(_playerProvenanceTip).toSet().join('\n');
       add(
         lead,
         subjectTip.isEmpty ? 'Session · Team' : subjectTip,
@@ -1736,10 +1902,8 @@ class CaptionV2Controller extends ChangeNotifier {
             _formatPlayersWithTeam(opposingPlayers, captionTemplate)
                 .replaceAll(RegExp(r'\s+'), ' ')
                 .trim();
-        final opponentTip = opposingPlayers
-            .map(_playerProvenanceTip)
-            .toSet()
-            .join('\n');
+        final opponentTip =
+            opposingPlayers.map(_playerProvenanceTip).toSet().join('\n');
         add(opponents, opponentTip, background: nameFill);
       }
     }
@@ -1774,9 +1938,8 @@ class CaptionV2Controller extends ChangeNotifier {
         final def = verbDefinition(verb);
         final category = def?.category.trim() ?? '';
         final label = def?.label ?? verb;
-        final tip = category.isEmpty
-            ? 'Verb · $label'
-            : 'Verb · $category · $label';
+        final tip =
+            category.isEmpty ? 'Verb · $label' : 'Verb · $category · $label';
         final fill = verbFill;
         add(def?.singularPhrase ?? '', tip, background: fill);
         add(def?.pluralPhrase ?? '', tip, background: fill);
@@ -2433,6 +2596,15 @@ class CaptionV2Controller extends ChangeNotifier {
   int ftpJustSentCount = 0;
   DateTime? ftpJustSentAt;
 
+  /// Last file of the batch that just finished, for the desktop sent notice.
+  String? ftpJustSentPath;
+
+  /// How long the batch that just finished took.
+  Duration? ftpJustSentElapsed;
+
+  /// When the current FTP batch started (null when idle).
+  DateTime? _ftpSessionStartedAt;
+
   /// User stopped a send — gold pill until opened or another send starts.
   bool ftpStoppedPending = false;
   int ftpStoppedSent = 0;
@@ -2483,8 +2655,7 @@ class CaptionV2Controller extends ChangeNotifier {
   int get ftpBatchTotal => transmitting ? _ftpSessionTotal : 0;
 
   /// Paths still waiting behind the file on the wire.
-  List<String> get ftpQueuedPaths =>
-      [for (final job in _ftpWait) job.path];
+  List<String> get ftpQueuedPaths => [for (final job in _ftpWait) job.path];
 
   /// 1-based place of the file currently uploading.
   int get ftpBatchIndex {
@@ -2494,7 +2665,8 @@ class CaptionV2Controller extends ChangeNotifier {
     return shown.clamp(1, _ftpSessionTotal);
   }
 
-  FtpCancelToken? _ftpCancelToken;
+  /// One per upload in flight, so Stop cancels every parallel upload.
+  final Map<String, FtpCancelToken> _ftpCancelTokens = {};
   bool _ftpUserCancelled = false;
 
   /// Stop was pressed and the current upload is winding down.
@@ -2503,7 +2675,22 @@ class CaptionV2Controller extends ChangeNotifier {
   bool ftpUploadingPath(String? path) =>
       path != null && ftpActiveProgress.containsKey(path);
 
+  /// Waiting in the FTP queue (not uploading yet).
+  bool ftpQueuedPath(String path) => _ftpWait.any((job) => job.path == path);
+
+  /// Failed in the current or last FTP batch and not sent since.
+  bool ftpFailedPath(String path) =>
+      !sentImages.contains(path) &&
+      (_ftpSessionFailedPaths.contains(path) ||
+          ftpUnresolvedFailedPaths.contains(path));
+
   static const int ftpConcurrency = 1;
+
+  /// Tag → FTP sends this many photos at once.
+  static const int tagToFtpConcurrency = 2;
+
+  /// Uploads at once for the open FTP session (set when it starts).
+  int _ftpSessionConcurrency = ftpConcurrency;
   final List<_FtpSendJob> _ftpWait = [];
   bool _ftpDraining = false;
   bool _ftpSessionOpen = false;
@@ -2588,6 +2775,7 @@ class CaptionV2Controller extends ChangeNotifier {
     unawaited(_persistSaved());
     notifyListeners();
   }
+
   /// Apply classification / Freeform restore for the open frame.
   void _applyOpenFrameCaptionPolicy() {
     final path = currentPath;
@@ -2595,7 +2783,8 @@ class CaptionV2Controller extends ChangeNotifier {
     openedCaptionPaths.add(path);
 
     // In-memory draft (remembered clicks) wins over classification.
-    if (_restoreClicksOnOpen.contains(path) && _clicksByPath.containsKey(path)) {
+    if (_restoreClicksOnOpen.contains(path) &&
+        _clicksByPath.containsKey(path)) {
       return;
     }
 
@@ -2827,8 +3016,7 @@ class CaptionV2Controller extends ChangeNotifier {
   bool get _playersButtonIsGroup =>
       hasTeamPlayersSubject && teamSubjectKind != TeamSubjectKind.name;
 
-  bool get hasCaptionSubject =>
-      selectedPlayer != null || hasTeamPlayersSubject;
+  bool get hasCaptionSubject => selectedPlayer != null || hasTeamPlayersSubject;
 
   /// Team name used as a caption subject, e.g. "Toronto FC".
   String teamNameLabel({required bool isHome}) {
@@ -3064,8 +3252,7 @@ class CaptionV2Controller extends ChangeNotifier {
     final cls = currentCaptionClassOrNull;
     // Not classified yet — only empty when the file caption is empty too.
     if (cls == null) return originalCaption.trim().isEmpty;
-    return cls == CaptionFileClass.blank ||
-        cls == CaptionFileClass.boilerplate;
+    return cls == CaptionFileClass.blank || cls == CaptionFileClass.boilerplate;
   }
 
   /// Show the file's existing caption (FLO_SAVED verb / EXTERNAL).
@@ -3083,16 +3270,14 @@ class CaptionV2Controller extends ChangeNotifier {
       if (hasCaptionSubject) return false;
     }
     final cls = currentCaptionClassOrNull;
-    if (cls == CaptionFileClass.floSaved ||
-        cls == CaptionFileClass.external) {
+    if (cls == CaptionFileClass.floSaved || cls == CaptionFileClass.external) {
       return true;
     }
     // Before classify: still show whatever is on the file.
     if (cls == null && originalCaption.trim().isNotEmpty) return true;
     // Classify missed / blank, but IPTC still has text — show it.
     final path = currentPath;
-    final cached =
-        path == null ? '' : (fileCaptionByPath[path] ?? '').trim();
+    final cached = path == null ? '' : (fileCaptionByPath[path] ?? '').trim();
     if (cached.isNotEmpty && cls != CaptionFileClass.boilerplate) {
       return true;
     }
@@ -3583,11 +3768,22 @@ class CaptionV2Controller extends ChangeNotifier {
     // Verb Index ghost: preview the focused match / burst memory in the caption.
     // Never let that ghost replace an active pin — pin is the armed verb.
     final ghost = _verbIndexResolve(verbGhostPreview);
-    final pinHolds =
-        pinnedVerb != null && selectedVerb != null && selectedVerb == pinnedVerb;
+    final pinHolds = pinnedVerb != null &&
+        selectedVerb != null &&
+        selectedVerb == pinnedVerb;
+    // Burst memory only fills an empty verb: once you pick one (Firebar,
+    // click), the remembered verb must not write over it. A Verb Index
+    // hover still previews over the selection.
+    final burstGhost = ghost != null &&
+        burstMemoryVerb != null &&
+        _verbIndexResolve(burstMemoryVerb)?.key == ghost.key;
+    // No Verb Index on screen: nothing is being previewed, so a picked verb
+    // always wins (Firebar follows the same rules as a clicked caption).
+    final staleGhost = verbIndexPanelsShown == 0;
     final usingGhost = ghost != null &&
         !pinHolds &&
-        (selectedVerb == null || selectedVerb != ghost.key) &&
+        (selectedVerb == null ||
+            (selectedVerb != ghost.key && !burstGhost && !staleGhost)) &&
         customVerbPhrase.trim().isEmpty;
     late final String raw;
     if (!hasVerbSelection && !usingGhost) {
@@ -3725,21 +3921,7 @@ class CaptionV2Controller extends ChangeNotifier {
       body = '$editorsNoteText $body';
     }
 
-    CreditSampleAgency agency;
-    switch (territoryTemplate.wireStyle) {
-      case WireStyle.imagn:
-        agency = CreditSampleAgency.imagn;
-        break;
-      case WireStyle.ap:
-      case WireStyle.cp:
-        agency = CreditSampleAgency.ap;
-        break;
-      case WireStyle.getty:
-      case WireStyle.gettyInternational:
-      case WireStyle.custom:
-        agency = CreditSampleAgency.gettyImages;
-        break;
-    }
+    final agency = _sampleAgencyFor(territoryTemplate);
 
     CaptionSessionContext.update(
       captionBody: body,
@@ -3776,6 +3958,43 @@ class CaptionV2Controller extends ChangeNotifier {
       caption = CaptionTextNormalize.stripDiacritics(caption);
     }
     return caption;
+  }
+
+  static CreditSampleAgency _sampleAgencyFor(CaptionTemplate template) {
+    switch (template.wireStyle) {
+      case WireStyle.imagn:
+        return CreditSampleAgency.imagn;
+      case WireStyle.ap:
+      case WireStyle.cp:
+        return CreditSampleAgency.ap;
+      case WireStyle.getty:
+      case WireStyle.gettyInternational:
+      case WireStyle.custom:
+        return CreditSampleAgency.gettyImages;
+    }
+  }
+
+  /// The current caption template's fixed text around its live slot, for
+  /// drawing the dateline / venue / credit quieter than the live sentence.
+  /// Works for any template (wire presets and custom Structure formulas).
+  CaptionFrame? captionFrame() {
+    try {
+      final game = currentGameInfoForCaption();
+      final template = captionTemplateForGame(game);
+      return CaptionFrame.of(
+        template: template,
+        game: game,
+        sampleAgency: _sampleAgencyFor(template),
+        sport: sport,
+        gettyNbaeNote: GettyNoteVariant.applies(
+          enabled: gettyNoteIsNbae,
+          wire: template.wireStyle,
+          sport: sport,
+        ),
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Opponent + timing clause used when players are selected but no verb yet.
@@ -3859,7 +4078,8 @@ class CaptionV2Controller extends ChangeNotifier {
     }
     final allStaff = leadRows.every((r) => StaffLine.isStaffPlayer(r.player));
     if (allStaff) {
-      final subjectLead = _formatStaffRowsWithTeam(leadRows, template, teamName);
+      final subjectLead =
+          _formatStaffRowsWithTeam(leadRows, template, teamName);
       if ((preGame || postGame) && opposingPlayers.isNotEmpty) {
         final oppLead = _formatPlayersWithTeam(opposingPlayers, template);
         if (oppLead.isNotEmpty) return '$subjectLead and $oppLead';
@@ -3872,8 +4092,8 @@ class CaptionV2Controller extends ChangeNotifier {
     // Teammates chip: fold into the lead like another named pick
     // ("Matthews #34 and teammates of the Leafs"), not a trailing clause —
     // except Celebrates-a-Goal-style verbs, which keep "with …".
-    final foldTeammatesIntoLead = _captionIncludesTeammates &&
-        !_verbUsesLeadWithTeammates(selectedVerb);
+    final foldTeammatesIntoLead =
+        _captionIncludesTeammates && !_verbUsesLeadWithTeammates(selectedVerb);
     if (foldTeammatesIntoLead) {
       playerLabels.add('teammates');
     }
@@ -3954,11 +4174,12 @@ class CaptionV2Controller extends ChangeNotifier {
     final genericTeammates = _captionIncludesTeammates;
     // The Players / Teammates buttons stand in for two or more athletes.
     // Named pick + Teammates chip also reads as plural in the lead.
-    final plural = _playersButtonIsGroup
+    // Pre/Post with an opposing pick names both sides in the lead ("A … and
+    // B …"), so the verb agrees with both.
+    final bothSidesLead = (preGame || postGame) && opposingPlayers.isNotEmpty;
+    final plural = _playersButtonIsGroup || bothSidesLead
         ? true
-        : (withTeammates
-            ? false
-            : (subjects.length > 1 || genericTeammates));
+        : (withTeammates ? false : (subjects.length > 1 || genericTeammates));
     // Live captioning uses classic RBI / celebration controls. Authored
     // modifier phrases are edited in Admin → Verb authoring only for now.
     var action = CaptionV2CaptionDomain.actionCore(
@@ -4018,9 +4239,8 @@ class CaptionV2Controller extends ChangeNotifier {
     final namedOpponents = _namedOpponentsForCaption();
     final hasNamedOpposingPlayers = namedOpponents.isNotEmpty;
     final wantsOpponent = definition?.wantsOpponent ?? true;
-    final forceAgainstFallback = isTeammateTargetVerb &&
-        !hasTeammateRecipient &&
-        hasOpponentTeam;
+    final forceAgainstFallback =
+        isTeammateTargetVerb && !hasTeammateRecipient && hasOpponentTeam;
     // Only Passes-style recipient verbs drop the opposing-club clause.
     // Celebrates a Goal keeps "with teammates" AND "against the other team".
     final includeOpponent = hasOpponentTeam &&
@@ -4039,8 +4259,7 @@ class CaptionV2Controller extends ChangeNotifier {
       action = CaptionV2CaptionDomain.fillTheirTeam(action, opponentTarget);
     }
     // Pre/Post + players from both teams: names are in the lead; skip against.
-    final skipOpponentJoiner =
-        (preGame || postGame) && hasNamedOpposingPlayers;
+    final skipOpponentJoiner = (preGame || postGame) && hasNamedOpposingPlayers;
     if (includeOpponent && opponentTarget.isNotEmpty && !skipOpponentJoiner) {
       final lower = action.toLowerCase();
       final alreadyNamed = hasNamedOpposingPlayers &&
@@ -4112,21 +4331,20 @@ class CaptionV2Controller extends ChangeNotifier {
     final subjectIsHome = _captionSubjectIsHome;
     final namedOpponents = _namedOpponentsForCaption();
     final hasNamedOpposingPlayers = namedOpponents.isNotEmpty;
-    final opponentName = hasOpponentTeam
-        ? (subjectIsHome ? awayTeam : homeTeam).trim()
-        : '';
+    final opponentName =
+        hasOpponentTeam ? (subjectIsHome ? awayTeam : homeTeam).trim() : '';
     final opponentTarget = hasNamedOpposingPlayers
         ? namedOpponents
         : (opponentName.isEmpty ? '' : 'the $opponentName');
     // "leave the ice after their team won" keeps "their team" as English
     // (subjects' club), same as Post Game Win. Incomplete stand-ins like
     // "celebrate after their team" still fill with the opposing club.
-    final keepsTheirTeam = CaptionV2CaptionDomain.keepsAuthoredTheirTeam(action);
+    final keepsTheirTeam =
+        CaptionV2CaptionDomain.keepsAuthoredTheirTeam(action);
     if (!keepsTheirTeam) {
       action = CaptionV2CaptionDomain.fillTheirTeam(action, opponentTarget);
     }
-    final skipOpponentJoiner =
-        (preGame || postGame) && hasNamedOpposingPlayers;
+    final skipOpponentJoiner = (preGame || postGame) && hasNamedOpposingPlayers;
     if (opponentTarget.isNotEmpty && !skipOpponentJoiner) {
       final lower = action.toLowerCase();
       final alreadyNamed = hasNamedOpposingPlayers &&
@@ -4267,9 +4485,8 @@ class CaptionV2Controller extends ChangeNotifier {
     if (rows.every((r) => StaffLine.isStaffPlayer(r.player))) {
       return _formatStaffRowsWithTeam(rows, template, team);
     }
-    final labels = rows
-        .map((row) => _captionFragmentForRosterHit(row, template))
-        .toList();
+    final labels =
+        rows.map((row) => _captionFragmentForRosterHit(row, template)).toList();
     final names = _joinNames(labels);
     if (team.trim().isEmpty) return names;
     return '$names of the $team';
@@ -4281,9 +4498,8 @@ class CaptionV2Controller extends ChangeNotifier {
     CaptionTemplate template,
   ) {
     if (rows.isEmpty) return '';
-    final labels = rows
-        .map((row) => _captionFragmentForRosterHit(row, template))
-        .toList();
+    final labels =
+        rows.map((row) => _captionFragmentForRosterHit(row, template)).toList();
     return _joinNames(labels);
   }
 
@@ -4344,9 +4560,8 @@ class CaptionV2Controller extends ChangeNotifier {
     CaptionTemplate template,
     String team,
   ) {
-    final labels = rows
-        .map((row) => _staffCaptionFragment(row.player, template))
-        .toList();
+    final labels =
+        rows.map((row) => _staffCaptionFragment(row.player, template)).toList();
     final names = _joinNames(labels);
     if (team.trim().isEmpty) return names;
     // team-after / Getty: `head coach Jim Hiller of the Team`
@@ -4381,8 +4596,7 @@ class CaptionV2Controller extends ChangeNotifier {
     verbFontStep = (await _prefs!.getVerbFontStep())
         .clamp(verbFontStepMin, verbFontStepMax);
     verbIndexFontSize = await _prefs!.getVerbIndexFontSize();
-    verbIndexSortByCategory =
-        (await _prefs!.getVerbIndexSort()) == 'category';
+    verbIndexSortByCategory = (await _prefs!.getVerbIndexSort()) == 'category';
     verbIndexShowSuggestions = await _prefs!.getVerbIndexShowSuggestions();
     verbIndexFilterMode = VerbIndexFilterModeStorage.fromStorage(
       await _prefs!.getVerbIndexFilterMode(),
@@ -5613,6 +5827,8 @@ class CaptionV2Controller extends ChangeNotifier {
   Future<CardIngestResult?> ingestFromCard({
     CardIngestProgress? onProgress,
     bool forcePicker = false,
+    CardIngestReview? review,
+    bool alwaysReview = false,
   }) async {
     final folder = _openFolderPath;
     if (folder == null || folder.isEmpty) {
@@ -5624,6 +5840,105 @@ class CaptionV2Controller extends ChangeNotifier {
         error: 'Open a session folder before importing from a card',
       );
     }
+    return _runCardIngest(
+      folder: folder,
+      intoSession: true,
+      onProgress: onProgress,
+      forcePicker: forcePicker,
+      review: review,
+      alwaysReview: alwaysReview,
+    );
+  }
+
+  /// Why Tag → FTP can't send right now (no / incomplete FTP profile), or
+  /// null when the current profile is ready.
+  Future<String?> tagToFtpProblem() async {
+    final prefs = _prefs;
+    if (prefs == null) return 'Settings are still loading — try again';
+    final profileName = await prefs.getCurrentFtpProfile();
+    final profiles = await prefs.getFtpProfiles();
+    final profile = profileName == null ? null : profiles[profileName];
+    if (profile == null) {
+      return 'Set up an FTP profile first (Settings → FTP)';
+    }
+    final host = profile['host']?.toString() ?? '';
+    final user = profile['username']?.toString() ?? '';
+    final pass = profile['password']?.toString() ?? '';
+    if (host.isEmpty || user.isEmpty || pass.isEmpty) {
+      return 'The FTP profile "$profileName" is missing a host, user or password';
+    }
+    return null;
+  }
+
+  /// Tag → FTP: copy only locked (tagged) photos off the card into
+  /// [destFolder] — not the caption session — then FTP every new copy with
+  /// the current profile. Runs even when FTP mode is switched off.
+  ///
+  /// The card ledger lives in [destFolder], so running it again on the same
+  /// folder only copies and sends photos that are new since last time.
+  Future<CardIngestResult?> ingestTagsAndFtp({
+    required String destFolder,
+    bool forcePicker = false,
+    CardIngestReview? review,
+    bool alwaysReview = false,
+  }) async {
+    // The copy keeps going when the user switches apps (the FTP session
+    // takes its own hold once sending starts).
+    BackgroundTaskBridge.begin();
+    tagToFtpRunning = true;
+    tagToFtpLastResult = null;
+    tagToFtpLastFolder = destFolder;
+    try {
+      final result = await _runCardIngest(
+        folder: destFolder,
+        intoSession: p.equals(destFolder, _openFolderPath ?? ''),
+        forcePicker: forcePicker,
+        review: review,
+        alwaysReview: alwaysReview,
+      );
+      if (result == null || result.cancelled || result.error != null) {
+        return result;
+      }
+      tagToFtpLastResult = result;
+      tagToFtpLastFolder = destFolder;
+      if (result.copiedPaths.isNotEmpty) {
+        await _transmitPaths(
+          result.copiedPaths,
+          ignoreFtpMode: true,
+          concurrency: tagToFtpConcurrency,
+        );
+      }
+      return result;
+    } finally {
+      tagToFtpRunning = false;
+      BackgroundTaskBridge.end();
+      notifyListeners();
+    }
+  }
+
+  /// A Tag → FTP copy is under way (it carries on if the page is closed).
+  bool tagToFtpRunning = false;
+
+  /// Last Tag → FTP batch, so reopening the page shows its progress after
+  /// the user backed out while it was still sending.
+  CardIngestResult? tagToFtpLastResult;
+  String? tagToFtpLastFolder;
+
+  /// Resend Tag → FTP photos that failed (or were stopped) last batch.
+  Future<void> retryTagToFtp(List<String> paths) => _transmitPaths(
+        paths,
+        ignoreFtpMode: true,
+        concurrency: tagToFtpConcurrency,
+      );
+
+  Future<CardIngestResult?> _runCardIngest({
+    required String folder,
+    required bool intoSession,
+    CardIngestProgress? onProgress,
+    bool forcePicker = false,
+    CardIngestReview? review,
+    bool alwaysReview = false,
+  }) async {
     if (cardIngestBusy) return null;
 
     cardIngestBusy = true;
@@ -5639,6 +5954,8 @@ class CaptionV2Controller extends ChangeNotifier {
       final result = await CardIngestService.ingestAttachedCard(
         destFolder: folder,
         forcePicker: forcePicker,
+        review: review,
+        alwaysReview: alwaysReview,
         onCamera: (name) {
           cardIngestSourceName = name;
           cardIngestStatus = 'Reading locked photos on $name…';
@@ -5692,25 +6009,32 @@ class CaptionV2Controller extends ChangeNotifier {
         return result;
       }
 
-      for (final path in result.copiedPaths) {
-        cardIngestedImages.add(path);
-        try {
-          pickFlagsByPath[path] = await JpegPickFlagsReader.readFile(path);
-        } catch (_) {
-          pickFlagsByPath[path] = const JpegPickFlags(tagged: true);
+      if (intoSession) {
+        for (final path in result.copiedPaths) {
+          cardIngestedImages.add(path);
+          try {
+            pickFlagsByPath[path] = await JpegPickFlagsReader.readFile(path);
+          } catch (_) {
+            pickFlagsByPath[path] = const JpegPickFlags(tagged: true);
+          }
         }
       }
 
       // Folder watch / poll will pick up copies; nudge a scan so they appear now.
       if (result.copiedPaths.isNotEmpty) {
-        cardIngestLastCopied = List<String>.from(result.copiedPaths);
-        cardIngestUnseen = result.copied;
         cardIngestStatus =
             'Imported ${result.copied} locked photo${result.copied == 1 ? '' : 's'}';
-        await refreshOpenFolder();
+        if (intoSession) {
+          cardIngestLastCopied = List<String>.from(result.copiedPaths);
+          cardIngestUnseen = result.copied;
+          await refreshOpenFolder();
+        }
       } else if (result.matched == 0) {
         cardIngestStatus =
             'No locked photos on this card (${result.scanned} scanned)';
+      } else if (result.declined > 0) {
+        cardIngestStatus =
+            'Nothing new to import (${result.declined} declined)';
       } else {
         cardIngestStatus =
             'Nothing new to import (${result.matched} locked already in session)';
@@ -5773,7 +6097,8 @@ class CaptionV2Controller extends ChangeNotifier {
     sessionLoadProgress = next;
     final now = DateTime.now();
     final last = _sessionLoadNotifyAt;
-    if (last != null && now.difference(last) < const Duration(milliseconds: 100)) {
+    if (last != null &&
+        now.difference(last) < const Duration(milliseconds: 100)) {
       _sessionLoadNotifyTimer ??= Timer(const Duration(milliseconds: 100), () {
         _sessionLoadNotifyTimer = null;
         if (!sessionLoading) return;
@@ -5886,6 +6211,7 @@ class CaptionV2Controller extends ChangeNotifier {
       await _finishFolderMetadata(dirPath, generation);
       if (generation != _folderWatchGeneration) return;
       await _loadCaptionHistoryForFolder(dirPath);
+      await _loadCaptionStoryForFolder(dirPath);
       if (blockingLoad || startupLoad) {
         _setLoadStageFraction(1.0);
       }
@@ -6425,11 +6751,9 @@ class CaptionV2Controller extends ChangeNotifier {
           // Caption writes keep the original clock (-P) and only change
           // size. A new picture from Photo Mechanic changes the clock.
           // Reloading on size alone re-decodes every photo you just saved.
-          final mtimeChanged =
-              hadSig && _fileModifiedMs[path] != modifiedMs;
+          final mtimeChanged = hadSig && _fileModifiedMs[path] != modifiedMs;
           final sizeChanged = hadSig && _fileLength[path] != stat.size;
-          final pixelsChanged =
-              mtimeChanged || (announce && sizeChanged);
+          final pixelsChanged = mtimeChanged || (announce && sizeChanged);
           _rememberFileSig(path, stat);
           if (!pixelsChanged) continue;
           _imageContentStamp[path] = imageContentStamp(path) + 1;
@@ -6452,7 +6776,9 @@ class CaptionV2Controller extends ChangeNotifier {
       }
       if (announce) {
         statusMessage = added == 0
-            ? (removed == 0 ? 'Photos refreshed' : 'Removed $removed photo${removed == 1 ? '' : 's'}')
+            ? (removed == 0
+                ? 'Photos refreshed'
+                : 'Removed $removed photo${removed == 1 ? '' : 's'}')
             : 'Added $added photo${added == 1 ? '' : 's'}';
       }
     } catch (_) {
@@ -6460,7 +6786,8 @@ class CaptionV2Controller extends ChangeNotifier {
     } finally {
       _folderScanInFlight = false;
       if (announce) refreshingFolder = false;
-      if (announce || added > 0 || updated > 0 || removed > 0) notifyListeners();
+      if (announce || added > 0 || updated > 0 || removed > 0)
+        notifyListeners();
       if (_folderScanAgain) {
         _folderScanAgain = false;
         unawaited(_scanOpenFolder(announce: announce));
@@ -6963,7 +7290,8 @@ class CaptionV2Controller extends ChangeNotifier {
     var micro = 0;
     final sub = subSec?.trim() ?? '';
     if (sub.isNotEmpty && RegExp(r'^\d+$').hasMatch(sub)) {
-      final padded = (sub.length >= 6 ? sub.substring(0, 6) : sub.padRight(6, '0'));
+      final padded =
+          (sub.length >= 6 ? sub.substring(0, 6) : sub.padRight(6, '0'));
       micro = int.tryParse(padded) ?? 0;
     }
     return DateTime(
@@ -7210,6 +7538,7 @@ class CaptionV2Controller extends ChangeNotifier {
     _syncPrimaryPlayer();
     _dropTeammatesIfSubjectLeft();
     _syncKeywords();
+    if (removed) _restoreFloClicksAfterUnclick(player, isHome: isHome);
     if (advanceTab && autoAdvanceTabs && !removed && !hadVerb) {
       // Player first, no verb yet → Verbs tab (same order as desktop columns).
       columnFocus = 1;
@@ -7245,6 +7574,8 @@ class CaptionV2Controller extends ChangeNotifier {
     final path = currentPath;
     if (path == null) return;
     final key = _ocrPlayerKey(player, isHome: isHome);
+    _playerPickFrames.putIfAbsent(key, () => <String>{}).add(path);
+    _lastPickedPlayerKey = key;
     _recentPicks.removeWhere((p) => p.playerKey == key);
     _recentPicks.add(_RecentPick(
       playerKey: key,
@@ -7574,7 +7905,10 @@ class CaptionV2Controller extends ChangeNotifier {
     }
 
     final roster = isHome ? homeRoster : awayRoster;
-    final next = [for (final item in roster) if (!drop(item)) item];
+    final next = [
+      for (final item in roster)
+        if (!drop(item)) item
+    ];
     if (isHome) {
       homeRoster = next;
     } else {
@@ -8045,6 +8379,254 @@ class CaptionV2Controller extends ChangeNotifier {
     return _clicksByPath[path];
   }
 
+  /// Buttons behind [path]'s caption for the Story view: the live buttons on
+  /// the open picture, otherwise the clicks remembered when you left it.
+  /// Null when the caption wasn't built from buttons (typed, pasted text, or
+  /// captioned before this session).
+  CaptionClickSnapshot? storyClicksFor(String path) {
+    if (path == currentPath) {
+      if (manualCaptionOverride != null || showsFileCaption) {
+        return _clicksByPath[path] ?? _storyClicks[path];
+      }
+      final live = captionClicksForTransfer();
+      if (live != null && live.hasButtons) return live;
+    }
+    return _clicksByPath[path] ?? _storyClicks[path];
+  }
+
+  /// Timing tag of the caption being built now (the Pre / 1 / 2 / OT chip),
+  /// or null when the caption style leaves timing out.
+  String? get liveTimingTag {
+    final snap = _captionClicksSnapshot();
+    return snap == null ? null : timingTagFor(snap);
+  }
+
+  /// Verbs on this game's button-built captions: every verb used, and the
+  /// ones you used under timing tag [tag], most used first. Only counts
+  /// captions already made (not the one being built on the open photo).
+  ({Set<String> used, List<String> forTag}) verbUsageThisGame(
+    String? tag, {
+    int max = 4,
+  }) {
+    final used = <String>{};
+    final counts = <String, int>{};
+    final lastSeen = <String, int>{};
+    var order = 0;
+    for (final path in imagePaths) {
+      order++;
+      final clicks = _clicksByPath[path] ?? _storyClicks[path];
+      final verb = clicks?.verb;
+      if (clicks == null || verb == null || verb.isEmpty) continue;
+      used.add(verb);
+      if (tag != null && timingTagFor(clicks) == tag) {
+        counts[verb] = (counts[verb] ?? 0) + 1;
+        lastSeen[verb] = order;
+      }
+    }
+    final ranked = counts.keys.toList()
+      ..sort((a, b) {
+        final byCount = counts[b]!.compareTo(counts[a]!);
+        return byCount != 0 ? byCount : lastSeen[b]!.compareTo(lastSeen[a]!);
+      });
+    return (used: used, forTag: ranked.take(max).toList());
+  }
+
+  /// Short timing tag (PRE, 1ST, OT, Q2, 1H...) for a caption's buttons, or
+  /// null when the caption style leaves timing out. It repeats what the
+  /// caption says; it is never a guess at when the photo was taken.
+  String? timingTagFor(CaptionClickSnapshot clicks) {
+    if (!captionTemplate.includeTimingPhrase) return null;
+    if (clicks.preGame) return 'PRE';
+    if (clicks.postGame) return 'POST';
+    final half = clicks.timingHalf;
+    if (half == '1H' || half == '2H') return half;
+    final n = clicks.inning;
+    if (n == null || n <= 0) return null;
+    final s = sport.toLowerCase();
+    if (n > timingRegulationCount) {
+      switch (s) {
+        case 'soccer':
+          return 'ET';
+        case 'baseball':
+          return _ordinal(n).toUpperCase();
+        default:
+          return 'OT';
+      }
+    }
+    if (s == 'soccer') return n == 1 ? '1H' : '2H';
+    if (s == 'basketball' || s == 'wnba') return 'Q$n';
+    return _ordinal(n).toUpperCase();
+  }
+
+  static const _timingOrdinalWords = {
+    'first': 1,
+    'second': 2,
+    'third': 3,
+    'fourth': 4,
+    'fifth': 5,
+    'sixth': 6,
+    'seventh': 7,
+    'eighth': 8,
+    'ninth': 9,
+    'tenth': 10,
+    'eleventh': 11,
+    'twelfth': 12,
+  };
+
+  static final _timingUnitPattern = RegExp(
+    r'\b(?:during|in) the (first|second|third|fourth|fifth|sixth|seventh|'
+    r'eighth|ninth|tenth|eleventh|twelfth|\d{1,2}(?:st|nd|rd|th)) '
+    r'(period|quarter|inning|half)\b',
+  );
+
+  /// Timing tag read from a caption's own wording ("before the game",
+  /// "during the third period", "during overtime"). Null when the caption
+  /// doesn't say.
+  String? timingTagFromCaptionText(String text) {
+    final t = text.toLowerCase();
+    if (t.isEmpty) return null;
+    if (t.contains('before the game')) return 'PRE';
+    if (t.contains('after the game')) return 'POST';
+    if (t.contains('during overtime') || t.contains('in overtime')) {
+      return 'OT';
+    }
+    if (t.contains('during extra time')) return 'ET';
+    final m = _timingUnitPattern.firstMatch(t);
+    if (m == null) return null;
+    final word = m.group(1)!;
+    final n = _timingOrdinalWords[word] ??
+        int.tryParse(word.replaceAll(RegExp(r'[a-z]'), ''));
+    if (n == null || n <= 0) return null;
+    switch (m.group(2)) {
+      case 'half':
+        return n == 1 ? '1H' : '2H';
+      case 'quarter':
+        return 'Q$n';
+      default:
+        return _ordinal(n).toUpperCase();
+    }
+  }
+
+  /// The game timing [path]'s caption states: from the buttons that built it
+  /// when known, otherwise from the caption text saved in the file.
+  String? photoTimingTag(String path) {
+    final clicks = storyClicksFor(path);
+    if (clicks != null && clicks.hasButtons) {
+      final tag = timingTagFor(clicks);
+      if (tag != null) return tag;
+    }
+    final text = fileCaptionByPath[path];
+    if (text == null || text.trim().isEmpty) return null;
+    return timingTagFromCaptionText(text);
+  }
+
+  /// Where a timing tag falls in a game: PRE first, POST last, periods,
+  /// quarters, halves and innings by number, overtime after regulation.
+  static int _timingRank(String tag) {
+    switch (tag) {
+      case 'PRE':
+        return 0;
+      case 'POST':
+        return 100000;
+      case 'OT':
+      case 'ET':
+        return 10000;
+      case '1H':
+        return 1;
+      case '2H':
+        return 2;
+    }
+    final n = int.tryParse(tag.replaceAll(RegExp(r'[^0-9]'), ''));
+    return n ?? 5000;
+  }
+
+  /// Timing tags of photos in shooting order, bent into game order: a game
+  /// never goes back a period, so a stray caption (a 3rd among 2nds, or two
+  /// cameras whose clocks disagree) is outvoted by the photos around it
+  /// instead of splitting the run into slivers. Keeps as many captions'
+  /// own timing as possible; untagged photos stay null.
+  static List<String?> monotoneTimingTags(List<String?> tags) {
+    final idx = <int>[
+      for (var i = 0; i < tags.length; i++)
+        if (tags[i] != null) i,
+    ];
+    if (idx.length < 2) return tags;
+    final levels = {for (final i in idx) tags[i]!}.toList()
+      ..sort((a, b) => _timingRank(a).compareTo(_timingRank(b)));
+    final k = levels.length;
+    if (k < 2) return tags;
+    final own = [for (final i in idx) levels.indexOf(tags[i]!)];
+    final m = idx.length;
+    // best[j][l]: fewest overruled captions for the first j+1 tagged photos
+    // with photo j placed in level l.
+    final best = List.generate(m, (_) => List<int>.filled(k, 0));
+    for (var l = 0; l < k; l++) {
+      best[0][l] = own[0] == l ? 0 : 1;
+    }
+    for (var j = 1; j < m; j++) {
+      var runMin = 1 << 30;
+      for (var l = 0; l < k; l++) {
+        runMin = math.min(runMin, best[j - 1][l]);
+        best[j][l] = runMin + (own[j] == l ? 0 : 1);
+      }
+    }
+    // Walk back, preferring each photo's own tag, then the nearest level.
+    final out = List<String?>.of(tags);
+    var cap = k - 1;
+    for (var j = m - 1; j >= 0; j--) {
+      var pick = -1;
+      for (var l = cap; l >= 0; l--) {
+        if (pick < 0 ||
+            best[j][l] < best[j][pick] ||
+            (best[j][l] == best[j][pick] && l == own[j])) {
+          pick = l;
+        }
+      }
+      out[idx[j]] = levels[pick];
+      cap = pick;
+    }
+    return out;
+  }
+
+  /// Photos whose caption states a game timing that can't be right where
+  /// they were shot (a 3rd-period caption between 2nd-period ones), mapped
+  /// to the timing the photos around them agree on.
+  Map<String, String> timingOrderConflicts() {
+    if (!captionTemplate.includeTimingPhrase) return const {};
+    final timed = [
+      for (final path in imagePaths)
+        if (captureByPath[path] != null) path,
+    ]..sort((a, b) => captureByPath[a]!.compareTo(captureByPath[b]!));
+    final own = [for (final path in timed) photoTimingTag(path)];
+    final fixed = monotoneTimingTags(own);
+    return {
+      for (var i = 0; i < timed.length; i++)
+        if (own[i] != null && own[i] != fixed[i]) timed[i]: fixed[i]!,
+    };
+  }
+
+  /// "3rd period" style words for a timing tag, for messages.
+  String timingTagWords(String tag) {
+    switch (tag) {
+      case 'PRE':
+        return 'pre-game';
+      case 'POST':
+        return 'post-game';
+      case 'OT':
+        return 'overtime';
+      case 'ET':
+        return 'extra time';
+      case '1H':
+        return '1st half';
+      case '2H':
+        return '2nd half';
+    }
+    if (tag.startsWith('Q'))
+      return '${_ordinal(int.tryParse(tag.substring(1)) ?? 0)} quarter';
+    final unit = timingUnitTitle.toLowerCase();
+    return '${tag.toLowerCase()} ${unit == 'qtr' ? 'quarter' : unit}';
+  }
+
   /// Remember [clicks] on each pasted picture. A null snapshot clears them so
   /// a text-only paste does not resurrect old buttons.
   void rememberClicks(Iterable<String> paths, CaptionClickSnapshot? clicks) {
@@ -8085,6 +8667,98 @@ class CaptionV2Controller extends ChangeNotifier {
     }
     _clicksByPath[path] = clicks;
     _restoreClicksOnOpen.add(path);
+  }
+
+  /// Unclicking took the frame back to its file caption. When FloFile wrote
+  /// that caption, press the buttons it was saved with so the board matches
+  /// the words again. Never guesses: the buttons must rebuild exactly the
+  /// file's caption, otherwise nothing changes.
+  void _restoreFloClicksAfterUnclick(Player removed, {required bool isHome}) {
+    final path = currentPath;
+    if (path == null || !showsFileCaption) return;
+    if (currentCaptionClassOrNull != CaptionFileClass.floSaved) return;
+    final clicks = _storyClicks[path] ?? _clicksByPath[path];
+    if (clicks == null || !clicks.hasButtons) return;
+    // Unclicking one of the saved buttons themselves means "take this off",
+    // not "put it back".
+    final removedId = removed.playerId?.trim() ?? '';
+    final removedJersey = removed.jerseyNumber?.trim() ?? '';
+    final removedSaved = clicks.players.any((row) {
+      if (row.isHome != isHome) return false;
+      final id = row.playerId?.trim() ?? '';
+      if (id.isNotEmpty && removedId.isNotEmpty) return id == removedId;
+      return row.fullName.trim() == removed.fullName.trim() &&
+          (row.jerseyNumber?.trim() ?? '') == removedJersey;
+    });
+    if (removedSaved) return;
+
+    String loose(String v) => v.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final fileCaption = loose(displayedCaption);
+    if (fileCaption.isEmpty) return;
+
+    final before = (
+      players: List<RosterHit>.from(selectedPlayers),
+      selectedPlayer: selectedPlayer,
+      selectedIsHome: selectedIsHome,
+      teamPlayersIsHome: teamPlayersIsHome,
+      teamSubjectKind: teamSubjectKind,
+      opposingTeamPlayersIsHome: opposingTeamPlayersIsHome,
+      opposingTeamSubjectKind: opposingTeamSubjectKind,
+      withTeammatesIsHome: withTeammatesIsHome,
+      selectedVerb: selectedVerb,
+      customVerbPhrase: customVerbPhrase,
+      lastCustomVerbPhrase: lastCustomVerbPhrase,
+      celebrationType: celebrationType,
+      modifiers: Map<String, String?>.from(verbModifierSelections),
+      rbi: rbi,
+      selectedBase: selectedBase,
+      verbCategory: verbCategory,
+      preGame: preGame,
+      postGame: postGame,
+      inning: inning,
+      timingHalf: timingHalf,
+      manualCaptionOverride: manualCaptionOverride,
+      captionSelectionStarted: captionSelectionStarted,
+    );
+
+    final applied = applyCaptionClicks(clicks, syncFirebarVerbs: false);
+    if (applied &&
+        !showsFileCaption &&
+        loose(buildCaptionSentence()) == fileCaption) {
+      return;
+    }
+
+    // Buttons don't rebuild the file's words: put everything back as it was.
+    selectedPlayers
+      ..clear()
+      ..addAll(before.players);
+    selectedPlayer = before.selectedPlayer;
+    selectedIsHome = before.selectedIsHome;
+    teamPlayersIsHome = before.teamPlayersIsHome;
+    teamSubjectKind = before.teamSubjectKind;
+    opposingTeamPlayersIsHome = before.opposingTeamPlayersIsHome;
+    opposingTeamSubjectKind = before.opposingTeamSubjectKind;
+    withTeammatesIsHome = before.withTeammatesIsHome;
+    selectedVerb = before.selectedVerb;
+    customVerbPhrase = before.customVerbPhrase;
+    lastCustomVerbPhrase = before.lastCustomVerbPhrase;
+    celebrationType = before.celebrationType;
+    verbModifierSelections
+      ..clear()
+      ..addAll(before.modifiers);
+    rbi = before.rbi;
+    selectedBase = before.selectedBase;
+    verbCategory = before.verbCategory;
+    preGame = before.preGame;
+    postGame = before.postGame;
+    inning = before.inning;
+    timingHalf = before.timingHalf;
+    manualCaptionOverride = before.manualCaptionOverride;
+    captionSelectionStarted = before.captionSelectionStarted;
+    _syncPrimaryPlayer();
+    _syncFirebarToSelection(includeVerbs: false);
+    _syncKeywords();
+    _syncPersonality();
   }
 
   void _restoreRememberedClicks() {
@@ -8526,8 +9200,39 @@ class CaptionV2Controller extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Pre / During / Post from the period picker.
+  GamePhase get gamePhase =>
+      preGame ? GamePhase.pre : (postGame ? GamePhase.post : GamePhase.live);
+
+  /// False when [verb] is a catalog verb that can't be used at the current
+  /// game timing (shown dimmed, can't be picked). Unknown text is allowed.
+  bool verbFitsTiming(String? verb) {
+    if (verb == null) return true;
+    final def = verbDefinition(verb) ?? _verbIndexResolve(verb);
+    return def == null || def.fitsPhase(gamePhase);
+  }
+
+  /// "Scores can't be used Pre-game — change the game timing first."
+  String verbTimingBlockedMessage(String verb) {
+    final def = verbDefinition(verb) ?? _verbIndexResolve(verb);
+    final label = def?.label ?? verb;
+    final when = switch (gamePhase) {
+      GamePhase.pre => 'before the game',
+      GamePhase.live => 'during play',
+      GamePhase.post => 'after the game',
+    };
+    final fits =
+        def == null ? '' : ' (${VerbGameTiming.describe(def.gameTiming)})';
+    return '$label can\'t be used $when$fits. Change the game timing first.';
+  }
+
   void selectVerb(String verb) {
     if (consumePinModeVerb(verb)) return;
+    if (!verbFitsTiming(verb)) {
+      statusMessage = verbTimingBlockedMessage(verb);
+      notifyListeners();
+      return;
+    }
     captionSelectionStarted = true;
     if (statusMessage == incompleteCaptionWarning ||
         statusMessage == missingPhotographerWarning) {
@@ -9319,7 +10024,8 @@ class CaptionV2Controller extends ChangeNotifier {
   /// Paint [bundle] on the caption verb list before prefs finish writing.
   void showVerbBundle(Map<String, dynamic> bundle) {
     _verbPreviewToken++;
-    _verbCatalog = EffectiveVerbRepository.fromBundle(sport: sport, bundle: bundle);
+    _verbCatalog =
+        EffectiveVerbRepository.fromBundle(sport: sport, bundle: bundle);
     if (!_verbCatalog.verbsByCategory.containsKey(verbCategory)) {
       verbCategory = _verbCatalog.categoryOrder.isEmpty
           ? null
@@ -10019,6 +10725,18 @@ class CaptionV2Controller extends ChangeNotifier {
       }
     }
 
+    _adoptFirebarCaptionPlayers();
+    // A finished verb/name is waiting in the field for Space. Typing a
+    // digit right after it starts a new word (a jersey #) instead of
+    // gluing onto the finished one and losing it.
+    if (firebarHeldChip != null) {
+      final prev = searchQuery;
+      if (q.length > prev.length &&
+          q.startsWith(prev) &&
+          RegExp(r'^\d').hasMatch(q.substring(prev.length))) {
+        q = '$prev ${q.substring(prev.length)}';
+      }
+    }
     final engine = _firebarShorthandEngine();
     final line = engine.parse(
       q,
@@ -10074,6 +10792,7 @@ class CaptionV2Controller extends ChangeNotifier {
       }
     }
     if (completed.isEmpty) return;
+    _adoptFirebarCaptionPlayers();
 
     var added = false;
     for (final token in completed) {
@@ -10207,7 +10926,7 @@ class CaptionV2Controller extends ChangeNotifier {
   bool backspaceFirebarShorthand() {
     final line = _firebarLine;
     if ((line == null || line.tokens.isEmpty) && searchQuery.isEmpty) {
-      if (_firebarCommitted.isEmpty) return false;
+      if (_firebarCommitted.isEmpty) return _dropLastCaptionPlayer();
       removeLastFirebarChip();
       return true;
     }
@@ -10536,6 +11255,25 @@ class CaptionV2Controller extends ChangeNotifier {
     ];
   }
 
+  /// Plain 1–6 can pick a pop-up row: the word being typed is letters
+  /// (digits can't be part of it), or it's a jersey # every match wears
+  /// exactly (no longer number left to type).
+  bool get firebarMenuDigitPicks {
+    if (!firebarMenuOpen) return false;
+    final token = _firebarLine?.activeToken;
+    if (token == null) return false;
+    final typed = token.typed.trim();
+    if (typed.isEmpty) return false;
+    if (!RegExp(r'^\d+$').hasMatch(typed)) return true;
+    final results = firebarMenuResults;
+    return results.isNotEmpty &&
+        results.every(
+          (r) =>
+              r.kind == FirebarResultKind.player &&
+              (r.player?.jerseyNumber ?? '').trim() == typed,
+        );
+  }
+
   FirebarResult? get firebarMenuSelection {
     final results = firebarMenuResults;
     if (results.isEmpty) return null;
@@ -10580,8 +11318,7 @@ class CaptionV2Controller extends ChangeNotifier {
   }
 
   static String? _finishUniqueWord(String typed, String label) {
-    if (label.isEmpty ||
-        !label.toLowerCase().startsWith(typed.toLowerCase())) {
+    if (label.isEmpty || !label.toLowerCase().startsWith(typed.toLowerCase())) {
       return null;
     }
     final rest = label.substring(typed.length);
@@ -10641,6 +11378,10 @@ class CaptionV2Controller extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Whether a Firebar directory entry is already on the line.
+  bool isFirebarResultPicked(FirebarResult result) =>
+      _isFirebarPlayerAlreadyPicked(result);
+
   /// Mirror completed Firebar tokens onto the live caption selection so the
   /// first picked/typed player starts writing the caption like a roster click.
   void _syncCaptionFromFirebarLine(FirebarShorthandLine line) {
@@ -10685,12 +11426,32 @@ class CaptionV2Controller extends ChangeNotifier {
     _firebarLine = line;
     searchQuery = line.displayLine;
 
+    // Chips already in the bar: Return adds the finished words as more
+    // chips instead of replacing the whole selection with just this line.
+    if (_firebarCommitted.isNotEmpty &&
+        line.tokens.isNotEmpty &&
+        line.tokens.every(
+          (t) => t.completed && !t.error && t.resolved != null,
+        )) {
+      final picks = [
+        for (final t in line.tokens) _firebarResultFromMatch(t.resolved!),
+      ];
+      searchQuery = '';
+      _firebarLine = null;
+      _firebarSuppressCompleteTyped = null;
+      for (var i = 0; i < picks.length; i++) {
+        commitFirebarResult(picks[i], recordUndo: i == 0);
+      }
+      _syncCaptionFromFirebarChips();
+      notifyListeners();
+      return true;
+    }
+
     if (!line.preview.canApply) {
       // Shared jersey # → ask H / V in the Firebar instead of lecturing.
       if (beginFirebarJerseySidePromptIfNeeded()) return false;
       final reason = line.preview.errorReason;
-      firebarApplyError =
-          (reason != null && reason.isNotEmpty) ? reason : null;
+      firebarApplyError = (reason != null && reason.isNotEmpty) ? reason : null;
       firebarMenuIndex = 0;
       notifyListeners();
       return false;
@@ -10756,16 +11517,26 @@ class CaptionV2Controller extends ChangeNotifier {
   /// First Backspace on an empty field outlines the last chip. The next one
   /// removes it.
   void backspaceFirebarChip() {
-    if (searchQuery.isNotEmpty || _firebarCommitted.isEmpty) return;
-    if (firebarChipCursor >= 0 &&
-        firebarChipCursor < _firebarCommitted.length) {
-      final chip = _firebarCommitted[firebarChipCursor];
-      firebarChipCursor = -1;
-      removeFirebarChip(chip);
+    if (searchQuery.isNotEmpty) return;
+    if (_firebarCommitted.isEmpty) {
+      _dropLastCaptionPlayer();
       return;
     }
-    firebarChipCursor = _firebarCommitted.length - 1;
-    notifyListeners();
+    final i =
+        firebarChipCursor >= 0 && firebarChipCursor < _firebarCommitted.length
+            ? firebarChipCursor
+            : _firebarCommitted.length - 1;
+    firebarChipCursor = -1;
+    removeFirebarChip(_firebarCommitted[i]);
+  }
+
+  /// Backspace with nothing committed: drop the last chip read from the
+  /// saved caption. Returns false when there is none.
+  bool _dropLastCaptionPlayer() {
+    final players = firebarCaptionPlayers;
+    if (players.isEmpty) return false;
+    dropFirebarCaptionPlayer(players.last);
+    return true;
   }
 
   /// Highlight a committed chip (click).
@@ -11027,7 +11798,14 @@ class CaptionV2Controller extends ChangeNotifier {
   }) {
     // Don't re-add a player who's already on the caption / chips.
     if (_isFirebarPlayerAlreadyPicked(result)) return;
+    if (result.kind == FirebarResultKind.verb &&
+        !verbFitsTiming(result.verbKey)) {
+      statusMessage = verbTimingBlockedMessage(result.verbKey!);
+      notifyListeners();
+      return;
+    }
     if (recordUndo) _pushFirebarUndoSnapshot();
+    _adoptFirebarCaptionPlayers();
     captionSelectionStarted = true;
     manualCaptionOverride = null;
     if (result.kind == FirebarResultKind.player) {
@@ -11184,6 +11962,11 @@ class CaptionV2Controller extends ChangeNotifier {
       _clearFirebarVerbPreview();
       return;
     } else {
+      _clearFirebarVerbPreview();
+      return;
+    }
+    // Wrong game timing: never preview it into the caption.
+    if (!verbFitsTiming(verb)) {
       _clearFirebarVerbPreview();
       return;
     }
@@ -12641,10 +13424,11 @@ class CaptionV2Controller extends ChangeNotifier {
           ? 999
           : (existing.matchKind == JerseyOcrMatchKind.jersey
               ? 0
-              : 10 + _ocrPlayerNameScore(
-                  existing.player,
-                  _normalizeFirebarText(existing.matchedText),
-                ));
+              : 10 +
+                  _ocrPlayerNameScore(
+                    existing.player,
+                    _normalizeFirebarText(existing.matchedText),
+                  ));
       final conf = (hit.confidence +
               confidenceBoost +
               hitSpatialBoost(hit) +
@@ -12750,8 +13534,7 @@ class CaptionV2Controller extends ChangeNotifier {
         // Frame and loupe hits now live in one list, so this is per hit.
         final focused = hit.region == 'loupe';
         final aspect = hit.height > 0.0001 ? hit.width / hit.height : 1.0;
-        final compactNumber =
-            focused || hit.height <= 0.004 || aspect <= 2.6;
+        final compactNumber = focused || hit.height <= 0.004 || aspect <= 2.6;
         final isJerseyToken = compactNumber &&
             jerseyKey != null &&
             RegExp(r'^\d{1,2}$').hasMatch(jerseyKey);
@@ -12810,7 +13593,8 @@ class CaptionV2Controller extends ChangeNotifier {
       if (existing == null) continue;
       final near = boxesAreNear(jerseyHitsByPlayer[key], nameHitsByPlayer[key]);
       bestByPlayerKey[key] = existing.copyWith(
-        confidence: (existing.confidence + (near ? 0.22 : 0.14)).clamp(0.0, 1.0),
+        confidence:
+            (existing.confidence + (near ? 0.22 : 0.14)).clamp(0.0, 1.0),
         confirmed: true,
       );
     }
@@ -12874,7 +13658,8 @@ class CaptionV2Controller extends ChangeNotifier {
     // A lone "B" that shares its box with "B Be" is the logo, not jersey 8.
     bestByPlayerKey.removeWhere((_, suggestion) {
       if (suggestion.matchKind != JerseyOcrMatchKind.jersey) return false;
-      final text = suggestion.matchedText.replaceFirst(RegExp(r'^#+'), '').trim();
+      final text =
+          suggestion.matchedText.replaceFirst(RegExp(r'^#+'), '').trim();
       if (text.length != 1 || RegExp(r'^\d$').hasMatch(text)) return false;
       final box = suggestion.box;
       if (box == null) return false;
@@ -12976,9 +13761,8 @@ class CaptionV2Controller extends ChangeNotifier {
     if (a == null || b == null) return false;
     final left = a.x > b.x ? a.x : b.x;
     final bottom = a.y > b.y ? a.y : b.y;
-    final right = (a.x + a.width) < (b.x + b.width)
-        ? (a.x + a.width)
-        : (b.x + b.width);
+    final right =
+        (a.x + a.width) < (b.x + b.width) ? (a.x + a.width) : (b.x + b.width);
     final top = (a.y + a.height) < (b.y + b.height)
         ? (a.y + a.height)
         : (b.y + b.height);
@@ -12986,10 +13770,14 @@ class CaptionV2Controller extends ChangeNotifier {
       // Not touching — still "same spot" if one center sits inside the other.
       final acx = a.x + a.width / 2, acy = a.y + a.height / 2;
       final bcx = b.x + b.width / 2, bcy = b.y + b.height / 2;
-      final aInB = acx >= b.x && acx <= b.x + b.width &&
-          acy >= b.y && acy <= b.y + b.height;
-      final bInA = bcx >= a.x && bcx <= a.x + a.width &&
-          bcy >= a.y && bcy <= a.y + a.height;
+      final aInB = acx >= b.x &&
+          acx <= b.x + b.width &&
+          acy >= b.y &&
+          acy <= b.y + b.height;
+      final bInA = bcx >= a.x &&
+          bcx <= a.x + a.width &&
+          bcy >= a.y &&
+          bcy <= a.y + a.height;
       return aInB || bInA;
     }
     final inter = (right - left) * (top - bottom);
@@ -13028,9 +13816,7 @@ class CaptionV2Controller extends ChangeNotifier {
     if (q.startsWith(last) && last.length >= 4) return 5;
 
     // Truncation / dropped first letter — token must still be a big chunk.
-    if (last.contains(q) &&
-        q.length >= 4 &&
-        q.length * 2 >= last.length) {
+    if (last.contains(q) && q.length >= 4 && q.length * 2 >= last.length) {
       return 8;
     }
     if (q.contains(last) && last.length >= 4) return 5;
@@ -13187,8 +13973,7 @@ class CaptionV2Controller extends ChangeNotifier {
         notifyListeners();
         return;
       }
-      statusMessage =
-          'Writing IPTC template to ${imagePaths.length} images…';
+      statusMessage = 'Writing IPTC template to ${imagePaths.length} images…';
       notifyListeners();
       final fillGaps = await _prefs!.getIptcFillGapsOnly();
       var i = 0;
@@ -13566,7 +14351,8 @@ class CaptionV2Controller extends ChangeNotifier {
     }
   }
 
-  Future<List<_SerialPrompt>> _unknownSerialsForPaths(List<String> paths) async {
+  Future<List<_SerialPrompt>> _unknownSerialsForPaths(
+      List<String> paths) async {
     final camera = CameraSerialService.instance;
     await camera.initialize();
     final ordered = <_SerialPrompt>[];
@@ -13675,7 +14461,8 @@ class CaptionV2Controller extends ChangeNotifier {
     final trimmed = serial.trim();
     final key = _serialPromptKey(trimmed);
     if (_serialBylinesHandled.contains(key)) return;
-    if (_serialBylinesQueue.any((queued) => _serialPromptKey(queued.serial) == key)) {
+    if (_serialBylinesQueue
+        .any((queued) => _serialPromptKey(queued.serial) == key)) {
       return;
     }
     _serialBylinesQueue.add(
@@ -13746,7 +14533,8 @@ class CaptionV2Controller extends ChangeNotifier {
     }
     final path = currentPath;
     if (path != null) {
-      _serialBylinesPromptDismissed.add('$path|${serial.isEmpty ? '_' : serial}');
+      _serialBylinesPromptDismissed
+          .add('$path|${serial.isEmpty ? '_' : serial}');
     }
     _serialBylinesHandled.add(_serialPromptKey(serial));
     _popSerialPrompt();
@@ -13964,6 +14752,7 @@ class CaptionV2Controller extends ChangeNotifier {
       if (loaded == null || loaded.isEmpty) {
         final pixels = await _encodedPixelSize(path);
         if (gen != _iptcLoadGen) return;
+        _iptcLoadedPath = path;
         currentIptcMeta = pixels == null
             ? {}
             : {
@@ -13984,6 +14773,7 @@ class CaptionV2Controller extends ChangeNotifier {
         final s = _stringFromMeta(value);
         if (s != null) meta[key.toString()] = s;
       });
+      _iptcLoadedPath = path;
       currentIptcMeta = meta;
       final pixels = await _encodedPixelSize(path);
       if (gen != _iptcLoadGen) return;
@@ -14078,6 +14868,7 @@ class CaptionV2Controller extends ChangeNotifier {
       }
     } catch (_) {
       if (gen != _iptcLoadGen) return;
+      _iptcLoadedPath = path;
       currentIptcMeta = {};
       photographerName = '';
       agencyName = '';
@@ -14139,8 +14930,7 @@ class CaptionV2Controller extends ChangeNotifier {
       return false;
     }
     final keepFirebar = searchOpen;
-    final result =
-        await savePaths(targets, allowIncomplete: allowIncomplete);
+    final result = await savePaths(targets, allowIncomplete: allowIncomplete);
     if (result.anySucceeded) {
       if (cardIngestUnseen > 0) {
         cardIngestUnseen = 0;
@@ -14155,9 +14945,7 @@ class CaptionV2Controller extends ChangeNotifier {
 
   /// True when a player/team is selected but no verb — incomplete caption.
   bool get hasIncompleteCaptionSelection =>
-      hasCaptionSubject &&
-      !hasVerbSelection &&
-      manualCaptionOverride == null;
+      hasCaptionSubject && !hasVerbSelection && manualCaptionOverride == null;
 
   /// True when a generated caption's byline would fall back to "Photographer".
   ///
@@ -14170,8 +14958,7 @@ class CaptionV2Controller extends ChangeNotifier {
     return photographerNameFromMetadata(currentIptcMeta).isEmpty;
   }
 
-  static const String incompleteCaptionWarning =
-      'Pick an action before saving';
+  static const String incompleteCaptionWarning = 'Pick an action before saving';
 
   static const String missingPhotographerWarning =
       'No photographer name — set Creator in the template or IPTC';
@@ -14342,9 +15129,8 @@ class CaptionV2Controller extends ChangeNotifier {
       } else if (shouldWriteValues) {
         final written =
             (values['IPTC:Caption-Abstract'] ?? displayedCaption).trim();
-        final hash = written.isEmpty
-            ? ''
-            : CaptionFileClassifiers.sha1Exact(written);
+        final hash =
+            written.isEmpty ? '' : CaptionFileClassifiers.sha1Exact(written);
         final mode = freeformMode
             ? FloCaptionMark.modeFreeform
             : FloCaptionMark.modeVerb;
@@ -14353,14 +15139,10 @@ class CaptionV2Controller extends ChangeNotifier {
           captioned: wroteCaption,
           captionHash: wroteCaption ? hash : null,
           captionMode: wroteCaption ? mode : null,
-          captionLead: wroteCaption &&
-                  freeformMode &&
-                  !freeformFrozen
+          captionLead: wroteCaption && freeformMode && !freeformFrozen
               ? freeformLead
               : (wroteCaption ? '' : null),
-          captionPeriod: wroteCaption &&
-                  freeformMode &&
-                  !freeformFrozen
+          captionPeriod: wroteCaption && freeformMode && !freeformFrozen
               ? freeformPeriodToken()
               : (wroteCaption ? '' : null),
           clearFreeformFields:
@@ -14444,9 +15226,8 @@ class CaptionV2Controller extends ChangeNotifier {
     Map<String, String> values, {
     Iterable<String>? leaveUntouched,
   }) async {
-    final forbidden = leaveUntouched == null
-        ? const <String>{}
-        : leaveUntouched.toSet();
+    final forbidden =
+        leaveUntouched == null ? const <String>{} : leaveUntouched.toSet();
     final targets = <String>[];
     for (final path in paths) {
       if (forbidden.contains(path)) continue;
@@ -14778,8 +15559,12 @@ class CaptionV2Controller extends ChangeNotifier {
     return false;
   }
 
-  Future<void> _transmitPaths(List<String> paths) async {
-    if (!ftpModeEnabled) {
+  Future<void> _transmitPaths(
+    List<String> paths, {
+    bool ignoreFtpMode = false,
+    int concurrency = ftpConcurrency,
+  }) async {
+    if (!ftpModeEnabled && !ignoreFtpMode) {
       statusMessage = 'FTP mode is off';
       notifyListeners();
       return;
@@ -14908,6 +15693,10 @@ class CaptionV2Controller extends ChangeNotifier {
     final starting = !_ftpSessionOpen;
     if (starting) {
       _ftpSessionOpen = true;
+      _ftpSessionStartedAt = DateTime.now();
+      // Keep sending for a while if the user switches apps (iOS).
+      BackgroundTaskBridge.begin();
+      _ftpSessionConcurrency = concurrency;
       _ftpSessionTotal = jobs.length;
       _ftpSessionDone = 0;
       _ftpSessionOk = 0;
@@ -14947,7 +15736,7 @@ class CaptionV2Controller extends ChangeNotifier {
     statusMessage = starting
         ? (jobs.length == 1
             ? 'FTP starting'
-            : 'FTP ${jobs.length} · ${ftpConcurrency} at a time')
+            : 'FTP ${jobs.length} · $_ftpSessionConcurrency at a time')
         : 'Queued ${jobs.length} · ${_ftpWait.length} waiting';
     _publishFtpProgress(force: true);
     unawaited(_ensureFtpDrain());
@@ -14975,6 +15764,16 @@ class CaptionV2Controller extends ChangeNotifier {
     transmitting = true;
     queuedCount = waiting;
     if (bumped) notifyListeners();
+    final current = ftpPreviewPath;
+    LiveActivityBridge.update(
+      profile: ftpSessionProfileLabel ?? 'FTP',
+      sent: _ftpSessionOk,
+      total: _ftpSessionTotal,
+      failed: _ftpSessionFailedPaths.length,
+      active: active,
+      progress: current == null ? null : ftpActiveProgress[current],
+      name: current == null ? '' : p.basename(current),
+    );
   }
 
   Future<void> _ensureFtpDrain() async {
@@ -14985,15 +15784,13 @@ class CaptionV2Controller extends ChangeNotifier {
       while (_ftpWait.isNotEmpty || running.isNotEmpty) {
         if (_ftpUserCancelled) _ftpWait.clear();
         while (!_ftpUserCancelled &&
-            running.length < ftpConcurrency &&
+            running.length < _ftpSessionConcurrency &&
             _ftpWait.isNotEmpty) {
           final job = _ftpWait.removeAt(0);
-          _ftpCancelToken = FtpCancelToken();
+          _ftpCancelTokens[job.path] = FtpCancelToken();
           ftpPreviewPath = job.path;
           ftpFileProgress = 0;
-          ftpActiveProgress
-            ..clear()
-            ..[job.path] = 0;
+          ftpActiveProgress[job.path] = 0;
           late final Future<void> task;
           task = _uploadFtpJob(job).whenComplete(() => running.remove(task));
           running.add(task);
@@ -15017,6 +15814,9 @@ class CaptionV2Controller extends ChangeNotifier {
   /// `{n}` prefers digits already in IPTC Object Name / MEID; otherwise uses a
   /// session counter so each upload in the batch gets the next number.
   Future<String> _resolveFtpFileName(String path, String renameAs) async {
+    // Re-read: the switch can change from the FTP profile screen mid-session.
+    fileRenamingEnabled =
+        await (await PreferencesService.getInstance()).getFileRenamingEnabled();
     if (!fileRenamingEnabled) {
       return ftpTransferFileName(path, '');
     }
@@ -15079,6 +15879,7 @@ class CaptionV2Controller extends ChangeNotifier {
 
   Future<void> _uploadFtpJob(_FtpSendJob job) async {
     final path = job.path;
+    final cancelToken = _ftpCancelTokens[path];
     String? error;
     var success = false;
     try {
@@ -15119,12 +15920,12 @@ class CaptionV2Controller extends ChangeNotifier {
         port: job.port,
         passiveMode: job.passive,
         tls: job.tls,
-        cancelToken: _ftpCancelToken,
+        cancelToken: cancelToken,
         onProgress: (status, progress, progressError) {
-          if (ftpPreviewPath != path) return;
+          if (!ftpActiveProgress.containsKey(path)) return;
           final value = progress.clamp(0.0, 1.0);
           ftpActiveProgress[path] = value;
-          ftpFileProgress = value;
+          if (ftpPreviewPath == path) ftpFileProgress = value;
           if (progressError != null && progressError.isNotEmpty) {
             _ftpSessionError = progressError;
           }
@@ -15132,7 +15933,7 @@ class CaptionV2Controller extends ChangeNotifier {
         },
       );
       final cancelled = _ftpUserCancelled ||
-          _ftpCancelToken?.cancelled == true ||
+          cancelToken?.cancelled == true ||
           result.error == 'Cancelled';
       success = result.success && !cancelled;
       if (success) {
@@ -15164,6 +15965,11 @@ class CaptionV2Controller extends ChangeNotifier {
       }
     } finally {
       ftpActiveProgress.remove(path);
+      _ftpCancelTokens.remove(path);
+      if (ftpPreviewPath == path && ftpActiveProgress.isNotEmpty) {
+        ftpPreviewPath = ftpActiveProgress.keys.first;
+        ftpFileProgress = ftpActiveProgress[ftpPreviewPath] ?? 0;
+      }
       _ftpSessionDone++;
       if (_ftpSessionOpen) _publishFtpProgress(force: true);
     }
@@ -15187,7 +15993,9 @@ class CaptionV2Controller extends ChangeNotifier {
     ftpJustSentCount = 0;
     _ftpUserCancelled = true;
     _ftpWait.clear();
-    _ftpCancelToken?.cancel();
+    for (final token in List.of(_ftpCancelTokens.values)) {
+      token.cancel();
+    }
     statusMessage = 'Cancelling FTP…';
     notifyListeners();
   }
@@ -15208,16 +16016,27 @@ class CaptionV2Controller extends ChangeNotifier {
         if (!succeeded.contains(path)) path,
     ];
     final stoppedTotal = batchPaths.isNotEmpty ? batchPaths.length : total;
+    if (_ftpSessionOpen) {
+      BackgroundTaskBridge.end();
+      LiveActivityBridge.end(
+        sent: ok,
+        total: stoppedTotal,
+        failed: stoppedTotal - ok,
+      );
+    }
     _ftpSessionOpen = false;
     _ftpSessionTotal = 0;
     _ftpSessionDone = 0;
+    final sessionStartedAt = _ftpSessionStartedAt;
+    _ftpSessionStartedAt = null;
     _ftpSessionOk = 0;
     _ftpSessionError = null;
     _ftpCopyError = null;
     _ftpSessionDuplicateFolder = '';
     _ftpSessionFailedPaths.clear();
     _ftpUserCancelled = false;
-    _ftpCancelToken = null;
+    _ftpCancelTokens.clear();
+    _ftpSessionConcurrency = ftpConcurrency;
     ftpActiveProgress.clear();
     ftpPreviewPath = null;
     ftpFileProgress = 0;
@@ -15245,6 +16064,10 @@ class CaptionV2Controller extends ChangeNotifier {
     } else if (ok > 0) {
       ftpJustSentCount = ok;
       ftpJustSentAt = DateTime.now();
+      ftpJustSentPath = succeeded.isNotEmpty ? succeeded.last : null;
+      final started = sessionStartedAt;
+      ftpJustSentElapsed =
+          started == null ? null : ftpJustSentAt!.difference(started);
       ftpStoppedPending = false;
       ftpStoppedRemainingPaths = [];
     } else {
@@ -15316,6 +16139,36 @@ class CaptionV2Controller extends ChangeNotifier {
   /// Restore caption history only when [dirPath] matches the folder it was
   /// saved for. A different shoot starts empty; reopening the same folder
   /// brings the last five captions back.
+  Future<void> _recordCaptionStory(
+    String? path,
+    CaptionClickSnapshot? clicks,
+  ) async {
+    final folder = _openFolderPath;
+    if (path == null || folder == null || folder.isEmpty) return;
+    if (clicks == null || !clicks.hasButtons) {
+      if (_storyClicks.remove(path) == null) return;
+    } else {
+      _storyClicks[path] = clicks;
+    }
+    await _prefs?.saveCaptionStory(
+      _normalizeDir(folder),
+      {for (final e in _storyClicks.entries) e.key: e.value.toJson()},
+    );
+  }
+
+  Future<void> _loadCaptionStoryForFolder(String dirPath) async {
+    _storyClicks.clear();
+    final prefs = _prefs;
+    final folder = _normalizeDir(dirPath);
+    if (prefs == null || folder.isEmpty) return;
+    final stored = await prefs.getCaptionStory(folder);
+    for (final e in stored.entries) {
+      final clicks = CaptionClickSnapshot.fromJson(e.value);
+      if (clicks != null) _storyClicks[e.key] = clicks;
+    }
+    notifyListeners();
+  }
+
   Future<void> _loadCaptionHistoryForFolder(String dirPath) async {
     final prefs = _prefs;
     final folder = _normalizeDir(dirPath);
@@ -15407,6 +16260,7 @@ class CaptionV2Controller extends ChangeNotifier {
   }
 
   Future<void> _recordCaptionHistory(CaptionHistoryEntry entry) async {
+    unawaited(_recordCaptionStory(entry.imagePath, entry.clicks));
     final body = entry.body.trim();
     if (body.isEmpty) return;
     final folder = _openFolderPath;

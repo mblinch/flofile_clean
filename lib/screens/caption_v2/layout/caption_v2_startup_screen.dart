@@ -138,19 +138,22 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
   int _sportSelectGen = 0;
   String? _folderPath;
   int _imageCount = 0;
+
   /// Caption preview date: EXIF from folder photos, else today.
   DateTime _previewPhotoDate = DateTime.now();
+
   /// True when [_previewPhotoDate] came from a folder photo; false when today.
   bool _previewDateFromFolder = false;
   String? _homeTeam;
   String? _awayTeam;
   List<Player>? _homeRoster;
   List<Player>? _awayRoster;
+
   /// Real roster names for the caption style preview / shuffle.
   List<CaptionPreviewPlayer> _captionPreviewPlayers = const [];
   int _captionPreviewRosterGen = 0;
-  int _captionPreviewSeed =
-      DateTime.now().microsecondsSinceEpoch & 0x7fffffff;
+  int _captionPreviewSeed = DateTime.now().microsecondsSinceEpoch & 0x7fffffff;
+
   /// Home venue from the league API when available.
   String? _previewHomeVenue;
 
@@ -158,6 +161,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
   bool _loadingTeams = false;
   bool _offline = false;
   bool _pickingFolder = false;
+
   /// Mobile: user picked Browse / a past FloFile folder — don't auto-rewrite.
   bool _mobileFolderPinned = false;
   bool _folderDragOver = false;
@@ -167,40 +171,51 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
 
   String? _favoriteHome;
   String? _favoriteAway;
+
   /// All favorited team display names for the current sport (home, away, plain).
   Set<String> _favoriteTeamNamesRaw = {};
   bool _useOfficialLeagueApis = false;
   IptcApplyMode _iptcMode = IptcApplyMode.none;
   String _iptcStatus = 'Off';
+
   /// When true, FloFile will not write IPTC and will not block Go Time on
   /// missing caption/filing fields (handled in Photo Mechanic / elsewhere).
   bool _iptcAppliedElsewhere = false;
+
   /// When writing IPTC on ingest, only fill empty file fields (keep existing).
   bool _iptcFillGapsOnly = false;
   List<String> _missingCaptionIptc = const [];
   List<String> _missingFilingIptc = const [];
   bool _scanningIptc = false;
   int _iptcScanGen = 0;
+
   /// Folder scan: files that already have City + Date (for "Already in files").
   int _iptcScanWithCityDate = 0;
   int _iptcScanTotal = 0;
+
   /// IPTC values read from folder photos (inline menu / Already in files).
   Map<String, String> _iptcValuesFromFiles = const {};
+
   /// IPTC template values shown/edited for Apply / Fill missing.
   Map<String, String> _iptcValuesFromTemplate = const {};
+
   /// Keys the user typed into this session (Fill Partial Gaps teal borders).
   Set<String> _iptcTemplateTypedKeys = {};
+
   /// Panel keys present on folder photos (marks “Found in files”).
   Set<String> _iptcKeysFoundInFiles = const {};
   int _iptcInlineRevision = 0;
+
   /// When true, folder auto-select will not override the user's IPTC source pick.
   bool _iptcSourceManual = false;
+
   /// Importing IPTC from JPG / Getty TXT / XMP on Apply IPTC Template.
   bool _loadingExternalIptc = false;
 
   /// Step 1 = setup (wire / images / game / IPTC);
   /// Step 2 = optional caption template + session options.
   int _setupStep = 1;
+
   /// Which setup field to focus when returning from the summary strip.
   String? _setupFocusTarget;
 
@@ -212,8 +227,10 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
   String _fileRenameTemplate = '';
   String? _ftpProfileName;
   List<String> _ftpProfileNames = const [];
+
   /// When true, the caption Firebar is hidden. Same pref as the session menu.
   bool _hideFirebar = false;
+
   /// On-device jersey/name OCR + folder pre-scan (macOS). Same pref as the
   /// session header toggle.
   bool _jerseyOcrEnabled = false;
@@ -267,8 +284,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       _homeFilled && _awayFilled && _homeTeam != _awayTeam;
 
   /// Go Time (step 1 or 2): folder + both teams.
-  bool get _canGo =>
-      _folderChosen && _bothTeamsChosen && !_going;
+  bool get _canGo => _folderChosen && _bothTeamsChosen && !_going;
 
   bool get _wireChosen {
     final token = _selectedStyleToken;
@@ -309,7 +325,10 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     }
     for (final n in names) {
       final nl = n.toLowerCase();
-      if (lower.endsWith(nl) || nl.endsWith(lower) || lower.contains(nl) || nl.contains(lower)) {
+      if (lower.endsWith(nl) ||
+          nl.endsWith(lower) ||
+          lower.contains(nl) ||
+          nl.contains(lower)) {
         return n;
       }
     }
@@ -387,10 +406,10 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
 
   String get _filingWireLabel {
     final wire = _captionTemplate?.wireStyle ?? WireStyle.getty;
-    final labelWire = wire == WireStyle.gettyInternational ||
-            wire == WireStyle.custom
-        ? WireStyle.getty
-        : wire;
+    final labelWire =
+        wire == WireStyle.gettyInternational || wire == WireStyle.custom
+            ? WireStyle.getty
+            : wire;
     return WireIptcSpecs.factoryWireLabel(labelWire);
   }
 
@@ -540,8 +559,8 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       await _loadFtpProfiles();
       await _refreshFileRenameTemplate();
       _hideFirebar = await _prefs!.getHideFirebar();
-      _jerseyOcrEnabled = JerseyOcrChannel.supported &&
-          await _prefs!.getJerseyOcrEnabled();
+      _jerseyOcrEnabled =
+          JerseyOcrChannel.supported && await _prefs!.getJerseyOcrEnabled();
       _serialBylinesEnabled = await _prefs!.getSerialNumberBylines();
       await _loadCaptionStyles();
       await _refreshIptcCaptionWarning();
@@ -581,8 +600,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     setState(() => _loadingStyles = true);
     try {
       final prefs = _prefs ?? await PreferencesService.getInstance();
-      final catalog =
-          await CaptionStyleCatalog.load(prefs, sport: _sport);
+      final catalog = await CaptionStyleCatalog.load(prefs, sport: _sport);
       var template = await prefs.getCaptionTemplate();
       final nbae = await prefs.getGettyNoteIsNbae();
       // Each sport can have its own published structure. The working template
@@ -749,8 +767,9 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
         ? null
         : _resolveFavoriteToTeam(_favoriteAway!, names);
     _favoriteHome = resolvedHome;
-    _favoriteAway =
-        resolvedAway != null && resolvedAway != resolvedHome ? resolvedAway : null;
+    _favoriteAway = resolvedAway != null && resolvedAway != resolvedHome
+        ? resolvedAway
+        : null;
 
     String? home;
     String? away;
@@ -807,8 +826,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     DateTime previewDate = DateTime.now();
     var fromFolderPhoto = false;
     if (files.isNotEmpty) {
-      final fromFolder =
-          await FileRenameDialog.previewDateFromFolder(path);
+      final fromFolder = await FileRenameDialog.previewDateFromFolder(path);
       if (fromFolder != null) {
         previewDate = fromFolder;
         fromFolderPhoto = true;
@@ -863,9 +881,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     } else if (_homeFilled || _awayFilled) {
       bits.add('Loading team roster…');
     }
-    final home = _homeFilled
-        ? _homeTeam
-        : (_awayFilled ? _awayTeam : null);
+    final home = _homeFilled ? _homeTeam : (_awayFilled ? _awayTeam : null);
     if (home != null && teamHomePlace(home) != null) {
       bits.add('Location from $home');
     }
@@ -916,9 +932,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
         ...fromPanel.iptcMetadata,
       },
     );
-    final home = _homeFilled
-        ? _homeTeam
-        : (_awayFilled ? _awayTeam : null);
+    final home = _homeFilled ? _homeTeam : (_awayFilled ? _awayTeam : null);
     if (home != null) {
       final place = teamHomePlace(home);
       if (place != null) {
@@ -1132,8 +1146,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     try {
       if (_folderChosen) {
         final current = _folderPath!;
-        final managedRoot =
-            await FloFileStorage.isFloFileManagedRoot(current);
+        final managedRoot = await FloFileStorage.isFloFileManagedRoot(current);
         final underGames = await FloFileStorage.isUnderGames(current);
         // Leave a user-picked path outside FloFile/games alone.
         if (!managedRoot && !underGames) return;
@@ -1158,9 +1171,8 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     final first = detail.files.first.path;
     if (first.isEmpty) return;
     final entity = FileSystemEntity.typeSync(first);
-    final folder = entity == FileSystemEntityType.directory
-        ? first
-        : p.dirname(first);
+    final folder =
+        entity == FileSystemEntityType.directory ? first : p.dirname(first);
     unawaited(_setFolder(folder));
   }
 
@@ -1378,8 +1390,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     color: tokens.surface,
-                    borderRadius:
-                        BorderRadius.circular(FfTokens.radiusWindow),
+                    borderRadius: BorderRadius.circular(FfTokens.radiusWindow),
                     border: Border.all(color: tokens.divider),
                     boxShadow: [
                       BoxShadow(
@@ -1390,8 +1401,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                     ],
                   ),
                   child: ClipRRect(
-                    borderRadius:
-                        BorderRadius.circular(FfTokens.radiusWindow),
+                    borderRadius: BorderRadius.circular(FfTokens.radiusWindow),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1623,8 +1633,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       if (files.isNotEmpty) {
         // Cap the coverage scan so huge folders stay responsive.
         final coverage = files.length <= 80 ? files : files.take(80).toList();
-        var batch =
-            await IptcTemplateImportService.readMetadataBatch(coverage);
+        var batch = await IptcTemplateImportService.readMetadataBatch(coverage);
         if (gen != _iptcScanGen) return;
         // Fallback: big batches can fail; read a small sample one-by-one.
         if (batch.isEmpty) {
@@ -1633,8 +1642,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
           if (gen != _iptcScanGen) return;
           if (batch.isEmpty) {
             for (final path in sample) {
-              final meta =
-                  await IptcTemplateImportService.readMetadata(path);
+              final meta = await IptcTemplateImportService.readMetadata(path);
               if (meta != null) batch[path] = meta;
             }
             if (gen != _iptcScanGen) return;
@@ -1833,6 +1841,10 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     if (!mounted) return;
     await _loadFtpProfiles();
     await _refreshFileRenameTemplate();
+    final renameOn = await _prefs?.getFileRenamingEnabled();
+    if (mounted && renameOn != null && renameOn != _fileRenamingEnabled) {
+      setState(() => _fileRenamingEnabled = renameOn);
+    }
   }
 
   Future<void> _setFtpMode(bool enabled) async {
@@ -2137,8 +2149,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
   }
 
   Future<void> _editStyles() async {
-    if (_captionPreviewPlayers.isEmpty &&
-        (_homeFilled || _awayFilled)) {
+    if (_captionPreviewPlayers.isEmpty && (_homeFilled || _awayFilled)) {
       await _refreshCaptionPreviewPlayers();
       if (!mounted) return;
     }
@@ -2156,8 +2167,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     if (!mounted) return;
     if (applied != null) {
       final prefs = _prefs ?? await PreferencesService.getInstance();
-      final catalog =
-          await CaptionStyleCatalog.load(prefs, sport: _sport);
+      final catalog = await CaptionStyleCatalog.load(prefs, sport: _sport);
       final sportAware = _sportChosen
           ? await prefs.applyGameIdentifierForSport(
               applied,
@@ -2617,7 +2627,8 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
             ),
             if (_error != null && !desktopPhoneFrame)
               Padding(
-                padding: EdgeInsets.fromLTRB(phone ? 14 : 24, 0, phone ? 14 : 24, 10),
+                padding: EdgeInsets.fromLTRB(
+                    phone ? 14 : 24, 0, phone ? 14 : 24, 10),
                 child: Text(
                   _error!,
                   maxLines: 1,
@@ -2864,7 +2875,9 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
         base = 'FloFile';
       } else if (lower == 'games') {
         base = 'Games';
-      } else if (lower == 'dcim' || lower == 'camera roll' || lower == '100apple') {
+      } else if (lower == 'dcim' ||
+          lower == 'camera roll' ||
+          lower == '100apple') {
         base = 'Camera Roll';
       } else if (looksSandbox) {
         base = 'Photos';
@@ -2879,8 +2892,18 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     try {
       final mod = Directory(path).statSync().modified.toLocal();
       const months = [
-        'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-        'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+        'Jan',
+        'Feb',
+        'Mar',
+        'Apr',
+        'May',
+        'Jun',
+        'Jul',
+        'Aug',
+        'Sep',
+        'Oct',
+        'Nov',
+        'Dec',
       ];
       return '${months[mod.month - 1]} ${mod.day}';
     } catch (_) {
@@ -3067,9 +3090,8 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                               fontFamily: FfTokens.fontFamily,
                               fontSize: 12,
                               fontWeight: FontWeight.w500,
-                              color: adminOn
-                                  ? FfTokens.gold
-                                  : FfTokens.sessionT3,
+                              color:
+                                  adminOn ? FfTokens.gold : FfTokens.sessionT3,
                             ),
                           ),
                         ],
@@ -3166,11 +3188,9 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
 
   Widget _buildPhoneGameRow() {
     final awayFav = _awayTeam != null &&
-        (_favoriteAway == _awayTeam ||
-            _favoriteTeamNames.contains(_awayTeam));
+        (_favoriteAway == _awayTeam || _favoriteTeamNames.contains(_awayTeam));
     final homeFav = _homeTeam != null &&
-        (_favoriteHome == _homeTeam ||
-            _favoriteTeamNames.contains(_homeTeam));
+        (_favoriteHome == _homeTeam || _favoriteTeamNames.contains(_homeTeam));
 
     final league = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -3291,8 +3311,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
               semanticLabel: 'League',
               onPressed: _leagueUnlocked
                   ? () async {
-                      final box =
-                          fieldContext.findRenderObject() as RenderBox?;
+                      final box = fieldContext.findRenderObject() as RenderBox?;
                       if (box == null || !box.hasSize) return;
                       final origin = box.localToGlobal(Offset.zero);
                       final picked = await showFfMenu<String>(
@@ -3420,18 +3439,16 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     final title = _pickingFolder
         ? 'Opening…'
         : (chosen ? _phonePhotosTitle() : 'Previous games');
-    final photoLabel = !chosen
-        ? null
-        : (_imageCount == 1 ? '1 photo' : '$_imageCount photos');
+    final photoLabel =
+        !chosen ? null : (_imageCount == 1 ? '1 photo' : '$_imageCount photos');
     return _buildPhoneField(
       icon: PhosphorIconsRegular.clockCounterClockwise,
       title: title,
       trailing: photoLabel,
       caret: PhosphorIconsRegular.caretRight,
       height: 40,
-      onPressed: _pickingFolder
-          ? null
-          : () => unawaited(_openMobilePreviousGames()),
+      onPressed:
+          _pickingFolder ? null : () => unawaited(_openMobilePreviousGames()),
     );
   }
 
@@ -3443,10 +3460,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
         : (options.isNotEmpty ? options.first.$1 : null);
     final wireLabel = current == null
         ? (_loadingStyles ? 'Loading…' : 'Select wire')
-        : options
-            .where((o) => o.$1 == current)
-            .map((o) => o.$2)
-            .firstOrNull ??
+        : options.where((o) => o.$1 == current).map((o) => o.$2).firstOrNull ??
             'Select wire';
 
     return Column(
@@ -3674,9 +3688,8 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       selectedTemplateId: '',
       values: _inlineIptcDisplayValues,
       foundInFilesKeys: _iptcKeysFoundInFiles,
-      templateUpdateKeys: source == _IptcSourceMode.fill
-          ? _iptcFillUpdateKeys
-          : const {},
+      templateUpdateKeys:
+          source == _IptcSourceMode.fill ? _iptcFillUpdateKeys : const {},
       revision: _iptcInlineRevision,
       fieldsEnabled: true,
       onTemplateSelected: (_) {},
@@ -3710,8 +3723,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
   }
 
   Widget _buildPhoneFooter() {
-    final missingCount =
-        _missingCaptionIptc.length + _missingFilingIptc.length;
+    final missingCount = _missingCaptionIptc.length + _missingFilingIptc.length;
     final setupReady = _setupStep == 1 &&
         _sportChosen &&
         _awayFilled &&
@@ -4277,8 +4289,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
   }
 
   Widget _buildV6Status() {
-    final missingCount =
-        _missingCaptionIptc.length + _missingFilingIptc.length;
+    final missingCount = _missingCaptionIptc.length + _missingFilingIptc.length;
     if (_setupStep == 1) {
       if (!_sportChosen) {
         return const _FooterStatus(
@@ -4491,9 +4502,8 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
         ? 'Opening…'
         : (chosen ? 'Change folder' : 'Choose a folder…');
     final path = chosen ? _folderPath! : '';
-    final photoLabel = chosen
-        ? (_imageCount == 1 ? '1 photo' : '$_imageCount photos')
-        : '';
+    final photoLabel =
+        chosen ? (_imageCount == 1 ? '1 photo' : '$_imageCount photos') : '';
     final button = _Pressable(
       height: 34,
       radius: 8,
@@ -4848,9 +4858,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
             _selectedStyleToken ?? _styleCatalog!.activeToken,
           );
     final applyMode = source == _IptcSourceMode.apply;
-    final title = fromFiles
-        ? 'From files'
-        : 'TEMPLATE PAGE';
+    final title = fromFiles ? 'From files' : 'TEMPLATE PAGE';
     final subtitle = fromFiles
         ? (_hasMissingIptcFields
             ? 'Values from folder photos — type a missing field to fill gaps'
@@ -4923,10 +4931,8 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                   fieldsEnabled: true,
                   onTemplateSelected: (_) {},
                   onValueChanged: _onInlineIptcValueChanged,
-                  onLoadTemplate:
-                      applyMode ? _loadExternalIptcTemplate : null,
-                  onClearTemplate:
-                      fromFiles ? null : _clearInlineIptcTemplate,
+                  onLoadTemplate: applyMode ? _loadExternalIptcTemplate : null,
+                  onClearTemplate: fromFiles ? null : _clearInlineIptcTemplate,
                   onSaveTemplate: null,
                   loadEnabled: applyMode && !_loadingExternalIptc,
                   clearEnabled: onTemplate,
@@ -5114,10 +5120,8 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
   }
 
   Widget _buildV5SummaryStrip() {
-    final folderName =
-        _folderChosen ? p.basename(_folderPath!) : 'No folder';
-    final countLabel =
-        _imageCount == 1 ? '1' : '$_imageCount';
+    final folderName = _folderChosen ? p.basename(_folderPath!) : 'No folder';
+    final countLabel = _imageCount == 1 ? '1' : '$_imageCount';
     final srcLabel = switch (_iptcSource) {
       _IptcSourceMode.apply => 'Apply template',
       _IptcSourceMode.fill => 'Fill gaps',
@@ -5388,13 +5392,11 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
             height: 38,
             radius: 9,
             padding: const EdgeInsets.symmetric(horizontal: 10),
-            color: _folderDragOver
-                ? FfTokens.sessionOnSoft
-                : FfTokens.sessionEl,
+            color:
+                _folderDragOver ? FfTokens.sessionOnSoft : FfTokens.sessionEl,
             hoverColor: FfTokens.sessionHv,
-            borderColor: _folderDragOver
-                ? FfTokens.sessionOn
-                : Colors.transparent,
+            borderColor:
+                _folderDragOver ? FfTokens.sessionOn : Colors.transparent,
             borderWidth: _folderDragOver ? 1 : 0,
             onPressed: _pickingFolder ? null : _pickFolder,
             child: Row(
@@ -5416,9 +5418,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                       fontFamily: FfTokens.fontFamily,
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
-                      color: chosen
-                          ? FfTokens.sessionTx
-                          : FfTokens.sessionT3,
+                      color: chosen ? FfTokens.sessionTx : FfTokens.sessionT3,
                     ),
                   ),
                 ),
@@ -5617,9 +5617,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
               icon: PhosphorIconsRegular.pencilSimple,
               onPressed: enabled
                   ? () => unawaited(
-                        needsAdd
-                            ? _openIptcForMissingFields()
-                            : _openIptc(),
+                        needsAdd ? _openIptcForMissingFields() : _openIptc(),
                       )
                   : null,
             ),
@@ -5633,8 +5631,8 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     return ValueListenableBuilder<bool>(
       valueListenable: AdminService.previewAsNonAdmin,
       builder: (context, _, __) {
-        final showApi = AdminService.isCurrentUserAdminSync() &&
-            _sport != 'soccer';
+        final showApi =
+            AdminService.isCurrentUserAdminSync() && _sport != 'soccer';
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisAlignment: MainAxisAlignment.center,
@@ -5668,9 +5666,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
             const SizedBox(height: 6),
             _SessionSelect(
               value: _sport,
-              hint: _leagueUnlocked
-                  ? 'Select league'
-                  : 'Pick a folder first',
+              hint: _leagueUnlocked ? 'Select league' : 'Pick a folder first',
               enabled: _leagueUnlocked,
               height: 38,
               fontSize: 13,
@@ -5735,8 +5731,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
         _openMenuId = open ? 1 : (_openMenuId == 1 ? null : _openMenuId);
       }),
     );
-    final pastedCount =
-        (_awayRoster?.length ?? 0) + (_homeRoster?.length ?? 0);
+    final pastedCount = (_awayRoster?.length ?? 0) + (_homeRoster?.length ?? 0);
     final customRosters = _buildV4LinkButton(
       icon: PhosphorIconsRegular.clipboardText,
       label: _usingCustomRosters && pastedCount > 0
@@ -5840,8 +5835,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     final requiresSaveAsNew =
         _captionBuilderKey.currentState?.requiresSaveAsNewStyle ?? false;
     final showSave = showAdminSave && structureDirty;
-    final showSaveAsNew =
-        !showAdminSave && structureDirty && requiresSaveAsNew;
+    final showSaveAsNew = !showAdminSave && structureDirty && requiresSaveAsNew;
 
     return Row(
       children: [
@@ -6045,8 +6039,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
             ? _AttachedChoice(
                 expand: true,
                 enabled: _sportChosen && _tank01Supported,
-                selected:
-                    (!_tank01Supported || _useOfficialLeagueApis) ? 1 : 0,
+                selected: (!_tank01Supported || _useOfficialLeagueApis) ? 1 : 0,
                 options: const ['Tank01 APIs', 'Official league APIs'],
                 onSelected: (index) => _setUseOfficialLeagueApis(index == 1),
               )
@@ -6063,9 +6056,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
             children: [
               _SessionSelect(
                 value: _sport,
-                hint: _leagueUnlocked
-                    ? 'Select league'
-                    : 'Pick a folder first',
+                hint: _leagueUnlocked ? 'Select league' : 'Pick a folder first',
                 enabled: _leagueUnlocked,
                 leading: PhosphorIcon(
                   _sportIcon(_sport),
@@ -6155,15 +6146,12 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       ),
     );
 
-    final pastedCount =
-        (_awayRoster?.length ?? 0) + (_homeRoster?.length ?? 0);
+    final pastedCount = (_awayRoster?.length ?? 0) + (_homeRoster?.length ?? 0);
     final customRosters = _Pressable(
       height: 32,
       radius: 8,
       padding: const EdgeInsets.symmetric(horizontal: 8),
-      color: _usingCustomRosters
-          ? FfTokens.sessionOnSoft
-          : FfTokens.sessionEl,
+      color: _usingCustomRosters ? FfTokens.sessionOnSoft : FfTokens.sessionEl,
       hoverColor: FfTokens.sessionHv,
       borderColor:
           _usingCustomRosters ? FfTokens.sessionOnRing : Colors.transparent,
@@ -6352,16 +6340,14 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
             ? 'Getty'
             : WireIptcSpecs.factoryWireLabel(wire);
     final sport = (_sport ?? '').trim();
-    final sportLabel = sport.isEmpty
-        ? ''
-        : sport[0].toUpperCase() + sport.substring(1);
+    final sportLabel =
+        sport.isEmpty ? '' : sport[0].toUpperCase() + sport.substring(1);
 
     final scope = sportLabel.isEmpty ? wireLabel : '$wireLabel - $sportLabel';
     final ok = await showAppConfirmDialog(
       context: context,
       title: 'Save as default?',
-      message:
-          'Are you sure you want to make this the default for $scope?',
+      message: 'Are you sure you want to make this the default for $scope?',
       confirmLabel: 'Save',
     );
     if (ok != true || !mounted) return;
@@ -6530,8 +6516,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                       child: _Pressable(
                         height: 28,
                         radius: 8,
-                        padding:
-                            const EdgeInsets.symmetric(horizontal: 12),
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
                         color: FfTokens.gold,
                         hoverColor: FfTokens.favoritesLight,
                         borderColor: FfTokens.sessionWarnRing,
@@ -6658,8 +6643,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
   }
 
   Widget _buildV5Footer(FfTokens t) {
-    final missingCount =
-        _missingCaptionIptc.length + _missingFilingIptc.length;
+    final missingCount = _missingCaptionIptc.length + _missingFilingIptc.length;
     final Widget status;
     if (_setupStep == 1) {
       if (!_wireChosen) {
@@ -7046,12 +7030,10 @@ class _CaptionPreviewLive extends StatelessWidget {
         if (game.region.trim().isNotEmpty) game.region.trim(),
         if (game.countryCode.trim().isNotEmpty) game.countryCode.trim(),
       ].join(', ');
-      final venue = game.venue.trim().isNotEmpty
-          ? game.venue.trim()
-          : 'Sports Stadium';
+      final venue =
+          game.venue.trim().isNotEmpty ? game.venue.trim() : 'Sports Stadium';
       final when = game.gameDate != null ? _weekday(game.gameDate!) : '';
-      caption =
-          '$loc. $body at $venue${when.isEmpty ? '' : ' $when'}. '
+      caption = '$loc. $body at $venue${when.isEmpty ? '' : ' $when'}. '
           '${game.photographerName}/${CaptionFormulaRenderer.defaultAgencyLabel(agency)}';
     }
 
@@ -7084,8 +7066,7 @@ class _CaptionPreviewLive extends StatelessWidget {
       if (!hasSport) _leaguePlaceholder,
     ];
 
-    final bodyColor =
-        phoneExample ? FfTokens.sessionT2 : FfTokens.sessionTx;
+    final bodyColor = phoneExample ? FfTokens.sessionT2 : FfTokens.sessionTx;
     return Text.rich(
       TextSpan(
         children: _spanCaption(
@@ -7194,8 +7175,7 @@ class _CaptionPreviewLive extends StatelessWidget {
             ? TextStyle(
                 color: filledColor ?? text,
                 fontWeight: FontWeight.w600,
-                backgroundColor:
-                    hot.a == 0 ? null : hot,
+                backgroundColor: hot.a == 0 ? null : hot,
               )
             : TextStyle(
                 color: missingColor,
@@ -7339,9 +7319,7 @@ class _StepCard extends StatelessWidget {
       fontSize: denseHeader ? 12 : (compact ? 13 : 14),
       fontWeight: FontWeight.w600,
     );
-    final padV = denseHeader
-        ? (compact ? 4.0 : 6.0)
-        : (compact ? 8.0 : 12.0);
+    final padV = denseHeader ? (compact ? 4.0 : 6.0) : (compact ? 8.0 : 12.0);
     final padH = compact ? 12.0 : 14.0;
     final headerH = denseHeader ? 24.0 : (inline ? 32.0 : 22.0);
     final body = Column(
@@ -7403,10 +7381,7 @@ class _StepCard extends StatelessWidget {
         ),
         if (!inline && child != null) ...[
           SizedBox(height: denseHeader ? 4 : (compact ? 6 : 10)),
-          if (expand)
-            Expanded(child: child!)
-          else
-            child!,
+          if (expand) Expanded(child: child!) else child!,
         ],
       ],
     );
@@ -7494,7 +7469,8 @@ class _SideCard extends StatelessWidget {
     return Container(
       width: double.infinity,
       height: expand ? double.infinity : null,
-      padding: EdgeInsets.fromLTRB(pad, compact ? 10 : 12, pad, compact ? 12 : 14),
+      padding:
+          EdgeInsets.fromLTRB(pad, compact ? 10 : 12, pad, compact ? 12 : 14),
       decoration: BoxDecoration(
         color: FfTokens.sessionPanel,
         borderRadius: BorderRadius.circular(compact ? 12 : 14),
@@ -7578,9 +7554,8 @@ class _FolderDropRow extends StatelessWidget {
               fontFamily: FfTokens.fontFamily,
               fontSize: 12,
               fontWeight: FontWeight.w600,
-              color: onPressed == null
-                  ? FfTokens.sessionT3
-                  : FfTokens.sessionTx,
+              color:
+                  onPressed == null ? FfTokens.sessionT3 : FfTokens.sessionTx,
             ),
           ),
         ),
@@ -7895,14 +7870,10 @@ class _SessionOptionCard extends StatelessWidget {
           hoverColor: enabled ? FfTokens.sessionHv : Colors.transparent,
           child: Ink(
             decoration: BoxDecoration(
-              color: value
-                  ? FfTokens.nocturneAccentRow
-                  : FfTokens.nocturneSf,
+              color: value ? FfTokens.nocturneAccentRow : FfTokens.nocturneSf,
               borderRadius: BorderRadius.circular(8),
               border: Border.all(
-                color: value
-                    ? FfTokens.nocturneAccentEdge
-                    : Colors.transparent,
+                color: value ? FfTokens.nocturneAccentEdge : Colors.transparent,
               ),
             ),
             child: Padding(
@@ -7915,9 +7886,7 @@ class _SessionOptionCard extends StatelessWidget {
                   PhosphorIcon(
                     icon,
                     size: 14,
-                    color: value
-                        ? FfTokens.accentHover
-                        : FfTokens.sessionT3,
+                    color: value ? FfTokens.accentHover : FfTokens.sessionT3,
                   ),
                   const SizedBox(width: 6),
                   Expanded(
@@ -7961,8 +7930,7 @@ class _SessionOptionCard extends StatelessWidget {
                         return _SessionOptionAction(
                           label: actionLabel!,
                           icon: actionIcon,
-                          onPressed:
-                              enabled ? () => onAction!(context) : null,
+                          onPressed: enabled ? () => onAction!(context) : null,
                         );
                       },
                     ),
@@ -8071,8 +8039,7 @@ class _AttachedChoice extends StatelessWidget {
       child: Row(
         mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
         children: [
-          for (var i = 0; i < options.length; i++)
-            _choiceSegment(i),
+          for (var i = 0; i < options.length; i++) _choiceSegment(i),
         ],
       ),
     );
@@ -8092,9 +8059,8 @@ class _AttachedChoice extends StatelessWidget {
     final button = _Pressable(
       height: 26,
       radius: 0,
-      padding: expand
-          ? EdgeInsets.zero
-          : const EdgeInsets.symmetric(horizontal: 8),
+      padding:
+          expand ? EdgeInsets.zero : const EdgeInsets.symmetric(horizontal: 8),
       borderRadius: BorderRadius.horizontal(
         left: i == 0 ? const Radius.circular(8) : Radius.zero,
         right: i == options.length - 1 ? const Radius.circular(8) : Radius.zero,
@@ -8304,8 +8270,7 @@ class _TeamDropdownState extends State<_TeamDropdown> {
   List<String> _menuRest = const [];
 
   void _captureMenuOrder() {
-    _menuFavorites =
-        widget.teams.where(widget.favoriteNames.contains).toList();
+    _menuFavorites = widget.teams.where(widget.favoriteNames.contains).toList();
     _menuRest =
         widget.teams.where((t) => !widget.favoriteNames.contains(t)).toList();
   }
@@ -8535,8 +8500,8 @@ class _TeamDropdownState extends State<_TeamDropdown> {
   }
 
   Widget _menuRow(String name) {
-    final favorite = widget.favoriteNames.contains(name) ||
-        widget.sideFavorite == name;
+    final favorite =
+        widget.favoriteNames.contains(name) || widget.sideFavorite == name;
     return Padding(
       padding: const EdgeInsets.only(bottom: 1),
       child: Material(
@@ -8555,9 +8520,7 @@ class _TeamDropdownState extends State<_TeamDropdown> {
               children: [
                 Expanded(
                   child: Text(
-                    widget.abbrOnly
-                        ? mlbTeamAbbreviation(name)
-                        : name,
+                    widget.abbrOnly ? mlbTeamAbbreviation(name) : name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -8597,8 +8560,7 @@ class _TeamDropdownState extends State<_TeamDropdown> {
     final value = widget.value;
     final hasValue = value != null && value.isNotEmpty;
     final favorited = hasValue &&
-        (widget.sideFavorite == value ||
-            widget.favoriteNames.contains(value));
+        (widget.sideFavorite == value || widget.favoriteNames.contains(value));
     final Widget fieldChild;
     if (widget.abbrOnly) {
       fieldChild = Stack(
@@ -8660,34 +8622,34 @@ class _TeamDropdownState extends State<_TeamDropdown> {
       );
     }
     final field = CompositedTransformTarget(
-          link: _link,
-          child: Focus(
-            focusNode: widget.focusNode,
-            onKeyEvent: (node, event) {
-              if (_open &&
-                  event is KeyDownEvent &&
-                  event.logicalKey == LogicalKeyboardKey.escape) {
-                _remove(notify: true);
-                return KeyEventResult.handled;
-              }
-              return KeyEventResult.ignored;
-            },
-            child: _Pressable(
-              height: widget.fieldHeight,
-              radius: widget.abbrOnly ? 12 : 9,
-              padding: widget.abbrOnly
-                  ? EdgeInsets.zero
-                  : const EdgeInsets.fromLTRB(12, 0, 8, 0),
-              color: FfTokens.sessionEl,
-              hoverColor: FfTokens.sessionHv,
-              semanticLabel: hasValue
-                  ? '${widget.label} team, $value'
-                  : '${widget.label} team',
-              onPressed: widget.enabled ? _toggle : null,
-              child: fieldChild,
-            ),
-          ),
-        );
+      link: _link,
+      child: Focus(
+        focusNode: widget.focusNode,
+        onKeyEvent: (node, event) {
+          if (_open &&
+              event is KeyDownEvent &&
+              event.logicalKey == LogicalKeyboardKey.escape) {
+            _remove(notify: true);
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: _Pressable(
+          height: widget.fieldHeight,
+          radius: widget.abbrOnly ? 12 : 9,
+          padding: widget.abbrOnly
+              ? EdgeInsets.zero
+              : const EdgeInsets.fromLTRB(12, 0, 8, 0),
+          color: FfTokens.sessionEl,
+          hoverColor: FfTokens.sessionHv,
+          semanticLabel: hasValue
+              ? '${widget.label} team, $value'
+              : '${widget.label} team',
+          onPressed: widget.enabled ? _toggle : null,
+          child: fieldChild,
+        ),
+      ),
+    );
     if (widget.hideLabel) return field;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

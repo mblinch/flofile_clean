@@ -11,6 +11,7 @@ import '../caption_style/game_info.dart';
 import '../caption_style/sport_verb_categories.dart';
 import '../caption_style/verb_defaults_bundle.dart';
 import '../caption_style/verb_sort_mode.dart';
+import '../theme/ff_backdrop.dart';
 import 'app_defaults_firestore_service.dart';
 import 'camera_serial_service.dart';
 import 'ftp_credential_store.dart';
@@ -43,7 +44,8 @@ bool _hockeySaysSkatesLikeAnAnimal(Object? value) {
 
 String _replaceHockeyAnimalSkatePhrase(String value) {
   final next = value.replaceAll(_hockeyAnimalSkatePhrase, 'skates');
-  return next.replaceAll(RegExp(r'\bskates(\s+skates)+\b', caseSensitive: false), 'skates');
+  return next.replaceAll(
+      RegExp(r'\bskates(\s+skates)+\b', caseSensitive: false), 'skates');
 }
 
 Object? _scrubHockeyAnimalSkateValue(Object? value) {
@@ -110,6 +112,7 @@ class AdminVerbChoice {
 class PreferencesService {
   static const String _keyCategoryOrder = 'category_order';
   static const String _keyCategoryOrderBaseball = 'category_order_baseball';
+
   /// Per-category ordered verb lists (JSON map: category name -> list of verb strings).
   static const String _keyVerbOrderBaseball = 'verb_order_baseball';
   static const String _keyFavoriteVerbs = 'favorite_verbs';
@@ -124,6 +127,7 @@ class PreferencesService {
   /// One-time clear of favorites that were seeded from app defaults.
   static const String _keyClearedDefaultFavoriteVerbs =
       'cleared_default_favorite_verbs_v1';
+
   /// One-time: force verb sort to A–Z for every existing install.
   static const String _keyForcedAlphabeticalVerbSort =
       'forced_alphabetical_verb_sort_v1';
@@ -133,14 +137,17 @@ class PreferencesService {
       'favorite_teams_baseball'; // Sport-specific team favorites
   static const String _keyFtpProfiles = 'ftp_profiles';
   static const String _keyCurrentFtpProfile = 'current_ftp_profile';
+
   /// App-wide `{n}` sequence: zero-pad width (1–8) and next value.
   static const String _keyNumberSequenceDigits = 'number_sequence_digits';
   static const String _keyNumberSequenceNext = 'number_sequence_next';
   static const int numberSequenceDigitsDefault = 4;
   static const int numberSequenceDigitsMin = 1;
   static const int numberSequenceDigitsMax = 8;
+
   /// Default `{initials}` when serial-number bylines is off. Empty → Creator.
   static const String _keyRenameInitials = 'rename_initials';
+
   /// Photographer / byline name for previews (syncs to Firebase with prefs).
   static const String _keyPhotographerName = 'photographer_name';
   static const String _keyPlaceFirebarOnRight = 'place_firebar_on_right';
@@ -150,18 +157,22 @@ class PreferencesService {
   static const String _keyCustomVerbWordingsBaseball =
       'custom_verb_wordings_baseball';
   static const String _keySerialNumberBylines = 'serial_number_bylines';
+
   /// When true, selecting a verb merges its keyword presets into the IPTC keywords field.
   static const String _keyApplyVerbKeywords = 'apply_verb_keywords';
+
   /// When true, selected player names are also merged into the IPTC keywords field.
   static const String _keyApplyPlayerNamesToKeywords =
       'apply_player_names_to_keywords';
   static const String _keyResolutionWarningThreshold =
       'resolution_warning_threshold';
+
   /// JPEG quality (1–100) used when baking edited photos on save.
   static const String _keySaveJpegQuality = 'save_jpeg_quality';
   static const int saveJpegQualityDefault = 92;
   static const int saveJpegQualityMin = 1;
   static const int saveJpegQualityMax = 100;
+
   /// Preset labels for the Save quality setting (value → label).
   static const List<({int quality, String label})> saveJpegQualityPresets =
       <({int quality, String label})>[
@@ -172,104 +183,135 @@ class PreferencesService {
   ];
   static const String _keyPhotoshopPath = 'photoshop_path';
   static const String _keyCurrentLayout = 'current_layout';
+
   /// Caption entry mode: 'keyboard_fire' (default) or 'classic'.
   static const String _keyCaptionEntryMode = 'caption_entry_mode';
   static const String _keyCustomVerbs = 'custom_verbs';
-  static const String _keyVerbOverrides = 'verb_overrides'; // For editing built-in verbs
+  static const String _keyVerbOverrides =
+      'verb_overrides'; // For editing built-in verbs
   /// Factory verbs the user moved to another category. Plain override
   /// `category` is healed back to the factory category on load.
   static const String _keyVerbCategoryOverrides = 'verb_category_overrides';
+
   /// Per-verb reset baselines (phrases / flags / subOptions), like caption wire defaults.
   static const String _keyVerbWordingDefaults = 'verb_wording_defaults';
-  static const String _keyDeletedVerbs = 'deleted_verbs'; // For tracking deleted built-in verbs
+  static const String _keyDeletedVerbs =
+      'deleted_verbs'; // For tracking deleted built-in verbs
   static const String _keyHiddenCategories = 'hidden_categories';
+
   /// Caption V2 verb list ordering: alphabetical | mostUsed | custom.
   static const String _keyVerbSortMode = 'verb_sort_mode';
   static const String _keyVerbMultiOpen = 'verb_multi_open';
   static const String _keyVerbCascadeLimit = 'verb_cascade_limit';
   static const String _keyVerbFontStep = 'verb_font_step';
+
   /// Caption box / startup preview body text size (points).
   static const String _keyCaptionTextSize = 'caption_text_size';
   static const double captionTextSizeDefault = 15;
   static const double captionTextSizeMin = 13;
   static const double captionTextSizeMax = 26;
+
   /// Verb panel layout: false is category cascade, true is one A–Z list.
   static const String _keyVerbListAll = 'verb_list_all';
+
   /// Verb Index sort: "letter" (default) or "category".
   static const String _keyVerbIndexSort = 'verb_index_sort';
+
   /// One-time: force Letter grouping as the shipped default for existing installs.
   static const String _keyVerbIndexSortLetterDefaultV1 =
       'verb_index_sort_letter_default_v1';
+
   /// Verb Index font step: 0→13px / 1→15px / 2→17px.
   static const String _keyVerbIndexFontStep = 'verb_index_font_step';
   static const String _keyVerbIndexShowSuggestions =
       'verb_index_show_suggestions';
-  static const String _keyVerbIndexFavoritesOnly =
-      'verb_index_favorites_only';
+  static const String _keyVerbIndexFavoritesOnly = 'verb_index_favorites_only';
+
   /// Verb Index filter bar: "all" | "faves" | "mostUsed".
   static const String _keyVerbIndexFilterMode = 'verb_index_filter_mode';
+
   /// When true, Faves / Most used hide non-matches instead of greying them.
   static const String _keyVerbIndexHideOthers = 'verb_index_hide_others';
+
   /// How many recent history verbs to show (1–5, default 5).
   static const String _keyVerbIndexHistoryLimit = 'verb_index_history_limit';
   static const String _keyVerbIndexShowHistory = 'verb_index_show_history';
+
   /// Last 10 picked verb keys (newest first), JSON array.
   static const String _keyVerbIndexHistory = 'verb_index_history';
+
   /// Last 5 user-built captions for one image folder (newest first).
   /// JSON: `{ "folder": "<normalized path>", "entries": [ ... ] }`.
   static const String _keyCaptionHistory = 'caption_v2_caption_history';
+  static const String _keyCaptionStory = 'caption_v2_caption_story';
+
   /// Per-sport map of verb key → usage count (synced via user Firebase prefs).
   static const String _keyVerbUsageCounts = 'verb_usage_counts';
-  static const String _keySportDefaultPrefix = 'sport_default_'; // Per-sport "Set as default" bundle
+  static const String _keySportDefaultPrefix =
+      'sport_default_'; // Per-sport "Set as default" bundle
   static const String _keySyncServerUrl = 'sync_server_url';
   static const String _keySyncAccountId = 'sync_account_id';
+
   /// IANA zone: EXIF capture times are interpreted as this local zone when
   /// resolving MLB innings from play-by-play (internal / allowlisted users).
   static const String _keyMlbInningExifTimezone = 'mlb_inning_exif_timezone';
   static const String _keyMlbInningFromClockEnabled =
       'mlb_inning_from_clock_enabled';
   static const String mlbInningExifTimezoneDefault = 'America/New_York';
+
   /// Legacy prefs key; optional headline strip under the caption is no longer offered.
   static const String _keyShowHeadlineField = 'show_headline_field';
   static const String _keyShowKeywordsField = 'show_keywords_field';
   static const String _keyShowPersonalityField = 'show_personality_field';
+
   /// Keyboard Fire: Actions column — expand/collapse shortcut cheatsheet under FTP.
   static const String _keyShowKeyboardFireShortcutsHelp =
       'show_keyboard_fire_shortcuts_help';
   static const String _keyKeywordShortcuts = 'keyword_shortcuts';
   static const String _keyHasLaunchedBefore = 'has_launched_before';
+
   /// When true, saving may prompt to apply captions across rapid (≤1s) sequences.
   static const String _keyBurstDetectionEnabled = 'burst_detection_enabled';
   static const String _keyFreeformPillHintSeen = 'freeform_pill_hint_seen';
+
   /// Admin-only: load rosters from Tank01 RapidAPI instead of Firestore/live APIs
   /// for sports Tank01 supports (baseball, basketball, hockey, wnba). Soccer stays ESPN.
   ///
   /// Deprecated in favor of [_keyUseOfficialLeagueApis] — kept so old installs
   /// don't crash; new code should use the official-API flag.
   static const String _keyUseTank01MlbRosters = 'use_tank01_mlb_rosters';
+
   /// Admin-only: when true, use league APIs + `sports/...` Firebase.
   /// When false (default), everyone — including admin — uses `sports_tank01/...`.
   static const String _keyUseOfficialLeagueApis = 'use_official_league_apis';
+
   /// When true, jersey/name OCR may run in caption V2 (macOS).
   /// Default off — even admins must opt in.
   static const String _keyJerseyOcrEnabled = 'jersey_ocr_enabled';
+
   /// When false, caption V2 hides FTP buttons/shortcuts for the session.
   static const String _keyFtpModeEnabled = 'ftp_mode_enabled';
+
   /// Desktop advertises a BLE GATT host so a phone remote can drive captioning.
   static const String _keyBluetoothRemoteHostEnabled =
       'bluetooth_remote_host_enabled';
+
   /// Stable 4-digit PIN for desktop BLE host advertising / auth.
   static const String _keyBluetoothRemotePairingPin =
       'bluetooth_remote_pairing_pin';
+
   /// Phone: last successful remote PIN (auto-reconnect).
   static const String _keyBluetoothRemoteRememberedPin =
       'bluetooth_remote_remembered_pin';
+
   /// Phone: last successful host advertise name (optional match hint).
   static const String _keyBluetoothRemoteActionsView =
       'bluetoothRemoteActionsView';
+
   /// Phone remote hold/double-tap verb picker: `wheel` (default) or `list`.
   static const String _keyBluetoothRemoteHoldVerbUi =
       'bluetoothRemoteHoldVerbUi';
+
   /// Remote / Big Picture caption box height (px).
   static const String _keyBluetoothRemoteCaptionHeight =
       'bluetooth_remote_caption_height';
@@ -279,60 +321,82 @@ class PreferencesService {
 
   static const String _keyBluetoothRemoteRememberedHostName =
       'bluetooth_remote_remembered_host_name';
+
   /// Phone: last known friendly device label sent to the desktop host.
   static const String _keyBluetoothRemoteDeviceLabel =
       'bluetooth_remote_device_label';
+
   /// Desktop: last phone label that successfully connected over remote.
   static const String _keyBluetoothRemoteLastPhoneLabel =
       'bluetooth_remote_last_phone_label';
+
   /// Desktop caption layout mode chosen in the last session title bar.
   static const String _keyDesktopCaptionLayoutMode =
       'desktop_caption_layout_mode';
+
   /// Auto-switch the desktop session into Big Picture while the phone remote is connected.
   static const String _keyBigPictureOnRemoteConnect =
       'big_picture_on_remote_connect';
+
   /// When true (default), FTP uploads use the profile rename template.
   static const String _keyFileRenamingEnabled = 'file_renaming_enabled';
   static const String _keyFtpCompleteSoundPath = 'ftp_complete_sound_path';
+
   /// Master mute for all app chimes (FTP complete, burst detection, …).
   static const String _keySoundsEnabled = 'sounds_enabled';
-  static const String _keyFtpCompleteSoundEnabled = 'ftp_complete_sound_enabled';
+  static const String _keyFtpCompleteSoundEnabled =
+      'ftp_complete_sound_enabled';
   static const String _keyBurstDetectionSoundEnabled =
       'burst_detection_sound_enabled';
   static const String _keyHideFirebar = 'hide_firebar';
+  static const String _keyPlainBackgrounds = 'plain_backgrounds';
+
   /// Beta default on: send crash / error reports (Sentry). Never includes captions or paths.
   static const String _keySendCrashReports = 'send_crash_reports';
   static const String _keyAutoAdvanceTabs = 'auto_advance_tabs';
+
   /// JSON list of recent desktop game sessions (folder + matchup) for the hub.
-  static const String _keyRecentGameSessions = 'caption_v2_recent_game_sessions';
+  static const String _keyRecentGameSessions =
+      'caption_v2_recent_game_sessions';
+
   /// JSON list of recent `{away,home}` matchups per sport (startup screen).
   static const String _keyRecentMatchupsPrefix = 'startup_recent_matchups_';
+
   /// Last home/away team picks on the V2 startup screen (per sport).
   static const String _keyStartupLastHomePrefix = 'startup_last_home_';
   static const String _keyStartupLastAwayPrefix = 'startup_last_away_';
+
   /// `none` | `on_import` | `on_save` — when startup IPTC template is applied.
   static const String _keyIptcApplyMode = 'iptc_apply_mode';
+
   /// Startup: user handles IPTC outside FloFile — skip write + caption IPTC gate.
   static const String _keyIptcAppliedElsewhere = 'iptc_applied_elsewhere';
+
   /// Startup: on ingest, write template fields only when the file field is empty.
   static const String _keyIptcFillGapsOnly = 'iptc_fill_gaps_only';
+
   /// `merge` | `overwrite` — Personality / Keywords on session load.
   static const String _keyIptcOnLoadListMode = 'iptc_on_load_list_mode';
   static const String _keyApplyIptcOnImport = 'apply_iptc_on_import';
   static const String _keyApplyIptcOnSave = 'apply_iptc_on_save';
   static const String _legacyApplyPresetToAllImages =
       'apply_preset_to_all_images';
+
   /// [package_info_plus] build number for which “What’s new” was dismissed.
   static const String _keyLastAcknowledgedAppBuild =
       'last_acknowledged_app_build';
+
   /// JSON array of segment ids for caption wire order (game_date, location, body, venue, credit).
   static const String _keyCaptionLayoutOrder = 'caption_layout_order';
+
   /// `getty` or `imagn` — legacy; superseded by [CaptionTemplate] JSON.
   static const String _keyCaptionLayoutFlavor = 'caption_layout_flavor';
   static const String _keyCaptionTemplateJson = 'caption_template_json';
   static const String _keyBasketballUserNote = 'basketball_user_note';
+
   /// `getty` or `nbae`. NBAE keeps the Getty structure and adds the copyright line.
   static const String _keyGettyNoteVariant = 'getty_note_variant';
+
   /// Optional per-wire layout baselines (Getty USA / Imagn / AP) for [CaptionLayoutBuilderDialog].
   static const String _keyCaptionTemplateDefaultGettyJson =
       'caption_template_default_getty_json';
@@ -344,23 +408,26 @@ class PreferencesService {
       'caption_template_default_cp_json';
   static const String _keyCaptionTemplateDefaultGettyInternationalJson =
       'caption_template_default_getty_international_json';
+
   /// Named snapshots from “Save new caption style” in the layout builder.
-  static const String _keyCaptionStyleLibraryJson = 'caption_style_library_json';
+  static const String _keyCaptionStyleLibraryJson =
+      'caption_style_library_json';
+
   /// User-chosen labels shown in the Caption Style menu for the built-in wires.
   /// Null / absent → fall back to the factory name (Getty USA / Imagn / AP /
   /// Getty International).
-  static const String _keyCaptionWireLabelGetty =
-      'caption_wire_label_getty';
-  static const String _keyCaptionWireLabelImagn =
-      'caption_wire_label_imagn';
+  static const String _keyCaptionWireLabelGetty = 'caption_wire_label_getty';
+  static const String _keyCaptionWireLabelImagn = 'caption_wire_label_imagn';
   static const String _keyCaptionWireLabelAp = 'caption_wire_label_ap';
   static const String _keyCaptionWireLabelCp = 'caption_wire_label_cp';
   static const String _keyCaptionWireLabelGettyInternational =
       'caption_wire_label_getty_international';
+
   /// One-time migration flag — true once the legacy "Getty International"
   /// library entry has been promoted to the new built-in wire.
   static const String _keyGettyInternationalMigrationDone =
       'getty_international_migration_done';
+
   /// One-time: rewrite Getty wire default + active Getty template to factory shell.
   static const String _keyGettyFactoryCementDone =
       'getty_factory_cement_2026_09_06_b';
@@ -371,15 +438,19 @@ class PreferencesService {
       'caption_preview_last_away_';
   static const String _keyFavoriteCaptionStylePrefix =
       'favorite_caption_style_';
+
   /// `gettyImages` | `imagn` | `ap` for sample credit line in caption layout preview.
-  static const String _keyCaptionCreditSampleAgency = 'caption_credit_sample_agency';
+  static const String _keyCaptionCreditSampleAgency =
+      'caption_credit_sample_agency';
   static const String _keySavedDefaultPreferences = 'saved_default_preferences';
   static const String _keyHiddenIptcTemplateIds = 'hidden_iptc_template_ids';
   static const String _keyIptcWirePresetPrefix = 'iptc_wire_preset_';
   static const String _keyIptcWireClearedPrefix = 'iptc_wire_cleared_';
   static const String _keySelectedIptcTemplateId = 'selected_iptc_template_id';
+
   /// Named IPTC templates saved from the template editor.
   static const String _keyLocalIptcTemplates = 'iptc_local_templates';
+
   /// Per-wire, per-sport game identifier phrases (mirrors Firebase catalog).
   static const String _keyGameIdentifierByWireAndSportJson =
       'game_identifier_by_wire_and_sport_json';
@@ -387,6 +458,7 @@ class PreferencesService {
       'user_preferences_updated_at_ms';
   static const String _keyUserPreferencesCloudUpdatedAtMs =
       'user_preferences_cloud_updated_at_ms';
+
   /// Set when the user personally edits verbs / caption styles / wire baselines.
   /// Seeded app defaults do not set this — so first sign-in can still replace
   /// untouched local seeds with published Firebase defaults.
@@ -441,6 +513,7 @@ class PreferencesService {
       await _instance!.noteCameraSerialsChanged();
     };
     await CameraSerialService.instance.initialize();
+    ffPlainBackdrop.value = _prefs!.getBool(_keyPlainBackgrounds) ?? false;
     return _instance!;
   }
 
@@ -610,7 +683,8 @@ class PreferencesService {
 
   Future<String> getDesktopCaptionLayoutMode() async {
     final prefs = await _getPrefs();
-    return prefs.getString(_keyDesktopCaptionLayoutMode)?.trim().isNotEmpty == true
+    return prefs.getString(_keyDesktopCaptionLayoutMode)?.trim().isNotEmpty ==
+            true
         ? prefs.getString(_keyDesktopCaptionLayoutMode)!.trim()
         : 'captioning';
   }
@@ -618,7 +692,8 @@ class PreferencesService {
   Future<void> saveDesktopCaptionLayoutMode(String mode) async {
     final prefs = await _getPrefs();
     await prefs.setString(_keyDesktopCaptionLayoutMode, mode.trim());
-    applicationModesRevision.value = applicationModesRevision.value + 1;
+    // Not an application mode: only read at launch. Bumping the revision
+    // here made every Mode switch reload all modes and rebuild the screen.
     _afterLocalPreferencesChanged();
   }
 
@@ -721,7 +796,8 @@ class PreferencesService {
   /// Phone remote: `list` (default) or `wheel` for the Actions section.
   Future<String> getBluetoothRemoteActionsView() async {
     final prefs = await _getPrefs();
-    final view = prefs.getString(_keyBluetoothRemoteActionsView)?.trim().toLowerCase();
+    final view =
+        prefs.getString(_keyBluetoothRemoteActionsView)?.trim().toLowerCase();
     return view == 'wheel' ? 'wheel' : 'list';
   }
 
@@ -878,8 +954,8 @@ class PreferencesService {
     }
 
     final dest = File(p.join(dir.path, _ftpChimeFileName(source.path)));
-    final sameFile = p.normalize(source.absolute.path) ==
-        p.normalize(dest.absolute.path);
+    final sameFile =
+        p.normalize(source.absolute.path) == p.normalize(dest.absolute.path);
     if (dir.existsSync()) {
       for (final entity in dir.listSync()) {
         if (entity is! File) continue;
@@ -906,6 +982,20 @@ class PreferencesService {
     final base = p.basename(sourcePath).replaceAll(RegExp(r'[\\/]'), '');
     if (base.isEmpty || base == '.' || base == '..') return 'chime.wav';
     return base;
+  }
+
+  /// When true, workspace and loading backgrounds are plain dark instead of
+  /// the coloured palettes.
+  Future<bool> getPlainBackgrounds() async {
+    final prefs = await _getPrefs();
+    return prefs.getBool(_keyPlainBackgrounds) ?? false;
+  }
+
+  Future<void> savePlainBackgrounds(bool plain) async {
+    final prefs = await _getPrefs();
+    await prefs.setBool(_keyPlainBackgrounds, plain);
+    ffPlainBackdrop.value = plain;
+    _afterLocalPreferencesChanged();
   }
 
   /// When true, the caption Firebar is hidden.
@@ -1022,7 +1112,8 @@ class PreferencesService {
       ValueNotifier<int>(0);
 
   void _notifyCaptionFieldVisibilityChanged() {
-    captionFieldVisibilityRevision.value = captionFieldVisibilityRevision.value + 1;
+    captionFieldVisibilityRevision.value =
+        captionFieldVisibilityRevision.value + 1;
   }
 
   Future<bool> getShowHeadlineField() async {
@@ -1043,7 +1134,8 @@ class PreferencesService {
   Future<void> saveShowKeywordsField(bool show) async {
     final prefs = await _getPrefs();
     await prefs.setBool(_keyShowKeywordsField, show);
-    final active = CaptionTemplate.tryDecode(prefs.getString(_keyCaptionTemplateJson));
+    final active =
+        CaptionTemplate.tryDecode(prefs.getString(_keyCaptionTemplateJson));
     if (active != null && active.showKeywordsField != show) {
       await prefs.setString(
         _keyCaptionTemplateJson,
@@ -1061,7 +1153,8 @@ class PreferencesService {
   Future<void> saveShowPersonalityField(bool show) async {
     final prefs = await _getPrefs();
     await prefs.setBool(_keyShowPersonalityField, show);
-    final active = CaptionTemplate.tryDecode(prefs.getString(_keyCaptionTemplateJson));
+    final active =
+        CaptionTemplate.tryDecode(prefs.getString(_keyCaptionTemplateJson));
     if (active != null && active.showPersonalityField != show) {
       await prefs.setString(
         _keyCaptionTemplateJson,
@@ -1098,9 +1191,7 @@ class PreferencesService {
     if (raw == null || raw.isEmpty) return [];
     try {
       final decoded = jsonDecode(raw) as List;
-      return decoded
-          .map((e) => Map<String, dynamic>.from(e as Map))
-          .toList();
+      return decoded.map((e) => Map<String, dynamic>.from(e as Map)).toList();
     } catch (_) {
       return [];
     }
@@ -1140,7 +1231,8 @@ class PreferencesService {
     final sportDefault = await getSportDefault(sport);
     if (sportDefault != null && sportDefault['categoryOrder'] != null) {
       try {
-        final order = List<String>.from(sportDefault['categoryOrder'] as List<dynamic>);
+        final order =
+            List<String>.from(sportDefault['categoryOrder'] as List<dynamic>);
         if (order.isNotEmpty) return order;
       } catch (_) {}
     }
@@ -1222,9 +1314,7 @@ class PreferencesService {
       )[active.wireStyle];
       final updated = admin == null
           ? active.stripGameIdentifierForWireMaster()
-          : admin
-              .stripGameIdentifierForWireMaster()
-              .copyWith(
+          : admin.stripGameIdentifierForWireMaster().copyWith(
                 wireStyle: active.wireStyle,
                 includeTimingPhrase: active.includeTimingPhrase,
                 showKeywordsField: active.showKeywordsField,
@@ -1318,7 +1408,8 @@ class PreferencesService {
         !kKnownGameIdentifierDefaults.contains(fromLocal)) {
       return fromLocal;
     }
-    final fromCatalog = await AppDefaultsFirestoreService.resolveGameIdentifierText(
+    final fromCatalog =
+        await AppDefaultsFirestoreService.resolveGameIdentifierText(
       wire,
       normalizedSport,
     );
@@ -1390,7 +1481,8 @@ class PreferencesService {
   }
 
   /// Saved verb order per category for [sport]. Empty map if none.
-  Future<Map<String, List<String>>> getVerbOrder({String sport = 'baseball'}) async {
+  Future<Map<String, List<String>>> getVerbOrder(
+      {String sport = 'baseball'}) async {
     final prefs = await _getPrefs();
     final raw = prefs.getString(_getVerbOrderKey(sport));
     if (raw != null && raw.isNotEmpty) {
@@ -1674,8 +1766,8 @@ class PreferencesService {
     }
     try {
       final Map<String, dynamic> profilesMap = json.decode(profilesJson);
-      final profiles = profilesMap.map(
-          (key, value) => MapEntry(key, Map<String, dynamic>.from(value)));
+      final profiles = profilesMap
+          .map((key, value) => MapEntry(key, Map<String, dynamic>.from(value)));
       return await _hydrateFtpPasswords(profiles, persistMigration: true);
     } catch (e) {
       print('Error parsing FTP profiles: $e');
@@ -2118,7 +2210,8 @@ class PreferencesService {
     return prefs.containsKey(_getCustomVerbsKey(sport));
   }
 
-  Future<List<Map<String, dynamic>>> getCustomVerbs({String sport = 'hockey'}) async {
+  Future<List<Map<String, dynamic>>> getCustomVerbs(
+      {String sport = 'hockey'}) async {
     final prefs = await _getPrefs();
     final key = _getCustomVerbsKey(sport);
     final jsonString = prefs.getString(key);
@@ -2147,7 +2240,8 @@ class PreferencesService {
     return [];
   }
 
-  Future<void> saveCustomVerbs(List<Map<String, dynamic>> verbs, {String sport = 'hockey'}) async {
+  Future<void> saveCustomVerbs(List<Map<String, dynamic>> verbs,
+      {String sport = 'hockey'}) async {
     final prefs = await _getPrefs();
     final key = _getCustomVerbsKey(sport);
     await prefs.setString(key, json.encode(verbs));
@@ -2155,13 +2249,15 @@ class PreferencesService {
     _afterLocalPreferencesChanged();
   }
 
-  Future<void> addCustomVerb(Map<String, dynamic> verb, {String sport = 'hockey'}) async {
+  Future<void> addCustomVerb(Map<String, dynamic> verb,
+      {String sport = 'hockey'}) async {
     final verbs = await getCustomVerbs(sport: sport);
     verbs.add(verb);
     await saveCustomVerbs(verbs, sport: sport);
   }
 
-  Future<void> removeCustomVerb(String verbPhrase, {String sport = 'hockey'}) async {
+  Future<void> removeCustomVerb(String verbPhrase,
+      {String sport = 'hockey'}) async {
     final verbs = await getCustomVerbs(sport: sport);
     verbs.removeWhere((v) => v['verbPhrase'] == verbPhrase);
     await saveCustomVerbs(verbs, sport: sport);
@@ -2172,7 +2268,8 @@ class PreferencesService {
     return '${_keyVerbOverrides}_${sport.toLowerCase()}';
   }
 
-  Future<Map<String, Map<String, dynamic>>> getVerbOverrides({String sport = 'hockey'}) async {
+  Future<Map<String, Map<String, dynamic>>> getVerbOverrides(
+      {String sport = 'hockey'}) async {
     final prefs = await _getPrefs();
     final key = _getVerbOverridesKey(sport);
     final jsonString = prefs.getString(key);
@@ -2228,13 +2325,16 @@ class PreferencesService {
     _afterLocalPreferencesChanged();
   }
 
-  Future<void> saveVerbOverride(String originalVerbPhrase, Map<String, dynamic> override, {String sport = 'hockey'}) async {
+  Future<void> saveVerbOverride(
+      String originalVerbPhrase, Map<String, dynamic> override,
+      {String sport = 'hockey'}) async {
     final overrides = await _localVerbOverrides(sport: sport);
     overrides[originalVerbPhrase] = override;
     await saveVerbOverrides(overrides, sport: sport);
   }
 
-  Future<void> removeVerbOverride(String originalVerbPhrase, {String sport = 'hockey'}) async {
+  Future<void> removeVerbOverride(String originalVerbPhrase,
+      {String sport = 'hockey'}) async {
     final overrides = await _localVerbOverrides(sport: sport);
     overrides.remove(originalVerbPhrase);
     await saveVerbOverrides(overrides, sport: sport);
@@ -2490,8 +2590,7 @@ class PreferencesService {
   /// Edit Verb starts with "Include opponent" checked.
   Future<void> ensureWantsOpponentDefaultOn({String sport = 'hockey'}) async {
     final prefs = await _getPrefs();
-    final flagKey =
-        '${_keyWantsOpponentDefaultOn}_${sport.toLowerCase()}';
+    final flagKey = '${_keyWantsOpponentDefaultOn}_${sport.toLowerCase()}';
     if (prefs.getBool(flagKey) == true) return;
 
     bool flipMap(Map<String, dynamic> m) {
@@ -2546,8 +2645,7 @@ class PreferencesService {
     String sport = 'hockey',
   }) async {
     final prefs = await _getPrefs();
-    final flagKey =
-        '${_keyPostGameVerbWordingAligned}_${sport.toLowerCase()}';
+    final flagKey = '${_keyPostGameVerbWordingAligned}_${sport.toLowerCase()}';
     if (prefs.getBool(flagKey) == true) return;
 
     const targets = <String, String>{
@@ -2568,9 +2666,7 @@ class PreferencesService {
 
       final phrase = (m['verbPhrase'] as String?)?.trim() ?? '';
       final lowerLabel = canonical.toLowerCase();
-      if (phrase.isEmpty ||
-          phrase == lowerLabel ||
-          phrase == canonical) {
+      if (phrase.isEmpty || phrase == lowerLabel || phrase == canonical) {
         m['verbPhrase'] = singular;
         changed = true;
       }
@@ -2645,7 +2741,8 @@ class PreferencesService {
     final prefs = await _getPrefs();
     // Default for all users is A–Z when nothing is stored yet.
     return VerbSortModeX.fromStorage(
-      prefs.getString(_keyVerbSortMode) ?? VerbSortMode.alphabetical.storageValue,
+      prefs.getString(_keyVerbSortMode) ??
+          VerbSortMode.alphabetical.storageValue,
     );
   }
 
@@ -2788,7 +2885,8 @@ class PreferencesService {
         1 => 3,
         2 => 5,
         _ => raw,
-      }.clamp(0, max);
+      }
+          .clamp(0, max);
       await prefs.setInt(_keyVerbIndexFontStep, mapped);
       await prefs.setBool(_keyVerbIndexFontStepV2, true);
       return mapped;
@@ -2955,6 +3053,56 @@ class PreferencesService {
     _afterLocalPreferencesChanged();
   }
 
+  /// Story view log for [folderPath]: photo path -> the caption buttons it
+  /// was saved with. Kept for the most recent few folders only.
+  Future<Map<String, Map<String, dynamic>>> getCaptionStory(
+    String folderPath,
+  ) async {
+    final prefs = await _getPrefs();
+    final raw = prefs.getString(_keyCaptionStory);
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final decoded = json.decode(raw);
+      if (decoded is! Map) return {};
+      final entries = decoded[folderPath.trim()];
+      if (entries is! Map) return {};
+      return {
+        for (final e in entries.entries)
+          if (e.value is Map)
+            e.key.toString(): Map<String, dynamic>.from(
+              (e.value as Map)
+                  .map((key, value) => MapEntry(key.toString(), value)),
+            ),
+      };
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> saveCaptionStory(
+    String folderPath,
+    Map<String, Map<String, dynamic>> entries,
+  ) async {
+    final folder = folderPath.trim();
+    if (folder.isEmpty) return;
+    final prefs = await _getPrefs();
+    var all = <String, dynamic>{};
+    try {
+      final decoded = json.decode(prefs.getString(_keyCaptionStory) ?? '{}');
+      if (decoded is Map) {
+        all = decoded.map((key, value) => MapEntry(key.toString(), value));
+      }
+    } catch (_) {}
+    // Re-insert so this folder is newest, then keep the last 8 folders.
+    all.remove(folder);
+    all[folder] = entries;
+    while (all.length > 8) {
+      all.remove(all.keys.first);
+    }
+    await prefs.setString(_keyCaptionStory, json.encode(all));
+    _afterLocalPreferencesChanged();
+  }
+
   /// Usage counts keyed as `"$sport::$verbKey"` so sports stay independent.
   Future<Map<String, int>> getVerbUsageCounts() async {
     final prefs = await _getPrefs();
@@ -3091,7 +3239,8 @@ class PreferencesService {
     _afterLocalPreferencesChanged();
   }
 
-  Future<void> saveDeletedVerbs(Set<String> deletedVerbs, {String sport = 'hockey'}) async {
+  Future<void> saveDeletedVerbs(Set<String> deletedVerbs,
+      {String sport = 'hockey'}) async {
     final prefs = await _getPrefs();
     final key = _getDeletedVerbsKey(sport);
     if (deletedVerbs.isEmpty) {
@@ -3103,13 +3252,15 @@ class PreferencesService {
     _afterLocalPreferencesChanged();
   }
 
-  Future<void> addDeletedVerb(String verbPhrase, {String sport = 'hockey'}) async {
+  Future<void> addDeletedVerb(String verbPhrase,
+      {String sport = 'hockey'}) async {
     final deletedVerbs = await getDeletedVerbs(sport: sport);
     deletedVerbs.add(verbPhrase);
     await saveDeletedVerbs(deletedVerbs, sport: sport);
   }
 
-  Future<void> removeDeletedVerb(String verbPhrase, {String sport = 'hockey'}) async {
+  Future<void> removeDeletedVerb(String verbPhrase,
+      {String sport = 'hockey'}) async {
     final deletedVerbs = await getDeletedVerbs(sport: sport);
     deletedVerbs.remove(verbPhrase);
     await saveDeletedVerbs(deletedVerbs, sport: sport);
@@ -3355,6 +3506,7 @@ class PreferencesService {
       'ftpCompleteSoundEnabled': await getFtpCompleteSoundEnabled(),
       'burstDetectionSoundEnabled': await getBurstDetectionSoundEnabled(),
       'hideFirebar': await getHideFirebar(),
+      'plainBackgrounds': await getPlainBackgrounds(),
       'sendCrashReports': await getSendCrashReports(),
       'jerseyOcrEnabled': await getJerseyOcrEnabled(),
       'resolutionWarningThreshold': await getResolutionWarningThreshold(),
@@ -3378,16 +3530,17 @@ class PreferencesService {
             captionWireDefaultImagn,
           ),
         if (captionWireDefaultAp != null)
-          'ap': CaptionTemplate.wireMasterJsonFromTemplate(captionWireDefaultAp),
+          'ap':
+              CaptionTemplate.wireMasterJsonFromTemplate(captionWireDefaultAp),
         if (captionWireDefaultCp != null)
-          'cp': CaptionTemplate.wireMasterJsonFromTemplate(captionWireDefaultCp),
+          'cp':
+              CaptionTemplate.wireMasterJsonFromTemplate(captionWireDefaultCp),
         if (captionWireDefaultGettyIntl != null)
           'gettyInternational': CaptionTemplate.wireMasterJsonFromTemplate(
             captionWireDefaultGettyIntl,
           ),
       },
-      'gameIdentifierByWireAndSport':
-          await getGameIdentifierByWireAndSport(),
+      'gameIdentifierByWireAndSport': await getGameIdentifierByWireAndSport(),
       'captionGameInfo': (await getCaptionGameInfo()).toJson(),
       'captionCreditSampleAgency': await getCaptionCreditSampleAgency(),
       'captionWireLabels': await _exportCaptionWireLabels(),
@@ -3430,15 +3583,19 @@ class PreferencesService {
 
   Future<void> _importPreferencesInner(Map<String, dynamic> preferences) async {
     if (preferences.containsKey('verbSettingsBySport')) {
-      final bySport = preferences['verbSettingsBySport'] as Map<String, dynamic>;
+      final bySport =
+          preferences['verbSettingsBySport'] as Map<String, dynamic>;
       for (final entry in bySport.entries) {
         final sport = entry.key;
-        final data = Map<String, dynamic>.from(entry.value as Map<String, dynamic>);
+        final data =
+            Map<String, dynamic>.from(entry.value as Map<String, dynamic>);
         if (data.containsKey('categoryOrder')) {
-          await saveCategoryOrder(List<String>.from(data['categoryOrder']), sport: sport);
+          await saveCategoryOrder(List<String>.from(data['categoryOrder']),
+              sport: sport);
         }
         if (data.containsKey('favoriteVerbs')) {
-          await saveFavoriteVerbs(Set<String>.from(data['favoriteVerbs']), sport: sport);
+          await saveFavoriteVerbs(Set<String>.from(data['favoriteVerbs']),
+              sport: sport);
         }
         if (data.containsKey('favoritePlayers')) {
           await saveFavoritePlayers(
@@ -3447,16 +3604,19 @@ class PreferencesService {
           );
         }
         if (data.containsKey('favoriteTeams')) {
-          await saveFavoriteTeams(Set<String>.from(data['favoriteTeams']), sport: sport);
+          await saveFavoriteTeams(Set<String>.from(data['favoriteTeams']),
+              sport: sport);
         }
         if (data.containsKey('customVerbWordings')) {
           final existing = await getCustomVerbWordings(sport: sport);
           for (final k in existing.keys) {
             await removeCustomVerbWording(k, sport: sport);
           }
-          final wordings = Map<String, dynamic>.from(data['customVerbWordings']);
+          final wordings =
+              Map<String, dynamic>.from(data['customVerbWordings']);
           for (final w in wordings.entries) {
-            await saveCustomVerbWording(w.key, w.value.toString(), sport: sport);
+            await saveCustomVerbWording(w.key, w.value.toString(),
+                sport: sport);
           }
         }
         if (data.containsKey('verbOverrides')) {
@@ -3496,10 +3656,16 @@ class PreferencesService {
           }
         }
         if (data.containsKey('customVerbs')) {
-          await saveCustomVerbs((data['customVerbs'] as List<dynamic>).map((e) => Map<String, dynamic>.from(e as Map<String, dynamic>)).toList(), sport: sport);
+          await saveCustomVerbs(
+              (data['customVerbs'] as List<dynamic>)
+                  .map((e) =>
+                      Map<String, dynamic>.from(e as Map<String, dynamic>))
+                  .toList(),
+              sport: sport);
         }
         if (data.containsKey('deletedVerbs')) {
-          await saveDeletedVerbs(Set<String>.from(data['deletedVerbs']), sport: sport);
+          await saveDeletedVerbs(Set<String>.from(data['deletedVerbs']),
+              sport: sport);
         }
         if (data.containsKey('verbOrder')) {
           final vo = data['verbOrder'];
@@ -3606,15 +3772,15 @@ class PreferencesService {
       await saveShowKeywordsField(preferences['showKeywordsField'] as bool);
     }
     if (preferences.containsKey('showPersonalityField')) {
-      await saveShowPersonalityField(preferences['showPersonalityField'] as bool);
+      await saveShowPersonalityField(
+          preferences['showPersonalityField'] as bool);
     }
     if (preferences.containsKey('burstDetectionEnabled')) {
       await saveBurstDetectionEnabled(
           preferences['burstDetectionEnabled'] as bool);
     }
     if (preferences.containsKey('serialNumberBylines')) {
-      await saveSerialNumberBylines(
-          preferences['serialNumberBylines'] as bool);
+      await saveSerialNumberBylines(preferences['serialNumberBylines'] as bool);
     }
     if (preferences.containsKey('ftpModeEnabled')) {
       await saveFtpModeEnabled(preferences['ftpModeEnabled'] as bool);
@@ -3624,8 +3790,7 @@ class PreferencesService {
           preferences['bluetoothRemoteHostEnabled'] as bool);
     }
     if (preferences.containsKey('fileRenamingEnabled')) {
-      await saveFileRenamingEnabled(
-          preferences['fileRenamingEnabled'] as bool);
+      await saveFileRenamingEnabled(preferences['fileRenamingEnabled'] as bool);
     }
     if (preferences.containsKey('renameInitials')) {
       final raw = preferences['renameInitials'];
@@ -3653,6 +3818,9 @@ class PreferencesService {
     if (preferences.containsKey('hideFirebar')) {
       await saveHideFirebar(preferences['hideFirebar'] as bool);
     }
+    if (preferences['plainBackgrounds'] is bool) {
+      await savePlainBackgrounds(preferences['plainBackgrounds'] as bool);
+    }
     if (preferences.containsKey('sendCrashReports')) {
       await saveSendCrashReports(preferences['sendCrashReports'] as bool);
     }
@@ -3661,9 +3829,8 @@ class PreferencesService {
     }
     if (preferences.containsKey('resolutionWarningThreshold')) {
       final raw = preferences['resolutionWarningThreshold'];
-      final threshold = raw is int
-          ? raw
-          : int.tryParse(raw?.toString() ?? '') ?? 3000;
+      final threshold =
+          raw is int ? raw : int.tryParse(raw?.toString() ?? '') ?? 3000;
       await saveResolutionWarningThreshold(threshold);
     }
     if (preferences.containsKey('saveJpegQuality')) {
@@ -3919,7 +4086,9 @@ class PreferencesService {
     final order = await getCaptionLayoutOrder();
     final flavor = await getCaptionLayoutFlavor();
     if (order.isEmpty) {
-      return flavor == 'imagn' ? CaptionTemplate.imagn() : CaptionTemplate.getty();
+      return flavor == 'imagn'
+          ? CaptionTemplate.imagn()
+          : CaptionTemplate.getty();
     }
     return CaptionTemplate.fromLegacySegmentOrder(order, flavor);
   }
@@ -3956,7 +4125,8 @@ class PreferencesService {
     await prefs.remove(_keyCaptionLayoutFlavor);
     // Keep legacy global keys in sync with the active caption style.
     await prefs.setBool(_keyShowKeywordsField, template.showKeywordsField);
-    await prefs.setBool(_keyShowPersonalityField, template.showPersonalityField);
+    await prefs.setBool(
+        _keyShowPersonalityField, template.showPersonalityField);
     _notifyCaptionFieldVisibilityChanged();
     _afterLocalPreferencesChanged();
   }
@@ -4066,8 +4236,8 @@ class PreferencesService {
     if (prefs.getBool(_keyGettyInternationalMigrationDone) == true) return;
     final lib = await getCaptionStyleLibrary();
     final matches = lib
-        .where((e) =>
-            e.displayName.trim().toLowerCase() == 'getty international')
+        .where(
+            (e) => e.displayName.trim().toLowerCase() == 'getty international')
         .toList();
     if (matches.isEmpty) {
       await prefs.setBool(_keyGettyInternationalMigrationDone, true);
@@ -4159,10 +4329,12 @@ class PreferencesService {
   }) async {
     final name = displayName.trim();
     if (name.isEmpty) {
-      throw ArgumentError.value(displayName, 'displayName', 'must be non-empty');
+      throw ArgumentError.value(
+          displayName, 'displayName', 'must be non-empty');
     }
     final id = 'saved_${DateTime.now().millisecondsSinceEpoch}';
-    final raw = json.decode(json.encode(template.toJson())) as Map<String, dynamic>;
+    final raw =
+        json.decode(json.encode(template.toJson())) as Map<String, dynamic>;
     final stored = CaptionTemplate.fromJson(raw).copyWith(id: id, name: name);
     final entry = CaptionStyleLibraryEntry(
       id: id,
@@ -4189,7 +4361,8 @@ class PreferencesService {
   }) async {
     final name = newDisplayName.trim();
     if (name.isEmpty) {
-      throw ArgumentError.value(newDisplayName, 'newDisplayName', 'must be non-empty');
+      throw ArgumentError.value(
+          newDisplayName, 'newDisplayName', 'must be non-empty');
     }
     final list = await getCaptionStyleLibrary();
     final out = <CaptionStyleLibraryEntry>[];
@@ -4457,8 +4630,8 @@ class PreferencesService {
     required String sport,
   }) async {
     final prefs = await _getPrefs();
-    final raw =
-        prefs.getString('$_keyRecentMatchupsPrefix${sport.toLowerCase().trim()}');
+    final raw = prefs
+        .getString('$_keyRecentMatchupsPrefix${sport.toLowerCase().trim()}');
     if (raw == null || raw.isEmpty) return const [];
     try {
       return _decodeRecentMatchups(json.decode(raw));
@@ -4481,7 +4654,8 @@ class PreferencesService {
     return out;
   }
 
-  Future<Map<String, List<Map<String, String>>>> _exportRecentMatchupsBySport() async {
+  Future<Map<String, List<Map<String, String>>>>
+      _exportRecentMatchupsBySport() async {
     final out = <String, List<Map<String, String>>>{};
     for (final sport in AppDefaultsFirestoreService.catalogSports) {
       final matchups = await getRecentMatchups(sport: sport);
@@ -4533,7 +4707,8 @@ class PreferencesService {
   }
 
   /// Menu token for the user's favorite caption layout style (per sport).
-  Future<String?> getFavoriteCaptionStyleToken({String sport = 'baseball'}) async {
+  Future<String?> getFavoriteCaptionStyleToken(
+      {String sport = 'baseball'}) async {
     final prefs = await _getPrefs();
     return prefs.getString(
       '${_keyFavoriteCaptionStylePrefix}${sport.toLowerCase().trim()}',
@@ -4545,7 +4720,8 @@ class PreferencesService {
     String sport = 'baseball',
   }) async {
     final prefs = await _getPrefs();
-    final key = '${_keyFavoriteCaptionStylePrefix}${sport.toLowerCase().trim()}';
+    final key =
+        '${_keyFavoriteCaptionStylePrefix}${sport.toLowerCase().trim()}';
     if (token == null || token.trim().isEmpty) {
       await prefs.remove(key);
     } else {
@@ -4566,8 +4742,9 @@ class PreferencesService {
 
   Future<void> saveCaptionCreditSampleAgency(String value) async {
     final prefs = await _getPrefs();
-    final v =
-        value == 'imagn' || value == 'ap' || value == 'gettyImages' ? value : 'gettyImages';
+    final v = value == 'imagn' || value == 'ap' || value == 'gettyImages'
+        ? value
+        : 'gettyImages';
     await prefs.setString(_keyCaptionCreditSampleAgency, v);
     _afterLocalPreferencesChanged();
   }
@@ -4713,7 +4890,8 @@ class PreferencesService {
       'selected_metadata_preset_cleared_fields',
       cleared,
     );
-    await setSelectedIptcTemplateId(AppDefaultsFirestoreService.templateIdForWire(wire));
+    await setSelectedIptcTemplateId(
+        AppDefaultsFirestoreService.templateIdForWire(wire));
   }
 
   Future<void> applyIptcCatalogToLocal(
@@ -4746,8 +4924,8 @@ class PreferencesService {
     await AppDefaultsFirestoreService.fetchAndCacheAppDefaults(
       forceNetwork: true,
     );
-    final cached =
-        await AppDefaultsFirestoreService.getCachedSportVerbSettings(normalized);
+    final cached = await AppDefaultsFirestoreService.getCachedSportVerbSettings(
+        normalized);
     final localExport = await exportVerbSettingsBySport();
     final local = localExport[normalized] ?? <String, dynamic>{};
     // Prefer published app originals as the base so we only change this verb.
@@ -4967,8 +5145,8 @@ class PreferencesService {
       if (_rawJsonListNonEmpty(prefs.getString(_getDeletedVerbsKey(sport)))) {
         return true;
       }
-      final catalogSlice =
-          AppDefaultsFirestoreService.getCachedCatalog()?.sportVerbSettings(sport);
+      final catalogSlice = AppDefaultsFirestoreService.getCachedCatalog()
+          ?.sportVerbSettings(sport);
       if (_rawStringMapDiffersFromCatalog(
         prefs.getString(_getCustomVerbWordingsKey(sport)),
         catalogSlice?['customVerbWordings'],
@@ -5021,7 +5199,8 @@ class PreferencesService {
     return false;
   }
 
-  static bool _rawOverrideMapDiffersFromCatalog(String? raw, dynamic catalogRaw) {
+  static bool _rawOverrideMapDiffersFromCatalog(
+      String? raw, dynamic catalogRaw) {
     if (raw == null || raw.isEmpty || raw == '{}') return false;
     Map<String, dynamic> local;
     try {
@@ -5293,8 +5472,7 @@ class CaptionStyleLibraryEntry {
     }
     return CaptionStyleLibraryEntry(
       id: j['id']?.toString() ?? 'saved_unknown',
-      displayName:
-          (j['displayName'] ?? j['name'] ?? 'Saved style').toString(),
+      displayName: (j['displayName'] ?? j['name'] ?? 'Saved style').toString(),
       template: CaptionTemplate.fromJson(
         Map<String, dynamic>.from(templateRaw),
       ),

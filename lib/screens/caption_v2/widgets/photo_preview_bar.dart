@@ -14,7 +14,15 @@ class PhotoPreviewInfoBar extends StatelessWidget {
     required this.controller,
     this.showExposure = true,
     this.bare = false,
+    this.large = false,
+    this.showTaken = true,
   });
+
+  /// Include the date/time (off when the footer shows it on its own).
+  final bool showTaken;
+
+  /// Bigger, plain line for the Firebar photo footer.
+  final bool large;
 
   final CaptionV2Controller controller;
   final bool showExposure;
@@ -49,23 +57,57 @@ class PhotoPreviewInfoBar extends StatelessWidget {
     final taken = _formatTaken(
       _meta(const ['DateTimeOriginal', 'CreateDate']),
     );
+    // Header above the photo: the file name leads and the date moves to
+    // the footer under the photo.
+    final header = !bare;
     final info = [
-      if (taken.isNotEmpty) taken,
+      if (showTaken && !header && taken.isNotEmpty) taken,
       if (showExposure && exposure.isNotEmpty) exposure,
     ].join('  ·  ');
-    if (info.isEmpty) return const SizedBox.shrink();
+    if (info.isEmpty && !header) return const SizedBox.shrink();
     final style = tokens.metaStyle.copyWith(
-      fontSize: 12,
+      fontSize: large ? 13.5 : 12,
       height: 1.2,
-      color: bare ? FfTokens.nocturneT3 : tokens.textTertiary,
+      color: large
+          ? const Color(0xFFA9B1B9)
+          : (bare ? FfTokens.nocturneT3 : tokens.textTertiary),
       fontWeight: FontWeight.w500,
+      fontFeatures: large ? const [FontFeature.tabularFigures()] : null,
     );
-    final text = Text(
-      info,
-      maxLines: 1,
-      softWrap: false,
-      style: style,
-    );
+    if (large && bare) {
+      return Text(
+        info,
+        maxLines: 1,
+        softWrap: false,
+        overflow: TextOverflow.ellipsis,
+        style: style,
+      );
+    }
+    final text = header
+        ? Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(
+                  text: controller.currentFileName,
+                  style: style.copyWith(
+                    fontSize: large ? 14 : 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: FfTokens.nocturneTx,
+                  ),
+                ),
+                if (info.isNotEmpty) TextSpan(text: '    $info'),
+              ],
+            ),
+            maxLines: 1,
+            softWrap: false,
+            style: style,
+          )
+        : Text(
+            info,
+            maxLines: 1,
+            softWrap: false,
+            style: style,
+          );
     // Scale down rather than ellipsize when the meta line is long.
     final fitted = FittedBox(
       fit: BoxFit.scaleDown,
@@ -75,14 +117,29 @@ class PhotoPreviewInfoBar extends StatelessWidget {
     if (bare) return fitted;
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(14, 8, 12, 8),
+      padding: large
+          ? const EdgeInsets.fromLTRB(18, 12, 16, 12)
+          : const EdgeInsets.fromLTRB(14, 8, 12, 8),
       decoration: BoxDecoration(
-        color: tokens.surface,
-        border: Border(bottom: BorderSide(color: tokens.divider)),
+        color: large ? FfTokens.glassBar : tokens.surface,
+        border: Border(
+          bottom: BorderSide(
+            color: large ? FfTokens.glassLine : tokens.divider,
+          ),
+        ),
       ),
       child: fitted,
     );
   }
+}
+
+/// "Dec 3, 2026 · 8:33:13 PM" for the current photo.
+String _takenLabel(CaptionV2Controller controller) {
+  for (final key in const ['DateTimeOriginal', 'CreateDate']) {
+    final value = controller.currentIptcMeta[key]?.trim();
+    if (value != null && value.isNotEmpty) return _formatTaken(value);
+  }
+  return '';
 }
 
 String _formatTaken(String raw) {
@@ -127,62 +184,179 @@ String _formatShutter(String raw) {
 }
 
 /// Filename, saved/uploaded marks, and edit.
-/// Sits on the bottom of the photo panel (54px).
+/// Sits on the bottom of the photo panel, the same 30px as the meta bar on top.
 class PhotoPreviewActionBar extends StatelessWidget {
   const PhotoPreviewActionBar({
     super.key,
     required this.controller,
     required this.editSession,
     required this.path,
+    this.withInfo = false,
+    this.onIptc,
   });
+
+  /// Opens the IPTC editor (shown with [withInfo]).
+  final VoidCallback? onIptc;
 
   final CaptionV2Controller controller;
   final PhotoEditSession editSession;
   final String path;
 
+  /// Firebar layout: date, time and exposure ride in this bar too (there's
+  /// no info bar above the photo there).
+  final bool withInfo;
+
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
+    final timingFix = controller.timingOrderConflicts()[path];
     return SizedBox(
-      height: 54,
+      height: withInfo ? 50 : 30,
       width: double.infinity,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 0, 10, 0),
+        padding: withInfo
+            ? const EdgeInsets.fromLTRB(18, 0, 12, 0)
+            : const EdgeInsets.fromLTRB(14, 0, 10, 0),
         child: Row(
           children: [
-            Expanded(
-              child: Text(
-                controller.currentFileName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                softWrap: false,
-                style: const TextStyle(
-                  fontFamily: FfTokens.fontFamily,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  height: 1.2,
-                  color: FfTokens.nocturneTx,
+            // Firebar footer: date · time | buttons (the file name and
+            // exposure sit in the header above the photo).
+            if (withInfo) ...[
+              Expanded(
+                child: Text(
+                  _takenLabel(controller),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  softWrap: false,
+                  style: const TextStyle(
+                    fontFamily: FfTokens.fontFamily,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    height: 1.2,
+                    color: FfTokens.nocturneTx,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: 12),
-            if (!editSession.editing) ...[
-              PhotoPreviewStatusIcons(
-                state: controller.frameStateFor(path),
-                tokens: tokens,
+              const SizedBox(width: 16),
+              ..._trailing(tokens, timingFix),
+            ] else ...[
+              Expanded(
+                child: Text(
+                  _takenLabel(controller),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  softWrap: false,
+                  style: const TextStyle(
+                    fontFamily: FfTokens.fontFamily,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    height: 1.2,
+                    color: FfTokens.nocturneTx,
+                  ),
+                ),
               ),
-              const SizedBox(width: 10),
-              Container(
-                width: 1,
-                height: 22,
-                color: FfTokens.nocturneLn,
-              ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 12),
+              ..._trailing(tokens, timingFix),
             ],
-            PhotoEditModeButton(
-              session: editSession,
-              controller: controller,
-              compact: true,
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _trailing(FfTokens tokens, String? timingFix) => [
+        if (!editSession.editing && timingFix != null) ...[
+          TimingConflictChip(
+            controller: controller,
+            path: path,
+            expected: timingFix,
+          ),
+          const SizedBox(width: 10),
+        ],
+        if (!editSession.editing) ...[
+          PhotoPreviewStatusIcons(
+            state: controller.frameStateFor(path),
+            tokens: tokens,
+          ),
+          const SizedBox(width: 10),
+          Container(
+            width: 1,
+            height: 14,
+            color: FfTokens.nocturneLn,
+          ),
+          const SizedBox(width: 8),
+        ],
+        if (withInfo && onIptc != null && !editSession.editing) ...[
+          PhotoBarButton(
+            icon: PhosphorIconsRegular.tag,
+            label: 'IPTC',
+            onTap: onIptc,
+          ),
+          const SizedBox(width: 8),
+        ],
+        PhotoEditModeButton(
+          session: editSession,
+          controller: controller,
+          compact: true,
+          dense: !withInfo,
+        ),
+      ];
+}
+
+/// Amber warning when a photo's caption states a game timing that can't
+/// be right: the photos shot around it say a different period. Tap for
+/// the details.
+class TimingConflictChip extends StatelessWidget {
+  const TimingConflictChip({
+    super.key,
+    required this.controller,
+    required this.path,
+    required this.expected,
+  });
+
+  static const Color amber = Color(0xFFFFB020);
+
+  final CaptionV2Controller controller;
+  final String path;
+  final String expected;
+
+  @override
+  Widget build(BuildContext context) {
+    final said = controller.photoTimingTag(path) ?? '?';
+    final message = 'Caption says ${controller.timingTagWords(said)}, but '
+        'the photos shot around it are '
+        '${controller.timingTagWords(expected)}. Games don\'t go back a '
+        'period: check the timing on this caption.';
+    return Tooltip(
+      message: message,
+      triggerMode: TooltipTriggerMode.tap,
+      showDuration: const Duration(seconds: 5),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(
+          color: amber.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(5),
+          border: Border.all(color: amber.withValues(alpha: 0.55)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const PhosphorIcon(
+              PhosphorIconsFill.warning,
+              size: 12,
+              color: amber,
+            ),
+            const SizedBox(width: 4),
+            Text(
+              '$said?',
+              style: const TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.5,
+                color: amber,
+              ),
             ),
           ],
         ),

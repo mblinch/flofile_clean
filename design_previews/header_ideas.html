@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FloFile · Header and menu ideas</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#06080A; --bar:#0D1013; --el:#14181C; --el2:#1A1F24; --ln:#22282E; --ln2:#2B3238;
+    --tx:#E8EEF4; --tx2:#AEB6BE; --tx3:#6C757D; --tx4:#4A5057;
+    --teal:#5FB3C9; --orange:#F2843A; --green:#5BC98A;
+    --ease:cubic-bezier(.2,.8,.2,1);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.5 Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1240px;margin:0 auto;padding:56px 40px 120px}
+  h1{font:800 34px/1.1 'Inter Tight',-apple-system,system-ui,sans-serif;letter-spacing:-.02em;margin:0 0 10px}
+  .lede{color:var(--tx2);max-width:760px;margin:0 0 8px;font-size:15px}
+  .note{color:var(--tx3);font-size:13px;margin:0 0 48px}
+  section{margin:0 0 64px}
+  .tag{font:600 11px/1 'JetBrains Mono',ui-monospace,Menlo,monospace;letter-spacing:.12em;color:var(--orange);text-transform:uppercase}
+  .tag b{color:var(--tx3);font-weight:500;margin-left:8px}
+  h2{font:700 22px/1.2 'Inter Tight',-apple-system,system-ui,sans-serif;margin:8px 0 6px;letter-spacing:-.01em}
+  .why{color:var(--tx2);margin:0 0 18px;max-width:820px}
+  .why em{color:var(--tx);font-style:normal;font-weight:600}
+
+  /* ---- mock window top bar ---- */
+  .win{border:1px solid var(--ln);border-radius:14px;overflow:hidden;background:#0A0C0E;box-shadow:0 30px 60px -30px #000}
+  .bar{height:44px;display:flex;align-items:center;gap:14px;padding:0 12px;background:linear-gradient(#111518,#0D1013);border-bottom:1px solid #000}
+  .lights{display:flex;gap:8px;margin-right:4px}
+  .lights i{width:12px;height:12px;border-radius:50%;background:#3A3F44;display:block}
+  .vr{width:1px;height:20px;background:var(--ln2)}
+  .center{flex:1;display:flex;justify-content:center;align-items:center;gap:10px;min-width:0}
+  .right{display:flex;align-items:center;gap:8px}
+  .pill-up{display:flex;align-items:center;gap:8px;height:26px;padding:0 4px 0 10px;border-radius:13px;background:#17242C;border:1px solid #29404C;color:var(--tx);font-size:12.5px;font-weight:500}
+  .pill-up i{width:6px;height:6px;border-radius:50%;background:#9CC6D6}
+  .pill-up span{background:#3E6576;border-radius:9px;padding:1px 8px;font-size:11.5px;font-weight:600}
+  .btn{height:28px;padding:0 10px;border-radius:8px;border:1px solid var(--ln2);background:var(--el);color:var(--tx2);font-size:12.5px;display:flex;align-items:center;gap:6px}
+  .seg{display:flex;padding:2px;border-radius:9px;background:#0B0E10;border:1px solid var(--ln2)}
+  .seg i{width:28px;height:22px;border-radius:7px;display:grid;place-items:center;color:var(--tx3);font-style:normal;font-size:12px}
+  .seg i.on{background:#2A3036;color:var(--tx)}
+  .gear{width:30px;height:28px;border-radius:8px;border:1px solid var(--ln2);background:var(--el);display:grid;place-items:center;color:var(--tx2)}
+  .below{height:34px;background:#0A0C0E;display:flex;gap:10px;padding:8px 10px}
+  .below div{flex:1;border-radius:8px;background:#101316;border:1px solid #161A1E}
+  .label{font:600 10px/1 Inter,-apple-system,system-ui,sans-serif;letter-spacing:.12em;color:var(--tx4);text-transform:uppercase}
+
+  /* ---- current ---- */
+  .cur{display:flex;align-items:flex-end;gap:8px}
+  .cur .t{display:flex;flex-direction:column;line-height:1}
+  .cur .t small{font:600 8.5px Inter,-apple-system,system-ui,sans-serif;letter-spacing:.1em;color:var(--tx3);margin-bottom:3px}
+  .cur .t b{font:700 13px Inter,-apple-system,system-ui,sans-serif}
+  .cur .at{color:var(--tx3);font-size:12px;margin-bottom:1px}
+
+  /* ---- A: capsule ---- */
+  .cap{display:flex;align-items:center;height:30px;border-radius:15px;background:linear-gradient(#1A1F24,#14181C);border:1px solid var(--ln2);box-shadow:inset 0 1px 0 #ffffff0d,0 4px 14px -6px #000;padding:0 4px 0 12px;gap:10px}
+  .cap .tm{font:800 13.5px 'Inter Tight',-apple-system,system-ui,sans-serif;letter-spacing:.02em}
+  .cap .tm small{font:600 8.5px Inter,-apple-system,system-ui,sans-serif;color:var(--tx3);letter-spacing:.1em;margin-right:5px;vertical-align:1px}
+  .cap .at{color:var(--tx4);font-size:12px}
+  .per{height:22px;border-radius:11px;padding:0 10px;display:flex;align-items:center;gap:6px;background:#0C0F11;border:1px solid var(--ln2);font:600 11.5px Inter,-apple-system,system-ui,sans-serif;color:var(--tx);cursor:pointer;transition:background .2s}
+  .per:hover{background:#1E2429}
+  .per .dot{width:6px;height:6px;border-radius:50%;background:var(--teal);box-shadow:0 0 8px var(--teal)}
+  .per .num{display:inline-block;min-width:26px;text-align:center;font-variant-numeric:tabular-nums}
+  .flip{animation:flip .35s var(--ease)}
+  @keyframes flip{0%{opacity:0;transform:translateY(6px)}100%{opacity:1;transform:none}}
+  .sync{display:flex;align-items:center;gap:6px;color:var(--tx3);font:500 11.5px Inter,-apple-system,system-ui,sans-serif}
+  .sync i{width:6px;height:6px;border-radius:50%;background:var(--green);animation:beat 2.4s infinite}
+  @keyframes beat{0%,70%,100%{box-shadow:0 0 0 0 #5BC98A66}35%{box-shadow:0 0 0 5px #5BC98A00}}
+
+  /* ---- B: game card ---- */
+  .gc{display:flex;flex-direction:column;line-height:1.15}
+  .gc .top{display:flex;align-items:baseline;gap:7px;font:800 14px 'Inter Tight',-apple-system,system-ui,sans-serif}
+  .gc .top .at{color:var(--tx4);font:500 12px Inter,-apple-system,system-ui,sans-serif}
+  .gc .sub{font:500 10.5px Inter,-apple-system,system-ui,sans-serif;color:var(--tx3);letter-spacing:.01em}
+  .gc .sub b{color:var(--teal);font-weight:600}
+
+  /* ---- C: progress ---- */
+  .prog{display:flex;align-items:center;gap:12px}
+  .prog .m{font:800 13.5px 'Inter Tight',-apple-system,system-ui,sans-serif}
+  .prog .m .at{color:var(--tx4);font:500 12px Inter,-apple-system,system-ui,sans-serif;margin:0 5px}
+  .meter{width:150px;display:flex;flex-direction:column;gap:4px}
+  .meter .bars{height:5px;border-radius:3px;background:#1D2328;position:relative;overflow:hidden}
+  .meter .bars i{position:absolute;inset:0 auto 0 0;border-radius:3px}
+  .meter .txt{display:flex;justify-content:space-between;font:500 10px Inter,-apple-system,system-ui,sans-serif;color:var(--tx3);font-variant-numeric:tabular-nums}
+  .meter .txt b{color:var(--tx2);font-weight:600}
+
+  /* ---- D: centered title ---- */
+  .ttl{font:600 13px Inter,-apple-system,system-ui,sans-serif;color:var(--tx);display:flex;align-items:center;gap:8px}
+  .ttl .at{color:var(--tx4);font-weight:500}
+  .ttl .sep{width:3px;height:3px;border-radius:50%;background:var(--tx4)}
+  .ttl .p{color:var(--teal)}
+  .ttl .v{color:var(--tx3);font-weight:500}
+  .upd-sm{height:22px;padding:0 9px;border-radius:11px;background:#17242C;border:1px solid #29404C;color:#9CC6D6;font:600 11px Inter,-apple-system,system-ui,sans-serif;display:flex;align-items:center;gap:6px}
+  .upd-sm i{width:6px;height:6px;border-radius:50%;background:#9CC6D6}
+
+  /* ---- E: period rail ---- */
+  .rail{display:flex;align-items:center;gap:12px}
+  .rail .m{font:800 13.5px 'Inter Tight',-apple-system,system-ui,sans-serif}
+  .rail .m .at{color:var(--tx4);font:500 12px Inter,-apple-system,system-ui,sans-serif;margin:0 5px}
+  .track{display:flex;align-items:center;gap:3px;position:relative}
+  .track span{height:20px;padding:0 8px;display:grid;place-items:center;border-radius:6px;font:600 10.5px Inter,-apple-system,system-ui,sans-serif;color:var(--tx4);cursor:pointer;position:relative;z-index:1;transition:color .25s}
+  .track span.done{color:var(--tx3)}
+  .track span.on{color:#0B1114}
+  .track .hl{position:absolute;top:0;height:20px;border-radius:6px;background:var(--teal);box-shadow:0 0 12px #5FB3C955;transition:left .35s var(--ease),width .35s var(--ease)}
+
+  /* ---- menus ---- */
+  .menus{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+  .stage{border-radius:14px;border:1px solid var(--ln);height:460px;position:relative;overflow:hidden;
+    background:radial-gradient(600px 400px at 25% 40%,#123050,transparent 70%),radial-gradient(500px 380px at 85% 80%,#3A1218,transparent 70%),#07090B}
+  .stage .ghost{position:absolute;inset:18px 18px auto 18px;display:grid;grid-template-columns:repeat(6,1fr);gap:8px;opacity:.35}
+  .stage .ghost i{height:56px;border-radius:10px;background:#1A2026;border:1px solid #232A31}
+  .menu{position:absolute;right:18px;top:16px;width:300px;border-radius:16px;padding:8px;
+    background:rgba(24,29,34,.62);backdrop-filter:blur(24px) saturate(160%);-webkit-backdrop-filter:blur(24px) saturate(160%);
+    border:1px solid rgba(255,255,255,.08);box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 24px 60px -12px rgba(0,0,0,.7);
+    transform-origin:top right}
+  @keyframes pop{from{opacity:0;transform:scale(.96) translateY(-4px)}to{opacity:1;transform:none}}
+  .who{display:flex;align-items:center;gap:10px;padding:8px 8px 10px}
+  .av{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;font:700 12.5px Inter,-apple-system,system-ui,sans-serif;background:#22343F;color:#CFE6EF;position:relative}
+  .av.ring{box-shadow:0 0 0 2px #0F1316,0 0 0 3.5px var(--teal)}
+  .who .n{font:600 13.5px Inter,-apple-system,system-ui,sans-serif}
+  .who .e{font:400 11.5px Inter,-apple-system,system-ui,sans-serif;color:var(--tx3)}
+  .chip-ok{margin-left:auto;font:600 10.5px Inter,-apple-system,system-ui,sans-serif;color:var(--green);background:#5BC98A14;border:1px solid #5BC98A33;border-radius:10px;padding:2px 8px;display:flex;align-items:center;gap:5px}
+  .chip-ok i{width:5px;height:5px;border-radius:50%;background:var(--green)}
+  .hr{height:1px;background:rgba(255,255,255,.07);margin:6px 4px}
+  .it{display:flex;align-items:center;gap:10px;height:32px;padding:0 10px;border-radius:9px;font:500 13px Inter,-apple-system,system-ui,sans-serif;color:var(--tx);cursor:default;transition:background .15s}
+  .it:hover{background:rgba(255,255,255,.07)}
+  .it .ic{width:16px;color:var(--tx3);text-align:center;font-size:12px}
+  .it kbd{margin-left:auto;font:500 10.5px 'JetBrains Mono',ui-monospace,Menlo,monospace;color:var(--tx3);border:1px solid rgba(255,255,255,.1);border-bottom-width:2px;border-radius:5px;padding:1px 6px;background:rgba(0,0,0,.2)}
+  .it .chev{margin-left:auto;color:var(--tx3)}
+  .it.danger{color:#F08A7A}
+  .it.danger .ic{color:#F08A7A}
+  .primary{display:flex;align-items:center;justify-content:center;gap:8px;height:34px;margin:2px 4px 6px;border-radius:10px;
+    background:linear-gradient(#24404D,#1B313B);border:1px solid #3B6676;font:600 13px Inter,-apple-system,system-ui,sans-serif;box-shadow:inset 0 1px 0 #ffffff14}
+  .segrow{display:flex;align-items:center;gap:10px;padding:4px 10px;height:38px}
+  .segrow .seg i{width:auto;padding:0 10px;font:600 11.5px Inter,-apple-system,system-ui,sans-serif}
+  .grp{font:600 9.5px Inter,-apple-system,system-ui,sans-serif;letter-spacing:.12em;color:var(--tx4);text-transform:uppercase;padding:8px 10px 4px}
+  .game{margin:2px 4px 6px;border-radius:11px;padding:10px 12px;background:rgba(0,0,0,.22);border:1px solid rgba(255,255,255,.06)}
+  .game .g1{font:800 15px 'Inter Tight',-apple-system,system-ui,sans-serif;display:flex;align-items:baseline;gap:6px}
+  .game .g1 .at{color:var(--tx4);font:500 12px Inter,-apple-system,system-ui,sans-serif}
+  .game .g2{font:500 11px Inter,-apple-system,system-ui,sans-serif;color:var(--tx3)}
+  .game .g3{display:flex;gap:6px;margin-top:8px}
+  .game .g3 span{font:600 10.5px Inter,-apple-system,system-ui,sans-serif;padding:2px 8px;border-radius:7px;background:rgba(255,255,255,.06);color:var(--tx2)}
+  .cap-under{color:var(--tx3);font-size:12.5px;margin-top:10px}
+  .pick{display:inline-block;margin-top:14px;font:600 11px 'JetBrains Mono',ui-monospace,Menlo,monospace;letter-spacing:.08em;color:var(--green);background:#5BC98A12;border:1px solid #5BC98A30;padding:3px 9px;border-radius:8px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="tag">Idea 10 · Header and menu</div>
+  <h1>Header and menu ideas</h1>
+  <p class="lede">The app has no live score, so these work with what FloFile already knows: the two teams, the game timing you set, the venue and date, how far through the shoot you are, and whether you're synced.</p>
+  <p class="note">No team colours anywhere, to match the rest of the app. Click the period in A and E to see it change.</p>
+
+  <!-- NOW -->
+  <section>
+    <div class="tag">Now</div>
+    <h2>Today's header</h2>
+    <div class="win">
+      <div class="bar">
+        <div class="lights"><i></i><i></i><i></i></div>
+        <div class="vr"></div>
+        <div class="cur">
+          <div class="t"><small>AWAY</small><b>FLA</b></div>
+          <div class="at">@</div>
+          <div class="t"><small>HOME</small><b>TOR</b></div>
+          <div class="at" style="margin-left:6px">⌕</div>
+        </div>
+        <div class="center"><div class="pill-up"><i></i>FloFile 3.0.0 is available <span>Update</span></div></div>
+        <div class="right"><div class="btn">▯ Remote</div><span class="label" style="letter-spacing:0;text-transform:none;font-size:12px;color:var(--tx2)">Mode:</span><div class="seg"><i class="on">▦</i><i>▣</i><i>ϟ</i></div><div class="gear">⚙</div></div>
+      </div>
+      <div class="below"><div></div><div style="flex:1.6"></div></div>
+    </div>
+  </section>
+
+  <!-- A -->
+  <section>
+    <div class="tag">A <b>Matchup capsule</b></div>
+    <h2>The matchup as one object, with the period inside it</h2>
+    <p class="why">FLA @ TOR becomes a raised capsule with the <em>current period</em> in the middle, so you always see what timing your captions are using. Clicking the period steps through Pre → 1st → 2nd → 3rd → OT → Post. A quiet green beat beside it means synced.</p>
+    <div class="win">
+      <div class="bar">
+        <div class="lights"><i></i><i></i><i></i></div>
+        <div class="vr"></div>
+        <div class="cap">
+          <span class="tm"><small>AWAY</small>FLA</span>
+          <span class="per" id="perA"><span class="dot"></span><span class="num">1st</span></span>
+          <span class="tm"><small>HOME</small>TOR</span>
+          <span style="color:var(--tx3);font-size:12px;padding-right:6px">⌕</span>
+        </div>
+        <div class="sync"><i></i>Synced</div>
+        <div class="center"><div class="pill-up"><i></i>FloFile 3.0.0 is available <span>Update</span></div></div>
+        <div class="right"><div class="btn">▯ Remote</div><div class="seg"><i class="on">▦</i><i>▣</i><i>ϟ</i></div><div class="gear">⚙</div></div>
+      </div>
+      <div class="below"><div></div><div style="flex:1.6"></div></div>
+    </div>
+  </section>
+
+  <!-- B -->
+  <section>
+    <div class="tag">B <b>Game card</b></div>
+    <h2>Matchup over a line of game details</h2>
+    <p class="why">Two lines in the same space: the matchup large, and underneath it the <em>venue, date and period</em> in small type. It reads like the top of a credential, and it's the same information the caption's dateline uses, so you can spot a wrong venue or date before you send.</p>
+    <div class="win">
+      <div class="bar">
+        <div class="lights"><i></i><i></i><i></i></div>
+        <div class="vr"></div>
+        <div class="gc">
+          <div class="top">FLA <span class="at">@</span> TOR</div>
+          <div class="sub">Scotiabank Arena · Dec 3 · <b>1st Period</b></div>
+        </div>
+        <div class="center"><div class="pill-up"><i></i>FloFile 3.0.0 is available <span>Update</span></div></div>
+        <div class="right"><div class="sync" style="margin-right:6px"><i></i></div><div class="btn">▯ Remote</div><div class="seg"><i class="on">▦</i><i>▣</i><i>ϟ</i></div><div class="gear">⚙</div></div>
+      </div>
+      <div class="below"><div></div><div style="flex:1.6"></div></div>
+    </div>
+  </section>
+
+  <!-- C -->
+  <section>
+    <div class="tag">C <b>Shoot progress</b></div>
+    <h2>Matchup with a progress meter for the shoot</h2>
+    <p class="why">Where a scoreboard would show the score, this shows <em>your</em> game: photos captioned and sent out of the total. The two-tone bar fills as you work (light for captioned, teal for sent), which makes the header useful the whole night.</p>
+    <div class="win">
+      <div class="bar">
+        <div class="lights"><i></i><i></i><i></i></div>
+        <div class="vr"></div>
+        <div class="prog">
+          <div class="m">FLA<span class="at">@</span>TOR</div>
+          <div class="meter">
+            <div class="bars"><i style="width:84%;background:#3A4651"></i><i style="width:19%;background:var(--teal)"></i></div>
+            <div class="txt"><span><b>14</b> sent · <b>61</b> captioned</span><span>73</span></div>
+          </div>
+        </div>
+        <div class="center"><div class="pill-up"><i></i>FloFile 3.0.0 is available <span>Update</span></div></div>
+        <div class="right"><div class="sync" style="margin-right:6px"><i></i></div><div class="btn">▯ Remote</div><div class="seg"><i class="on">▦</i><i>▣</i><i>ϟ</i></div><div class="gear">⚙</div></div>
+      </div>
+      <div class="below"><div></div><div style="flex:1.6"></div></div>
+    </div>
+  </section>
+
+  <!-- D -->
+  <section>
+    <div class="tag">D <b>Centered title</b></div>
+    <h2>The game as the window title</h2>
+    <p class="why">The calmest option, like a Mac document title: <em>FLA @ TOR · 1st Period · Scotiabank Arena</em> sits centered where the update pill is now. The update notice shrinks to a small pill on the right, next to the other controls.</p>
+    <div class="win">
+      <div class="bar">
+        <div class="lights"><i></i><i></i><i></i></div>
+        <div class="vr"></div>
+        <span style="color:var(--tx3);font-size:12px">⌕</span>
+        <div class="center">
+          <div class="ttl">FLA <span class="at">@</span> TOR <span class="sep"></span><span class="p">1st Period</span><span class="sep"></span><span class="v">Scotiabank Arena</span></div>
+        </div>
+        <div class="right"><div class="upd-sm"><i></i>Update</div><div class="btn">▯ Remote</div><div class="seg"><i class="on">▦</i><i>▣</i><i>ϟ</i></div><div class="gear">⚙</div></div>
+      </div>
+      <div class="below"><div></div><div style="flex:1.6"></div></div>
+    </div>
+  </section>
+
+  <!-- E -->
+  <section>
+    <div class="tag">E <b>Period rail</b></div>
+    <h2>Matchup with the whole game timeline</h2>
+    <p class="why">Next to the matchup, every period from Pre to Post sits in a slim rail. Past periods are a shade brighter, and the current one is lit, with the highlight <em>sliding</em> when it changes. It doubles as the period picker, so it could replace the Period row under the caption.</p>
+    <div class="win">
+      <div class="bar">
+        <div class="lights"><i></i><i></i><i></i></div>
+        <div class="vr"></div>
+        <div class="rail">
+          <div class="m">FLA<span class="at">@</span>TOR</div>
+          <div class="track" id="railE"><div class="hl"></div>
+            <span data-i="0">PRE</span><span data-i="1">1ST</span><span data-i="2">2ND</span><span data-i="3">3RD</span><span data-i="4">OT</span><span data-i="5">POST</span>
+          </div>
+        </div>
+        <div class="center"><div class="pill-up"><i></i>FloFile 3.0.0 is available <span>Update</span></div></div>
+        <div class="right"><div class="sync" style="margin-right:6px"><i></i></div><div class="btn">▯ Remote</div><div class="seg"><i class="on">▦</i><i>▣</i><i>ϟ</i></div><div class="gear">⚙</div></div>
+      </div>
+      <div class="below"><div></div><div style="flex:1.6"></div></div>
+    </div>
+  </section>
+
+  <!-- MENUS -->
+  <section>
+    <div class="tag">Menu</div>
+    <h2>Two takes on the settings menu</h2>
+    <p class="why">Both use <em>frosted glass</em>: the app shows through, blurred, so the menu feels like it floats above your work instead of being a flat box. They pop in with a small scale from the gear.</p>
+    <div class="menus">
+      <div>
+        <div class="stage"><div class="ghost"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          <div class="menu">
+            <div class="who"><div class="av ring">MB</div><div><div class="n">Mark B.</div><div class="e">Pro · synced 4s ago</div></div><div class="chip-ok"><i></i>Synced</div></div>
+            <div class="primary">＋ New session…</div>
+            <div class="hr"></div>
+            <div class="it"><span class="ic">⚙</span>Settings…<kbd>⌘,</kbd></div>
+            <div class="it"><span class="ic">▭</span>Account &amp; billing…</div>
+            <div class="it"><span class="ic">⌨</span>Keyboard shortcuts<kbd>?</kbd></div>
+            <div class="it"><span class="ic">✱</span>Report a problem…</div>
+            <div class="hr"></div>
+            <div class="it"><span class="ic">⚒</span>Admin<span class="chev">›</span></div>
+            <div class="hr"></div>
+            <div class="it"><span class="ic">⇆</span>Switch account</div>
+            <div class="it danger"><span class="ic">⏻</span>Sign out</div>
+          </div>
+        </div>
+        <p class="cap-under"><b style="color:var(--tx)">M1 · Same menu, glass finish.</b> Today's items and order, with the frosted surface, a lit ring on your avatar, raised shortcut keys and softer hover rows. Least change for you to learn.</p>
+      </div>
+      <div>
+        <div class="stage"><div class="ghost"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          <div class="menu">
+            <div class="who"><div class="av ring">MB</div><div><div class="n">Mark B.</div><div class="e">dev@flofilecaptions.com</div></div><div class="chip-ok"><i></i>Synced</div></div>
+            <div class="game">
+              <div class="g1">FLA <span class="at">@</span> TOR</div>
+              <div class="g2">Scotiabank Arena · Dec 3, 2026</div>
+              <div class="g3"><span>73 photos</span><span>14 sent</span><span>Photoshelter</span></div>
+            </div>
+            <div class="it"><span class="ic">＋</span>New session…<kbd>⌘N</kbd></div>
+            <div class="segrow"><span class="ic" style="width:16px;color:var(--tx3);text-align:center">▦</span><span style="font:500 13px Inter,-apple-system,system-ui,sans-serif">Layout</span><div class="seg" style="margin-left:auto"><i class="on">Info</i><i>Visual</i><i>Firebar</i></div></div>
+            <div class="grp">App</div>
+            <div class="it"><span class="ic">⚙</span>Settings…<kbd>⌘,</kbd></div>
+            <div class="it"><span class="ic">⌨</span>Keyboard shortcuts<kbd>?</kbd></div>
+            <div class="it"><span class="ic">✱</span>Report a problem…</div>
+            <div class="grp">Account</div>
+            <div class="it"><span class="ic">▭</span>Account &amp; billing…</div>
+            <div class="it danger"><span class="ic">⏻</span>Sign out</div>
+          </div>
+        </div>
+        <p class="cap-under"><b style="color:var(--tx)">M2 · Menu with the session card.</b> Adds a card for the current game (venue, date, photos, sent, FTP destination) and a Layout switch, then groups the rest. Pairs well with header D, which keeps the bar itself minimal.</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="tag">My pick</div>
+    <h2>A for the header, M1 for the menu</h2>
+    <p class="why">The capsule is the one that earns its space: the period is the thing you most need to glance at, and it already drives the verb filtering we just built. M1 polishes the menu without moving anything you're used to. If you want a richer header later, C's progress meter could sit beside the capsule.</p>
+  </section>
+</div>
+<script>
+  const P=['Pre','1st','2nd','3rd','OT','Post'];
+  let a=1; const pa=document.querySelector('#perA');
+  pa.addEventListener('click',()=>{a=(a+1)%P.length;const n=pa.querySelector('.num');n.textContent=P[a];n.classList.remove('flip');void n.offsetWidth;n.classList.add('flip');});
+  const rail=document.querySelector('#railE'),hl=rail.querySelector('.hl'),spans=[...rail.querySelectorAll('span')];
+  function setRail(i){spans.forEach((s,j)=>{s.className=j<i?'done':(j===i?'on':'')});const s=spans[i];hl.style.left=s.offsetLeft+'px';hl.style.width=s.offsetWidth+'px';}
+  spans.forEach((s,i)=>s.addEventListener('click',()=>setRail(i)));
+  requestAnimationFrame(()=>setRail(1));
+</script>
+</body>
+</html>

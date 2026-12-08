@@ -7,7 +7,25 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Flo File</string>
+	<string>$(FLO_DISPLAY_NAME)</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Image</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.jpeg</string>
+				<string>public.png</string>
+				<string>public.tiff</string>
+				<string>public.image</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -22,21 +40,46 @@
 	<string>$(FLUTTER_BUILD_NAME)</string>
 	<key>CFBundleSignature</key>
 	<string>????</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>com.googleusercontent.apps.737938045380-glsi10g9l570m64k8d9nepvekb6fm629</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
-	<key>LSRequiresIPhoneOS</key>
-	<true/>
-	<!-- Uses only standard HTTPS / OS crypto — skip export-compliance questionnaire. -->
+	<key>GIDClientID</key>
+	<string>737938045380-glsi10g9l570m64k8d9nepvekb6fm629.apps.googleusercontent.com</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
-	<!-- Lets Flutter advertise the Dart VM service for wireless debug / hot reload. -->
-	<key>NSLocalNetworkUsageDescription</key>
-	<string>Flo File uses the local network so your Mac can debug and hot-reload over Wi‑Fi.</string>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Flo File uses Bluetooth so your phone can act as a remote for captioning on a nearby desktop.</string>
+	<key>NSBluetoothPeripheralUsageDescription</key>
+	<string>Flo File uses Bluetooth so your phone can act as a remote for captioning on a nearby desktop.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_dartVmService._tcp</string>
 		<string>_dartobservatory._tcp</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Flo File needs camera access to import photos from a Canon, Nikon or Sony camera you connect to your iPhone with a USB cable. It does not take photos.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Flo File uses your local network to send captioned photos to an FTP server on your Wi‑Fi network, such as a newsroom or photo desk server.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Flo File opens the photos you choose so you can add captions and send them to your FTP server or share them.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Flo File saves captioned photos to your photo library when you choose Save Image from the share sheet.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -60,46 +103,12 @@
 	</dict>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
-	<!-- USB/SD card volumes via Files / UIDocumentPicker -->
-	<key>LSSupportsOpeningDocumentsInPlace</key>
-	<true/>
 	<key>UIFileSharingEnabled</key>
 	<true/>
-	<key>UISupportsDocumentBrowser</key>
-	<true/>
-	<!-- Safety net if any path still requests the Photos library APIs. -->
-	<key>NSCameraUsageDescription</key>
-	<string>Flo File imports protected photos from a Canon, Nikon or Sony camera plugged into your phone.</string>
-	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Flo File reads photos you choose from Files or a connected USB/SD card so they can be captioned and sent.</string>
-	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>Flo File uses Bluetooth so your phone can act as a remote for captioning on a nearby desktop.</string>
-	<key>NSBluetoothPeripheralUsageDescription</key>
-	<string>Flo File uses Bluetooth so your phone can act as a remote for captioning on a nearby desktop.</string>
-	<!-- AirDrop / Open in Flo File -->
-	<key>CFBundleDocumentTypes</key>
-	<array>
-		<dict>
-			<key>CFBundleTypeName</key>
-			<string>Image</string>
-			<key>CFBundleTypeRole</key>
-			<string>Editor</string>
-			<key>LSHandlerRank</key>
-			<string>Alternate</string>
-			<key>LSItemContentTypes</key>
-			<array>
-				<string>public.jpeg</string>
-				<string>public.png</string>
-				<string>public.tiff</string>
-				<string>public.image</string>
-			</array>
-		</dict>
-	</array>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>
 	<string>Main</string>
-	<!-- Portrait-only: must opt out of iPad multitasking for App Store validation. -->
 	<key>UIRequiresFullScreen</key>
 	<true/>
 	<key>UISupportedInterfaceOrientations</key>
@@ -110,18 +119,7 @@
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
-	<key>GIDClientID</key>
-	<string>737938045380-glsi10g9l570m64k8d9nepvekb6fm629.apps.googleusercontent.com</string>
-	<key>CFBundleURLTypes</key>
-	<array>
-		<dict>
-			<key>CFBundleTypeRole</key>
-			<string>Editor</string>
-			<key>CFBundleURLSchemes</key>
-			<array>
-				<string>com.googleusercontent.apps.737938045380-glsi10g9l570m64k8d9nepvekb6fm629</string>
-			</array>
-		</dict>
-	</array>
+	<key>UISupportsDocumentBrowser</key>
+	<true/>
 </dict>
 </plist>

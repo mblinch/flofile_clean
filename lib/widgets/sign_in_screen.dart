@@ -11,10 +11,14 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 ///
 /// Styled to match Caption V2 (dark FfTokens), not the classic light chrome.
 class SignInScreen extends StatefulWidget {
-  const SignInScreen({super.key, this.onSkipSignIn});
+  const SignInScreen({super.key, this.onSkipSignIn, this.onTryDemo});
 
   /// Temporary dev bypass — continues without Firebase auth.
   final Future<void> Function()? onSkipSignIn;
+
+  /// Continues without an account after loading sample photos and the
+  /// simulated FTP server (App Review / first look).
+  final Future<void> Function()? onTryDemo;
 
   @override
   State<SignInScreen> createState() => _SignInScreenState();
@@ -44,7 +48,8 @@ class _SignInScreenState extends State<SignInScreen> {
       await action();
     } on GoogleSignInException catch (e) {
       if (e.code == GoogleSignInExceptionCode.canceled) return;
-      setState(() => _error = _friendlyAuthError(e.description ?? e.toString()));
+      setState(
+          () => _error = _friendlyAuthError(e.description ?? e.toString()));
     } on FirebaseAuthException catch (e) {
       setState(() => _error = e.message ?? e.code);
     } catch (e) {
@@ -150,7 +155,8 @@ class _SignInScreenState extends State<SignInScreen> {
                           if (_error != null) ...[
                             Container(
                               width: double.infinity,
-                              padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
+                              padding:
+                                  const EdgeInsets.fromLTRB(12, 11, 12, 11),
                               decoration: BoxDecoration(
                                 color: const Color(0xFF3A2228),
                                 borderRadius: BorderRadius.circular(8),
@@ -200,11 +206,11 @@ class _SignInScreenState extends State<SignInScreen> {
                                 child: Row(
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
-                                    PhosphorIcon(PhosphorIconsRegular.googleLogo,
+                                    PhosphorIcon(
+                                      PhosphorIconsRegular.googleLogo,
                                       size: 26,
-                                      color: !canGoogle
-                                          ? t.textSecondary
-                                          : t.bg,
+                                      color:
+                                          !canGoogle ? t.textSecondary : t.bg,
                                     ),
                                     const SizedBox(width: 4),
                                     Text(
@@ -214,9 +220,8 @@ class _SignInScreenState extends State<SignInScreen> {
                                         fontSize: 14.5,
                                         fontWeight: FontWeight.w600,
                                         letterSpacing: -0.2,
-                                        color: !canGoogle
-                                            ? t.textSecondary
-                                            : t.bg,
+                                        color:
+                                            !canGoogle ? t.textSecondary : t.bg,
                                       ),
                                     ),
                                   ],
@@ -246,6 +251,50 @@ class _SignInScreenState extends State<SignInScreen> {
                                   strokeWidth: 2,
                                   color: t.accent,
                                 ),
+                              ),
+                            ),
+                          ],
+                          if (widget.onTryDemo != null) ...[
+                            const SizedBox(height: 14),
+                            OutlinedButton(
+                              onPressed: _busy
+                                  ? null
+                                  : () async {
+                                      setState(() => _busy = true);
+                                      try {
+                                        await widget.onTryDemo?.call();
+                                      } finally {
+                                        if (mounted) {
+                                          setState(() => _busy = false);
+                                        }
+                                      }
+                                    },
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: t.text,
+                                side: BorderSide(color: t.inputBorder),
+                                minimumSize: const Size.fromHeight(44),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                              child: Text(
+                                'Try the demo',
+                                style: TextStyle(
+                                  fontFamily: FfTokens.fontFamily,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: t.text,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              'Sample photos and a practice FTP server. No account needed.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontFamily: FfTokens.fontFamily,
+                                fontSize: 11.5,
+                                color: t.textSecondary,
                               ),
                             ),
                           ],

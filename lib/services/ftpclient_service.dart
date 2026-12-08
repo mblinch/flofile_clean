@@ -7,6 +7,12 @@ import 'package:path/path.dart' as p;
 
 import 'ftp_rename_template.dart';
 
+/// Host of the built-in demo server (see `DemoModeService`). Logins and
+/// uploads to it are simulated on the phone; nothing goes over the network.
+const String kDemoFtpHost = 'demo.flofile';
+
+bool isDemoFtpHost(String host) => host.trim().toLowerCase() == kDemoFtpHost;
+
 class FtpUploadResult {
   final bool success;
   final String? error;
@@ -316,7 +322,27 @@ class FtpClientService {
   /// How long a logged-in connection waits for the next photo.
   static const Duration idleKeepAlive = Duration(seconds: 45);
 
-  static final Map<String, _FtpConnection> _idle = {};
+  /// Logged-in connections waiting for the next photo, per login. More
+  /// than one so parallel uploads each keep their own.
+  static final Map<String, List<_FtpConnection>> _idle = {};
+
+  /// Idle connections kept per login (matches the most uploads at once).
+  static const int _maxIdlePerLogin = 2;
+
+  /// A file whose data socket accepts nothing for this long is treated as a
+  /// dropped connection (e.g. Wi-Fi → cellular) and retried.
+  @visibleForTesting
+  static Duration dataStallTimeout = const Duration(seconds: 20);
+
+  /// Waits between attempts after a network failure. Long enough to ride
+  /// out a Wi-Fi ↔ cellular handover.
+  @visibleForTesting
+  static List<Duration> retryBackoff = const [
+    Duration(seconds: 1),
+    Duration(seconds: 3),
+    Duration(seconds: 6),
+    Duration(seconds: 12),
+  ];
 
   static String _poolKey(
     String host,
@@ -333,7 +359,7 @@ class FtpClientService {
 
   /// Close connections kept open between uploads.
   static Future<void> closeIdleConnections() async {
-    final conns = List<_FtpConnection>.of(_idle.values);
+    final conns = [for (final list in _idle.values) ...list];
     _idle.clear();
     for (final conn in conns) {
       await conn.close();
@@ -488,8 +514,10 @@ class FtpClientService {
     FtpProgressCallback? onProgress,
   }) async {
     final key = _poolKey(host, port, username, password, tls);
-    final pooled = _idle.remove(key);
-    if (pooled != null) {
+    final list = _idle[key];
+    while (list != null && list.isNotEmpty) {
+      final pooled = list.removeLast();
+      if (list.isEmpty) _idle.remove(key);
       pooled.idleTimer?.cancel();
       pooled.idleTimer = null;
       if (!pooled.dead && !pooled.session.isClosed) {
@@ -518,15 +546,20 @@ class FtpClientService {
 
   static void _release(_FtpConnection conn) {
     if (conn.dead || conn.session.isClosed) return;
-    final existing = _idle[conn.key];
-    if (existing != null && !identical(existing, conn)) {
+    final list = _idle.putIfAbsent(conn.key, () => <_FtpConnection>[]);
+    if (list.any((c) => identical(c, conn))) return;
+    if (list.length >= _maxIdlePerLogin) {
       unawaited(conn.close());
       return;
     }
-    _idle[conn.key] = conn;
+    list.add(conn);
     conn.idleTimer?.cancel();
     conn.idleTimer = Timer(idleKeepAlive, () {
-      if (identical(_idle[conn.key], conn)) _idle.remove(conn.key);
+      final current = _idle[conn.key];
+      if (current != null) {
+        current.remove(conn);
+        if (current.isEmpty) _idle.remove(conn.key);
+      }
       unawaited(conn.close());
     });
   }
@@ -541,6 +574,14 @@ class FtpClientService {
     bool passiveMode = true,
     FtpTls tls = FtpTls.off,
   }) async {
+    if (isDemoFtpHost(host)) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      return FtpUploadResult(
+        success: true,
+        details: 'Connected to the FloFile demo server. Uploads are simulated '
+            'on this phone; no photos leave the device.',
+      );
+    }
     _FtpConnection? conn;
     try {
       conn = await _connect(
@@ -614,7 +655,15 @@ class FtpClientService {
           error: 'Cancelled',
           details: 'FTP cancelled',
         );
-    const backoff = [Duration(milliseconds: 600), Duration(seconds: 2)];
+    if (isDemoFtpHost(host)) {
+      return _simulateDemoUpload(
+        localFilePath: localFilePath,
+        remoteFilePath: remoteFilePath,
+        onProgress: onProgress,
+        cancelToken: cancelToken,
+      );
+    }
+    final backoff = retryBackoff;
     FtpFailure? lastFailure;
     for (var attempt = 0; attempt <= backoff.length; attempt++) {
       if (cancelToken?.cancelled == true) return cancelledResult();
@@ -644,8 +693,17 @@ class FtpClientService {
         print('FTP: Attempt ${attempt + 1} failed: $failure');
         if (failure.kind == FtpFailureKind.cancelled) return cancelledResult();
         if (!failure.retryable || attempt == backoff.length) break;
-        onProgress?.call('Retrying upload…', 0.0, null);
-        await Future.delayed(backoff[attempt]);
+        // Idle connections may sit on the network that just went away
+        // (Wi-Fi → cellular); start the next attempt on fresh ones.
+        if (failure.kind == FtpFailureKind.network) {
+          await closeIdleConnections();
+        }
+        onProgress?.call(
+          'Connection dropped — retrying (${attempt + 1}/${backoff.length})…',
+          0.0,
+          null,
+        );
+        await _cancellableDelay(backoff[attempt], cancelToken);
       }
     }
     final message = lastFailure?.message ?? 'Upload failed';
@@ -655,6 +713,60 @@ class FtpClientService {
       error: 'Upload failed',
       details: message,
     );
+  }
+
+  /// Demo server: real progress callbacks and timing, no network.
+  static Future<FtpUploadResult> _simulateDemoUpload({
+    required String localFilePath,
+    required String remoteFilePath,
+    FtpProgressCallback? onProgress,
+    FtpCancelToken? cancelToken,
+  }) async {
+    final file = File(localFilePath);
+    if (!await file.exists()) {
+      const message = 'Photo file not found';
+      onProgress?.call('Upload failed', 0.0, message);
+      return FtpUploadResult(
+        success: false,
+        error: 'Upload failed',
+        details: message,
+      );
+    }
+    const steps = 12;
+    for (var i = 1; i <= steps; i++) {
+      if (cancelToken?.cancelled == true) {
+        return FtpUploadResult(
+          success: false,
+          error: 'Cancelled',
+          details: 'FTP cancelled',
+        );
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 90));
+      onProgress?.call('Uploading to demo server…', i / steps, null);
+    }
+    final name = p.basename(remoteFilePath);
+    onProgress?.call('Upload completed successfully!', 1.0, null);
+    return FtpUploadResult(
+      success: true,
+      details: 'File uploaded successfully: $name (demo server)',
+      remoteFileName: name,
+    );
+  }
+
+  static Future<void> _cancellableDelay(
+    Duration wait,
+    FtpCancelToken? cancelToken,
+  ) async {
+    final end = DateTime.now().add(wait);
+    while (DateTime.now().isBefore(end)) {
+      if (cancelToken?.cancelled == true) return;
+      final left = end.difference(DateTime.now());
+      await Future<void>.delayed(
+        left < const Duration(milliseconds: 250)
+            ? left
+            : const Duration(milliseconds: 250),
+      );
+    }
   }
 
   /// Sends one file. Returns the remote name used. Throws on failure.
@@ -786,6 +898,7 @@ class FtpClientService {
         dataPort,
         timeout: const Duration(seconds: 15),
       );
+      _limitSendBuffer(dataSocket);
 
       onProgress?.call('Preparing file upload...', 0.0, null);
       final fileBytes = await localFile.readAsBytes();
@@ -819,6 +932,7 @@ class FtpClientService {
         fileBytes,
         (progress) => onProgress?.call('Uploading file...', progress, null),
         cancelToken: cancelToken,
+        stallTimeout: dataStallTimeout,
       );
       await dataSocket.close();
       dataSocket = null;
@@ -918,6 +1032,30 @@ class FtpClientService {
   }
 }
 
+/// Keeps the data socket's send buffer small so progress follows what
+/// actually leaves the phone. With the OS default (often several MB on
+/// cellular) a whole JPEG is "sent" instantly and the bar jumps to 100%
+/// while the photo is still uploading.
+const int _ftpSendBufferBytes = 256 * 1024;
+
+void _limitSendBuffer(RawSocket socket) {
+  final int option;
+  if (Platform.isLinux || Platform.isAndroid) {
+    option = 7; // SO_SNDBUF
+  } else if (Platform.isMacOS || Platform.isIOS || Platform.isWindows) {
+    option = 0x1001; // SO_SNDBUF
+  } else {
+    return;
+  }
+  try {
+    socket.setRawOption(RawSocketOption.fromInt(
+      RawSocketOption.levelSocket,
+      option,
+      _ftpSendBufferBytes,
+    ));
+  } catch (_) {}
+}
+
 /// Writes [bytes] as the socket accepts them. Yields between steps so a fast
 /// send still paints the progress bar instead of jumping from empty to done
 /// in a single frame.
@@ -928,6 +1066,7 @@ Future<void> _writeFtpData(
   List<int> bytes,
   void Function(double progress) onProgress, {
   FtpCancelToken? cancelToken,
+  Duration? stallTimeout,
 }) async {
   final total = bytes.length;
   if (cancelToken?.cancelled == true) {
@@ -944,6 +1083,22 @@ Future<void> _writeFtpData(
     onError: events.addError,
     onDone: events.close,
   );
+  // A socket on a network that vanished (Wi-Fi → cellular) often gets no
+  // error at all, just no more write events. Fail it so it is retried.
+  var lastProgressAt = DateTime.now();
+  Timer? watchdog;
+  if (stallTimeout != null) {
+    watchdog = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (events.isClosed) return;
+      if (DateTime.now().difference(lastProgressAt) >= stallTimeout) {
+        watchdog?.cancel();
+        events.addError(TimeoutException(
+          'FTP data connection stalled',
+          stallTimeout,
+        ));
+      }
+    });
+  }
   socket.writeEventsEnabled = true;
   try {
     await for (final event in events.stream) {
@@ -970,6 +1125,7 @@ Future<void> _writeFtpData(
         }
         sent += wrote;
         stepSent += wrote;
+        lastProgressAt = DateTime.now();
       }
       onProgress(sent / total);
       if (sent >= total) {
@@ -983,6 +1139,7 @@ Future<void> _writeFtpData(
       socket.writeEventsEnabled = true;
     }
   } finally {
+    watchdog?.cancel();
     await sub.cancel();
     if (!events.isClosed) await events.close();
   }

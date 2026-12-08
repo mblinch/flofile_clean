@@ -170,6 +170,12 @@ class LocalRemoteFacade extends ChangeNotifier {
   }
 
   Future<void> selectVerb(String key) {
+    // Wrong game timing: let the host refuse (and say why) without an
+    // optimistic pick that would flash in and back out.
+    if (session.verbs.any((v) => v.key == key && v.blocked) &&
+        session.selectedVerb != key) {
+      return _apply(RemoteCommand.verb(key));
+    }
     if (session.selectedVerb == key) {
       session = session.copyWith(clearSelectedVerb: true);
       notifyListeners();

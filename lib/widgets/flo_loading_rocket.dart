@@ -73,15 +73,17 @@ class FloLoadingRocket extends StatefulWidget {
   static const double _bootHeroScale = 0.72;
 
   /// Session finale: fly off → moon pops → hero lands → hand off.
-  static const Duration landDuration = Duration(milliseconds: 5000);
+  static const Duration landDuration = Duration(milliseconds: 6200);
 
-  /// Land timeline beats (fractions of [landDuration]).
-  static const double _landFlyEnd = 0.15;
-  static const double _landMoonEnd = 0.317;
-  static const double _landTouchEnd = 0.51;
+  /// Land timeline beats (fractions of [landDuration]). Earlier beats keep
+  /// their 5s-era absolute timings; the extra time goes to the light-speed
+  /// jump so it can decelerate out at the end.
+  static const double _landFlyEnd = 0.121;
+  static const double _landMoonEnd = 0.256;
+  static const double _landTouchEnd = 0.411;
 
-  /// Camera dives into empty space from here to the end of the land.
-  static const double _landZoomStart = 0.8;
+  /// Light-speed jump runs from here to the end of the land (~2.8s).
+  static const double _landZoomStart = 0.548;
 
 
   /// Cruise star speed after lift-off (before / during early exit).
@@ -483,6 +485,22 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     });
   }
 
+  /// Light-speed vanishing point: just outside the moon's top-left limb
+  /// (screen centre if there's no moon).
+  Offset _hyperFocus() {
+    final sz = _anim.size;
+    if (!_anim.moonEnabled || _anim.moonRise < 0.02) {
+      return Offset(sz.width / 2, sz.height / 2);
+    }
+    final c = _anim.moonCenter();
+    final r = _anim.moonDiameter() * 0.5;
+    final f = c + Offset(-r * 0.92, -r * 0.92);
+    return Offset(
+      f.dx.clamp(sz.width * 0.12, sz.width * 0.88),
+      f.dy.clamp(sz.height * 0.12, sz.height * 0.88),
+    );
+  }
+
   void _syncMoonFromProgress() {
     // Moon is a finale beat now — progress no longer eases it in during cruise.
   }
@@ -525,29 +543,10 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
 
     _anim.celebrate = true;
 
-    // Final beat: dive into the moon, then hand off to the app.
+    // Final beat: jump to light speed, then hand off to the app.
     final zoomStart = FloLoadingRocket._landZoomStart;
     final z = _clamp01((exitT - zoomStart) / (1 - zoomStart));
     _anim.landZoom = z;
-    if (z <= 0) {
-      _anim.landFocusStar = null;
-    } else if (_anim.landFocusStar == null) {
-      // Aim just beside a bright star in the empty upper-left, so it rushes
-      // past the camera and we end in black.
-      final size = _anim.size;
-      final target = Offset(size.width * 0.28, size.height * 0.3);
-      _Star? best;
-      var bestD = double.infinity;
-      for (final st in _anim.stars) {
-        if (st.z < 0.6) continue;
-        final d = (Offset(st.x, st.y) - target).distanceSquared;
-        if (d < bestD) {
-          bestD = d;
-          best = st;
-        }
-      }
-      _anim.landFocusStar = best;
-    }
   }
 
   void _pauseHeavyWork() {
@@ -1371,42 +1370,43 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
               ),
             ],
           );
-          // Land finale: camera dives into an empty patch of space (upper
-          // left, away from the moon) — moon and hero slide out of frame,
-          // the field fades to black, then the app fades up on top.
+          // Land finale: jump to light speed — stars stretch into streaks
+          // racing out from the centre, a white-blue flash, then black; the
+          // app fades up on top of the black.
           return ListenableBuilder(
             listenable: _anim,
             builder: (context, child) {
               final z = _anim.landZoom;
               if (z <= 0) return child!;
-              final st = _anim.landFocusStar;
-              // Slightly down-right of the star: it streaks off up-left as
-              // we push through into the black beside it.
-              final focus = st != null
-                  ? Offset(st.x + 16, st.y + 12)
-                  : Offset(size.width * 0.2, size.height * 0.24);
-              // Constant-rate dive: moon clears the frame by z≈0.6, then the
-              // empty field fades to black before the app comes up.
-              final scale = math.pow(14.0, z).toDouble();
-              final dark = _easeInOut(_clamp01((z - 0.45) / 0.4));
-              if (dark >= 1) return const SizedBox.shrink();
-              // Darken with a flat overlay (cheap) instead of Opacity, which
-              // would re-layer the whole scene every frame.
+              if (z >= 1) return const SizedBox.shrink();
+              // Aim the jump just off the moon's top-left limb so the camera
+              // skims past it instead of flying into it.
+              final focus = _hyperFocus();
+              // Camera push toward that point while the scene fades under
+              // the streaks: the moon slides away down-right.
+              final pushT = _clamp01(z / _hyperPeak);
+              final push = 1 + 0.9 * pushT * pushT;
+              final hide = _easeInOut(_clamp01(z / (_hyperPeak * 0.85)));
               return Stack(
                 fit: StackFit.expand,
                 textDirection: TextDirection.ltr,
                 children: [
-                  Transform(
-                    transform: Matrix4.identity()
-                      ..translateByDouble(focus.dx, focus.dy, 0, 1)
-                      ..scaleByDouble(scale, scale, 1, 1)
-                      ..translateByDouble(-focus.dx, -focus.dy, 0, 1),
-                    child: child,
-                  ),
-                  if (dark > 0)
-                    ColoredBox(
-                      color: const Color(0xFF0B0E10).withValues(alpha: dark),
+                  if (hide < 1)
+                    Transform.scale(
+                      scale: push,
+                      alignment: Alignment.topLeft,
+                      origin: focus,
+                      child: child,
                     ),
+                  RepaintBoundary(
+                    child: CustomPaint(
+                      painter: _HyperspacePainter(
+                        t: z,
+                        fieldFade: hide,
+                        focus: focus,
+                      ),
+                    ),
+                  ),
                 ],
               );
             },
@@ -1416,6 +1416,173 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
       ),
     );
   }
+}
+
+/// Light-speed timeline (fractions of the jump): accelerate into the flash
+/// at [_hyperPeak], then drop out of hyperspace and decelerate until the
+/// streaks settle back into still stars, then fade to black.
+const double _hyperPeak = 0.4;
+const double _hyperSettle = 0.86;
+
+/// Light-speed jump: stars stretch into streaks racing out from [focus],
+/// a white-blue flash, then the streaks shrink back to points as we slow
+/// down, and the frame fades to black. [t] is 0..1 across the jump.
+class _HyperspacePainter extends CustomPainter {
+  _HyperspacePainter({
+    required this.t,
+    required this.fieldFade,
+    required this.focus,
+  });
+
+  final double t;
+
+  /// 0..1 how much of the black backdrop is laid over the scene.
+  final double fieldFade;
+
+  /// Vanishing point the streaks radiate from.
+  final Offset focus;
+
+  static final List<_HyperRay> _rays = _buildRays();
+
+  static List<_HyperRay> _buildRays() {
+    final rng = math.Random(7);
+    return List<_HyperRay>.generate(260, (_) {
+      // Bias toward the centre so the tunnel reads, but fill the edges too.
+      final r = math.pow(rng.nextDouble(), 0.7).toDouble() * 0.95 + 0.03;
+      return _HyperRay(
+        angle: rng.nextDouble() * math.pi * 2,
+        r0: r,
+        speed: 0.75 + rng.nextDouble() * 0.6,
+        width: 0.8 + rng.nextDouble() * 1.6,
+        bright: 0.55 + rng.nextDouble() * 0.45,
+        blue: rng.nextDouble(),
+      );
+    });
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    canvas.drawRect(
+      rect,
+      Paint()..color = const Color(0xFF0B0E10).withValues(alpha: fieldFade),
+    );
+
+    final c = focus;
+    // Reach the farthest corner from the (off-centre) vanishing point.
+    var far = 0.0;
+    for (final corner in [
+      Offset.zero,
+      Offset(size.width, 0),
+      Offset(0, size.height),
+      Offset(size.width, size.height),
+    ]) {
+      far = math.max(far, (corner - c).distance);
+    }
+    final maxR = far * 0.62;
+
+    // speed: 0→1 (ease-in) up to the flash, then 1→0 (ease-out) as we drop
+    // out. travel is its running integral, so stars glide to a stop.
+    final double speed;
+    final double travel;
+    if (t <= _hyperPeak) {
+      final a = t / _hyperPeak;
+      speed = a * a * a;
+      travel = a * a * a * a;
+    } else {
+      final d = _clamp01((t - _hyperPeak) / (_hyperSettle - _hyperPeak));
+      final inv = 1 - d;
+      speed = inv * inv * inv;
+      travel = 1 + 1.2 * (1 - inv * inv * inv * inv);
+    }
+    final fadeOut = _easeInOut(_clamp01((t - _hyperSettle) / (1 - _hyperSettle)));
+    final rayAlpha = _clamp01(t / 0.08) * (1 - fadeOut);
+
+    if (rayAlpha > 0) {
+      for (final ray in _rays) {
+        final dir = Offset(math.cos(ray.angle), math.sin(ray.angle));
+        // Tail drifts outward; streak length tracks the current speed.
+        final tailR = ray.r0 * maxR * (1 + 0.5 * travel * ray.speed);
+        final headR = tailR + maxR * (0.006 + 2.6 * speed * ray.speed);
+        final tail = c + dir * tailR;
+        final head = c + dir * headR;
+        final a = rayAlpha * ray.bright;
+        final core = Color.lerp(
+          const Color(0xFFFFFFFF),
+          const Color(0xFFA8C8FF),
+          ray.blue,
+        )!;
+        final paint = Paint()
+          ..strokeCap = StrokeCap.round
+          ..strokeWidth = ray.width * (1 + 0.8 * speed)
+          ..shader = ui.Gradient.linear(tail, head, [
+            core.withValues(alpha: speed > 0.05 ? 0 : a * 0.6),
+            core.withValues(alpha: a),
+          ]);
+        canvas.drawLine(tail, head, paint);
+      }
+    }
+
+    // Glow at the vanishing point builds into the jump.
+    final glow = _clamp01((t - 0.15) / 0.22) *
+        (1 - _clamp01((t - _hyperPeak) / 0.12));
+    if (glow > 0) {
+      canvas.drawCircle(
+        c,
+        maxR * 0.5,
+        Paint()
+          ..shader = ui.Gradient.radial(c, maxR * 0.5, [
+            const Color(0xFFDDE9FF).withValues(alpha: 0.35 * glow),
+            const Color(0x00DDE9FF),
+          ]),
+      );
+    }
+
+    // Flash at the jump, clearing as we drop out and slow down.
+    final flashIn = _clamp01((t - (_hyperPeak - 0.08)) / 0.08);
+    final flashOut = _clamp01((t - _hyperPeak) / 0.14);
+    final flash = _easeInOut(flashIn) * (1 - _easeInOut(flashOut));
+    if (flash > 0) {
+      canvas.drawRect(
+        rect,
+        Paint()
+          ..color = Color.lerp(
+            const Color(0xFFFFFFFF),
+            const Color(0xFFBFD6FF),
+            flashOut,
+          )!
+              .withValues(alpha: 0.85 * flash),
+      );
+    }
+    if (fadeOut > 0) {
+      canvas.drawRect(
+        rect,
+        Paint()..color = const Color(0xFF0B0E10).withValues(alpha: fadeOut),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_HyperspacePainter old) =>
+      old.t != t || old.fieldFade != fieldFade || old.focus != focus;
+}
+
+class _HyperRay {
+  const _HyperRay({
+    required this.angle,
+    required this.r0,
+    required this.speed,
+    required this.width,
+    required this.bright,
+    required this.blue,
+  });
+
+  final double angle;
+  final double r0;
+  final double speed;
+  final double width;
+  final double bright;
+  final double blue;
 }
 
 /// Mutable animation state shared by ticker + painters.
@@ -1465,11 +1632,9 @@ class _RocketAnim extends ChangeNotifier {
   /// Session load: moon under the rocket for a landing beat.
   bool moonEnabled = false;
 
-  /// 0..1 camera dive into dark space at the end of the land.
+  /// 0..1 light-speed jump at the end of the land.
   double landZoom = 0;
 
-  /// Star the camera dives just past (picked when the zoom starts).
-  _Star? landFocusStar;
   bool landMode = false;
   double moonRise = 0;
   /// Kept for callers; land opacity uses [moonRise] directly.

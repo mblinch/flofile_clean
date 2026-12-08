@@ -1083,6 +1083,7 @@ class BluetoothRemoteHost extends ChangeNotifier {
             key: v.key,
             label: v.label,
             favorite: c.isVerbFavorite(v.key),
+            blocked: !c.verbFitsTiming(v.key),
           ),
         );
       }

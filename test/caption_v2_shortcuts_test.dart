@@ -125,9 +125,9 @@ void main() {
       CaptionV2SaveChord.save,
     );
     expect(chord(control: true), CaptionV2SaveChord.save);
-    // Shift+Enter always saves; ⌘⇧Enter saves & previous.
+    // Shift+Enter always saves; ⌘⇧Enter sends by FTP.
     expect(chord(shift: true), CaptionV2SaveChord.save);
-    expect(chord(shift: true, meta: true), CaptionV2SaveChord.savePrevious);
+    expect(chord(shift: true, meta: true), CaptionV2SaveChord.transmit);
     expect(
       chord(key: LogicalKeyboardKey.keyS, meta: true),
       CaptionV2SaveChord.save,
@@ -182,7 +182,7 @@ void main() {
     expect(chord(shift: true, ftpMode: false), CaptionV2SaveChord.save);
     expect(
       chord(shift: true, meta: true, ftpMode: false),
-      CaptionV2SaveChord.savePrevious,
+      CaptionV2SaveChord.save,
     );
     expect(chord(meta: true, alt: true), CaptionV2SaveChord.none);
   });

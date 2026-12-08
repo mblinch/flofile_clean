@@ -24,6 +24,11 @@ class AccountBillingPanel extends StatefulWidget {
 }
 
 class _AccountBillingPanelState extends State<AccountBillingPanel> {
+  /// App Store Guideline 3.1.1: the iOS app must not show, link to or mention
+  /// purchasing outside the App Store (Paddle checkout / paddle.net).
+  static bool get _hideExternalBilling =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
   List<LicensedDevice> _devices = const [];
   bool _loadingDevices = true;
   bool _busy = false;
@@ -51,12 +56,23 @@ class _AccountBillingPanelState extends State<AccountBillingPanel> {
 
   Future<void> _refreshDevices() async {
     setState(() => _loadingDevices = true);
-    final devices = await DeviceLicenseService.instance.listDevices();
-    if (!mounted) return;
-    setState(() {
-      _devices = devices;
-      _loadingDevices = false;
-    });
+    try {
+      final devices = await DeviceLicenseService.instance.listDevices();
+      if (!mounted) return;
+      setState(() {
+        _devices = devices;
+        _loadingDevices = false;
+      });
+    } catch (e) {
+      // Firestore can reject the read (e.g. permission-denied while the auth
+      // token is refreshing). Keep the panel usable instead of spinning forever.
+      debugPrint('[AccountBilling] listDevices failed: $e');
+      if (!mounted) return;
+      setState(() {
+        _loadingDevices = false;
+        _deviceMessage = 'Could not load your devices. Try again shortly.';
+      });
+    }
   }
 
   Future<void> _subscribe({required bool yearly}) async {
@@ -90,11 +106,16 @@ class _AccountBillingPanelState extends State<AccountBillingPanel> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Delete account?'),
-        content: const Text(
-          'This permanently deletes your FloFile account, synced settings, '
-          'and device list. Photos on this computer are not deleted.\n\n'
-          'Cancel your Paddle subscription separately at paddle.net if you '
-          'still have one, or you may be charged at renewal.',
+        content: Text(
+          _hideExternalBilling
+              ? 'This permanently deletes your FloFile account, synced '
+                  'settings and device list. Photos on this device are not '
+                  'deleted.'
+              : 'This permanently deletes your FloFile account, synced '
+                  'settings, and device list. Photos on this computer are not '
+                  'deleted.\n\n'
+                  'Cancel your Paddle subscription separately at paddle.net '
+                  'if you still have one, or you may be charged at renewal.',
         ),
         actions: [
           TextButton(
@@ -171,36 +192,38 @@ class _AccountBillingPanelState extends State<AccountBillingPanel> {
                     : _buildSignedOutCard(),
           ),
         ),
-        const SizedBox(height: 26),
-        PreferencesSection(
-          label: 'Subscription',
-          child: PreferencesCard(
-            child: Column(
-              children: [
-                PreferencesRow(
-                  icon: PhosphorIconsRegular.sealCheck,
-                  title: snap.status.label,
-                  description: _subscriptionDescription(
-                    snap: snap,
-                    enforcement: enforcement,
-                    access: access,
+        if (!_hideExternalBilling) ...[
+          const SizedBox(height: 26),
+          PreferencesSection(
+            label: 'Subscription',
+            child: PreferencesCard(
+              child: Column(
+                children: [
+                  PreferencesRow(
+                    icon: PhosphorIconsRegular.sealCheck,
+                    title: snap.status.label,
+                    description: _subscriptionDescription(
+                      snap: snap,
+                      enforcement: enforcement,
+                      access: access,
+                    ),
+                    trailing: PreferencesTextLink(
+                      label: 'Manage / cancel',
+                      icon: PhosphorIconsRegular.arrowSquareOut,
+                      enabled: snap.status != BillingStatus.none,
+                      onPressed: snap.status != BillingStatus.none && !_busy
+                          ? _manage
+                          : null,
+                    ),
+                    isActive: access,
                   ),
-                  trailing: PreferencesTextLink(
-                    label: 'Manage / cancel',
-                    icon: PhosphorIconsRegular.arrowSquareOut,
-                    enabled: snap.status != BillingStatus.none,
-                    onPressed: snap.status != BillingStatus.none && !_busy
-                        ? _manage
-                        : null,
-                  ),
-                  isActive: access,
-                ),
-                if (!access) _buildPlanChooser(),
-                if (!enforcement) _buildBillingBetaNote(),
-              ],
+                  if (!access) _buildPlanChooser(),
+                  if (!enforcement) _buildBillingBetaNote(),
+                ],
+              ),
             ),
           ),
-        ),
+        ],
         const SizedBox(height: 26),
         PreferencesSection(
           label: 'Devices',
@@ -235,8 +258,9 @@ class _AccountBillingPanelState extends State<AccountBillingPanel> {
                   PreferencesRow(
                     icon: PhosphorIconsRegular.trash,
                     title: 'Delete account',
-                    description:
-                        'Permanently deletes your account, synced settings and devices. Cancel any Paddle subscription separately.',
+                    description: _hideExternalBilling
+                        ? 'Permanently deletes your account, synced settings and devices.'
+                        : 'Permanently deletes your account, synced settings and devices. Cancel any Paddle subscription separately.',
                     trailing: PreferencesButton(
                       label: 'Delete account…',
                       danger: true,

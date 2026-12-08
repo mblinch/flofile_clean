@@ -1,2 +1,4 @@
 #include? "Pods/Target Support Files/Pods-Runner/Pods-Runner.debug.xcconfig"
 #include "Generated.xcconfig"
+// Home-screen name; the FloFile Test build overrides it.
+FLO_DISPLAY_NAME = Flo File

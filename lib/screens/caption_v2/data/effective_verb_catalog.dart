@@ -2,6 +2,7 @@ import '../../../caption_style/sport_verb_categories.dart';
 import '../../../caption_style/verb_authoring_model.dart';
 import '../../../caption_style/verb_caption_wording.dart';
 import '../../../caption_style/verb_defaults_bundle.dart';
+import '../../../caption_style/verb_game_timing.dart';
 import '../../../caption_style/verb_sub_options.dart';
 import '../../../services/preferences_service.dart';
 import '../../../services/verb_user_catalog_service.dart';
@@ -27,7 +28,13 @@ class EffectiveVerb {
     required this.hasAuthoredModifiers,
     required this.isCustom,
     required this.isFavorite,
+    this.gameTiming = VerbGameTiming.all,
   });
+
+  /// When in a game the verb can be picked (Pre / During / Post).
+  final Set<GamePhase> gameTiming;
+
+  bool fitsPhase(GamePhase phase) => gameTiming.contains(phase);
 
   final String key;
   final String label;
@@ -459,6 +466,14 @@ class EffectiveVerbCatalog {
         hasAuthoredModifiers: raw['modifierGroups'] is List,
         isCustom: raw['isCustom'] == true,
         isFavorite: favoriteKeys.contains(entry.key),
+        gameTiming: VerbGameTiming.fromRecord(
+          raw,
+          key: entry.key,
+          category: primaryCategory.isNotEmpty
+              ? primaryCategory
+              : effectiveCategories.first,
+          isCustom: raw['isCustom'] == true,
+        ),
       );
     }
 

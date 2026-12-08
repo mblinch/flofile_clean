@@ -22,9 +22,13 @@ class DesktopStartScreen extends StatefulWidget {
     super.key,
     required this.onNewSession,
     required this.onOpenSession,
+    this.onTagToFtp,
   });
 
   final VoidCallback onNewSession;
+
+  /// Ingest locked photos into a chosen folder and FTP them (no session).
+  final VoidCallback? onTagToFtp;
   final ValueChanged<CaptionV2StartupResult> onOpenSession;
 
   @override
@@ -294,6 +298,10 @@ class _DesktopStartScreenState extends State<DesktopStartScreen>
                           ),
                           const SizedBox(height: 22),
                           _NewSessionCard(onTap: widget.onNewSession),
+                          if (widget.onTagToFtp != null) ...[
+                            const SizedBox(height: 10),
+                            _TagToFtpCard(onTap: widget.onTagToFtp!),
+                          ],
                           const SizedBox(height: 28),
                           Row(
                             children: [
@@ -471,6 +479,84 @@ class _NewSessionCard extends StatelessWidget {
   }
 }
 
+class _TagToFtpCard extends StatelessWidget {
+  const _TagToFtpCard({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Ink(
+          height: 64,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            color: const Color(0xCC15242E),
+            border: Border.all(color: const Color(0x664A7A96)),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            child: Row(
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: FfTokens.sessionOn.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(
+                    PhosphorIconsRegular.paperPlaneTilt,
+                    size: 19,
+                    color: Color(0xFF9FC3D8),
+                  ),
+                ),
+                const SizedBox(width: 14),
+                const Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Tag → FTP',
+                        style: TextStyle(
+                          fontFamily: FfTokens.fontFamily,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                      SizedBox(height: 2),
+                      Text(
+                        'Ingest locked photos from a card and FTP them',
+                        style: TextStyle(
+                          fontFamily: FfTokens.fontFamily,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w500,
+                          color: Color(0xFF9FB4C2),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Icon(
+                  PhosphorIconsBold.caretRight,
+                  size: 16,
+                  color: Color(0xFF9FC3D8),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _NewSessionIcon extends StatelessWidget {
   const _NewSessionIcon();
 
@@ -607,8 +693,8 @@ class _GameRowTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final stamp = row.folderDateStamp;
-    final date = (stamp != null ? DateTime.tryParse(stamp) : null) ??
-        row.openedAt;
+    final date =
+        (stamp != null ? DateTime.tryParse(stamp) : null) ?? row.openedAt;
     final isToday = date.year == today.year &&
         date.month == today.month &&
         date.day == today.day;
@@ -713,8 +799,8 @@ class _GameRowTile extends StatelessWidget {
                                   const EdgeInsets.symmetric(horizontal: 7),
                               alignment: Alignment.center,
                               decoration: BoxDecoration(
-                                color: FfTokens.sessionOn
-                                    .withValues(alpha: 0.18),
+                                color:
+                                    FfTokens.sessionOn.withValues(alpha: 0.18),
                                 borderRadius: BorderRadius.circular(9),
                               ),
                               child: const Text(

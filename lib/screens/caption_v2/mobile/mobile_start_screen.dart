@@ -22,6 +22,7 @@ class MobileStartScreen extends StatefulWidget {
     required this.onNewCaptionSession,
     required this.onRemoteControl,
     required this.onIngest,
+    required this.onTagToFtp,
     required this.onOpenGameFolder,
     this.onOpenSettings,
     this.remoteStatus = 'Not connected',
@@ -32,6 +33,9 @@ class MobileStartScreen extends StatefulWidget {
   final VoidCallback onNewCaptionSession;
   final VoidCallback onRemoteControl;
   final VoidCallback onIngest;
+
+  /// Ingest locked photos and FTP them straight away (no session).
+  final VoidCallback onTagToFtp;
   final ValueChanged<String> onOpenGameFolder;
   final VoidCallback? onOpenSettings;
 
@@ -320,33 +324,6 @@ class _MobileStartScreenState extends State<MobileStartScreen>
                                     _HeroNewSession(
                                       onTap: widget.onNewCaptionSession,
                                     ),
-                                    const SizedBox(height: 10),
-                                    Row(
-                                      children: [
-                                        Expanded(
-                                          child: _SideTile(
-                                            icon: PhosphorIconsRegular
-                                                .trayArrowDown,
-                                            title: 'Ingest',
-                                            subtitle:
-                                                'Locked photos from a card',
-                                            onTap: widget.onIngest,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 10),
-                                        Expanded(
-                                          child: _SideTile(
-                                            icon: PhosphorIconsRegular
-                                                .bluetooth,
-                                            title: 'Remote',
-                                            subtitle: widget.remoteStatus,
-                                            live: widget.remoteLive,
-                                            pending: widget.remotePending,
-                                            onTap: widget.onRemoteControl,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
                                     const SizedBox(height: 18),
                                     Row(
                                       crossAxisAlignment:
@@ -404,6 +381,41 @@ class _MobileStartScreenState extends State<MobileStartScreen>
                                         today: now,
                                         onOpen: widget.onOpenGameFolder,
                                       ),
+                                    const Padding(
+                                      padding:
+                                          EdgeInsets.symmetric(vertical: 16),
+                                      child: Divider(
+                                        height: 1,
+                                        thickness: 1,
+                                        color: MobileDesign.line2,
+                                      ),
+                                    ),
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: _SideTile(
+                                            icon: PhosphorIconsRegular
+                                                .bluetooth,
+                                            title: 'Remote',
+                                            subtitle: widget.remoteStatus,
+                                            live: widget.remoteLive,
+                                            pending: widget.remotePending,
+                                            onTap: widget.onRemoteControl,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: _SideTile(
+                                            icon: PhosphorIconsRegular
+                                                .paperPlaneTilt,
+                                            title: 'Tag → FTP',
+                                            subtitle:
+                                                'Ingest and send locked photos',
+                                            onTap: widget.onTagToFtp,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ],
                                 ),
                               ),
@@ -544,7 +556,7 @@ class _SideTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final showDot = live || pending;
     final dotColor = live ? MobileDesign.ok : MobileDesign.gold;
-    // Fixed 92px tile; lock text struts so Dynamic Type can't overflow.
+    // Square tile; lock text struts so Dynamic Type can't overflow.
     return Material(
       color: MobileDesign.chip,
       borderRadius: BorderRadius.circular(14),
@@ -557,8 +569,8 @@ class _SideTile extends StatelessWidget {
             borderRadius: BorderRadius.circular(14),
             border: Border.all(color: const Color(0x14E8EEF4)),
           ),
-          child: SizedBox(
-            height: 92,
+          child: AspectRatio(
+            aspectRatio: 1,
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: MediaQuery.withNoTextScaling(
@@ -598,11 +610,13 @@ class _SideTile extends StatelessWidget {
                         forceStrutHeight: true,
                       ),
                     ),
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 4),
                     Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         if (showDot) ...[
                           Container(
+                            margin: const EdgeInsets.only(top: 3.5),
                             width: 6,
                             height: 6,
                             decoration: BoxDecoration(
@@ -613,25 +627,21 @@ class _SideTile extends StatelessWidget {
                           const SizedBox(width: 5),
                         ],
                         Expanded(
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              subtitle,
-                              maxLines: 1,
-                              softWrap: false,
-                              style: const TextStyle(
-                                fontFamily: MobileDesign.font,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w500,
-                                height: 1,
-                                color: MobileDesign.textSecondary,
-                              ),
-                              strutStyle: const StrutStyle(
-                                fontSize: 11,
-                                height: 1,
-                                forceStrutHeight: true,
-                              ),
+                          child: Text(
+                            subtitle,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontFamily: MobileDesign.font,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w500,
+                              height: 1.2,
+                              color: MobileDesign.textSecondary,
+                            ),
+                            strutStyle: const StrutStyle(
+                              fontSize: 11,
+                              height: 1.2,
+                              forceStrutHeight: true,
                             ),
                           ),
                         ),

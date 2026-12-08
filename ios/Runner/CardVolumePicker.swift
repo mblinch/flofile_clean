@@ -1,5 +1,6 @@
 import Darwin
 import Flutter
+import ImageIO
 import UIKit
 import UniformTypeIdentifiers
 
@@ -104,6 +105,16 @@ final class CardVolumePicker: NSObject, UIDocumentPickerDelegate,
           DispatchQueue.main.async {
             self.endBusy()
             result(results)
+          }
+        }
+      case "thumbnail":
+        let path = (call.arguments as? [String: Any])?["path"] as? String ?? ""
+        self.beginBusy()
+        self.importQueue.async {
+          let data = self.thumbnail(forPath: path)
+          DispatchQueue.main.async {
+            self.endBusy()
+            result(data.map { FlutterStandardTypedData(bytes: $0) })
           }
         }
       case "probeFileLocked":
@@ -759,6 +770,36 @@ final class CardVolumePicker: NSObject, UIDocumentPickerDelegate,
       }
     }
     return out
+  }
+
+  /// Small JPEG preview of a card photo for the review grid. Uses the
+  /// camera's embedded EXIF thumbnail when present, so it reads little.
+  private func thumbnail(forPath path: String) -> Data? {
+    guard !path.isEmpty else { return nil }
+    let rootClaim = claimAccess(activeScopedURL)
+    defer { rootClaim.release() }
+    guard let srcURL = resolveSourceURL(path) else { return nil }
+    let fileClaim = claimAccess(srcURL)
+    defer { fileClaim.release() }
+    // Fast path: the EXIF thumbnail near the start of the file.
+    if let handle = try? FileHandle(forReadingFrom: srcURL) {
+      defer { try? handle.close() }
+      if let head = try? handle.read(upToCount: 196_608),
+        let thumb = embeddedJpegThumbnail(in: head)
+      {
+        return thumb
+      }
+    }
+    guard let source = CGImageSourceCreateWithURL(srcURL as CFURL, nil) else { return nil }
+    let options: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceThumbnailMaxPixelSize: 320,
+    ]
+    guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+      return nil
+    }
+    return UIImage(cgImage: image).jpegData(compressionQuality: 0.75)
   }
 
   private func importOne(source: String, dest: String, tempDir: URL) -> [String: Any] {

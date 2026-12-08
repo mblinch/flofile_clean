@@ -68,7 +68,10 @@ class NativeFilePicker {
     String dialogTitle = 'Choose images folder',
   }) async {
     if (!kIsWeb && Platform.isMacOS) {
-      return _pickDirectoryMacOS(initialDirectory: initialDirectory);
+      return _pickDirectoryMacOS(
+        initialDirectory: initialDirectory,
+        prompt: dialogTitle,
+      );
     }
     try {
       // iOS UIDocumentPicker / Android SAF grant the volume themselves.
@@ -137,6 +140,17 @@ class NativeFilePicker {
   static Future<List<String>> listCardJpegs() async {
     final entries = await listCardJpegEntries();
     return [for (final e in entries) e.path];
+  }
+
+  /// Small JPEG preview of a card photo under the active iOS card scope.
+  static Future<Uint8List?> cardThumbnail(String path) async {
+    if (kIsWeb || !Platform.isIOS) return null;
+    try {
+      return await _cardVolumeChannel
+          .invokeMethod<Uint8List>('thumbnail', {'path': path});
+    } catch (_) {
+      return null;
+    }
   }
 
   /// JPEGs + camera Protect flags under the active iOS card security scope.
@@ -387,9 +401,15 @@ class NativeFilePicker {
     return true;
   }
 
-  static Future<String?> _pickDirectoryMacOS({String? initialDirectory}) async {
+  static Future<String?> _pickDirectoryMacOS({
+    String? initialDirectory,
+    String? prompt,
+  }) async {
     try {
       String script = 'set chosenFolder to choose folder';
+      if (prompt != null && prompt.trim().isNotEmpty) {
+        script += ' with prompt ${_appleScriptString(prompt.trim())}';
+      }
 
       if (initialDirectory != null && initialDirectory.isNotEmpty) {
         String normalizedPath = _normalizePath(initialDirectory);

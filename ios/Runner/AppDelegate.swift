@@ -7,6 +7,9 @@ import UIKit
   private var incomingFilesChannel: FlutterMethodChannel?
   /// Paths opened before the Flutter engine/channel was ready.
   private var pendingIncomingPaths: [String] = []
+  /// Keeps FTP / card copies running for a while after the user switches
+  /// apps (iOS gives roughly 30 s, sometimes more).
+  private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
 
   override func application(
     _ application: UIApplication,
@@ -21,6 +24,8 @@ import UIKit
     let messenger = engineBridge.applicationRegistrar.messenger()
     CardVolumePicker.shared.register(messenger: messenger)
     CameraIngest.shared.register(messenger: messenger)
+    CloudFolder.shared.register(messenger: messenger)
+    FTPLiveActivity.shared.register(messenger: messenger)
     let channel = FlutterMethodChannel(
       name: "caption_writer/incoming_files",
       binaryMessenger: messenger
@@ -41,6 +46,27 @@ import UIKit
     incomingFilesChannel = channel
     flushPendingIncomingFiles()
 
+    let backgroundChannel = FlutterMethodChannel(
+      name: "caption_writer/background_task",
+      binaryMessenger: messenger
+    )
+    backgroundChannel.setMethodCallHandler { [weak self] call, result in
+      guard let self else {
+        result(nil)
+        return
+      }
+      switch call.method {
+      case "begin":
+        self.beginBackgroundWork()
+        result(nil)
+      case "end":
+        self.endBackgroundWork()
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+
     // User-assigned device name (needs Runner.entitlements capability).
     let deviceChannel = FlutterMethodChannel(
       name: "caption_writer/device_info",
@@ -53,6 +79,23 @@ import UIKit
       }
       result(FlutterMethodNotImplemented)
     }
+  }
+
+  private func beginBackgroundWork() {
+    guard backgroundTask == .invalid else { return }
+    backgroundTask = UIApplication.shared.beginBackgroundTask(
+      withName: "FloFile FTP"
+    ) { [weak self] in
+      // Time is up: iOS suspends the app. Uploads resume (and retry) when
+      // the user comes back.
+      self?.endBackgroundWork()
+    }
+  }
+
+  private func endBackgroundWork() {
+    guard backgroundTask != .invalid else { return }
+    UIApplication.shared.endBackgroundTask(backgroundTask)
+    backgroundTask = .invalid
   }
 
   override func application(

@@ -260,6 +260,10 @@ void main() {
   late File photo;
 
   setUp(() async {
+    FtpClientService.retryBackoff = const [
+      Duration(milliseconds: 20),
+      Duration(milliseconds: 20),
+    ];
     server = await _FakeFtpServer.start();
     tmp = await Directory.systemTemp.createTemp('ftp_test');
     photo = File('${tmp.path}/a.jpg')

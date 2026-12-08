@@ -14,7 +14,9 @@ import '../../../services/admin_service.dart';
 import '../../../services/mlb_api_service.dart';
 import '../../../services/preferences_service.dart';
 import '../../../services/share_session_photos.dart';
+import '../../../theme/ff_glass_sheen.dart';
 import '../../../theme/ff_tokens.dart';
+import '../../../utils/camera_ingest_bridge.dart';
 import '../../../utils/oriented_image_bytes.dart';
 import '../../../widgets/app_styled_dialogs.dart';
 import '../../../widgets/oriented_file_preview.dart';
@@ -39,6 +41,9 @@ import '../../../widgets/top_toast.dart';
 const _hairline = Color(0x12FFFFFF);
 const _barWash = Color(0x08FFFFFF);
 const _rosterChip = Color(0xFF242B32);
+
+/// Coaching-staff chips: player chip, a tad lighter.
+const _coachChip = Color(0xFF2A3139);
 const _rosterCardBg = Color(0xFF0C0F12);
 const _cardRadius = 14.0;
 
@@ -258,6 +263,17 @@ class _MobileLayoutBodyState extends State<_MobileLayoutBody> {
           onEdit: widget.onEditPhoto,
           onViewIptc: widget.onViewIptc,
           onViewThumbs: _viewThumbs,
+          onViewNew: () => _openCardIngestNew(
+            context,
+            controller: c,
+            onViewThumbs: (scrollToPath) => _openPhotoGrid(
+              context,
+              controller: c,
+              onEdit: widget.onEditPhoto,
+              onOpenPhotos: widget.onOpenPhotos,
+              scrollToPath: scrollToPath,
+            ),
+          ),
           captionMaxLines: _captionMaxLines,
           hidePersonality: _hidePersonality,
           captionExpanded: _captionExpanded,
@@ -318,7 +334,7 @@ class MobileCaptionHeader extends StatelessWidget {
     // Header row is the top of the photo card (rounded top corners only);
     // the photo card below supplies the bottom corners.
     return MobileSafeHeader(
-      height: MobileDesign.dockH + 8,
+      height: MobileDesign.dockH + 12,
       background: FfTokens.nocturneDeep,
       statusBarBackground: FfTokens.nocturneDeep,
       topInsetSlack: 4,
@@ -336,15 +352,14 @@ class MobileCaptionHeader extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            _IngestPill(
-              controller: controller,
-              onViewNew: () => _openCardIngestNew(
-                context,
+            ValueListenableBuilder<ConnectedCamera?>(
+              valueListenable: CameraIngestBridge.connected,
+              builder: (context, camera, _) => _IngestPill(
                 controller: controller,
-                onViewThumbs: onViewThumbs,
-              ),
-              onIngest: () => unawaited(
-                _ingestFromCard(context, controller),
+                camera: camera,
+                onIngest: () => unawaited(
+                  _ingestFromCard(context, controller),
+                ),
               ),
             ),
             const SizedBox(width: 6),
@@ -422,20 +437,20 @@ class _IngestPill extends StatelessWidget {
   const _IngestPill({
     required this.controller,
     required this.onIngest,
-    required this.onViewNew,
+    this.camera,
   });
 
   final CaptionV2Controller controller;
   final VoidCallback onIngest;
-  final VoidCallback onViewNew;
+
+  /// Camera plugged in right now: the idle pill names it.
+  final ConnectedCamera? camera;
 
   @override
   Widget build(BuildContext context) {
     final busy = controller.cardIngestBusy;
-    final unseen = controller.cardIngestUnseen;
     final matched = controller.cardIngestMatched;
     final copied = controller.cardIngestCopied;
-    final isNew = !busy && unseen > 0;
 
     final double progress;
     if (busy && matched > 0) {
@@ -462,14 +477,15 @@ class _IngestPill extends StatelessWidget {
       icon = PhosphorIconsBold.arrowDown;
       label = matched > 0 ? '$copied / $matched' : 'Scan…';
       onTap = null;
-    } else if (isNew) {
-      fill = MobileDesign.newWord.withValues(alpha: 0.12);
-      border = MobileDesign.newWord.withValues(alpha: 0.55);
-      iconColor = MobileDesign.newWord;
-      labelColor = MobileDesign.newWord;
-      icon = PhosphorIconsBold.sparkle;
-      label = '$unseen new';
-      onTap = onViewNew;
+    } else if (camera != null) {
+      // Camera plugged in: ready to import from it.
+      fill = MobileDesign.accentSoft;
+      border = MobileDesign.accentEdge;
+      iconColor = MobileDesign.ok;
+      labelColor = MobileDesign.text;
+      icon = PhosphorIconsBold.camera;
+      label = 'Ingest';
+      onTap = onIngest;
     } else {
       // Idle: sits straight on the bar — no fill, no border.
       fill = Colors.transparent;
@@ -483,14 +499,16 @@ class _IngestPill extends StatelessWidget {
 
     const radius = 8.0;
     return Tooltip(
-      message: 'Import locked photos from a USB / SD card',
+      message: camera != null && !busy
+          ? 'Import locked photos from ${camera!.name}'
+          : 'Import locked photos from a USB / SD card',
       child: Material(
         color: Colors.transparent,
         child: InkWell(
           onTap: onTap,
           borderRadius: BorderRadius.circular(radius),
           child: Ink(
-            height: 28,
+            height: 32,
             decoration: BoxDecoration(
               color: fill,
               borderRadius: BorderRadius.circular(radius),
@@ -532,16 +550,16 @@ class _IngestPill extends StatelessWidget {
                       ),
                     ),
                   Padding(
-                    padding: const EdgeInsets.only(left: 8, right: 10),
+                    padding: const EdgeInsets.only(left: 10, right: 12),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(icon, size: 15, color: iconColor),
+                        Icon(icon, size: 17, color: iconColor),
                         const SizedBox(width: 5),
                         Text(
                           label,
                           style: MobileDesign.textStyle(
-                            size: 12,
+                            size: 13,
                             weight: FontWeight.w600,
                             color: labelColor,
                           ),
@@ -1073,6 +1091,7 @@ class MobilePhotoCaptionSection extends StatefulWidget {
     required this.onEdit,
     required this.onViewIptc,
     required this.onViewThumbs,
+    this.onViewNew,
     this.captionMaxLines = 4,
     this.hidePersonality = false,
     this.captionExpanded = false,
@@ -1085,6 +1104,9 @@ class MobilePhotoCaptionSection extends StatefulWidget {
   final VoidCallback onEdit;
   final VoidCallback onViewIptc;
   final VoidCallback onViewThumbs;
+
+  /// Opens the grid at the first photo from the last card import.
+  final VoidCallback? onViewNew;
   final int captionMaxLines;
   final bool hidePersonality;
   final bool captionExpanded;
@@ -1234,7 +1256,8 @@ class _MobilePhotoCaptionSectionState extends State<MobilePhotoCaptionSection> {
         final naturalH = w / aspect;
         // Info bar + filmstrip are gone, so the photo gets that height.
         final maxH = screenH * 0.26;
-        final h = naturalH.clamp(100.0, maxH);
+        // 4px go to the taller header above.
+        final h = naturalH.clamp(100.0, maxH) - 4;
         // Bottom half of the header's card: square top, rounded bottom.
         // Nudged up 1pt so its top line lands on the header's bottom line.
         final photoCard = Container(
@@ -1261,8 +1284,10 @@ class _MobilePhotoCaptionSectionState extends State<MobilePhotoCaptionSection> {
                 current: current,
                 total: total,
                 highlightNew: hasUnseen,
+                unseen: c.cardIngestUnseen,
                 onOpen: widget.onOpen,
                 onViewThumbs: widget.onViewThumbs,
+                onViewNew: widget.onViewNew,
               ),
               _PhotoToolBar(
                 info: timeLabel,
@@ -1427,6 +1452,8 @@ class _PhotoFrame extends StatefulWidget {
     required this.highlightNew,
     required this.onOpen,
     required this.onViewThumbs,
+    this.unseen = 0,
+    this.onViewNew,
     this.infoLabel = '',
     this.onViewIptc,
     this.onEdit,
@@ -1448,6 +1475,10 @@ class _PhotoFrame extends StatefulWidget {
   final bool highlightNew;
   final VoidCallback onOpen;
   final VoidCallback onViewThumbs;
+
+  /// Photos from the last card import not looked at yet.
+  final int unseen;
+  final VoidCallback? onViewNew;
 
   @override
   State<_PhotoFrame> createState() => _PhotoFrameState();
@@ -1598,12 +1629,24 @@ class _PhotoFrameState extends State<_PhotoFrame> {
                   // are letterboxed), inset slightly.
                   left: 6,
                   bottom: 6,
-                  child: _FrameCounterTag(
-                    current: widget.current,
-                    total: widget.total,
-                    highlightNew: widget.highlightNew,
-                    onTap: widget.onViewThumbs,
-                    info: widget.infoLabel,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _FrameCounterTag(
+                        current: widget.current,
+                        total: widget.total,
+                        highlightNew: widget.highlightNew,
+                        onTap: widget.onViewThumbs,
+                        info: widget.infoLabel,
+                      ),
+                      if (widget.unseen > 0 && widget.onViewNew != null) ...[
+                        const SizedBox(width: 6),
+                        _NewPhotosTag(
+                          count: widget.unseen,
+                          onTap: widget.onViewNew!,
+                        ),
+                      ],
+                    ],
                   ),
                 ),
               if (paths.isNotEmpty && !cropping)
@@ -1668,6 +1711,58 @@ class _PhotoOverlayButton extends StatelessWidget {
               border: Border.all(color: const Color(0x24E8EEF4)),
             ),
             child: Icon(icon, size: 16, color: MobileDesign.text),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// "2 new" next to View all: jumps to the photos from the last import.
+class _NewPhotosTag extends StatelessWidget {
+  const _NewPhotosTag({required this.count, required this.onTap});
+
+  final int count;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Ink(
+          height: 28,
+          padding: const EdgeInsets.only(left: 8, right: 10),
+          decoration: BoxDecoration(
+            color: Color.alphaBlend(
+              MobileDesign.newWord.withValues(alpha: 0.16),
+              const Color(0xD1101418),
+            ),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: MobileDesign.newWord.withValues(alpha: 0.70),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                PhosphorIconsBold.sparkle,
+                size: 13,
+                color: MobileDesign.newWord,
+              ),
+              const SizedBox(width: 5),
+              Text(
+                '$count new',
+                style: MobileDesign.textStyle(
+                  size: 11,
+                  weight: FontWeight.w600,
+                  color: MobileDesign.newWord,
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -3006,6 +3101,7 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
     required bool favourite,
     required VoidCallback onTap,
     required double tileH,
+    bool coach = false,
   }) {
     // Remote proportions: big jersey, small surname.
     final numberSize = (tileH * 0.42).clamp(14.0, 30.0);
@@ -3017,10 +3113,14 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
         selected ? const Color(0xFF9FC7DB) : MobileDesign.textSecondary;
     return _MobileQuickTap(
       onTap: onTap,
-      color: selected ? MobileDesign.accentSoft : _rosterChip,
+      color: selected
+          ? MobileDesign.accentSoft
+          : (coach ? _coachChip : _rosterChip),
       pressedColor: selected ? MobileDesign.accentSoft : MobileDesign.hover,
       borderRadius: BorderRadius.circular(11),
       border: selected ? Border.all(color: MobileDesign.accentBright) : null,
+      glass: true,
+      glassStrength: selected ? 0.7 : 1.0,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
         child: Column(
@@ -3040,21 +3140,29 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
               ),
             ),
             const SizedBox(height: 1),
-            Text(
-              bottom,
-              maxLines: 1,
-              style: MobileDesign.textStyle(
-                size: numberSize,
-                weight: FontWeight.w800,
-                height: 1.05,
-                letterSpacing: -0.02 * numberSize,
-                color: numberColor,
-              ).copyWith(
-                fontFeatures: MobileDesign.tabular,
-                shadows: FfTokens.jerseyGlow(
-                  color: numberColor,
-                  selected: selected,
-                  favourite: favourite,
+            // Flexible gives the FittedBox a bounded height so the number
+            // scales down on short tiles instead of overflowing by a pixel
+            // or two.
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  bottom,
+                  maxLines: 1,
+                  style: MobileDesign.textStyle(
+                    size: numberSize,
+                    weight: FontWeight.w800,
+                    height: 1.05,
+                    letterSpacing: -0.02 * numberSize,
+                    color: numberColor,
+                  ).copyWith(
+                    fontFeatures: MobileDesign.tabular,
+                    shadows: FfTokens.jerseyGlow(
+                      color: numberColor,
+                      selected: selected,
+                      favourite: favourite,
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -3141,10 +3249,11 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
 
   Widget _playerGrid({
     required List<Player> players,
+    required List<StaffLine> staff,
     required double tileH,
     required int cols,
   }) {
-    if (players.isEmpty) {
+    if (players.isEmpty && staff.isEmpty) {
       return Center(
         child: Text(
           'No players',
@@ -3165,8 +3274,21 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
         crossAxisSpacing: MobileDesign.playerGap,
         mainAxisExtent: tileH,
       ),
-      itemCount: players.length,
+      itemCount: players.length + staff.length,
       itemBuilder: (context, index) {
+        if (index >= players.length) {
+          // Coaching staff as player-style chips: surname + role (MGR / HC …).
+          final line = staff[index - players.length];
+          return _chipButton(
+            top: line.shortLastName,
+            bottom: line.roleAbbrev,
+            selected: controller.isStaffSelected(line, isHome: isHome),
+            favourite: false,
+            tileH: tileH,
+            coach: true,
+            onTap: () => controller.toggleStaffLine(line, isHome: isHome),
+          );
+        }
         final player = players[index];
         final selected = controller.isPlayerSelected(
           player,
@@ -3197,7 +3319,6 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
   }
 
   Widget _alsoRow({
-    required List<StaffLine> staff,
     required bool playersOn,
     required bool teamOn,
     required bool teamsOn,
@@ -3219,40 +3340,6 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
-                for (final line in staff) ...[
-                  _AlsoPill(
-                    selected: controller.isStaffSelected(
-                      line,
-                      isHome: isHome,
-                    ),
-                    onTap: () => controller.toggleStaffLine(
-                      line,
-                      isHome: isHome,
-                    ),
-                    child: Text.rich(
-                      TextSpan(
-                        children: [
-                          TextSpan(
-                            text: line.roleAbbrev,
-                            style: MobileDesign.textStyle(
-                              size: 11,
-                              weight: FontWeight.w600,
-                              color: MobileDesign.textMuted,
-                            ),
-                          ),
-                          TextSpan(
-                            text: ' ${line.shortLastName}',
-                            style: MobileDesign.textStyle(
-                              size: 12,
-                              weight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                ],
                 _AlsoPill(
                   label: 'Players',
                   selected: playersOn,
@@ -3370,12 +3457,11 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
         builder: (context, constraints) {
           final availForGrid = (constraints.maxHeight - alsoGap - alsoRowH)
               .clamp(0.0, double.infinity);
-          if (allPlayers.isEmpty) {
+          if (visible.isEmpty && staff.isEmpty) {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _alsoRow(
-                  staff: staff,
                   playersOn: playersOn,
                   teamOn: teamOn,
                   teamsOn: teamsOn,
@@ -3386,11 +3472,12 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
           }
 
           final fit = _fitGrid(
-            count: visible.length,
+            count: visible.length + staff.length,
             height: availForGrid,
             maxCols: maxCols,
           );
-          final rows = (visible.length / fit.cols).ceil().clamp(1, 999);
+          final rows =
+              ((visible.length + staff.length) / fit.cols).ceil().clamp(1, 999);
           final gaps = MobileDesign.playerGap * (rows - 1);
           final rawH = rows <= 0 ? availForGrid : (availForGrid - gaps) / rows;
           if (rawH < _minTile - 0.5 && widget.onNeedsMoreRoom != null) {
@@ -3400,12 +3487,13 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
           }
 
           final gridH = _gridHeight(
-            count: visible.length,
+            count: visible.length + staff.length,
             tileH: fit.tileH,
             cols: fit.cols,
           );
           final grid = _playerGrid(
             players: visible,
+            staff: staff,
             tileH: fit.tileH,
             cols: fit.cols,
           );
@@ -3428,7 +3516,6 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
               ),
               const SizedBox(height: alsoGap),
               _alsoRow(
-                staff: staff,
                 playersOn: playersOn,
                 teamOn: teamOn,
                 teamsOn: teamsOn,
@@ -3626,6 +3713,8 @@ class _MobileFiveColVerbsPanel extends StatelessWidget {
         color: on ? MobileDesign.accentSoft : _rosterChip,
         pressedColor: on ? MobileDesign.accentSoft : MobileDesign.hover,
         borderRadius: radius,
+        glass: true,
+        glassStrength: on ? 0.7 : 1.0,
         border: Border.all(
           color: on
               ? MobileDesign.accentBright
@@ -3779,6 +3868,8 @@ class _MobileQuickTap extends StatefulWidget {
     this.onLongPress,
     this.border,
     this.bottomBorder = false,
+    this.glass = false,
+    this.glassStrength = 1.0,
   });
 
   final VoidCallback onTap;
@@ -3789,6 +3880,10 @@ class _MobileQuickTap extends StatefulWidget {
   final Widget child;
   final BoxBorder? border;
   final bool bottomBorder;
+
+  /// Frosted-glass face with a reflection ([FfGlassSheen]).
+  final bool glass;
+  final double glassStrength;
 
   @override
   State<_MobileQuickTap> createState() => _MobileQuickTapState();
@@ -3880,7 +3975,16 @@ class _MobileQuickTapState extends State<_MobileQuickTap> {
                     )
                   : null),
         ),
-        child: widget.child,
+        child: widget.glass
+            ? CustomPaint(
+                painter: FfGlassSheen(
+                  radius: widget.borderRadius.topLeft.x,
+                  pressed: _pressed,
+                  strength: widget.glassStrength,
+                ),
+                child: widget.child,
+              )
+            : widget.child,
       ),
     );
   }
