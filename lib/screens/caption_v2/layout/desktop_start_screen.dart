@@ -230,7 +230,13 @@ class _DesktopStartScreenState extends State<DesktopStartScreen>
       valueListenable: FloLaunchRoot.hubStarfield,
       builder: (context, overStarfield, _) {
         return ColoredBox(
-          color: overStarfield ? Colors.transparent : FfTokens.sessionBg,
+          // Clear while the boot rocket is still flying too: an opaque ground
+          // here covered the loading colours with flat black until hub exit.
+          color: overStarfield ||
+                  (FloLoadingRocket.hasActive &&
+                      !FloLoadingRocket.departed.value)
+              ? Colors.transparent
+              : FfTokens.sessionBg,
           child: FadeTransition(
             opacity: _overlayFade,
             child: Stack(

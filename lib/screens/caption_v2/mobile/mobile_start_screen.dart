@@ -180,7 +180,13 @@ class _MobileStartScreenState extends State<MobileStartScreen>
       valueListenable: FloLaunchRoot.hubStarfield,
       builder: (context, overStarfield, _) {
         return ColoredBox(
-          color: overStarfield ? Colors.transparent : MobileDesign.panel,
+          // Clear while the boot rocket is still flying too: an opaque ground
+          // here covered the loading colours with flat black until hub exit.
+          color: overStarfield ||
+                  (FloLoadingRocket.hasActive &&
+                      !FloLoadingRocket.departed.value)
+              ? Colors.transparent
+              : MobileDesign.panel,
           child: FadeTransition(
             opacity: _overlayFade,
             child: Stack(

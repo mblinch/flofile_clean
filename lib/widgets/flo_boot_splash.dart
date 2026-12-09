@@ -384,7 +384,18 @@ class _FloLaunchRootState extends State<FloLaunchRoot>
           const ColoredBox(color: FfTokens.nocturneBg),
           // The three layout palettes drift behind the rocket; still once
           // the hero is gone (the app paints its own ground on top).
-          if (_showHero) FfBackdropCycle(animate: !_dismissing),
+          // Start screen (rocket parked behind the hub): a new palette every
+          // 10s, with a long, soft cross-fade.
+          if (_showHero)
+            FfBackdropCycle(
+              animate: !_dismissing,
+              hold: _rocketBehind
+                  ? const Duration(seconds: 10)
+                  : const Duration(milliseconds: 2200),
+              fade: _rocketBehind
+                  ? const Duration(seconds: 6)
+                  : const Duration(milliseconds: 2000),
+            ),
           // After depart: same GlobalKey rocket sits under the transparent hub.
           if (_showHero && _rocketBehind)
             FadeTransition(opacity: heroOpacity, child: rocket),

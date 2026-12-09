@@ -922,20 +922,26 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     }
 
     // Dim the field when the big ship is on screen so the rocket reads first.
-    final rocketProminent = _anim.rocketVisible &&
-        _anim.showShipBody &&
-        !_anim.soloHero &&
-        (_sessionCruise ||
-            widget.cruiseOnly ||
-            (_departing && _anim.landMode) ||
-            (!_departed &&
-                !_parked &&
-                !_parking &&
-                !_recentering &&
-                _anim.earthGone));
+    // The land finale stays dim throughout (fly-off, moon, hero drop) so the
+    // field doesn't brighten when the ship leaves the frame.
+    final rocketProminent = (_departing && _anim.landMode) ||
+        (_anim.rocketVisible &&
+            _anim.showShipBody &&
+            !_anim.soloHero &&
+            (_sessionCruise ||
+                widget.cruiseOnly ||
+                (!_departed &&
+                    !_parked &&
+                    !_parking &&
+                    !_recentering &&
+                    _anim.earthGone)));
     final dimAmount =
         rocketProminent ? (1.0 - _anim.parkBlend).clamp(0.0, 1.0) : 0.0;
-    _anim.starDim = _lerp(1.0, 0.36, dimAmount);
+    // Ease toward the target instead of snapping, so state flips never
+    // pop the whole field brighter in one frame.
+    final dimTarget = _lerp(1.0, 0.36, dimAmount);
+    _anim.starDim +=
+        (dimTarget - _anim.starDim) * (1 - math.exp(-2.5 * dt));
 
     // Speed: cruise while flying; idle when parked / after land fly-out.
     // Zero before lift-off so Earth (and the pad on it) holds still.
@@ -1424,6 +1430,40 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
 const double _hyperPeak = 0.4;
 const double _hyperSettle = 0.86;
 
+/// Hyperspace speed 0..1 at jump time [t]: ease in to the flash, ease off
+/// to about half, then brake hard to a stop just before [_hyperSettle].
+double _hyperSpeed(double t) {
+  if (t <= _hyperPeak) {
+    final a = t / _hyperPeak;
+    return a * a * a;
+  }
+  final d = _clamp01((t - _hyperPeak) / (_hyperSettle - _hyperPeak));
+  const coast = 0.8;
+  const brake = 0.92;
+  const floor = 0.5;
+  if (d < coast) {
+    final u = d / coast;
+    return 1 - (1 - floor) * (1 - (1 - u) * (1 - u));
+  }
+  if (d < brake) {
+    final u = (d - coast) / (brake - coast);
+    return floor * (1 - u) * (1 - u);
+  }
+  return 0;
+}
+
+/// Running integral of [_hyperSpeed] from 0 to [t] (trapezoid, cheap).
+double _hyperTravel(double t) {
+  const steps = 48;
+  if (t <= 0) return 0;
+  final h = t / steps;
+  var sum = 0.5 * (_hyperSpeed(0) + _hyperSpeed(t));
+  for (var i = 1; i < steps; i++) {
+    sum += _hyperSpeed(i * h);
+  }
+  return sum * h;
+}
+
 /// Light-speed jump: stars stretch into streaks racing out from [focus],
 /// a white-blue flash, then the streaks shrink back to points as we slow
 /// down, and the frame fades to black. [t] is 0..1 across the jump.
@@ -1481,29 +1521,23 @@ class _HyperspacePainter extends CustomPainter {
     }
     final maxR = far * 0.62;
 
-    // speed: 0→1 (ease-in) up to the flash, then 1→0 (ease-out) as we drop
-    // out. travel is its running integral, so stars glide to a stop.
-    final double speed;
-    final double travel;
-    if (t <= _hyperPeak) {
-      final a = t / _hyperPeak;
-      speed = a * a * a;
-      travel = a * a * a * a;
-    } else {
-      final d = _clamp01((t - _hyperPeak) / (_hyperSettle - _hyperPeak));
-      final inv = 1 - d;
-      speed = inv * inv * inv;
-      travel = 1 + 1.2 * (1 - inv * inv * inv * inv);
-    }
+    // speed: 0→1 (ease-in) up to the flash, then a gentle slow-down and a
+    // sudden final brake. travel is its running integral (normalised), so
+    // stars only ever move outward — never back toward the centre.
+    final speed = _hyperSpeed(t);
+    final travel = 2.2 * _hyperTravel(t) / _hyperTravel(1);
     final fadeOut = _easeInOut(_clamp01((t - _hyperSettle) / (1 - _hyperSettle)));
     final rayAlpha = _clamp01(t / 0.08) * (1 - fadeOut);
 
     if (rayAlpha > 0) {
       for (final ray in _rays) {
         final dir = Offset(math.cos(ray.angle), math.sin(ray.angle));
-        // Tail drifts outward; streak length tracks the current speed.
-        final tailR = ray.r0 * maxR * (1 + 0.5 * travel * ray.speed);
-        final headR = tailR + maxR * (0.006 + 2.6 * speed * ray.speed);
+        // The star (head) only drifts outward; its trail stretches back
+        // toward the vanishing point with speed and shrinks into the star as
+        // we slow, so the slow-down never reads as reversing.
+        final headR = ray.r0 * maxR * (1 + 0.5 * travel * ray.speed);
+        final trail = maxR * (0.006 + 2.6 * speed * ray.speed);
+        final tailR = math.max(maxR * 0.02, headR - trail);
         final tail = c + dir * tailR;
         final head = c + dir * headR;
         final a = rayAlpha * ray.bright;

@@ -39,6 +39,7 @@ class FfBackdrop extends StatelessWidget {
       valueListenable: ffPlainBackdrop,
       builder: (context, plain, _) => AnimatedSwitcher(
         duration: fade,
+        transitionBuilder: ffBackdropOverlayFade,
         child: RepaintBoundary(
           key: ValueKey((ember, teal, plain)),
           child: CustomPaint(
@@ -56,17 +57,26 @@ class FfBackdrop extends StatelessWidget {
 /// slow cross-fade, so the wait previews the app's colours. Holds still
 /// when [animate] is false or the system asks for reduced motion.
 class FfBackdropCycle extends StatefulWidget {
-  const FfBackdropCycle({super.key, this.animate = true});
+  const FfBackdropCycle({
+    super.key,
+    this.animate = true,
+    this.hold = const Duration(milliseconds: 2200),
+    this.fade = const Duration(milliseconds: 2000),
+  });
 
   final bool animate;
+
+  /// How long each palette sits before the next one starts fading in.
+  final Duration hold;
+
+  /// Length of the cross-fade between palettes.
+  final Duration fade;
 
   @override
   State<FfBackdropCycle> createState() => _FfBackdropCycleState();
 }
 
 class _FfBackdropCycleState extends State<FfBackdropCycle> {
-  static const _hold = Duration(milliseconds: 3200);
-  static const _fade = Duration(milliseconds: 1800);
   Timer? _timer;
   int _i = 0;
 
@@ -79,6 +89,10 @@ class _FfBackdropCycleState extends State<FfBackdropCycle> {
   @override
   void didUpdateWidget(FfBackdropCycle old) {
     super.didUpdateWidget(old);
+    if (old.hold != widget.hold) {
+      _timer?.cancel();
+      _timer = null;
+    }
     _sync();
   }
 
@@ -86,7 +100,7 @@ class _FfBackdropCycleState extends State<FfBackdropCycle> {
     final run = widget.animate &&
         !(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
     if (run && _timer == null) {
-      _timer = Timer.periodic(_hold, (_) {
+      _timer = Timer.periodic(widget.hold, (_) {
         if (mounted) setState(() => _i = (_i + 1) % 3);
       });
     } else if (!run) {
@@ -104,12 +118,31 @@ class _FfBackdropCycleState extends State<FfBackdropCycle> {
   @override
   Widget build(BuildContext context) {
     return AnimatedSwitcher(
-      duration: _fade,
-      switchInCurve: Curves.easeInOut,
-      switchOutCurve: Curves.easeInOut,
+      duration: widget.fade,
+      transitionBuilder: ffBackdropOverlayFade,
       child: FfBackdrop(key: ValueKey(_i), ember: _i == 1, teal: _i == 2),
     );
   }
+}
+
+/// Cross-fade for opaque grounds: the outgoing palette stays fully opaque
+/// underneath while the new one fades in on top. The default
+/// [AnimatedSwitcher] fade dims both at once, so mid-way the lighter base
+/// colour behind them showed through and the screen briefly went lighter.
+Widget ffBackdropOverlayFade(Widget child, Animation<double> animation) =>
+    FadeTransition(opacity: _HoldWhileOutgoing(animation), child: child);
+
+class _HoldWhileOutgoing extends Animation<double>
+    with AnimationWithParentMixin<double> {
+  _HoldWhileOutgoing(this.parent);
+
+  @override
+  final Animation<double> parent;
+
+  @override
+  double get value => parent.status == AnimationStatus.reverse
+      ? 1.0
+      : Curves.easeInOutSine.transform(parent.value);
 }
 
 class _BackdropPainter extends CustomPainter {

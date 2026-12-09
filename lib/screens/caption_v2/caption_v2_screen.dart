@@ -3158,7 +3158,12 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
                         kCaptionV2MobileBreakpoint;
                 final phoneHub = phone && !_mobileCaptionSetup;
                 final desktopHub = !phone && !_desktopCaptionSetup;
-                final clearBg = overStarfield && (phoneHub || desktopHub);
+                // Also clear while the boot rocket is still flying, so the
+                // loading colours aren't covered by flat black before hub exit.
+                final bootRocket = FloLoadingRocket.hasActive &&
+                    !FloLoadingRocket.departed.value;
+                final clearBg =
+                    (overStarfield || bootRocket) && (phoneHub || desktopHub);
                 Widget body;
                 if (phoneHub) {
                   Widget hub = MobileStartScreen(
