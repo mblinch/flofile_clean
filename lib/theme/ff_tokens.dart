@@ -6,6 +6,76 @@ import 'package:flutter/material.dart';
 /// Admin badge stays gold.
 /// Source: design-system styles.css `:root` (FloFile Captions palette).
 /// Access via `Theme.of(context).extension<FfTokens>()!`.
+/// App-wide light/dark switch. Palette getters below read it; the app
+/// root rebuilds every widget when it changes.
+final ValueNotifier<bool> ffLightMode = ValueNotifier<bool>(false);
+
+/// Appearance choice from Preferences. The app root turns it (plus the
+/// system setting for [FfThemeMode.system]) into [ffLightMode].
+enum FfThemeMode {
+  dark,
+  light,
+  system;
+
+  static FfThemeMode fromName(String? name) {
+    // Until Light mode ships, any saved Light / System choice resolves to Dark.
+    if (!kLightModeAvailable) return FfThemeMode.dark;
+    return FfThemeMode.values
+        .firstWhere((m) => m.name == name, orElse: () => FfThemeMode.dark);
+  }
+}
+
+/// Light mode is still being converted screen by screen. While false the app
+/// is always dark and Preferences → Appearance shows Light as "coming soon".
+const bool kLightModeAvailable = false;
+
+/// Loading animation shown in Light mode (Preferences → Appearance).
+enum FfLightLoader {
+  caption,
+  floodlight;
+
+  static FfLightLoader fromName(String? name) => FfLightLoader.values
+      .firstWhere((m) => m.name == name, orElse: () => FfLightLoader.caption);
+
+  String get label => switch (this) {
+        FfLightLoader.caption => 'Rocket launch',
+        FfLightLoader.floodlight => 'Floodlights',
+      };
+}
+
+final ValueNotifier<FfLightLoader> ffLightLoader =
+    ValueNotifier<FfLightLoader>(FfLightLoader.caption);
+
+final ValueNotifier<FfThemeMode> ffThemeMode =
+    ValueNotifier<FfThemeMode>(FfThemeMode.dark);
+
+bool get _l => ffLightMode.value;
+
+/// Maps a colour written for the dark theme to its Light-mode partner, so
+/// hard-coded dark-theme colours keep working while screens are converted.
+/// Greys (text, fills, hairlines, white washes) flip their lightness; pale
+/// tints are darkened so they read on white; saturated accents and black
+/// shadows are left alone. In Dark mode it returns [c] unchanged.
+Color ffAdapt(Color c) {
+  if (!ffLightMode.value) return c;
+  final r = c.r, g = c.g, b = c.b;
+  if (r == 0 && g == 0 && b == 0) return c; // shadows and scrims
+  final hsl = HSLColor.fromColor(c);
+  final l = hsl.lightness;
+  final s = hsl.saturation;
+  double nl;
+  if (s < 0.3 || l > 0.9) {
+    nl = 1 - l;
+    // Keep body text from going pure black, and dark fills from pure white.
+    nl = 0.08 + nl * 0.88;
+  } else if (l > 0.66) {
+    nl = (1 - l) + 0.12;
+  } else {
+    return c;
+  }
+  return hsl.withLightness(nl.clamp(0.0, 1.0)).toColor();
+}
+
 @immutable
 class FfTokens extends ThemeExtension<FfTokens> {
   // ---------------------------------------------------------------------------
@@ -13,98 +83,152 @@ class FfTokens extends ThemeExtension<FfTokens> {
   // ---------------------------------------------------------------------------
 
   /// Firebar orange (--firebar). Sparingly: Firebar label + flame only.
-  static const firebar = Color(0xFFFF5A1F);
+  static Color get firebar => const Color(0xFFFF5A1F);
 
   /// Verb / action text in the caption — soft teal, distinct from [firebar].
-  static const captionVerb = Color(0xFF7EC8D8);
+  static Color get captionVerb =>
+      _l ? const Color(0xFF1F6F84) : const Color(0xFF7EC8D8);
 
   /// Surfaces — soft cool slate (same values as Big Picture / remote).
   /// Near-black ground behind grey cards (Big Picture stage / remote panel).
-  static const nocturneDeep = Color(0xFF0B0E10);
+  static Color get nocturneDeep =>
+      _l ? const Color(0xFFEEF2F6) : const Color(0xFF0B0E10);
 
   /// Photo stage surround (Big Picture preview well).
-  static const nocturneStage = Color(0xFF0B0D0F);
-  static const nocturneBg = nocturneDeep;
-  static const nocturneEl = Color(0xFF181D22);
+  static Color get nocturneStage => const Color(0xFF0B0D0F);
+  static Color get nocturneBg => nocturneDeep;
+  static Color get nocturneEl =>
+      _l ? const Color(0xFFFFFFFF) : const Color(0xFF161C25);
 
   /// Header / footer bar inside a glass panel: a faint white sheen, so the
   /// panel's frosted surface shows through.
-  static const glassBar = Color(0x0DFFFFFF);
+  static Color get glassBar => _l
+      ? const Color(0x0D18212B)
+      : const Color(0x1094B3DA); // cool blue-white wash
 
   /// Hairline between a glass bar and the panel body.
-  static const glassLine = Color(0x12FFFFFF);
-  static const nocturneSf = Color(0xFF1E242A);
-  static const nocturneHv = Color(0xFF2A3035);
+  static Color get glassLine =>
+      _l ? const Color(0x1A18212B) : const Color(0x1694B3DA);
+
+  /// Flat fields and buttons: the same cool-blue wash as the roster tiles.
+  static Color get flatFill =>
+      _l ? const Color(0x0A18212B) : const Color(0x1294B3DA); // ~7%
+  static Color get flatEdge =>
+      _l ? const Color(0x1A18212B) : const Color(0x1A94B3DA); // ~10%
+
+  /// Selected / hovered segment inside a [flatFill] control.
+  static Color get flatHover =>
+      _l ? const Color(0x1418212B) : const Color(0x2694B3DA); // ~15%
+  static Color get nocturneSf =>
+      _l ? const Color(0xFFF3F6F9) : const Color(0xFF1A232D);
+  static Color get nocturneHv =>
+      _l ? const Color(0xFFE8EEF4) : const Color(0xFF26313D);
 
   /// Input / control fills — lighter than [nocturneEl] so fields read on panels
   /// instead of sinking into near-black wells.
-  static const nocturneSunken = Color(0xFF262D35);
+  static Color get nocturneSunken =>
+      _l ? const Color(0xFFF1F4F7) : const Color(0xFF222C39);
 
   /// Picture-preview chrome (headers + photo surround).
-  static const photoHeader = nocturneStage;
+  static Color get photoHeader => nocturneStage;
 
   /// Selected / soft accent fills
-  static const nocturneAccentSoft = Color(0xFF20313C);
-  static const nocturneAccentRow = Color(0xFF1D2832);
-  static const nocturneAccentEdge = Color(0xFF3A6076);
-  static const nocturneAccentDeep = Color(0xFF2A4858);
+  static Color get nocturneAccentSoft =>
+      _l ? const Color(0xFFE3EFF5) : const Color(0xFF20313C);
+  static Color get nocturneAccentRow =>
+      _l ? const Color(0xFFEDF4F8) : const Color(0xFF1D2832);
+  static Color get nocturneAccentEdge =>
+      _l ? const Color(0xFF9CC2D6) : const Color(0xFF3A6076);
+  static Color get nocturneAccentDeep =>
+      _l ? const Color(0xFFC5DDE9) : const Color(0xFF2A4858);
 
   /// Lines — rgba(232,238,244,…) / Big Picture hairline white@.07
-  static const nocturneHairline = Color(0x12FFFFFF);
-  static const nocturneLn = Color(0x1EE8EEF4); // .12
-  static const nocturneLn2 = Color(0x2EE8EEF4); // .18
+  static Color get nocturneHairline =>
+      _l ? const Color(0x1418212B) : const Color(0x12FFFFFF);
+  static Color get nocturneLn =>
+      _l ? const Color(0x1F18212B) : const Color(0x1EE8EEF4); // .12
+  static Color get nocturneLn2 =>
+      _l ? const Color(0x3318212B) : const Color(0x2EE8EEF4); // .18
 
   /// Text
-  static const nocturneTx = Color(0xFFE8EEF4);
-  static const nocturneT2 = Color(0xFF959AA0); // text @ ~0.62 on bg
-  static const nocturneT3 = Color(0xFF6A6E73); // text @ ~0.42 on bg
+  static Color get nocturneTx =>
+      _l ? const Color(0xFF18212B) : const Color(0xFFE8EEF4);
+  static Color get nocturneT2 => _l
+      ? const Color(0xFF4A5561)
+      : const Color(0xFF959AA0); // text @ ~0.62 on bg
+  static Color get nocturneT3 => _l
+      ? const Color(0xFF6B7580)
+      : const Color(0xFF6A6E73); // text @ ~0.42 on bg
 
   /// Accents
-  static const nocturneAc = Color(0xFF4A7A96);
-  static const accentHover = Color(0xFF5A8EAB);
-  static const accent2 = Color(0xFFE8763A); // warm orange — labels, emphasis
-  static const gold =
-      Color(0xFFE8C547); // admin / status badge / date colour-code
+  static Color get nocturneAc =>
+      _l ? const Color(0xFF2F6C8A) : const Color(0xFF4A7A96);
+  static Color get accentHover =>
+      _l ? const Color(0xFF24566F) : const Color(0xFF5A8EAB);
+  static Color get accent2 => _l
+      ? const Color(0xFFC2551B)
+      : const Color(0xFFE8763A); // warm orange — labels, emphasis
+  static Color get gold => _l
+      ? const Color(0xFFC99A0E)
+      : const Color(0xFFE8C547); // admin / status badge / date colour-code
   /// Byline (Name / Credit) colour-code in Structure preview.
-  static const bylinePreview = Color(0xFF9CC3DA);
-  static const inkOnGold = Color(0xFF1A1606);
+  static Color get bylinePreview =>
+      _l ? const Color(0xFF3B7FA3) : const Color(0xFF9CC3DA);
+  static Color get inkOnGold => const Color(0xFF1A1606);
 
   /// New Session screen — same Nocturne surfaces/accents as the rest of the app.
-  static const sessionBg = nocturneBg;
-  static const sessionPanel = nocturneEl;
-  static const sessionEl = nocturneSunken;
-  static const sessionHv = nocturneHv;
-  static const sessionLn = nocturneLn;
-  static const sessionLn2 = nocturneLn2;
-  static const sessionTx = nocturneTx;
-  static const sessionT2 = nocturneT2;
-  static const sessionT3 = nocturneT3;
-  static const sessionAc = nocturneT2;
-  static const sessionOn = nocturneAc;
-  static const sessionOk = Color(0xFF7FD6A0);
-  static const sessionOkSoft = Color(0x247FD6A0); // rgba(127,214,160,.14)
-  static const sessionOkIcon = Color(0x1F7FD6A0); // rgba(127,214,160,.12)
-  static const sessionHot = Color(0x334A7A96); // nocturneAc @ ~20%
-  static const sessionGoHover = accentHover;
-  static const sessionOnSoft = Color(0x1F4A7A96); // nocturneAc @ ~12%
-  static const sessionOnRing = Color(0x594A7A96); // nocturneAc @ ~35%
-  static const sessionWarn = gold;
-  static const sessionWarnSoft = Color(0x14E8C547); // gold @ ~8%
-  static const sessionWarnRing = Color(0x4DE8C547); // gold @ ~30%
-  static const sessionKbd = Color(0x26101315); // nocturneBg @ ~15%
-  static const sessionMenuShadow = Color(0x8C000000); // rgba(0,0,0,.55)
+  static Color get sessionBg => nocturneBg;
+  static Color get sessionPanel => nocturneEl;
+  static Color get sessionEl => nocturneSunken;
+  static Color get sessionHv => nocturneHv;
+  static Color get sessionLn => nocturneLn;
+  static Color get sessionLn2 => nocturneLn2;
+  static Color get sessionTx => nocturneTx;
+  static Color get sessionT2 => nocturneT2;
+  static Color get sessionT3 => nocturneT3;
+  static Color get sessionAc => nocturneT2;
+  static Color get sessionOn => nocturneAc;
+  static Color get sessionOk =>
+      _l ? const Color(0xFF2E8B57) : const Color(0xFF7FD6A0);
+  static Color get sessionOkSoft => _l
+      ? const Color(0x242E8B57)
+      : const Color(0x247FD6A0); // rgba(127,214,160,.14)
+  static Color get sessionOkIcon => _l
+      ? const Color(0x1F2E8B57)
+      : const Color(0x1F7FD6A0); // rgba(127,214,160,.12)
+  static Color get sessionHot => _l
+      ? const Color(0x332F6C8A)
+      : const Color(0x334A7A96); // nocturneAc @ ~20%
+  static Color get sessionGoHover => accentHover;
+  static Color get sessionOnSoft => _l
+      ? const Color(0x1F2F6C8A)
+      : const Color(0x1F4A7A96); // nocturneAc @ ~12%
+  static Color get sessionOnRing => _l
+      ? const Color(0x592F6C8A)
+      : const Color(0x594A7A96); // nocturneAc @ ~35%
+  static Color get sessionWarn => gold;
+  static Color get sessionWarnSoft =>
+      _l ? const Color(0x14C99A0E) : const Color(0x14E8C547); // gold @ ~8%
+  static Color get sessionWarnRing =>
+      _l ? const Color(0x4DC99A0E) : const Color(0x4DE8C547); // gold @ ~30%
+  static Color get sessionKbd => _l
+      ? const Color(0x1418212B)
+      : const Color(0x26101315); // nocturneBg @ ~15%
+  static Color get sessionMenuShadow =>
+      _l ? const Color(0x33000000) : const Color(0x8C000000); // rgba(0,0,0,.55)
 
   /// Soft heading spotlight (accent @ 0.18).
-  static const glow = Color(0x2E4A7A96);
+  static Color get glow =>
+      _l ? const Color(0x2E2F6C8A) : const Color(0x2E4A7A96);
 
   /// Soft rim for player / caption panels — Big Picture hairline, not grey chrome.
-  static const panelOutline = nocturneHairline;
+  static Color get panelOutline => nocturneHairline;
 
   /// Soft rim glow for outlined panels (players, caption). Kept subtle so
   /// Captioning cards sit on the near-black ground like Big Picture remote cards.
-  static List<BoxShadow> panelGlow([Color color = panelOutline]) => [
+  static List<BoxShadow> panelGlow([Color? color]) => [
         BoxShadow(
-          color: Colors.black.withValues(alpha: 0.35),
+          color: Colors.black.withValues(alpha: _l ? 0.08 : 0.35),
           blurRadius: 10,
           spreadRadius: 0,
           offset: const Offset(0, 1),
@@ -112,32 +236,40 @@ class FfTokens extends ThemeExtension<FfTokens> {
       ];
 
   /// Soft teal rim glow for action buttons.
-  static List<BoxShadow> accentButtonGlow([Color color = nocturneAc]) => [
-        BoxShadow(
-          color: color.withValues(alpha: 0.24),
-          blurRadius: 8,
-          spreadRadius: 0,
-        ),
-        BoxShadow(
-          color: color.withValues(alpha: 0.12),
-          blurRadius: 14,
-          spreadRadius: 0,
-        ),
-      ];
+  static List<BoxShadow> accentButtonGlow([Color? color]) {
+    if (_l) return const [];
+    final c = color ?? nocturneAc;
+    return [
+      BoxShadow(
+        color: c.withValues(alpha: 0.24),
+        blurRadius: 8,
+        spreadRadius: 0,
+      ),
+      BoxShadow(
+        color: c.withValues(alpha: 0.12),
+        blurRadius: 14,
+        spreadRadius: 0,
+      ),
+    ];
+  }
 
   /// Soft selection glow for selected verbs / open categories.
-  static List<BoxShadow> selectionGlow([Color color = nocturneAc]) => [
-        BoxShadow(
-          color: color.withValues(alpha: 0.38),
-          blurRadius: 12,
-          spreadRadius: 0.5,
-        ),
-        BoxShadow(
-          color: color.withValues(alpha: 0.20),
-          blurRadius: 22,
-          spreadRadius: 0,
-        ),
-      ];
+  static List<BoxShadow> selectionGlow([Color? color]) {
+    if (_l) return const [];
+    final c = color ?? nocturneAc;
+    return [
+      BoxShadow(
+        color: c.withValues(alpha: 0.38),
+        blurRadius: 12,
+        spreadRadius: 0.5,
+      ),
+      BoxShadow(
+        color: c.withValues(alpha: 0.20),
+        blurRadius: 22,
+        spreadRadius: 0,
+      ),
+    ];
+  }
 
   /// Soft glow behind a jersey number (mobile tiles + desktop roster polish).
   static List<Shadow> jerseyGlow({
@@ -145,62 +277,76 @@ class FfTokens extends ThemeExtension<FfTokens> {
     bool selected = false,
     bool favourite = false,
   }) =>
-      [
-        Shadow(
-          color: favourite
-              ? const Color(0x8CE8C547)
-              : color.withValues(alpha: selected ? 0.55 : 0.42),
-          blurRadius: favourite ? 10 : (selected ? 14 : 10),
-        ),
-        if (!favourite)
-          Shadow(
-            color: color.withValues(alpha: 0.18),
-            blurRadius: selected ? 22 : 16,
-          ),
-      ];
+      _l
+          ? const []
+          : [
+              Shadow(
+                color: favourite
+                    ? const Color(0x8CE8C547)
+                    : color.withValues(alpha: selected ? 0.55 : 0.42),
+                blurRadius: favourite ? 10 : (selected ? 14 : 10),
+              ),
+              if (!favourite)
+                Shadow(
+                  color: color.withValues(alpha: 0.18),
+                  blurRadius: selected ? 22 : 16,
+                ),
+            ];
 
   @Deprecated('Use panelGlow')
-  static List<BoxShadow> accentPanelGlow([Color color = panelOutline]) =>
-      panelGlow(color);
+  static List<BoxShadow> accentPanelGlow([Color? color]) => panelGlow(color);
 
   /// Destructive
-  static const danger = Color(0xFFF07167);
-  static const dangerBg = Color(0x1AF07167); // .10
-  static const dangerBorder = Color(0x59F07167); // .35
+  static Color get danger =>
+      _l ? const Color(0xFFC8382D) : const Color(0xFFF07167);
+  static Color get dangerBg =>
+      _l ? const Color(0x1AC8382D) : const Color(0x1AF07167); // .10
+  static Color get dangerBorder =>
+      _l ? const Color(0x59C8382D) : const Color(0x59F07167); // .35
 
   /// Pinned header icon / label (--t3).
-  static const pinned = nocturneT3;
+  static Color get pinned => nocturneT3;
 
   /// Empty pinned-slot hint text (--t3).
-  static const pinnedHint = nocturneT3;
+  static Color get pinnedHint => nocturneT3;
 
   /// Divider under a filled pinned slot (--ln).
-  static const pinnedDivider = nocturneLn;
+  static Color get pinnedDivider => nocturneLn;
 
   /// Favorites gold (stars, Admin badge) (--badge / --gold).
-  static const favorites = gold;
+  static Color get favorites => gold;
 
   /// Favorites category label and star. Softer than [gold].
-  static const favoritesLight = Color(0xFFE4D4A0);
+  static Color get favoritesLight =>
+      _l ? const Color(0xFF7A5D08) : const Color(0xFFE4D4A0);
 
   /// Favorite-category verb text.
-  static const favoritesVerb = Color(0xFFD2C090);
+  static Color get favoritesVerb =>
+      _l ? const Color(0xFF6B5208) : const Color(0xFFD2C090);
 
   /// Favorites header fill.
-  static const favoritesFill = Color(0x24D2C090); // rgba(210,192,144,0.14)
+  static Color get favoritesFill => _l
+      ? const Color(0x2EE8C547)
+      : const Color(0x24D2C090); // rgba(210,192,144,0.14)
 
   /// Favorites header bottom border.
-  static const favoritesBorder = Color(0x47D2C090); // rgba(210,192,144,0.28)
+  static Color get favoritesBorder => _l
+      ? const Color(0x66D8B84A)
+      : const Color(0x47D2C090); // rgba(210,192,144,0.28)
 
   /// Saved check on viewer / thumbnails (cool status, not warm).
-  static const statusSaved = Color(0xFF7FB88A);
+  static Color get statusSaved =>
+      _l ? const Color(0xFF2E8B57) : const Color(0xFF7FB88A);
 
   /// Overlay chrome behind viewer toolbar / counter / thumb status.
-  static const viewerChrome = Color(0xBF101315); // rgba(16,19,21,.75)
-  static const thumbStatusChrome = Color(0xCC101315); // rgba(16,19,21,.8)
+  static Color get viewerChrome =>
+      const Color(0xBF101315); // rgba(16,19,21,.75)
+  static Color get thumbStatusChrome =>
+      const Color(0xCC101315); // rgba(16,19,21,.8)
 
   /// Focus ring (--focus).
-  static const focus = Color(0xFF7EB0CC);
+  static Color get focus =>
+      _l ? const Color(0xFF2F6C8A) : const Color(0xFF7EB0CC);
 
   const FfTokens({
     required this.bg,
@@ -335,7 +481,7 @@ class FfTokens extends ThemeExtension<FfTokens> {
   static const FontWeight weightSemibold = FontWeight.w600;
 
   /// Thumbnail card fill inside elevated panels (--sf).
-  static const card = nocturneSf;
+  static Color get card => nocturneSf;
 
   /// Panel titles + secondary chrome labels (CAPTION, PERIOD, SORT…).
   static TextStyle panelLabel({required Color color}) => TextStyle(
@@ -529,15 +675,15 @@ class FfTokens extends ThemeExtension<FfTokens> {
   // ---------------------------------------------------------------------------
 
   static const FfTokens dark = FfTokens(
-    bg: nocturneBg, // --color-bg
-    surface: nocturneEl, // --color-elevated
-    sunken: nocturneSunken, // --color-sunken
-    hover: nocturneHv, // --color-hover
-    selected: nocturneAccentSoft, // --color-accent-soft
-    text: nocturneTx, // --color-text
-    accent: nocturneAc, // --color-accent
-    accentEdge: nocturneAccentEdge, // --color-accent-edge
-    inkOnAccent: nocturneBg, // --color-on-accent
+    bg: Color(0xFF0B0E10), // --color-bg
+    surface: Color(0xFF161C25), // --color-elevated
+    sunken: Color(0xFF222C39), // --color-sunken
+    hover: Color(0xFF26313D), // --color-hover
+    selected: Color(0xFF20313C), // --color-accent-soft
+    text: Color(0xFFE8EEF4), // --color-text
+    accent: Color(0xFF4A7A96), // --color-accent
+    accentEdge: Color(0xFF3A6076), // --color-accent-edge
+    inkOnAccent: Color(0xFF0B0E10), // --color-on-accent
     textSizeCaption: 15,
     textSizeBody: 14,
     textSizeLabel: 13,
@@ -549,15 +695,18 @@ class FfTokens extends ThemeExtension<FfTokens> {
   );
 
   /// Light companion; mirrors design-system `[data-theme="light"]`.
+  /// Preset for the current [ffLightMode].
+  static FfTokens get current => _l ? light : dark;
+
   static const FfTokens light = FfTokens(
-    bg: Color(0xFFF4F7FA),
+    bg: Color(0xFFEEF2F6),
     surface: Color(0xFFFFFFFF),
-    sunken: Color(0xFFE8EEF2),
-    hover: Color(0xFFDCE2EA),
-    selected: Color(0x1F3A5F78), // accent-soft @ ~12%
-    text: Color(0xFF101315),
-    accent: Color(0xFF3A5F78),
-    accentEdge: Color(0xFF3A5F78),
+    sunken: Color(0xFFF1F4F7),
+    hover: Color(0xFFE8EEF4),
+    selected: Color(0xFFE3EFF5),
+    text: Color(0xFF18212B),
+    accent: Color(0xFF2F6C8A),
+    accentEdge: Color(0xFF9CC2D6),
     inkOnAccent: Color(0xFFFFFFFF),
     textSizeCaption: 15,
     textSizeBody: 14,

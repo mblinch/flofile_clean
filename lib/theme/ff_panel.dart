@@ -2,6 +2,8 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 
+import 'ff_tokens.dart' show ffLightMode;
+
 /// One surface recipe for every desktop workspace panel.
 ///
 /// Instead of a flat fill plus a hairline outline, the panel is lit from
@@ -61,23 +63,47 @@ class FfPanel extends StatelessWidget {
     ),
   ];
 
+  static const List<BoxShadow> glassDepthLight = [
+    BoxShadow(
+      color: Color(0x1F18212B),
+      blurRadius: 24,
+      spreadRadius: -8,
+      offset: Offset(0, 10),
+    ),
+    BoxShadow(
+      color: Color(0x0F18212B),
+      blurRadius: 2,
+      offset: Offset(0, 1),
+    ),
+  ];
+
   @override
   Widget build(BuildContext context) {
     // Frosted glass: blur the backdrop behind the panel, tint it with the
     // panel colour (lighter at the top), and trace a lit rim on top.
-    final top = Color.lerp(color, Colors.white, 0.06)!;
+    // A slight lean toward midnight blue.
+    final light = ffLightMode.value;
+    // Light: frosted white. Any dark colour a caller still passes is pulled
+    // most of the way to white so the panel reads light either way.
+    final base = light
+        ? const Color(0xFFFFFFFF)
+        : Color.lerp(color, const Color(0xFF08121F), 0.42)!;
+    final top = light
+        ? const Color(0xFFFFFFFF)
+        : Color.lerp(base, const Color(0xFFB8CCE0), 0.03)!;
     final r = BorderRadius.circular(radius);
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: r,
-        boxShadow: elevated ? glassDepth : null,
+        boxShadow: elevated ? (light ? glassDepthLight : glassDepth) : null,
       ),
       child: ClipRRect(
         borderRadius: r,
         child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: 34, sigmaY: 34),
           child: CustomPaint(
-            foregroundPainter: _RimPainter(radius: radius, color: rimColor),
+            foregroundPainter:
+                _RimPainter(radius: radius, color: rimColor, light: light),
             child: Container(
               clipBehavior: clipBehavior,
               decoration: BoxDecoration(
@@ -86,8 +112,8 @@ class FfPanel extends StatelessWidget {
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
                   colors: [
-                    top.withValues(alpha: 0.34),
-                    color.withValues(alpha: 0.50),
+                    top.withValues(alpha: light ? 1.0 : 0.50),
+                    base.withValues(alpha: light ? 1.0 : 0.68),
                   ],
                   stops: const [0, 0.6],
                 ),
@@ -102,27 +128,31 @@ class FfPanel extends StatelessWidget {
 }
 
 class _RimPainter extends CustomPainter {
-  const _RimPainter({required this.radius, this.color});
+  const _RimPainter({required this.radius, this.color, this.light = false});
 
   final double radius;
   final Color? color;
+  final bool light;
 
   @override
   void paint(Canvas canvas, Size size) {
     // Glass sheen: a soft light catching the top-left of the pane.
     final full = Offset.zero & size;
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(full, Radius.circular(radius)),
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topLeft,
-          end: const Alignment(0.2, 0.4),
-          colors: [
-            Colors.white.withValues(alpha: 0.055),
-            Colors.white.withValues(alpha: 0),
-          ],
-        ).createShader(full),
-    );
+    if (!light) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(full, Radius.circular(radius)),
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topLeft,
+            end: const Alignment(0.2, 0.4),
+            colors: [
+              Colors.white.withValues(alpha: 0.055),
+              Colors.white.withValues(alpha: 0),
+            ],
+          ).createShader(full),
+      );
+    }
+
     final rect = full.deflate(0.5);
     final paint = Paint()
       ..style = PaintingStyle.stroke
@@ -130,11 +160,13 @@ class _RimPainter extends CustomPainter {
     if (color != null) {
       paint.color = color!;
     } else {
-      paint.shader = const LinearGradient(
+      paint.shader = LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
-        colors: [FfPanel.rimTop, FfPanel.rimBottom],
-        stops: [0, 0.5],
+        colors: light
+            ? const [Color(0x1F18212B), Color(0x1F18212B)]
+            : const [FfPanel.rimTop, FfPanel.rimBottom],
+        stops: const [0, 0.5],
       ).createShader(rect);
     }
     canvas.drawRRect(
@@ -145,5 +177,5 @@ class _RimPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _RimPainter old) =>
-      old.radius != radius || old.color != color;
+      old.radius != radius || old.color != color || old.light != light;
 }

@@ -9,6 +9,7 @@ import '../../../theme/ff_tokens.dart';
 import '../data/caption_v2_controller.dart';
 import '../data/effective_verb_catalog.dart';
 import '../data/firebar_shorthand.dart';
+import '../widgets/letter_keycap.dart';
 import 'verb_accordion.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
@@ -572,7 +573,7 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
                     color: widget.embedded
                         ? Colors.transparent
                         : (active
-                            ? const Color(0xFF181D22)
+                            ? const Color(0xFF161C25)
                             : const Color(0xFF111518)),
                     borderRadius: BorderRadius.circular(10),
                     // Keep a 1px border when embedded (transparent) so activating
@@ -1117,7 +1118,7 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
                 // Firebar layout: frosted glass (see the blur layer below).
                 colors: [
                   for (final c in active
-                      ? const [Color(0xFF1B2025), Color(0xFF14181C)]
+                      ? const [Color(0xFF1B2025), Color(0xFF12171F)]
                       : const [Color(0xFF15191D), Color(0xFF111518)])
                     minimal ? c.withValues(alpha: 0.55) : c,
                 ],
@@ -1586,7 +1587,7 @@ class _FirebarKbd extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
       decoration: BoxDecoration(
-        color: const Color(0xFF262D35),
+        color: const Color(0xFF222C39),
         borderRadius: BorderRadius.circular(4),
       ),
       child: Text(
@@ -1803,26 +1804,80 @@ class _FirebarChip extends StatelessWidget {
             '')
         : _firebarLastName(player?.fullName ?? '');
 
-    const muted = Color(0xFF6A6E73);
-    final fill = dimmed
-        ? const Color(0xFF1A1F24)
-        : (isVerb
-            ? FfTokens.firebar.withValues(alpha: 0.14)
-            : const Color(0xFF262D35));
-    final textColor =
-        dimmed ? muted : (isVerb ? const Color(0xFFFFB08F) : tokens.text);
-    final jerseyColor = dimmed ? muted : FfTokens.firebar;
-    final border = selected && !dimmed ? FfTokens.firebar : Colors.transparent;
+    return FirebarChipFace(
+      jersey: jersey,
+      name: name,
+      abbr: abbr,
+      isVerb: isVerb,
+      selected: selected,
+      dimmed: dimmed,
+      large: large,
+      text: tokens.text,
+      onSelect: onSelect,
+      // Caption-player chips: drop the name by rebuilding the caption
+      // from the rest.
+      onRemove: () => onRemove != null
+          ? onRemove!()
+          : readOnly
+              ? controller.dropFirebarCaptionPlayer(result)
+              : controller.removeFirebarChip(result),
+    );
+  }
+}
 
-    final fs = large ? 15.0 : 12.0;
-    final small = large ? 11.5 : 10.0;
+/// The visual of a Firebar chip (player or verb), free of controller
+/// wiring so it can be previewed on its own.
+class FirebarChipFace extends StatelessWidget {
+  const FirebarChipFace({
+    super.key,
+    required this.jersey,
+    required this.name,
+    required this.abbr,
+    required this.isVerb,
+    required this.onRemove,
+    this.selected = false,
+    this.dimmed = false,
+    this.large = false,
+    this.text = Colors.white,
+    this.onSelect,
+  });
+
+  final String jersey;
+  final String name;
+  final String abbr;
+  final bool isVerb;
+  final bool selected;
+  final bool dimmed;
+  final bool large;
+  final Color text;
+  final VoidCallback? onSelect;
+  final VoidCallback onRemove;
+
+  /// Ticket: a see-through stadium pill on a hairline edge; the number as a
+  /// bare orange numeral, a perforation, then the name in spaced capitals.
+  @override
+  Widget build(BuildContext context) {
+    const muted = Color(0xFF6A6E73);
+    final h = large ? 32.0 : 22.0;
+    final hasJersey = !isVerb && jersey.isNotEmpty;
+    final on = selected && !dimmed;
+    final accent = dimmed ? muted : FfTokens.firebar;
+    final nameColor =
+        dimmed ? muted : (isVerb ? const Color(0xFFFFB08F) : text);
+
     return Container(
-      height: large ? 32 : 22,
-      padding: EdgeInsets.fromLTRB(large ? 11 : 7, 0, large ? 5 : 2, 0),
+      height: h,
+      padding: EdgeInsets.fromLTRB(large ? 13 : 9, 0, large ? 4 : 3, 0),
       decoration: BoxDecoration(
-        color: fill,
-        borderRadius: BorderRadius.circular(large ? 8 : 5),
-        border: Border.all(color: border),
+        color: on
+            ? FfTokens.firebar.withValues(alpha: 0.12)
+            : Colors.black.withValues(alpha: dimmed ? 0.25 : 0.45),
+        borderRadius: BorderRadius.circular(h / 2),
+        border: Border.all(
+          color: on
+              ? FfTokens.firebar.withValues(alpha: 0.85)
+              : Colors.white.withValues(alpha: dimmed ? 0.05 : 0.12),
+        ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -1833,29 +1888,37 @@ class _FirebarChip extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (!isVerb && jersey.isNotEmpty) ...[
+                if (hasJersey) ...[
                   Text(
                     jersey,
                     style: TextStyle(
                       fontFamily: FfTokens.fontFamily,
-                      fontSize: fs,
-                      fontWeight: FontWeight.w600,
+                      fontSize: large ? 17 : 13,
+                      fontWeight: FontWeight.w300,
                       height: 1,
-                      color: jerseyColor,
+                      color: accent,
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
-                  SizedBox(width: large ? 7 : 5),
+                  SizedBox(width: large ? 9 : 6),
+                  CustomPaint(
+                    size: Size(1, h * 0.55),
+                    painter: _PerforationPainter(
+                      Colors.white.withValues(alpha: dimmed ? 0.12 : 0.28),
+                    ),
+                  ),
+                  SizedBox(width: large ? 9 : 6),
                 ],
                 Text(
-                  name,
+                  isVerb ? name : name.toUpperCase(),
                   maxLines: 1,
                   style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
-                    fontSize: fs,
+                    fontSize: large ? 13 : 10.5,
                     fontWeight: FontWeight.w600,
+                    letterSpacing: isVerb ? 0.1 : 1.1,
                     height: 1,
-                    color: textColor,
+                    color: nameColor,
                   ),
                 ),
                 if (!isVerb && abbr.isNotEmpty) ...[
@@ -1864,34 +1927,34 @@ class _FirebarChip extends StatelessWidget {
                     abbr,
                     style: TextStyle(
                       fontFamily: FfTokens.fontFamily,
-                      fontSize: small,
-                      fontWeight: FontWeight.w600,
+                      fontSize: large ? 9.5 : 8,
+                      fontWeight: FontWeight.w500,
+                      letterSpacing: 0.9,
                       height: 1,
-                      color: muted.withValues(alpha: dimmed ? 0.7 : 1),
+                      color:
+                          Colors.white.withValues(alpha: dimmed ? 0.2 : 0.38),
                     ),
                   ),
                 ],
               ],
             ),
           ),
-          const SizedBox(width: 2),
+          SizedBox(width: large ? 6 : 4),
           GestureDetector(
             behavior: HitTestBehavior.opaque,
-            // Caption-player chips: drop the name by rebuilding the
-            // caption from the rest.
-            onTapDown: (_) => onRemove != null
-                ? onRemove!()
-                : readOnly
-                    ? controller.dropFirebarCaptionPlayer(result)
-                    : controller.removeFirebarChip(result),
-            child: SizedBox(
-              width: large ? 22 : 16,
-              height: large ? 22 : 16,
+            onTapDown: (_) => onRemove(),
+            child: Container(
+              width: h - (large ? 10 : 8),
+              height: h - (large ? 10 : 8),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.white.withValues(alpha: dimmed ? 0.03 : 0.07),
+              ),
               child: Center(
                 child: PhosphorIcon(
                   PhosphorIconsBold.x,
-                  size: large ? 12 : 10,
-                  color: muted.withValues(alpha: dimmed ? 0.7 : 1),
+                  size: large ? 10 : 8,
+                  color: Colors.white.withValues(alpha: dimmed ? 0.25 : 0.55),
                 ),
               ),
             ),
@@ -1900,6 +1963,24 @@ class _FirebarChip extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A dotted vertical line, like a ticket's tear-off edge.
+class _PerforationPainter extends CustomPainter {
+  const _PerforationPainter(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..color = color;
+    for (var y = 0.0; y < size.height; y += 3) {
+      canvas.drawCircle(Offset(size.width / 2, y + 0.75), 0.75, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PerforationPainter old) => old.color != color;
 }
 
 /// Last token of a full name ("Auston Matthews" → "Matthews").
@@ -2030,8 +2111,8 @@ class _AmbiguousPickButton extends StatefulWidget {
 class _AmbiguousPickButtonState extends State<_AmbiguousPickButton> {
   bool _hovered = false;
 
-  static const _chipBg = Color(0xFF262D35);
-  static const _chipBgHover = Color(0xFF2A3035);
+  static const _chipBg = Color(0xFF222C39);
+  static const _chipBgHover = Color(0xFF26313D);
   static const _hairline = Color(0x1EE8EEF4); // rgba(232,238,244,.12)
   static const _hairlineHover = Color(0x99FF5A1F); // rgba(255,90,31,.6)
   static const _keycapBg = Color(0xFFFF5A1F);
@@ -2150,7 +2231,7 @@ class _FirebarInlineSuggestions extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
-        color: const Color(0xFF1E242A),
+        color: const Color(0xFF1A232D),
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: const Color(0x1EE8EEF4)),
         boxShadow: const [
@@ -2222,8 +2303,8 @@ class _SuggestionRowState extends State<_SuggestionRow> {
             .toUpperCase())
         : '';
     final fill = widget.selected
-        ? const Color(0xFF2A3035)
-        : (_hovered ? const Color(0xFF262D35) : Colors.transparent);
+        ? const Color(0xFF26313D)
+        : (_hovered ? const Color(0xFF222C39) : Colors.transparent);
     final showKbd = widget.selected || _hovered;
 
     return MouseRegion(
@@ -2400,7 +2481,7 @@ class _PaletteKey extends StatelessWidget {
                   FfTokens.firebar.withValues(alpha: 0.24),
                   FfTokens.firebar.withValues(alpha: 0.12),
                 ]
-              : const [Color(0xFF2A3138), Color(0xFF20262C)],
+              : const [Color(0xFF2A3138), Color(0xFF1C2530)],
         ),
         borderRadius: BorderRadius.circular(6),
         border: Border.all(color: edge),
@@ -2993,7 +3074,7 @@ class _PaletteRowState extends State<_PaletteRow> {
     final lit = selected || _hovered;
     // No team colours in the plain pop-up: grey badge, orange number.
     final teamColor = plain
-        ? (lit ? const Color(0xFF2C343C) : const Color(0xFF242B32))
+        ? (lit ? const Color(0xFF2C343C) : const Color(0xFF202A36))
         : isPlayer
             ? ((isHome ? c.homeJerseySwatch : c.awayJerseySwatch) ??
                 (isHome ? _homeFallback : _awayFallback))
@@ -3113,8 +3194,8 @@ class _PaletteRowState extends State<_PaletteRow> {
           padding: const EdgeInsets.fromLTRB(8, 0, 14, 0),
           decoration: BoxDecoration(
             color: selected
-                ? const Color(0xFF20262C)
-                : (_hovered ? const Color(0xFF1A1F24) : Colors.transparent),
+                ? const Color(0xFF1C2530)
+                : (_hovered ? const Color(0xFF171E27) : Colors.transparent),
             borderRadius: BorderRadius.circular(12),
             border: Border.all(
               color: selected
@@ -3776,7 +3857,7 @@ class _PaletteDirectory extends StatelessWidget {
             decoration: const BoxDecoration(
               border: Border(top: BorderSide(color: Color(0x10E8EEF4))),
             ),
-            child: const Row(
+            child: Row(
               children: [
                 PhosphorIcon(
                   PhosphorIconsFill.fire,
@@ -3870,7 +3951,7 @@ class _DirectoryColumn extends StatelessWidget {
                       title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontFamily: FfTokens.fontFamily,
                         fontSize: 11.5,
                         fontWeight: FontWeight.w800,
@@ -3890,7 +3971,7 @@ class _DirectoryColumn extends StatelessWidget {
               child: Row(
                 children: [
                   if (verbs)
-                    const PhosphorIcon(
+                    PhosphorIcon(
                       PhosphorIconsFill.lightning,
                       size: 10,
                       color: FfTokens.firebar,
@@ -4177,7 +4258,7 @@ class _ListToggleState extends State<_ListToggle> {
             decoration: BoxDecoration(
               color: on
                   ? FfTokens.firebar.withValues(alpha: 0.18)
-                  : (_hovered ? const Color(0xFF262D35) : Colors.transparent),
+                  : (_hovered ? const Color(0xFF222C39) : Colors.transparent),
               borderRadius: BorderRadius.circular(7),
             ),
             child: Center(
@@ -4385,6 +4466,14 @@ class FirebarVerbList extends StatefulWidget {
 class _FirebarVerbListState extends State<FirebarVerbList> {
   bool get _byCategory => firebarVerbsByCategory.value;
 
+  /// Letter whose verb is under the pointer (its keycap lifts) and the
+  /// letter of a verb just picked (its keycap sinks for a beat).
+  String? _hotLetter;
+  String? _pressLetter;
+
+  static String _letterOf(EffectiveVerb v) =>
+      v.label.isEmpty ? '' : v.label[0].toUpperCase();
+
   void _modeChanged() {
     if (mounted) setState(() {});
   }
@@ -4401,6 +4490,17 @@ class _FirebarVerbListState extends State<FirebarVerbList> {
     super.dispose();
   }
 
+  void _pick(EffectiveVerb v) {
+    final letter = _letterOf(v);
+    setState(() => _pressLetter = letter);
+    Future.delayed(const Duration(milliseconds: 160), () {
+      if (mounted && _pressLetter == letter) {
+        setState(() => _pressLetter = null);
+      }
+    });
+    widget.onPick(v.key);
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
@@ -4410,7 +4510,8 @@ class _FirebarVerbListState extends State<FirebarVerbList> {
         ..sort(
           (a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()),
         )))
-        if (seen.add(v.label.toLowerCase())) v,
+        // Verbs that don't fit the game timing (Pre / During / Post) hide.
+        if (c.verbFitsTiming(v.key) && seen.add(v.label.toLowerCase())) v,
     ];
     final used = c.verbUsageThisGame(c.liveTimingTag, max: 6).used;
 
@@ -4419,14 +4520,22 @@ class _FirebarVerbListState extends State<FirebarVerbList> {
           selected: c.selectedVerb == v.key,
           used: used.contains(v.key),
           fontSize: font,
-          onTap: () => widget.onPick(v.key),
+          onTap: () => _pick(v),
+          onHover: (on) {
+            final letter = _letterOf(v);
+            if (on) {
+              if (_hotLetter != letter) setState(() => _hotLetter = letter);
+            } else if (_hotLetter == letter) {
+              setState(() => _hotLetter = null);
+            }
+          },
         );
 
     final header = Padding(
       padding: const EdgeInsets.fromLTRB(4, 2, 0, 8),
       child: Row(
         children: [
-          const PhosphorIcon(
+          PhosphorIcon(
             PhosphorIconsFill.lightning,
             size: 11,
             color: FfTokens.firebar,
@@ -4461,7 +4570,7 @@ class _FirebarVerbListState extends State<FirebarVerbList> {
                     height: 24,
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
-                      color: const Color(0xFF14181C),
+                      color: const Color(0xFF12171F),
                       borderRadius: BorderRadius.circular(7),
                       border: Border.all(color: FfTokens.nocturneLn2),
                     ),
@@ -4502,8 +4611,29 @@ class _FirebarVerbListState extends State<FirebarVerbList> {
       final n = math.max(1, items.length);
       var cols = math.max(2, (box.maxWidth / 150).floor());
       final maxCols = math.max(cols, (box.maxWidth / 92).floor());
-      while (cols < maxCols && box.maxHeight / (n / cols).ceil() < 22) {
-        cols++;
+      if (_byCategory) {
+        while (cols < maxCols && box.maxHeight / (n / cols).ceil() < 22) {
+          cols++;
+        }
+      } else {
+        // A–Z: pick the column count that gives the largest type where the
+        // longest verb still fits its column.
+        final perPx = _longestLabel(verbs, 10) / 10;
+        var bestFont = -1.0;
+        for (var k = 1; k <= maxCols; k++) {
+          final h = (box.maxHeight / (n / k).ceil()).clamp(16.0, 46.0);
+          final key = (h - 6).clamp(12.0, 20.0);
+          final avail = box.maxWidth / k - key - 7 - 20;
+          final f = math.min(
+            (h * 0.52).clamp(11.0, 21.0).toDouble(),
+            perPx > 0 ? avail / perPx : 21.0,
+          );
+          // Prefer fewer columns on a tie (less to scan).
+          if (f > bestFont + 0.25) {
+            bestFont = f;
+            cols = k;
+          }
+        }
       }
       // Column contents: A–Z flows straight down; categories are packed
       // whole, so a category never continues into the next column.
@@ -4536,8 +4666,17 @@ class _FirebarVerbListState extends State<FirebarVerbList> {
           box.maxWidth / (_byCategory ? math.max(1, columns.length) : cols);
       final rowH = rows == 0
           ? 26.0
-          : (box.maxHeight / rows).clamp(16.0, 34.0).toDouble();
-      final font = (rowH * 0.5).clamp(11.5, 15.0).toDouble();
+          : (box.maxHeight / rows).clamp(16.0, 46.0).toDouble();
+      final keySize = (rowH - 6).clamp(12.0, 20.0).toDouble();
+      final lane = _byCategory ? 0.0 : keySize + 7;
+      // Grow with the room, then shrink until the longest verb fits its
+      // column on one line (no "…").
+      var font = (rowH * 0.52).clamp(11.0, 21.0).toDouble();
+      final longest = _longestLabel(verbs, font);
+      final avail = colW - lane - 20;
+      if (longest > avail && longest > 0) {
+        font = math.max(9.0, font * avail / longest);
+      }
       Widget cell((String?, EffectiveVerb?) item, bool firstInColumn) {
         final (heading, verb) = item;
         if (heading != null) {
@@ -4581,10 +4720,10 @@ class _FirebarVerbListState extends State<FirebarVerbList> {
         }
         final at = verbs.indexOf(v);
         return _letterRow(verbs, at, chip(v, font: font),
-            firstInColumn: firstInColumn);
+            firstInColumn: firstInColumn, keySize: keySize, lane: lane);
       }
 
-      return Row(
+      final grid = Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           for (final column in columns)
@@ -4603,6 +4742,7 @@ class _FirebarVerbListState extends State<FirebarVerbList> {
             ),
         ],
       );
+      return grid;
     });
 
     return Material(
@@ -4620,29 +4760,63 @@ class _FirebarVerbListState extends State<FirebarVerbList> {
     );
   }
 
-  /// A–Z row: a faint letter where each letter starts.
+  /// Widest verb label at [font], for the fit-to-column check.
+  double _longestLabel(List<EffectiveVerb> verbs, double font) {
+    final scaler = MediaQuery.textScalerOf(context);
+    var w = 0.0;
+    for (final v in verbs) {
+      final tp = TextPainter(
+        text: TextSpan(
+          text: v.label,
+          style: TextStyle(
+            fontFamily: FfTokens.fontFamily,
+            fontSize: font,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+        textScaler: scaler,
+        maxLines: 1,
+      )..layout();
+      w = math.max(w, tp.width);
+      tp.dispose();
+    }
+    return w;
+  }
+
+  /// A–Z row: a keycap where each letter starts (and at the top of each
+  /// column); it lifts while you hover its verbs and sinks on a pick.
   Widget _letterRow(
     List<EffectiveVerb> verbs,
     int index,
     Widget chip, {
     required bool firstInColumn,
+    required double keySize,
+    required double lane,
   }) {
-    String letter(int i) =>
-        verbs[i].label.isEmpty ? '' : verbs[i].label[0].toUpperCase();
-    final starts = index == 0 || letter(index) != letter(index - 1);
+    final l = _letterOf(verbs[index]);
+    final starts = index == 0 || l != _letterOf(verbs[index - 1]);
+    final selected = widget.controller.selectedVerb;
+    final lit = selected != null &&
+        verbs.any((v) => v.key == selected && _letterOf(v) == l);
     return Row(
       children: [
         SizedBox(
-          width: 16,
-          child: Text(
-            starts || firstInColumn ? letter(index) : '',
-            style: TextStyle(
-              fontFamily: FfTokens.fontFamily,
-              fontSize: 10,
-              fontWeight: FontWeight.w800,
-              color: starts ? const Color(0xFF5A6168) : const Color(0xFF33393F),
-            ),
-          ),
+          width: lane,
+          child: starts || firstInColumn
+              ? Align(
+                  alignment: Alignment.centerLeft,
+                  child: LetterKeycap(
+                    letter: l,
+                    size: keySize,
+                    ink: const Color(0xFFF2F6FA),
+                    lit: lit,
+                    dim: !starts,
+                    hot: _hotLetter == l,
+                    pressed: _pressLetter == l,
+                  ),
+                )
+              : null,
         ),
         Flexible(child: chip),
       ],
@@ -4710,7 +4884,7 @@ class _VerbModeSwitch extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
-        color: const Color(0xFF14181C),
+        color: const Color(0xFF12171F),
         borderRadius: BorderRadius.circular(8),
         border: Border.all(color: FfTokens.nocturneLn2),
       ),
@@ -4731,6 +4905,7 @@ class _VerbStripChip extends StatefulWidget {
     required this.selected,
     required this.used,
     required this.onTap,
+    this.onHover,
     this.fontSize = 12.5,
   });
 
@@ -4738,6 +4913,7 @@ class _VerbStripChip extends StatefulWidget {
   final bool selected;
   final bool used;
   final VoidCallback onTap;
+  final ValueChanged<bool>? onHover;
   final double fontSize;
 
   @override
@@ -4752,19 +4928,40 @@ class _VerbStripChipState extends State<_VerbStripChip> {
     final sel = widget.selected;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
+      onEnter: (_) {
+        setState(() => _hover = true);
+        widget.onHover?.call(true);
+      },
+      onExit: (_) {
+        setState(() => _hover = false);
+        widget.onHover?.call(false);
+      },
       child: GestureDetector(
         onTap: widget.onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 120),
           margin: const EdgeInsets.only(right: 2),
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          // Glassy hover: a soft warm gradient with a hairline edge. The
+          // border is always there so hover never changes the chip size.
           decoration: BoxDecoration(
-            color: sel
-                ? FfTokens.firebar.withValues(alpha: 0.16)
-                : (_hover ? const Color(0xFF1C2227) : Colors.transparent),
+            color: sel ? FfTokens.firebar.withValues(alpha: 0.16) : null,
+            gradient: !sel && _hover
+                ? LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      FfTokens.firebar.withValues(alpha: 0.14),
+                      FfTokens.firebar.withValues(alpha: 0.04),
+                    ],
+                  )
+                : null,
             borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: !sel && _hover
+                  ? FfTokens.firebar.withValues(alpha: 0.22)
+                  : Colors.transparent,
+            ),
           ),
           child: Text(
             widget.label,

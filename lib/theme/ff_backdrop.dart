@@ -1,14 +1,27 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-/// App-wide preference: true swaps every coloured ground for a plain,
-/// neutral dark one (Preferences → Appearance). Set by PreferencesService.
-final ValueNotifier<bool> ffPlainBackdrop = ValueNotifier(false);
+import 'ff_tokens.dart' show ffLightMode;
 
-/// The stylised ground behind every workspace panel: deep night with soft
-/// pools of teal, ice blue and a low ember glow, a faint light sweep and a
+/// How the grounds behind every view are painted (Preferences → Appearance).
+enum FfBackdropStyle {
+  /// Near black, with a hint of each mode's colour fading into black.
+  noir,
+
+  /// Neutral graphite, no colour.
+  plain;
+
+  static FfBackdropStyle fromName(String? name) => FfBackdropStyle.values
+      .firstWhere((s) => s.name == name, orElse: () => FfBackdropStyle.noir);
+}
+
+/// App-wide background style. Set by PreferencesService.
+final ValueNotifier<FfBackdropStyle> ffBackdropStyle =
+    ValueNotifier(FfBackdropStyle.noir);
+
+/// The ground behind every workspace panel: near black with a hint of the
+/// layout's colour washing in from the corners, a faint light sweep and a
 /// vignette. The frosted-glass panels ([FfPanel]) blur it, so each panel
 /// picks up a different tint depending on where it sits.
 ///
@@ -35,15 +48,20 @@ class FfBackdrop extends StatelessWidget {
   Widget build(BuildContext context) {
     // Cross-fade when the palette changes with the layout (or the plain
     // preference flips).
-    return ValueListenableBuilder<bool>(
-      valueListenable: ffPlainBackdrop,
-      builder: (context, plain, _) => AnimatedSwitcher(
+    return ValueListenableBuilder<FfBackdropStyle>(
+      valueListenable: ffBackdropStyle,
+      builder: (context, style, _) => AnimatedSwitcher(
         duration: fade,
         transitionBuilder: ffBackdropOverlayFade,
         child: RepaintBoundary(
-          key: ValueKey((ember, teal, plain)),
+          key: ValueKey((ember, teal, style, ffLightMode.value)),
           child: CustomPaint(
-            painter: _BackdropPainter(ember: ember, teal: teal, plain: plain),
+            painter: _BackdropPainter(
+              ember: ember,
+              teal: teal,
+              style: style,
+              light: ffLightMode.value,
+            ),
             size: Size.infinite,
           ),
         ),
@@ -149,41 +167,23 @@ class _BackdropPainter extends CustomPainter {
   const _BackdropPainter({
     this.ember = false,
     this.teal = false,
-    this.plain = false,
+    this.style = FfBackdropStyle.noir,
+    this.light = false,
   });
 
   final bool ember;
   final bool teal;
-
-  /// No colour pools: neutral graphite with the same sweep and vignette.
-  final bool plain;
-
-  void _pool(
-    Canvas canvas,
-    Size size, {
-    required Offset center,
-    required double radius,
-    required Color color,
-    double squash = 1,
-  }) {
-    final c = Offset(center.dx * size.width, center.dy * size.height);
-    final r = radius * math.max(size.width, size.height);
-    canvas.save();
-    canvas.translate(c.dx, c.dy);
-    canvas.scale(1, squash);
-    final paint = Paint()
-      ..shader = RadialGradient(
-        colors: [color, color.withValues(alpha: 0)],
-        stops: const [0, 1],
-      ).createShader(Rect.fromCircle(center: Offset.zero, radius: r));
-    canvas.drawCircle(Offset.zero, r, paint);
-    canvas.restore();
-  }
+  final FfBackdropStyle style;
+  final bool light;
 
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
-    if (plain) {
+    if (light) {
+      _paintLight(canvas, rect);
+      return;
+    }
+    if (style == FfBackdropStyle.plain) {
       // Neutral graphite, a touch lighter at the top so frosted panels
       // still have something to catch.
       canvas.drawRect(
@@ -199,88 +199,107 @@ class _BackdropPainter extends CustomPainter {
       _sweepAndVignette(canvas, rect);
       return;
     }
-    // Night base, a touch bluer at the top.
+    _paintNoir(canvas, rect);
+  }
+
+  /// Light: a pale cool ground with the layout's colour washing faintly
+  /// in from one corner (none for plain), and a soft edge falloff.
+  void _paintLight(Canvas canvas, Rect rect) {
+    // Neutral greys only: a soft top-to-bottom fall-off plus a faint
+    // diagonal lift, no layout colour. Plain is flatter still.
+    final plain = style == FfBackdropStyle.plain;
     canvas.drawRect(
       rect,
       Paint()
-        ..shader = const LinearGradient(
+        ..shader = LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [Color(0xFF080C0F), Color(0xFF06080A), Color(0xFF040506)],
-          stops: [0, 0.55, 1],
+          colors: plain
+              ? const [Color(0xFFF2F3F4), Color(0xFFEBECED)]
+              : const [Color(0xFFF6F6F7), Color(0xFFEDEEEF), Color(0xFFE3E4E6)],
+          stops: plain ? const [0, 1] : const [0, 0.55, 1],
         ).createShader(rect),
     );
-
-    // (x, y, radius, colour, alpha, squash) per pool, in paint order.
-    final List<(double, double, double, int, double, double)> pools;
-    if (ember) {
-      // Firebar: a diagonal flow of fire, hot amber top right sweeping to a
-      // deep red-orange on the left and embers along the foot.
-      pools = const [
-        (0.30, 0.04, 0.40, 0xFFF2A040, 0.12, 0.7),
-        (0.92, 0.04, 0.58, 0xFFF07A2A, 0.40, 0.72),
-        (1.02, 0.50, 0.46, 0xFFF26A1E, 0.32, 1.1),
-        (0.98, 0.96, 0.42, 0xFFE8601E, 0.30, 0.8),
-        (0.00, 0.45, 0.50, 0xFFC2441C, 0.24, 0.8),
-        (0.76, 0.68, 0.42, 0xFF8C2A3A, 0.22, 0.75),
-        (0.52, 1.00, 0.55, 0xFFE8601E, 0.24, 0.6),
-      ];
-    } else if (teal) {
-      // Visual: teal from the top centre, deep sea-teal down the left, a
-      // cyan pool low right and a whisper of warmth in the far corner.
-      pools = const [
-        (0.50, -0.02, 0.66, 0xFF18B0A0, 0.50, 0.6),
-        (0.00, 0.42, 0.54, 0xFF12948C, 0.50, 0.85),
-        (0.62, 0.56, 0.48, 0xFF0C7070, 0.36, 0.7),
-        (0.96, 0.92, 0.52, 0xFF1CA8B8, 0.48, 0.75),
-        (0.06, 1.00, 0.30, 0xFFC0561C, 0.10, 0.8),
-      ];
-    } else {
-      // Info: the menu mock-up's stage — deep navy glowing at left of
-      // centre, a dark wine red low right, on near black.
-      // Previous (teal / purple / orange), kept for an easy swap back:
-      //   (0.12, 0.08, 0.60, 0xFF1A8A98, 0.46, 0.8),
-      //   (0.60, 0.28, 0.46, 0xFF18A09A, 0.28, 0.7),
-      //   (0.72, 0.40, 0.42, 0xFF5A3CB8, 0.12, 0.7),
-      //   (0.24, 0.86, 0.34, 0xFF6A3AA0, 0.09, 0.75),
-      //   (0.98, 0.02, 0.36, 0xFFE0702A, 0.24, 0.75),
-      //   (0.95, 0.96, 0.55, 0xFFDC641E, 0.46, 0.72),
-      //   (0.02, 0.98, 0.38, 0xFF158C84, 0.30, 0.8),
-      pools = const [
-        (0.25, 0.40, 0.56, 0xFF1A4472, 1.0, 0.67),
-        (0.85, 0.80, 0.48, 0xFF6A2E12, 1.0, 0.76),
-      ];
-    }
-    for (final (x, y, r, c, a, sq) in pools) {
-      _pool(
-        canvas,
-        size,
-        center: Offset(x, y),
-        radius: r,
-        color: Color(c).withValues(alpha: a),
-        squash: sq,
-      );
-    }
-
-    // Info: a soft streak of black slanting through the middle, so the
-    // colour pools read as two lit sides.
-    if (!ember && !teal) {
+    if (!plain) {
       canvas.drawRect(
         rect,
         Paint()
           ..shader = LinearGradient(
-            begin: const Alignment(-1, -0.6),
-            end: const Alignment(1, 0.6),
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
             colors: [
-              Colors.black.withValues(alpha: 0),
-              Colors.black.withValues(alpha: 0.55),
-              Colors.black.withValues(alpha: 0.55),
-              Colors.black.withValues(alpha: 0),
+              Colors.white.withValues(alpha: 0.55),
+              Colors.white.withValues(alpha: 0),
             ],
-            stops: const [0.34, 0.47, 0.53, 0.66],
+            stops: const [0, 0.6],
           ).createShader(rect),
       );
     }
+  }
+
+  /// Noir: black ground, one tinted corner fading diagonally into black,
+  /// a fainter counter-tint in the opposite corner, and a dark core.
+  void _paintNoir(Canvas canvas, Rect rect) {
+    canvas.drawRect(rect, Paint()..color = const Color(0xFF020203));
+
+    // (from, to, tint) for the main diagonal wash and the counter-tint.
+    final Alignment from;
+    final Color tint;
+    final Alignment counterFrom;
+    final Color counter;
+    if (ember) {
+      // Firebar: smouldering amber top right, a dying red ember low left.
+      from = Alignment.topRight;
+      tint = const Color(0xFF5A2A0C);
+      counterFrom = Alignment.bottomLeft;
+      counter = const Color(0xFF42140C);
+    } else if (teal) {
+      // Visual: dark slate from the top left, Info's midnight navy low right.
+      from = Alignment.topLeft;
+      tint = const Color(0xFF2E4656);
+      counterFrom = Alignment.bottomRight;
+      counter = const Color(0xFF16345C);
+    } else {
+      // Info: midnight navy from the top left, a whisper of rust low right.
+      from = Alignment.topLeft;
+      tint = const Color(0xFF16345C);
+      counterFrom = Alignment.bottomRight;
+      counter = const Color(0xFF3E1E0C);
+    }
+
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = LinearGradient(
+          begin: from,
+          end: -from,
+          colors: [tint, tint.withValues(alpha: 0)],
+          stops: const [0, 0.72],
+        ).createShader(rect),
+    );
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = LinearGradient(
+          begin: counterFrom,
+          end: -counterFrom,
+          colors: [counter, counter.withValues(alpha: 0)],
+          stops: const [0, 0.52],
+        ).createShader(rect),
+    );
+
+    // A soft black core so the tints read as edges of light.
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = RadialGradient(
+          radius: 0.7,
+          colors: [
+            Colors.black.withValues(alpha: 0.35),
+            Colors.black.withValues(alpha: 0),
+          ],
+        ).createShader(rect),
+    );
 
     _sweepAndVignette(canvas, rect);
   }
@@ -321,5 +340,6 @@ class _BackdropPainter extends CustomPainter {
   bool shouldRepaint(covariant _BackdropPainter oldDelegate) =>
       oldDelegate.ember != ember ||
       oldDelegate.teal != teal ||
-      oldDelegate.plain != plain;
+      oldDelegate.style != style ||
+      oldDelegate.light != light;
 }

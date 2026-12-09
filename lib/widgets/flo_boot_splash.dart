@@ -116,7 +116,10 @@ class _SplashBottomCopyState extends State<_SplashBottomCopy>
           MediaQuery.sizeOf(context).height * 0.06,
         ),
         child: FadeTransition(
-          opacity: _fade,
+          // Starts a hair above zero (invisible) so the card is laid out
+          // and painted during the quiet first second; its first paint at
+          // 3 s used to drop frames mid fly-in.
+          opacity: _fade.drive(Tween<double>(begin: 0.006, end: 1)),
           child: SlideTransition(
             position: Tween<Offset>(
               begin: const Offset(0, 0.18),
@@ -147,7 +150,7 @@ class FloBootSplashApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const MaterialApp(
+    return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: 'FloFile',
       color: FfTokens.nocturneBg,
@@ -191,6 +194,20 @@ class FloLaunchRoot extends StatefulWidget {
     final next = message.trim();
     if (next.isEmpty || status.value == next) return;
     status.value = next;
+  }
+
+  /// Earliest moment a hub may fly the rocket off. Set when the app is
+  /// mounted early (under the splash) so the intro still runs full length.
+  static DateTime? hubExitNotBefore;
+
+  /// How long a hub should keep the rocket cruising before [playHubExit]:
+  /// the usual 2 s, or longer when the app was mounted early.
+  static Duration hubCruiseDelay() {
+    const base = Duration(milliseconds: 2000);
+    final gate = hubExitNotBefore;
+    if (gate == null) return base;
+    final left = gate.difference(DateTime.now());
+    return left > base ? left : base;
   }
 
   /// Swap in the real app under the living splash.
@@ -381,7 +398,7 @@ class _FloLaunchRootState extends State<FloLaunchRoot>
       child: Stack(
         fit: StackFit.expand,
         children: [
-          const ColoredBox(color: FfTokens.nocturneBg),
+          ColoredBox(color: FfTokens.nocturneBg),
           // The three layout palettes drift behind the rocket; still once
           // the hero is gone (the app paints its own ground on top).
           // Start screen (rocket parked behind the hub): a new palette every

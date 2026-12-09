@@ -1,10 +1,14 @@
+import 'flo_orbit_breach.dart';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
-/// Animated rocket loading hero — Earth on takeoff, then stars, exhaust, art.
+import '../theme/ff_tokens.dart'
+    show FfLightLoader, ffLightLoader, ffLightMode;
+
+/// Animated rocket loading hero — rocket takes off into stars, exhaust, art.
 ///
 /// Transparent; the parent splash paints [nocturneBg]. Matches
 /// `design/loading/FloFile loading hero.html`.
@@ -70,21 +74,31 @@ class FloLoadingRocket extends StatefulWidget {
 
   /// Cold-start hero size relative to the original full-size frame. The park
   /// speck divides this back out so the hub corner ship keeps its size.
-  static const double _bootHeroScale = 0.72;
+  static const double _bootHeroScale = 0.56;
 
   /// Session finale: fly off → moon pops → hero lands → hand off.
-  static const Duration landDuration = Duration(milliseconds: 6200);
+  static const int _landMs = 8252;
+  static const Duration landDuration = Duration(milliseconds: _landMs);
 
-  /// Land timeline beats (fractions of [landDuration]). Earlier beats keep
-  /// their 5s-era absolute timings; the extra time goes to the light-speed
-  /// jump so it can decelerate out at the end.
-  static const double _landFlyEnd = 0.121;
-  static const double _landMoonEnd = 0.256;
-  static const double _landTouchEnd = 0.411;
+  /// Land timeline beats (fractions of [landDuration]), kept at fixed
+  /// absolute times; extra land time goes to the light-speed jump so it can
+  /// decelerate out at the end.
+  static const double _landFlyEnd = 750 / _landMs;
+  static const double _landMoonEnd = 1587 / _landMs;
+  static const double _landTouchEnd = 2548 / _landMs;
 
-  /// Light-speed jump runs from here to the end of the land (~2.8s).
-  static const double _landZoomStart = 0.548;
+  /// After a beat on the moon, the camera whips up until the moon and hero
+  /// have left the bottom of the frame.
+  static const double _landTiltStart = 2950 / _landMs;
+  static const double _landTiltEnd = 3250 / _landMs;
 
+  /// Then a camera viewfinder comes up and the shutter speed climbs to a
+  /// crazy number as the jump to light speed starts through it.
+  static const double _landViewfinderIn = 3550 / _landMs;
+
+  /// Light-speed jump runs from here to the end of the land (~3.6s).
+  static const int _landZoomStartMs = 4650;
+  static const double _landZoomStart = _landZoomStartMs / _landMs;
 
   /// Cruise star speed after lift-off (before / during early exit).
   static const double _cruiseSpeed = 1.0;
@@ -103,6 +117,13 @@ class FloLoadingRocket extends StatefulWidget {
 
   /// Whether a live rocket instance is mounted.
   static bool get hasActive => _active != null;
+
+  /// True while the dark boot fly-in should wait off-frame.
+  static bool entryHeld = false;
+
+  /// How many start screens are on screen. The ship beside the menu drifts
+  /// off to the right when a game opens and glides back when it returns.
+  static int hubMounted = 0;
 
   /// Hub: shrink into the top-right corner; stars ease to idle.
   static void beginDepart() => _active?._beginPark();
@@ -134,6 +155,7 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
   late final _EffectsPainter _effectsPainter;
 
   Duration? _lastTick;
+
   /// Ticker clock origin so [replayFromStart] can zero the timeline in place.
   Duration _timelineOrigin = Duration.zero;
   bool _reduceMotion = false;
@@ -154,6 +176,9 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
   double _recenterT = 0;
   bool _sessionCruise = false;
   VoidCallback? _sessionLandDone;
+
+  /// Camera tilt applied last frame, so stars can pan by the change.
+  double _lastTiltY = 0;
 
   /// Seconds the dark post-land zoom has been held after departure.
   double _landZoomHold = 0;
@@ -281,6 +306,10 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     _anim.landZoom = 0;
     _anim.landMode = false;
     _anim.landT = 0;
+    _anim.tiltY = 0;
+    _anim.viewfinder = 0;
+    _anim.shutterT = 0;
+    _lastTiltY = 0;
     _anim.showShipBody = true;
     _anim.soloHero = false;
     _anim.celebrate = false;
@@ -323,6 +352,10 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     _anim.moonRise = 0;
     _anim.landZoom = 0;
     _anim.landT = 0;
+    _anim.tiltY = 0;
+    _anim.viewfinder = 0;
+    _anim.shutterT = 0;
+    _lastTiltY = 0;
     _anim.showShipBody = true;
     _anim.soloHero = false;
     _anim.celebrate = false;
@@ -375,7 +408,7 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     _heavyPaused = false;
     FloLoadingRocket.departed.value = false;
 
-    _anim.earthGone = false;
+    _anim.earthGone = true;
     _anim.rocketVisible = true;
     _anim.space = 0;
     _anim.speed = 0.2;
@@ -387,6 +420,10 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     _anim.moonRise = 0;
     _anim.landZoom = 0;
     _anim.landT = 0;
+    _anim.tiltY = 0;
+    _anim.viewfinder = 0;
+    _anim.shutterT = 0;
+    _lastTiltY = 0;
     _anim.rocketScale = 1;
     _anim.parkBlend = 0;
     _anim.showShipBody = true;
@@ -400,6 +437,7 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     _anim.floaterOpacity = 0;
     _anim.floaterCooldown = 8.0;
     _anim.elapsed = Duration.zero;
+    _anim.entryT = 0;
     _anim.moonEnabled = widget.cruiseOnly;
     _anim.landMode = widget.cruiseOnly;
     _anim.starDim = 1;
@@ -489,7 +527,8 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
   /// (screen centre if there's no moon).
   Offset _hyperFocus() {
     final sz = _anim.size;
-    if (!_anim.moonEnabled || _anim.moonRise < 0.02) {
+    if (_anim.viewfinder > 0) return _anim.viewfinderWindow().center;
+    if (!_anim.moonEnabled || _anim.moonRise < 0.02 || _anim.tiltY > 0) {
       return Offset(sz.width / 2, sz.height / 2);
     }
     final c = _anim.moonCenter();
@@ -527,8 +566,7 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     _anim.rocketVisible = exitT >= moonEnd;
 
     // Moon pops in quickly after the fly-off.
-    final moonT =
-        _clamp01((exitT - flyEnd * 0.85) / (moonEnd - flyEnd * 0.85));
+    final moonT = _clamp01((exitT - flyEnd * 0.85) / (moonEnd - flyEnd * 0.85));
     _anim.moonRise = _easeOutCubic(moonT);
 
     if (exitT < moonEnd) {
@@ -542,6 +580,25 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     }
 
     _anim.celebrate = true;
+
+    // Camera tilts up off the moon: moon + hero slide out the bottom.
+    final tiltStart = FloLoadingRocket._landTiltStart;
+    final tiltEnd = FloLoadingRocket._landTiltEnd;
+    final tiltT = _clamp01((exitT - tiltStart) / (tiltEnd - tiltStart));
+    final frameH = _anim.frameWidth() *
+        FloLoadingRocket._assetH /
+        FloLoadingRocket._assetW;
+    final clearance = _anim.size.height * 0.5 +
+        _anim.moonDiameter() * 0.32 +
+        frameH * 1.25 +
+        24;
+    _anim.tiltY = clearance * _easeInOut(tiltT);
+
+    // Viewfinder comes up, then the shutter speed climbs until the jump.
+    final vfIn = FloLoadingRocket._landViewfinderIn;
+    final zoomAt = FloLoadingRocket._landZoomStart;
+    _anim.viewfinder = _clamp01((exitT - tiltEnd) / (vfIn - tiltEnd));
+    _anim.shutterT = _clamp01((exitT - vfIn) / (zoomAt - vfIn));
 
     // Final beat: jump to light speed, then hand off to the app.
     final zoomStart = FloLoadingRocket._landZoomStart;
@@ -747,8 +804,8 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
       _anim.space = _easeInOut(_clamp01((_anim.t - 0.9) / 2.2));
     }
     if (!_departing && !_departed) {
-      _anim.speed = _lerp(0.0, FloLoadingRocket._cruiseSpeed,
-          _clamp01((_anim.t - 0.9) / 2.2));
+      _anim.speed = _lerp(
+          0.0, FloLoadingRocket._cruiseSpeed, _clamp01((_anim.t - 0.9) / 2.2));
     }
   }
 
@@ -773,7 +830,16 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     }
 
     _rocketBody = layer('assets/images/loading_rocket.png');
-    _rocketCape = layer('assets/images/loading_cape.png');
+    // Cape a deeper navy than the photographer wearing it.
+    _rocketCape = ColorFiltered(
+      colorFilter: const ColorFilter.matrix(<double>[
+        0.50, 0, 0, 0, 0,
+        0, 0.52, 0, 0, 0,
+        0, 0, 0.74, 0, 0,
+        0, 0, 0, 1, 0,
+      ]),
+      child: layer('assets/images/loading_cape.png'),
+    );
     _rocketHero = layer('assets/images/loading_hero.png');
     _rocketHeroStanding = layer('assets/images/loading_hero_standing.png');
   }
@@ -868,11 +934,31 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
       return;
     }
 
-    final dtSec = prev == null
-        ? 1 / 60.0
-        : (elapsed - prev).inMicroseconds / 1e6;
+    final dtSec =
+        prev == null ? 1 / 60.0 : (elapsed - prev).inMicroseconds / 1e6;
     final dt = dtSec.clamp(0.0, 0.05);
     final frame = dt * 60.0;
+    // Hitch-proof clock for the boot fly-in: advances at most ~1.5 frames
+    // per tick, so a busy startup frame pauses the ship instead of
+    // making it jump.
+    // Held while the app builds underneath (see main): the ship waits
+    // off-frame so that work never interrupts its flight. Self-releases.
+    if (FloLoadingRocket.entryHeld && _anim.t > 3.0) {
+      FloLoadingRocket.entryHeld = false;
+    }
+    final awayGoal = FloLoadingRocket.hubMounted > 0 ? 0.0 : 1.0;
+    // Leaves off the right edge; comes back in from the left, so it always
+    // flies nose-first (never backs in).
+    if (awayGoal == 1) {
+      _anim.hubAwayLeft = false;
+    } else if (_anim.hubAway > 0.9) {
+      _anim.hubAwayLeft = true;
+    }
+    _anim.hubAway += (awayGoal - _anim.hubAway) *
+        (1 - math.exp(-dtSec.clamp(0.0, 0.05) * (_anim.hubAwayLeft ? 1.8 : 3.2)));
+    if (!FloLoadingRocket.entryHeld) {
+      _anim.entryT += dtSec.clamp(0.0, 1 / 40);
+    }
     final t = _anim.t;
     final size = _anim.size;
     if (size == Size.zero) {
@@ -940,21 +1026,19 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     // Ease toward the target instead of snapping, so state flips never
     // pop the whole field brighter in one frame.
     final dimTarget = _lerp(1.0, 0.36, dimAmount);
-    _anim.starDim +=
-        (dimTarget - _anim.starDim) * (1 - math.exp(-2.5 * dt));
+    _anim.starDim += (dimTarget - _anim.starDim) * (1 - math.exp(-2.5 * dt));
 
     // Speed: cruise while flying; idle when parked / after land fly-out.
     // Zero before lift-off so Earth (and the pad on it) holds still.
-    final cruise = _lerp(0.0, FloLoadingRocket._cruiseSpeed,
-        _clamp01((t - 0.9) / 2.2));
-    final idle = FloLoadingRocket._cruiseSpeed * FloLoadingRocket._idleSpeedFrac;
+    final cruise =
+        _lerp(0.0, FloLoadingRocket._cruiseSpeed, _clamp01((t - 0.9) / 2.2));
+    final idle =
+        FloLoadingRocket._cruiseSpeed * FloLoadingRocket._idleSpeedFrac;
     final wantCruise = _sessionCruise ||
-        (_departing && _anim.landMode && _exitT < FloLoadingRocket._landFlyEnd) ||
-        (!_departing &&
-            !_departed &&
-            !_parking &&
-            !_parked &&
-            !_recentering);
+        (_departing &&
+            _anim.landMode &&
+            _exitT < FloLoadingRocket._landFlyEnd) ||
+        (!_departing && !_departed && !_parking && !_parked && !_recentering);
     final targetSpeed = wantCruise ? cruise : idle;
     final k = 1 - math.exp(-FloLoadingRocket._speedEasePerSec * dt);
     if (wantCruise && !_parking && !_parked && !_recentering && !_departing) {
@@ -1013,11 +1097,14 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
       _anim.parkBlend = 1;
     }
 
-    // Go time: ease from corner back to center.
+    // Go time: the camera pans and dollies in on the corner ship (the
+    // ship holds its place in the world; stars and exhaust pan with it).
     if (_recentering) {
       final sec = FloLoadingRocket.recenterDuration.inMicroseconds / 1e6;
       _recenterT = (_recenterT + (dt / sec)).clamp(0.0, 1.0);
+      final oldBlend = _anim.parkBlend;
       _anim.parkBlend = 1 - _easeInOut(_recenterT);
+      _panCameraToShip(oldBlend, _anim.parkBlend, size);
       if (_recenterT >= 1.0) {
         _recentering = false;
         _anim.parkBlend = 0;
@@ -1028,15 +1115,16 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     // Exit / land progress.
     if (_departing && !_departed) {
       final exitSec = (_anim.landMode
-              ? FloLoadingRocket.landDuration
-              : FloLoadingRocket.departDuration)
-          .inMicroseconds /
+                  ? FloLoadingRocket.landDuration
+                  : FloLoadingRocket.departDuration)
+              .inMicroseconds /
           1e6;
       _exitT = (_exitT + (dt / exitSec)).clamp(0.0, 1.0);
       _anim.landT = _anim.landMode ? _exitT : 0;
       if (_anim.landMode) {
         _syncLandPhases(_exitT, dt);
       }
+      _panCameraTilt();
       if (_exitT >= 1.0) {
         _markDeparted();
       }
@@ -1061,14 +1149,12 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
       _anim.rocketHeight = rocketRect.height;
 
       final landing = _anim.landMode && _departing;
-      final flyingOut =
-          landing && _exitT < FloLoadingRocket._landFlyEnd;
+      final flyingOut = landing && _exitT < FloLoadingRocket._landFlyEnd;
       final celebrating = landing && _anim.celebrate;
       final parkedPose = _parked || _parking || _recentering;
       // Exhaust scales with the ship — including a tiny distant burner when parked.
       final effectScale = _anim.rocketScale.clamp(0.05, 1.5);
-      final allowPuffs =
-          (!landing && !_departing) ||
+      final allowPuffs = (!landing && !_departing) ||
           parkedPose ||
           (_sessionCruise && !_recentering) ||
           flyingOut;
@@ -1076,16 +1162,14 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
           !_heavyPaused &&
           _anim.puffs.length < FloLoadingRocket._maxPuffs) {
         final room = FloLoadingRocket._maxPuffs - _anim.puffs.length;
-        final baseSpawn = t < 0.9
-            ? (2 * frame)
-            : (_lerp(2.5, 1.5, space) * frame);
+        final baseSpawn =
+            t < 0.9 ? (2 * frame) : (_lerp(2.5, 1.5, space) * frame);
         // Fewer puffs when tiny so the distant burner stays a soft speck.
         final spawnMul = parkedPose ? 0.35 : 1.0;
         final spawnCount =
             (baseSpawn * spawnMul).round().clamp(1, parkedPose ? 1 : 3);
         final n = math.min(spawnCount, room);
-        final spread =
-            10 * (rocketRect.width / FloLoadingRocket._assetW) * 4;
+        final spread = 10 * (rocketRect.width / FloLoadingRocket._assetW) * 4;
         final puffR =
             (_lerp(6, 3, space) + rng.nextDouble() * _lerp(8, 4, space)) *
                 effectScale;
@@ -1095,15 +1179,9 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
             _Puff(
               x: nozzle.dx + (rng.nextDouble() - 0.5) * spread,
               y: nozzle.dy + (rng.nextDouble() - 0.5) * spread,
-              vx: dx *
-                      (2 + rng.nextDouble() * 3) *
-                      (0.6 + speed) *
-                      puffSpeed +
+              vx: dx * (2 + rng.nextDouble() * 3) * (0.6 + speed) * puffSpeed +
                   (rng.nextDouble() - 0.5) * 1.2 * effectScale,
-              vy: dy *
-                      (2 + rng.nextDouble() * 3) *
-                      (0.6 + speed) *
-                      puffSpeed +
+              vy: dy * (2 + rng.nextDouble() * 3) * (0.6 + speed) * puffSpeed +
                   (rng.nextDouble() - 0.5) * 1.2 * effectScale,
               r: puffR,
               life: 1,
@@ -1155,9 +1233,8 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
             math.sin(t * 7.9 + 0.7) * 9 +
             math.sin(t * 12.3 + 1.8) * 3.5;
         _anim.capeAngle = wind * math.pi / 180;
-        _anim.capeBillow = 1.16 +
-            math.sin(t * 5.3) * 0.14 +
-            math.sin(t * 9.1 + 1.1) * 0.06;
+        _anim.capeBillow =
+            1.16 + math.sin(t * 5.3) * 0.14 + math.sin(t * 9.1 + 1.1) * 0.06;
       } else {
         final wind = math.sin(t * 7.2) * 18 +
             math.sin(t * 12.8 + 0.9) * 11 +
@@ -1196,7 +1273,67 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
     _anim.notify();
   }
 
+  /// Go-time camera move: as [_RocketAnim.parkBlend] eases toward 0 the ship
+  /// is framed at centre and full size. Move the world with it (stars by
+  /// depth, exhaust fully) and push stars outward from the ship as the camera
+  /// closes in, so it reads as the camera travelling, not the ship.
+  void _panCameraToShip(double oldBlend, double newBlend, Size size) {
+    if (oldBlend == newBlend) return;
+    final frameH = _anim.frameWidth() *
+        FloLoadingRocket._assetH /
+        FloLoadingRocket._assetW;
+    final park = _anim._hubParkCenter(frameH, 0, 0);
+    final centre = Offset(size.width / 2, size.height / 2);
+    final shipOld = Offset.lerp(centre, park, oldBlend)!;
+    final shipNew = Offset.lerp(centre, park, newBlend)!;
+    final pan = shipNew - shipOld;
+    final scaleOld = _lerp(1.0, _anim._parkScale, oldBlend);
+    final scaleNew = _lerp(1.0, _anim._parkScale, newBlend);
+    final zoom = scaleNew / scaleOld;
+    for (final s in _anim.stars) {
+      final dolly = math.pow(zoom, 0.12 * s.z).toDouble();
+      final x = shipNew.dx + (s.x + pan.dx * s.z - shipNew.dx) * dolly;
+      final y = shipNew.dy + (s.y + pan.dy * s.z - shipNew.dy) * dolly;
+      s.x = x;
+      s.y = y;
+      _wrapStar(s, size);
+    }
+    for (final p in _anim.puffs) {
+      p.x = shipNew.dx + (p.x + pan.dx - shipNew.dx) * zoom;
+      p.y = shipNew.dy + (p.y + pan.dy - shipNew.dy) * zoom;
+      p.r *= zoom;
+    }
+  }
+
+  /// Land-finale tilt: the camera tilts up, so the world (moon, hero, stars
+  /// by depth) slides down by the change in [_RocketAnim.tiltY].
+  void _panCameraTilt() {
+    final d = _anim.tiltY - _lastTiltY;
+    _lastTiltY = _anim.tiltY;
+    if (d == 0) return;
+    final size = _anim.size;
+    for (final s in _anim.stars) {
+      s.y += d * s.z * 0.6;
+      _wrapStar(s, size);
+    }
+    for (final p in _anim.puffs) {
+      p.y += d;
+    }
+  }
+
   Offset _nozzleOf(Rect rocket) {
+    final a = _anim.bodyAngle;
+    if (a != 0) {
+      final c = rocket.center;
+      final dx = (FloLoadingRocket._nozzleAsset.dx / FloLoadingRocket._assetW -
+              0.5) *
+          rocket.width;
+      final dy = (FloLoadingRocket._nozzleAsset.dy / FloLoadingRocket._assetH -
+              0.5) *
+          rocket.height;
+      final ca = math.cos(a), sa = math.sin(a);
+      return Offset(c.dx + dx * ca - dy * sa, c.dy + dx * sa + dy * ca);
+    }
     return Offset(
       rocket.left +
           FloLoadingRocket._nozzleAsset.dx /
@@ -1278,7 +1415,9 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
               ListenableBuilder(
                 listenable: _anim,
                 builder: (context, _) {
-                  if (!_anim.moonEnabled || _anim.moonRise < 0.02) {
+                  if (ffLightMode.value ||
+                      !_anim.moonEnabled ||
+                      _anim.moonRise < 0.02) {
                     return const SizedBox.shrink();
                   }
                   final d = _anim.moonDiameter();
@@ -1296,11 +1435,31 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
                   );
                 },
               ),
+              // While the ship waits off-frame, keep its art on screen as an
+              // invisible speck so the images are decoded and uploaded before
+              // it flies in (their first draw used to drop frames on entry).
+              if (FloLoadingRocket.entryHeld && _rocketBody != null)
+                Positioned(
+                  left: 0,
+                  top: 0,
+                  width: 3,
+                  height: 3,
+                  child: Opacity(
+                    opacity: 0.01,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [_rocketBody!, _rocketCape!, _rocketHero!],
+                    ),
+                  ),
+                ),
               // Hide PNG layers once off-screen — no cape/transform work.
               ListenableBuilder(
                 listenable: _anim,
                 builder: (context, child) {
-                  if (!_anim.rocketVisible) {
+                  // Light mode shows the aperture instead of the ship.
+                  if (!_anim.rocketVisible ||
+                      (ffLightMode.value &&
+                          ffLightLoader.value == FfLightLoader.floodlight)) {
                     return const SizedBox.shrink();
                   }
                   final w = _anim.rocketWidth;
@@ -1338,7 +1497,24 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
                         clipBehavior: Clip.none,
                         textDirection: TextDirection.ltr,
                         children: [
-                          if (_anim.showShipBody) _rocketBody!,
+                          if (_anim.showShipBody)
+                            _anim.bodyAngle == 0
+                                ? _rocketBody!
+                                : Transform.rotate(
+                                    angle: _anim.bodyAngle,
+                                    filterQuality: FilterQuality.medium,
+                                    child: _rocketBody!,
+                                  ),
+                          FractionalTranslation(
+                            // Beside the menu he steps to mid-hull and
+                            // stands tall as the ship levels out.
+                            translation: _RocketAnim.riderOnNose *
+                                    _anim.upright +
+                                _RocketAnim.riderOnHull * _anim.loungeEase,
+                            child: Stack(
+                              fit: StackFit.expand,
+                              clipBehavior: Clip.none,
+                              children: [
                           Transform.rotate(
                             angle: _anim.capeAngle,
                             alignment: _RocketStack.capePivot,
@@ -1347,9 +1523,7 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
                               alignment: _RocketStack.capePivot,
                               transform: Matrix4.diagonal3Values(
                                 billow,
-                                1 /
-                                    math.sqrt(
-                                        billow.clamp(0.85, 1.28)),
+                                1 / math.sqrt(billow.clamp(0.85, 1.28)),
                                 1,
                               ),
                               filterQuality: FilterQuality.low,
@@ -1357,18 +1531,57 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
                             ),
                           ),
                           // Off the ship (moon finale) he stands flat-footed.
-                          if (_anim.showShipBody)
+                          // Level hull: lengthen the monopod so it plants
+                          // on the ship instead of hanging in the air.
+                          // The photographer: a blue just a step brighter
+                          // than the deep-blue ship.
+                          ColorFiltered(
+                            colorFilter: const ColorFilter.matrix(<double>[
+                              0.80, 0, 0, 0, 0,
+                              0, 0.84, 0, 0, 0,
+                              0, 0, 0.93, 0, 0,
+                              0, 0, 0, 1, 0,
+                            ]),
+                            child: Stack(
+                              fit: StackFit.expand,
+                              clipBehavior: Clip.none,
+                              children: [
+                          if (_anim.showShipBody && _anim.lounge >= 0.5)
+                            const CustomPaint(painter: _MonopodFootPainter()),
+                          // Camera body behind the lens, and his arm up
+                          // across it to the shutter.
+                          const CustomPaint(painter: FloRiderCameraPainter()),
+                          if (_anim.showShipBody && _anim.lounge < 0.5)
                             _rocketHero!
                           else
                             _rocketHeroStanding!,
+                          const CustomPaint(
+                            painter: FloRiderShutterArmPainter(),
+                          ),
+                              ],
+                            ),
+                          ),
+                              ],
+                            ),
+                          ),
                         ],
                       );
-                      if (_anim.heroSpin == 0) return art;
-                      return Transform.rotate(
-                        angle: _anim.heroSpin,
-                        alignment: _RocketStack.heroPivot,
-                        filterQuality: FilterQuality.low,
-                        child: art,
+                      final posed = _anim.heroSpin == 0
+                          ? art
+                          : Transform.rotate(
+                              angle: _anim.heroSpin,
+                              alignment: _RocketStack.heroPivot,
+                              filterQuality: FilterQuality.low,
+                              child: art,
+                            );
+                      // Light: ship and rider in silhouette against the sun.
+                      if (!ffLightMode.value) return posed;
+                      return ColorFiltered(
+                        colorFilter: const ColorFilter.mode(
+                          Color(0xFF1C2127),
+                          BlendMode.srcIn,
+                        ),
+                        child: posed,
                       );
                     },
                   ),
@@ -1379,7 +1592,7 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
           // Land finale: jump to light speed — stars stretch into streaks
           // racing out from the centre, a white-blue flash, then black; the
           // app fades up on top of the black.
-          return ListenableBuilder(
+          final finale = ListenableBuilder(
             listenable: _anim,
             builder: (context, child) {
               final z = _anim.landZoom;
@@ -1390,9 +1603,10 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
               final focus = _hyperFocus();
               // Camera push toward that point while the scene fades under
               // the streaks: the moon slides away down-right.
-              final pushT = _clamp01(z / _hyperPeak);
+              final jt = _hyperTime(z);
+              final pushT = _clamp01(jt / _hyperPeak);
               final push = 1 + 0.9 * pushT * pushT;
-              final hide = _easeInOut(_clamp01(z / (_hyperPeak * 0.85)));
+              final hide = _easeInOut(_clamp01(jt / (_hyperPeak * 0.85)));
               return Stack(
                 fit: StackFit.expand,
                 textDirection: TextDirection.ltr,
@@ -1407,7 +1621,7 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
                   RepaintBoundary(
                     child: CustomPaint(
                       painter: _HyperspacePainter(
-                        t: z,
+                        t: jt,
                         fieldFade: hide,
                         focus: focus,
                       ),
@@ -1417,6 +1631,18 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
               );
             },
             child: scene,
+          );
+          return Stack(
+            fit: StackFit.expand,
+            textDirection: TextDirection.ltr,
+            children: [
+              finale,
+              IgnorePointer(
+                child: RepaintBoundary(
+                  child: CustomPaint(painter: _ViewfinderPainter(_anim)),
+                ),
+              ),
+            ],
           );
         },
       ),
@@ -1429,6 +1655,32 @@ class _FloLoadingRocketState extends State<FloLoadingRocket>
 /// streaks settle back into still stars, then fade to black.
 const double _hyperPeak = 0.4;
 const double _hyperSettle = 0.86;
+
+/// Jump length the beats above were tuned for (ms). Any longer jump spends
+/// the extra time on the slow-down out of light speed.
+const double _hyperTunedMs = 2802;
+
+/// Flash has cleared here; the coast-and-brake slow-down follows.
+const double _hyperFlashEnd = _hyperPeak + 0.14;
+
+/// Maps real jump progress [z] onto the tuned timeline: the run-up, flash
+/// and final fade keep their timing; the slow-down between flash and still
+/// stars is stretched to fill the rest of the jump.
+double _hyperTime(double z) {
+  const total =
+      (FloLoadingRocket._landMs - FloLoadingRocket._landZoomStartMs) * 1.0;
+  const stretch = total - _hyperTunedMs;
+  const a = _hyperFlashEnd * _hyperTunedMs;
+  const decel = (_hyperSettle - _hyperFlashEnd) * _hyperTunedMs;
+  final ms = z * total;
+  if (ms <= a) return ms / _hyperTunedMs;
+  if (ms <= a + decel + stretch) {
+    final u = (ms - a) / (decel + stretch);
+    return _hyperFlashEnd + u * (_hyperSettle - _hyperFlashEnd);
+  }
+  final tail = ms - a - decel - stretch;
+  return math.min(1.0, _hyperSettle + tail / _hyperTunedMs);
+}
 
 /// Hyperspace speed 0..1 at jump time [t]: ease in to the flash, ease off
 /// to about half, then brake hard to a stop just before [_hyperSettle].
@@ -1486,14 +1738,14 @@ class _HyperspacePainter extends CustomPainter {
 
   static List<_HyperRay> _buildRays() {
     final rng = math.Random(7);
-    return List<_HyperRay>.generate(260, (_) {
+    return List<_HyperRay>.generate(900, (_) {
       // Bias toward the centre so the tunnel reads, but fill the edges too.
       final r = math.pow(rng.nextDouble(), 0.7).toDouble() * 0.95 + 0.03;
       return _HyperRay(
         angle: rng.nextDouble() * math.pi * 2,
         r0: r,
         speed: 0.75 + rng.nextDouble() * 0.6,
-        width: 0.8 + rng.nextDouble() * 1.6,
+        width: 0.6 + rng.nextDouble() * 1.3,
         bright: 0.55 + rng.nextDouble() * 0.45,
         blue: rng.nextDouble(),
       );
@@ -1503,9 +1755,13 @@ class _HyperspacePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
+    final light = ffLightMode.value;
+    // Light: sky ground, blue-grey rays, settling to the app's light grey.
+    final ground = light ? const Color(0xFFF1F2F3) : const Color(0xFF0B0E10);
+    final settle = light ? const Color(0xFFF4F5F7) : const Color(0xFF0B0E10);
     canvas.drawRect(
       rect,
-      Paint()..color = const Color(0xFF0B0E10).withValues(alpha: fieldFade),
+      Paint()..color = ground.withValues(alpha: fieldFade),
     );
 
     final c = focus;
@@ -1526,10 +1782,12 @@ class _HyperspacePainter extends CustomPainter {
     // stars only ever move outward — never back toward the centre.
     final speed = _hyperSpeed(t);
     final travel = 2.2 * _hyperTravel(t) / _hyperTravel(1);
-    final fadeOut = _easeInOut(_clamp01((t - _hyperSettle) / (1 - _hyperSettle)));
+    final fadeOut =
+        _easeInOut(_clamp01((t - _hyperSettle) / (1 - _hyperSettle)));
     final rayAlpha = _clamp01(t / 0.08) * (1 - fadeOut);
 
     if (rayAlpha > 0) {
+      final paint = Paint()..strokeCap = StrokeCap.round;
       for (final ray in _rays) {
         final dir = Offset(math.cos(ray.angle), math.sin(ray.angle));
         // The star (head) only drifts outward; its trail stretches back
@@ -1541,13 +1799,18 @@ class _HyperspacePainter extends CustomPainter {
         final tail = c + dir * tailR;
         final head = c + dir * headR;
         final a = rayAlpha * ray.bright;
-        final core = Color.lerp(
-          const Color(0xFFFFFFFF),
-          const Color(0xFFA8C8FF),
-          ray.blue,
-        )!;
-        final paint = Paint()
-          ..strokeCap = StrokeCap.round
+        final core = light
+            ? Color.lerp(
+                const Color(0xFF8A939C),
+                const Color(0xFFB9C0C7),
+                ray.blue,
+              )!
+            : Color.lerp(
+                const Color(0xFFFFFFFF),
+                const Color(0xFFA8C8FF),
+                ray.blue,
+              )!;
+        paint
           ..strokeWidth = ray.width * (1 + 0.8 * speed)
           ..shader = ui.Gradient.linear(tail, head, [
             core.withValues(alpha: speed > 0.05 ? 0 : a * 0.6),
@@ -1558,9 +1821,9 @@ class _HyperspacePainter extends CustomPainter {
     }
 
     // Glow at the vanishing point builds into the jump.
-    final glow = _clamp01((t - 0.15) / 0.22) *
-        (1 - _clamp01((t - _hyperPeak) / 0.12));
-    if (glow > 0) {
+    final glow =
+        _clamp01((t - 0.15) / 0.22) * (1 - _clamp01((t - _hyperPeak) / 0.12));
+    if (glow > 0 && !light) {
       canvas.drawCircle(
         c,
         maxR * 0.5,
@@ -1591,7 +1854,7 @@ class _HyperspacePainter extends CustomPainter {
     if (fadeOut > 0) {
       canvas.drawRect(
         rect,
-        Paint()..color = const Color(0xFF0B0E10).withValues(alpha: fadeOut),
+        Paint()..color = settle.withValues(alpha: fadeOut),
       );
     }
   }
@@ -1599,6 +1862,273 @@ class _HyperspacePainter extends CustomPainter {
   @override
   bool shouldRepaint(_HyperspacePainter old) =>
       old.t != t || old.fieldFade != fieldFade || old.focus != focus;
+}
+
+/// Looking through the camera: a dark surround with a rounded image window,
+/// one AF point, frame brackets and a green LCD info strip whose shutter
+/// speed climbs faster and faster, and keeps climbing through the jump to
+/// light speed in the window.
+class _ViewfinderPainter extends CustomPainter {
+  _ViewfinderPainter(this.anim) : super(repaint: anim);
+
+  final _RocketAnim anim;
+
+  static const Color _lcd = Color(0xFF8DFFA0);
+  static const Color _hot = Color(0xFFFFC24D);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final v = anim.viewfinder;
+    final z = anim.landZoom;
+    if (v <= 0.001 || z >= 1) return;
+    final jt = _hyperTime(z);
+    final fadeOut =
+        _easeInOut(_clamp01((jt - _hyperSettle) / (1 - _hyperSettle)));
+    final a = _easeOutCubic(v) * (1 - fadeOut);
+    if (a <= 0.01) return;
+
+    // Full screen. The frame lines ease in from slightly oversized.
+    final win = anim.viewfinderWindow();
+    final fs = (win.width * 0.022).clamp(12.0, 22.0);
+    final stripH = fs * 1.15 + 28;
+    final grow = _lerp(1.06, 1.0, _easeOutCubic(v));
+    final frameRect = Rect.fromLTRB(
+      win.left + 28,
+      win.top + math.max(28.0, anim.parkSafeTop + 20),
+      win.right - 28,
+      win.bottom - stripH - 10,
+    );
+    final inner = Rect.fromCenter(
+      center: frameRect.center,
+      width: frameRect.width * grow,
+      height: frameRect.height * grow,
+    );
+
+    // Slight dim over the scene, darker toward the edges like an EVF.
+    canvas.drawRect(win, Paint()..color = Color.fromRGBO(4, 6, 8, 0.18 * a));
+    canvas.drawRect(
+      win,
+      Paint()
+        ..shader = ui.Gradient.radial(
+          win.center,
+          win.longestSide * 0.62,
+          [
+            const Color(0x00000000),
+            Color.fromRGBO(0, 0, 0, 0.55 * a),
+          ],
+          const [0.55, 1.0],
+        ),
+    );
+    // Readout band along the bottom edge.
+    final band =
+        Rect.fromLTRB(win.left, win.bottom - stripH, win.right, win.bottom);
+    canvas.drawRect(
+      band,
+      Paint()
+        ..shader = ui.Gradient.linear(
+          band.topCenter,
+          band.bottomCenter,
+          [Color.fromRGBO(0, 0, 0, 0), Color.fromRGBO(0, 0, 0, 0.7 * a)],
+        ),
+    );
+
+    final line = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.6
+      ..strokeCap = StrokeCap.square
+      ..color = Color.fromRGBO(255, 255, 255, 0.7 * a);
+
+    // Frame brackets.
+    final len = math.min(inner.width, inner.height) * 0.07 + 10;
+    for (final corner in [
+      (inner.topLeft, 1.0, 1.0),
+      (inner.topRight, -1.0, 1.0),
+      (inner.bottomLeft, 1.0, -1.0),
+      (inner.bottomRight, -1.0, -1.0),
+    ]) {
+      final p = corner.$1;
+      canvas.drawLine(p, p.translate(len * corner.$2, 0), line);
+      canvas.drawLine(p, p.translate(0, len * corner.$3), line);
+    }
+
+    // Each new frame blinks the finder dark for an instant, like a burst.
+    if (anim.shutterT > 0 && z <= 0) {
+      final f = _burstFrames(anim.shutterT);
+      final since = f - f.floor();
+      if (since < 0.35) {
+        canvas.drawRect(
+          win,
+          Paint()
+            ..color = Color.fromRGBO(0, 0, 0, 0.2 * a * (1 - since / 0.35)),
+        );
+      }
+    }
+
+    // Single centre AF point; locks red once the shutter starts climbing.
+    final c = inner.center;
+    final af = math.min(inner.width, inner.height) * 0.05 + 10;
+    final locked = anim.shutterT > 0;
+    final blink = locked && (anim.t * 16).floor().isEven;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(center: c, width: af * 1.3, height: af),
+        const Radius.circular(3),
+      ),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.8
+        ..color = (locked
+                ? Color.lerp(
+                    const Color(0xFFFF4D4D), Colors.white, blink ? 0.0 : 0.35)!
+                : Colors.white)
+            .withValues(alpha: 0.85 * a),
+    );
+
+    // Overheat warning, top right: the burst is cooking the sensor.
+    if (locked) {
+      _paintHeat(canvas, inner, a, fs, z > 0 ? 1.0 : anim.shutterT);
+    }
+
+    // Info strip under the window. Shutter speed climbs exponentially
+    // (1/250 → 1/25,000,000 before the jump) and keeps accelerating through
+    // light speed.
+    final jumping = z > 0;
+    final decades = jumping
+        ? 5 + 11 * math.pow(_clamp01(jt / _hyperSettle), 1.4).toDouble()
+        : 5 * math.pow(anim.shutterT, 1.6).toDouble();
+    final denom = (250 * math.pow(10, decades)).round();
+    final shutter = '1/${_withCommas(denom)}';
+    final pop = jumping ? 1.0 + 0.06 * math.sin(anim.t * 40) : 1.0;
+
+    // Shooting: once focus locks, the aperture stops down through real
+    // f-stops and the frame counter fires like a burst that keeps speeding
+    // up into the jump.
+    final drive = jumping
+        ? 1.0 + 3.0 * math.pow(_clamp01(jt / _hyperSettle), 1.3).toDouble()
+        : anim.shutterT;
+    final stop = (_clamp01(drive) * (_fStops.length - 1)).floor();
+    final aperture = 'F${_fStops[stop]}';
+    final frames = 24 + _burstFrames(drive).floor();
+    final frameText = '[ ${frames.toString().padLeft(4, '0')} ]';
+    final stripY = win.bottom - stripH / 2;
+    final items = <(String, Color, double)>[
+      ('M', _lcd, 1),
+      (shutter, jumping ? _hot : _lcd, pop),
+      (aperture, _lcd, 1),
+      ('ISO 100', _lcd, 1),
+      (frameText, locked ? Colors.white : _lcd, 1),
+    ];
+    final weights = [0.07, 0.43, 0.15, 0.19, 0.16];
+    final span = math.min(frameRect.width, 900.0);
+    var x = win.center.dx - span / 2;
+    for (var i = 0; i < items.length; i++) {
+      final (text, color, scale) = items[i];
+      final cellW = span * weights[i];
+      var fontPx = fs * (i == 1 ? 1.15 : 1) * scale;
+      TextPainter layoutAt(double fontSize) => TextPainter(
+            text: TextSpan(
+              text: text,
+              style: TextStyle(
+                fontSize: fontSize,
+                fontWeight: i == 1 ? FontWeight.w700 : FontWeight.w600,
+                letterSpacing: 0.6,
+                color: color.withValues(alpha: a),
+                fontFeatures: const [ui.FontFeature.tabularFigures()],
+              ),
+            ),
+            textDirection: TextDirection.ltr,
+            maxLines: 1,
+          )..layout();
+      var tp = layoutAt(fontPx);
+      // Long shutter numbers shrink to stay in their cell.
+      if (tp.width > cellW - 4) {
+        fontPx *= (cellW - 4) / tp.width;
+        tp = layoutAt(fontPx);
+      }
+      tp.paint(
+        canvas,
+        Offset(x + (cellW - tp.width) / 2, stripY - tp.height / 2),
+      );
+      x += cellW;
+    }
+  }
+
+  /// Camera-style HEAT WARNING with fire emojis: amber → red (faster blink)
+  /// and more flames as the burst runs.
+  void _paintHeat(Canvas canvas, Rect frame, double a, double fs, double heat) {
+    final hot = heat > 0.55;
+    final color = hot ? const Color(0xFFFF4D4D) : _hot;
+    final rate = hot ? 10.0 : 4.0;
+    if ((anim.t * rate).floor().isOdd) return;
+    final fade = _clamp01(heat * 4) * a;
+
+    final flames = '\u{1F525}' * (1 + (_clamp01(heat) * 2.99).floor());
+    // Photogs call a good frame "heat" — so it's only ever a HEAT WARNING.
+    const label = 'HEAT WARNING';
+    final tp = TextPainter(
+      text: TextSpan(
+        children: [
+          TextSpan(
+            text: '$flames ',
+            style: TextStyle(
+              fontSize: fs * 1.1,
+              color: Colors.white.withValues(alpha: fade),
+            ),
+          ),
+          TextSpan(
+            text: label,
+            style: TextStyle(
+              fontSize: fs,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 1.2,
+              color: color.withValues(alpha: fade),
+            ),
+          ),
+          TextSpan(
+            text: ' $flames',
+            style: TextStyle(
+              fontSize: fs * 1.1,
+              color: Colors.white.withValues(alpha: fade),
+            ),
+          ),
+        ],
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    tp.paint(
+      canvas,
+      Offset(frame.right - 14 - tp.width, frame.top + 14),
+    );
+    tp.dispose();
+  }
+
+  /// Frames shot so far. [drive] 0–1 is the ~1s before the jump (a real
+  /// ~30 fps burst); 1–4 is the jump, where the count runs away.
+  static double _burstFrames(double drive) {
+    if (drive <= 1) return 32 * drive;
+    final j = drive - 1;
+    return 32 + 900 * j * j;
+  }
+
+  /// Third-stop aperture scale, wide open to stopped down.
+  static const List<String> _fStops = [
+    '2.8', '3.2', '3.5', '4', '4.5', '5', '5.6', '6.3', '7.1', '8', //
+    '9', '10', '11', '13', '14', '16', '18', '20', '22',
+  ];
+
+  static String _withCommas(int n) {
+    final digits = n.toString();
+    final out = StringBuffer();
+    for (var i = 0; i < digits.length; i++) {
+      if (i > 0 && (digits.length - i) % 3 == 0) out.write(',');
+      out.write(digits[i]);
+    }
+    return out.toString();
+  }
+
+  @override
+  bool shouldRepaint(_ViewfinderPainter old) => old.anim != anim;
 }
 
 class _HyperRay {
@@ -1633,6 +2163,7 @@ class _RocketAnim extends ChangeNotifier {
   /// 0..1 launch flame strength (boot take-off only).
   double launchFlame = 0;
   final List<_ShootingStar> shooting = <_ShootingStar>[];
+
   /// Seconds until the next hub shooting star may spawn.
   double shootingCooldown = 5.0;
 
@@ -1654,7 +2185,34 @@ class _RocketAnim extends ChangeNotifier {
   bool seeded = false;
 
   /// Once true, Earth stays invisible even if [space] were recomputed wrong.
-  bool earthGone = false;
+  /// Starts true: boot is rocket-only (no Earth, pad or pad smoke).
+  bool earthGone = true;
+
+  /// Smooth (hitch-clamped) time since boot, for the dark fly-in.
+  double entryT = 0;
+
+  /// Light boot lift-off progress: 0 on the pad, 1 once cruising.
+  double dayLaunch = 1;
+
+  /// 1 = ship stood upright for the pad launch, 0 = its baked 45° pose.
+  double upright = 0;
+
+  static const double launchStart = 1.4;
+  static const double launchDur = 2.6;
+
+  /// Turns the baked art (nose up-right) to point straight up.
+  static const double uprightAngle = -0.813;
+
+  /// Moves the photographer from the hull onto the upright nose
+  /// (fractions of the art frame).
+  static const Offset riderOnNose = Offset(88 / 1024, -414 / 1224);
+
+  /// Horizon line for the light lift-off; slides off the bottom as the
+  /// ship climbs (the camera follows it up).
+  double groundY(double launch) {
+    final k = launch * launch;
+    return size.height * 0.80 + k * size.height * 0.45;
+  }
   double earthX = 0;
   double earthY = 0;
   double earthR = 0;
@@ -1671,8 +2229,10 @@ class _RocketAnim extends ChangeNotifier {
 
   bool landMode = false;
   double moonRise = 0;
+
   /// Kept for callers; land opacity uses [moonRise] directly.
   double moonFlash = 0;
+
   /// Multiplier for star alpha — lower when the big rocket is on screen.
   double starDim = 1;
   double landT = 0;
@@ -1701,8 +2261,24 @@ class _RocketAnim extends ChangeNotifier {
 
   /// Hero tumble during the moon drop (radians, 0 = upright).
   double heroSpin = 0;
+
+  /// Land-finale camera tilt: how far the world has slid down (px).
+  double tiltY = 0;
+
+  /// Viewfinder overlay 0..1 (comes up after the tilt).
+  double viewfinder = 0;
+
+  /// Shutter-speed climb 0..1; at 1 it reads the crazy light-speed number.
+  double shutterT = 0;
+
+  /// Image window of the viewfinder (the info strip sits just below it).
+  /// The viewfinder fills the whole screen; its frame lines and readout sit
+  /// inside the edges.
+  Rect viewfinderWindow() => Offset.zero & size;
+
   Offset nozzle = Offset.zero;
   double rocketLeft = 0;
+
   double rocketTop = 0;
   double rocketWidth = 0;
   double rocketHeight = 0;
@@ -1724,8 +2300,7 @@ class _RocketAnim extends ChangeNotifier {
     if (size.width <= 0 || size.height <= 0) return 120;
     if (!compactHero) {
       final shortest = math.min(size.width, size.height);
-      return math.min(shortest * 0.42, 330.0) *
-          FloLoadingRocket._bootHeroScale;
+      return math.min(shortest * 0.42, 330.0) * FloLoadingRocket._bootHeroScale;
     }
     // Session pane is shorter than boot splash — fit the FULL ship (guy on
     // top) with margin for chrome + "Preparing session" copy.
@@ -1737,9 +2312,53 @@ class _RocketAnim extends ChangeNotifier {
 
   /// Park speck scale of the current frame — same on-screen size whether the
   /// frame is the (shrunk) boot hero or the compact session ship.
-  double get _parkScale => compactHero
-      ? FloLoadingRocket.parkScale
-      : FloLoadingRocket.parkScale / FloLoadingRocket._bootHeroScale;
+  double get _parkScale {
+    if (loungeEnabled) {
+      final frameH =
+          frameWidth() * FloLoadingRocket._assetH / FloLoadingRocket._assetW;
+      return _loungeShipH / frameH;
+    }
+    return compactHero
+        ? FloLoadingRocket.parkScale
+        : FloLoadingRocket.parkScale / FloLoadingRocket._bootHeroScale;
+  }
+
+  /// Desktop hub column width (desktop_start_screen caps it at 720).
+  static const double _hubColumnW = 720;
+
+  /// Free space to the right of the hub column.
+  double get _hubGutter => (size.width - _hubColumnW) / 2;
+
+  /// Wide desktop hub: instead of a corner speck, the ship levels out and
+  /// hovers beside the menu with the photographer standing tall on the hull.
+  bool get loungeEnabled => size.width >= 600 && _hubGutter >= 190;
+
+  /// On-screen height of the art frame while lounging.
+  double get _loungeShipH => (_hubGutter * 0.62).clamp(130.0, 210.0);
+
+  /// 0 = flying pose, 1 = levelled out with the rider seated.
+  double get lounge => loungeEnabled ? parkBlend : 0;
+
+  /// Turns the baked 45° art nearly level (nose right, a touch nose-up).
+  static const double loungeAngle = 0.62;
+
+  /// Rider's shift (fraction of the art frame) to stand mid-hull once
+  /// the ship is level.
+  static const Offset riderOnHull = Offset(96 / 1024, 14 / 1224);
+
+  double get loungeEase {
+    final l = lounge;
+    return l * l * (3 - 2 * l);
+  }
+
+  /// Total rotation applied to the ship body art.
+  double get bodyAngle => uprightAngle * upright + loungeAngle * loungeEase;
+
+  /// 0 = beside the menu, 1 = drifted off the right edge (no menu showing).
+  double hubAway = 0;
+
+  /// True while it is returning: off-frame on the left, flying right.
+  bool hubAwayLeft = false;
 
   /// Moon centre in screen space (rises from below).
   Offset moonCenter() {
@@ -1749,7 +2368,7 @@ class _RocketAnim extends ChangeNotifier {
     // one centred group.
     final restY = size.height * 0.5 + d * 0.18;
     final startY = size.height + d * 0.55;
-    return Offset(size.width * 0.50, _lerp(startY, restY, rise));
+    return Offset(size.width * 0.50, _lerp(startY, restY, rise) + tiltY);
   }
 
   /// Hero's feet in the standing art (asset px): both boots bottom ~y468,
@@ -1776,11 +2395,24 @@ class _RocketAnim extends ChangeNotifier {
   /// centred 720 hub column (percent parks land on the New-session card).
   Offset _hubParkCenter(double frameH, double sway, double bob) {
     final narrow = size.width < 600;
+    if (loungeEnabled) {
+      // Middle of the gutter to the right of the menu, upper third.
+      final gx = size.width / 2 + _hubColumnW / 2 + _hubGutter * 0.5;
+      final a = hubAway * hubAway * (3 - 2 * hubAway);
+      return Offset(
+        gx +
+            sway * 2 +
+            (hubAwayLeft
+                ? -a * (gx + _loungeShipH * 1.3)
+                : a * (_hubGutter * 0.5 + _loungeShipH * 1.3)),
+        math.max(parkSafeTop + _loungeShipH * 0.75, size.height * 0.33) +
+            bob * 3,
+      );
+    }
     if (!narrow) {
       final tinyHalfH = frameH * _parkScale * 0.5;
-      final tinyHalfW = tinyHalfH *
-          FloLoadingRocket._assetW /
-          FloLoadingRocket._assetH;
+      final tinyHalfW =
+          tinyHalfH * FloLoadingRocket._assetW / FloLoadingRocket._assetH;
       // Pin to the window corner — not a % that hugs the hub column.
       return Offset(
         size.width - 22 - tinyHalfW + sway,
@@ -1795,8 +2427,7 @@ class _RocketAnim extends ChangeNotifier {
     const titleBlockH = 43.0;
     final rowH = math.max(gearSize, titleBlockH);
     final gearCenterX = size.width - sidePad - gearSize / 2;
-    final gearTop =
-        parkSafeTop + headerPadTop + (rowH - gearSize) / 2;
+    final gearTop = parkSafeTop + headerPadTop + (rowH - gearSize) / 2;
     final gearBottom = gearTop + gearSize;
     final tinyHalfH = frameH * _parkScale * 0.5;
     // Sit just under the gear chip so the ship tucks beneath settings.
@@ -1842,14 +2473,56 @@ class _RocketAnim extends ChangeNotifier {
     final pad = compactHero || earthGone
         ? Offset(size.width / 2, size.height / 2)
         : _padCenter(frameW, frameH);
-    final bob = math.sin(t * 2.2) * (compactHero ? 3.0 : 6.0) * _clamp01(t - 2.6);
-    final sway = math.sin(t * 1.3) * (compactHero ? 2.0 : 4.0) * _clamp01(t - 2.6);
+    final bob =
+        math.sin(t * 2.2) * (compactHero ? 3.0 : 6.0) * _clamp01(t - 2.6);
+    final sway =
+        math.sin(t * 1.3) * (compactHero ? 2.0 : 4.0) * _clamp01(t - 2.6);
 
     // Cruise at true viewport centre (status copy sits below in the pane).
     var cx = _lerp(pad.dx, size.width / 2, lift) + sway + shakeX;
     var cy = _lerp(pad.dy, size.height / 2, lift) + bob + shakeY;
+    // Light boot: a pad launch. The ship stands upright on the pad by the
+    // tower, rumbles, climbs straight up out of its exhaust clouds while
+    // the ground drops away, then pitches over into its usual 45° cruise.
+    dayLaunch = 1;
+    upright = 0;
+    if (ffLightMode.value && !compactHero && exitT <= 0 && parkBlend < 0.02) {
+      final k = _clamp01((t - launchStart) / launchDur);
+      dayLaunch = k;
+      upright = 1 - _easeInOut(_clamp01((t - launchStart - launchDur) / 1.3));
+      // Ease-in like a real ascent: slow off the pad, then away.
+      final e = k * k * (3 - 2 * k);
+      final g = groundY(0);
+      final axisX = (578 / FloLoadingRocket._assetW - 0.5) * frameW;
+      final padCx = size.width / 2 - axisX;
+      final padCy = g - (1160 / FloLoadingRocket._assetH - 0.5) * frameH;
+      final rumble = t > launchStart - 0.8 && k < 0.15
+          ? math.sin(t * 70) * 1.3 * (1 - k / 0.15)
+          : 0.0;
+      cx = _lerp(padCx, cx, upright < 1 ? 1 - upright : 0) +
+          (upright == 1 ? 0 : 0) +
+          rumble;
+      if (upright >= 1) cx = padCx + rumble;
+      cy = _lerp(padCy, cy, e);
+    }
+    // Dark boot: fly in from beyond the bottom-left corner along the
+    // ship's 45° heading, easing to a stop at the cruise spot.
+    if (!ffLightMode.value &&
+        !compactHero &&
+        exitT <= 0 &&
+        parkBlend < 0.02 &&
+        earthGone) {
+      // Glide in: brisk off the corner, long soft settle into cruise.
+      final k = _clamp01(entryT / 3.0);
+      final e = 1 - math.pow(1 - k, 4).toDouble();
+      final dist = math.max(size.width, size.height) * 0.5 + frameW * 0.9;
+      cx = size.width / 2 + sway + shakeX - dist * (1 - e);
+      cy = size.height / 2 + bob + shakeY + dist * (1 - e);
+    }
     // Keep the cruise ship fully inside the pane (no edge crop).
-    if (compactHero && exitT <= 0 && parkBlend < 0.02) {
+    if (compactHero &&
+        exitT <= 0 &&
+        parkBlend < 0.02) {
       final halfW = frameW * 0.5;
       final halfH = frameH * 0.5;
       cx = cx.clamp(halfW + 8, size.width - halfW - 8);
@@ -2092,7 +2765,7 @@ class _EffectsPainter extends CustomPainter {
     canvas.save();
     canvas.translate(nozzle.dx, nozzle.dy);
     // Local +x points along the exhaust (down-left).
-    canvas.rotate(math.atan2(0.7071, -0.7071));
+    canvas.rotate(math.atan2(0.7071, -0.7071) + anim.bodyAngle);
     Path tear(double l, double w) => Path()
       ..moveTo(-w * 0.2, -w * 0.5)
       ..quadraticBezierTo(l * 0.45, -w * 0.62, l, 0)
@@ -2123,6 +2796,7 @@ class _EffectsPainter extends CustomPainter {
     _flamePaint.shader = null;
     canvas.restore();
   }
+
   final Paint _starGlowPaint = Paint()..style = PaintingStyle.fill;
 
   /// Real-sky star colours — mostly cool white/blue, a few warm giants.
@@ -2146,16 +2820,310 @@ class _EffectsPainter extends CustomPainter {
   double _lastGlowR = -1;
   ui.Gradient? _glowShader;
 
+  /// Light mode: daytime sky behind everything.
+  static const _skyTop = Color(0xFFF7F7F8);
+  static const _skyMid = Color(0xFFF1F2F3);
+  static const _skyLow = Color(0xFFE9EAEC);
+  final Paint _skyPaint = Paint();
+  final Paint _daySkyPaint = Paint();
+  Size _daySkySize = Size.zero;
+  final Paint _groundPaint = Paint();
+
+  /// Light pad launch: ground, a lattice service tower, the pad, and
+  /// exhaust clouds billowing out from the base once the engines light.
+  void _paintLaunchGround(Canvas canvas, Size size) {
+    final gy = anim.groundY(anim.dayLaunch);
+    final t = anim.t;
+    final ignite = _clamp01((t - (_RocketAnim.launchStart - 0.7)) / 0.9);
+    final padX = size.width / 2;
+    final rh = anim.rocketHeight;
+
+    // Exhaust: the steam column under the climbing ship, then a big bank
+    // of billowing clouds rolling out both ways off the pad.
+    if (ignite > 0) {
+      final spread = _clamp01((t - _RocketAnim.launchStart + 0.7) / 2.2);
+      if (anim.upright > 0.2 && anim.nozzle.dy < gy) {
+        final top = anim.nozzle.dy + rh * 0.08;
+        final w0 = anim.rocketWidth * 0.10;
+        final w1 = anim.rocketWidth * (0.22 + 0.25 * spread);
+        final col = Path()
+          ..moveTo(padX - w0, top)
+          ..lineTo(padX + w0, top)
+          ..lineTo(padX + w1, gy)
+          ..lineTo(padX - w1, gy)
+          ..close();
+        _groundPaint
+          ..style = PaintingStyle.fill
+          ..shader = ui.Gradient.linear(
+            Offset(0, top),
+            Offset(0, gy),
+            [
+              const Color(0xFFFFFFFF).withValues(alpha: 0.0),
+              const Color(0xFFEDE3D3).withValues(alpha: 0.85 * anim.upright),
+            ],
+          );
+        canvas.drawPath(col, _groundPaint);
+      }
+      final rnd = math.Random(7);
+      // Back row first (smaller, greyer), front row last (bigger, whiter).
+      for (var i = 0; i < 46; i++) {
+        final front = i >= 20;
+        final side = i.isEven ? -1.0 : 1.0;
+        final reach = math.pow(rnd.nextDouble(), 0.8).toDouble();
+        final x = padX +
+            side * reach * size.width * 0.48 * (0.15 + 0.85 * spread);
+        final r = rh *
+            (front ? 0.13 + 0.14 * rnd.nextDouble() : 0.10 + 0.10 * rnd.nextDouble()) *
+            (0.45 + 0.75 * spread) *
+            (1.15 - reach * 0.5);
+        final y = gy - r * (front ? 0.30 + 0.25 * rnd.nextDouble() : 0.75 + 0.5 * rnd.nextDouble());
+        // Backlit: bright warm rims, darker cores toward the viewer.
+        final lit = front ? const Color(0xFFF3E7D3) : const Color(0xFFE9DCC6);
+        final shade = front ? const Color(0xFF8E8D8C) : const Color(0xFFA9A49C);
+        _groundPaint
+          ..style = PaintingStyle.fill
+          ..shader = ui.Gradient.radial(
+            Offset(x - r * 0.3, y - r * 0.45),
+            r * 1.45,
+            [
+              lit.withValues(alpha: ignite),
+              shade.withValues(alpha: ignite),
+            ],
+            const [0.35, 1.0],
+          );
+        canvas.drawCircle(Offset(x, y), r, _groundPaint);
+      }
+      _groundPaint.shader = null;
+    }
+    if (gy >= size.height + rh) return;
+
+    // Ground.
+    _groundPaint
+      ..style = PaintingStyle.fill
+      ..shader = ui.Gradient.linear(
+        Offset(0, gy),
+        Offset(0, size.height),
+        const [Color(0xFF2B3036), Color(0xFF1F2328)],
+      );
+    canvas.drawRect(
+        Rect.fromLTRB(0, gy, size.width, math.max(gy, size.height)),
+        _groundPaint);
+    _groundPaint
+      ..shader = null
+      ..color = const Color(0xFF1C2127);
+    canvas.drawRect(Rect.fromLTRB(0, gy - 0.6, size.width, gy + 0.6), _groundPaint);
+
+    // Service tower: a thin lattice to the left of the ship.
+    final tw = rh * 0.09;
+    final th = rh * 0.92;
+    final tx = padX - anim.rocketWidth * 0.30 - tw;
+    final top = gy - th;
+    final steel = Paint()
+      ..color = const Color(0xFF1C2127)
+      ..strokeWidth = math.max(1.4, rh * 0.008)
+      ..style = PaintingStyle.stroke;
+    canvas.drawLine(Offset(tx, gy), Offset(tx, top), steel);
+    canvas.drawLine(Offset(tx + tw, gy), Offset(tx + tw, top), steel);
+    final bays = 12;
+    for (var i = 0; i < bays; i++) {
+      final y0 = gy - th * i / bays;
+      final y1 = gy - th * (i + 1) / bays;
+      canvas.drawLine(Offset(tx, y1), Offset(tx + tw, y1), steel);
+      canvas.drawLine(Offset(tx, y0), Offset(tx + tw, y1), steel);
+    }
+    // Swing arms, retracting at ignition.
+    final arm = (anim.rocketWidth * 0.22) * (1 - ignite);
+    if (arm > 1) {
+      for (final f in [0.55, 0.78]) {
+        final y = gy - th * f;
+        canvas.drawLine(Offset(tx + tw, y), Offset(tx + tw + arm, y), steel);
+      }
+    }
+    // Lightning mast on top.
+    canvas.drawLine(Offset(tx + tw / 2, top), Offset(tx + tw / 2, top - th * 0.12), steel);
+
+    // Pad deck.
+    _groundPaint.color = const Color(0xFF1C2127);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(
+            center: Offset(padX, gy + 3), width: anim.rocketWidth * 0.7, height: 6),
+        const Radius.circular(2),
+      ),
+      _groundPaint,
+    );
+  }
+
+  /// Light launch: a hazy sky warming to gold at the horizon.
+  void _paintDaySky(Canvas canvas, Size size) {
+    if (size != _daySkySize) {
+      _daySkySize = size;
+      _daySkyPaint.shader = ui.Gradient.linear(
+        Offset.zero,
+        Offset(0, size.height),
+        const [
+          Color(0xFF6F7C89),
+          Color(0xFFA9AEB0),
+          Color(0xFFD9CDB9),
+          Color(0xFFEBD8B8),
+        ],
+        const [0.0, 0.45, 0.78, 1.0],
+      );
+    }
+    canvas.drawRect(Offset.zero & size, _daySkyPaint);
+
+  }
+
+  /// Light launch: the planet becomes a quiet curve of land with a fine
+  /// horizon line, lit from above.
+  void _drawDayGround(Canvas canvas, double cx, double cy, double r) {
+    final c = Offset(cx, cy);
+    _groundPaint
+      ..style = PaintingStyle.fill
+      ..shader = ui.Gradient.linear(
+        c - Offset(0, r),
+        c + Offset(0, r * 0.2),
+        const [Color(0xFFE4E8EC), Color(0xFFC9D0D7)],
+      );
+    canvas.drawCircle(c, r, _groundPaint);
+    _groundPaint
+      ..shader = null
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2
+      ..color = const Color(0x5918212B);
+    canvas.drawCircle(c, r, _groundPaint);
+  }
+  Size _skySize = Size.zero;
+
+  void _paintSky(Canvas canvas, Size size) {
+    if (size != _skySize) {
+      _skySize = size;
+      _skyPaint.shader = ui.Gradient.linear(
+        Offset.zero,
+        Offset(0, size.height),
+        const [_skyTop, _skyMid, _skyLow],
+        const [0.0, 0.5, 1.0],
+      );
+    }
+    canvas.drawRect(Offset.zero & size, _skyPaint);
+  }
+
+  static const _ink = Color(0xFF1B2631);
+  final Paint _fill = Paint()..style = PaintingStyle.fill;
+  final Paint _line = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round;
+
+  /// Light-mode loaders fade away while the ship is parked for the hub.
+  double get _lightFade => 1 - anim.parkBlend.clamp(0.0, 1.0);
+
+  void _paintLightLoader(Canvas canvas, Size size, double t) {
+    final fade = _lightFade;
+    if (fade <= 0.01) return;
+    switch (ffLightLoader.value) {
+      case FfLightLoader.caption:
+        // Typing lives on the photo-loading screen (FloCaptionTypingLoader);
+        // everywhere else Caption mode is just the plain ground.
+        break;
+      case FfLightLoader.floodlight:
+        _paintFloodlights(canvas, size, t, fade);
+    }
+  }
+
+  // ── Floodlights ──────────────────────────────────────────────────────
+
+  /// Two wide, soft beams from above sweeping slowly across a quiet ground.
+  void _paintFloodlights(Canvas canvas, Size size, double t, double fade) {
+    final rect = Offset.zero & size;
+    // Slightly deeper ground so white light reads.
+    _fill.shader = ui.Gradient.linear(
+      rect.topCenter,
+      rect.bottomCenter,
+      [
+        Color.lerp(const Color(0xFFF2F3F4), const Color(0xFFDDE0E4), fade)!,
+        Color.lerp(const Color(0xFFE9EAEC), const Color(0xFFE6E8EB), fade)!,
+      ],
+    );
+    canvas.drawRect(rect, _fill);
+    _fill.shader = null;
+
+    void beam(double sourceX, double phase) {
+      final src = Offset(sourceX, -size.height * 0.25);
+      final ang = 0.42 * math.sin(t * 0.35 + phase);
+      final dir = Offset(math.sin(ang), math.cos(ang));
+      final len = size.height * 1.6;
+      final spread = 0.2;
+      final l = Offset(math.sin(ang - spread), math.cos(ang - spread)) * len;
+      final r = Offset(math.sin(ang + spread), math.cos(ang + spread)) * len;
+      final cone = Path()
+        ..moveTo(src.dx, src.dy)
+        ..lineTo(src.dx + l.dx, src.dy + l.dy)
+        ..lineTo(src.dx + r.dx, src.dy + r.dy)
+        ..close();
+      _fill
+        ..shader = ui.Gradient.linear(
+          src,
+          src + dir * len,
+          [
+            Color.fromRGBO(255, 255, 255, 0.9 * fade),
+            Color.fromRGBO(255, 255, 255, 0.35 * fade),
+            const Color.fromRGBO(255, 255, 255, 0),
+          ],
+          const [0.0, 0.55, 1.0],
+        )
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 40);
+      canvas.drawPath(cone, _fill);
+      _fill
+        ..shader = null
+        ..maskFilter = null;
+      // Where the beam meets the ground: a soft pool of light.
+      final hitY = size.height * 0.82;
+      final tHit = (hitY - src.dy) / dir.dy;
+      final pool = Offset(src.dx + dir.dx * tHit, hitY);
+      canvas.save();
+      canvas.translate(pool.dx, pool.dy);
+      canvas.scale(1, 0.22);
+      _fill.shader = ui.Gradient.radial(
+        Offset.zero,
+        size.width * 0.18,
+        [
+          Color.fromRGBO(255, 255, 255, 0.7 * fade),
+          const Color.fromRGBO(255, 255, 255, 0),
+        ],
+      );
+      canvas.drawCircle(Offset.zero, size.width * 0.18, _fill);
+      canvas.restore();
+      _fill.shader = null;
+    }
+
+    beam(size.width * 0.22, 0);
+    beam(size.width * 0.78, math.pi * 0.8);
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     final t = anim.t;
     final space = anim.space;
     final speed = anim.speed;
+    final light = ffLightMode.value;
+    if (light && ffLightLoader.value == FfLightLoader.floodlight) {
+      // Light + Floodlights: plain ground and the beams, no ship.
+      _paintSky(canvas, size);
+      _paintLightLoader(canvas, size, t);
+      return;
+    }
+    // Light + Rocket launch: the same launch, by day.
+    if (light) {
+      _paintDaySky(canvas, size);
+      if (anim.dayLaunch < 1) _paintLaunchGround(canvas, size);
+    }
 
     // Earth bottom-left on takeoff, then stars take over.
     // Fully opaque until it slides out of frame (see earthGone in _onTick).
     final earthA = anim.earthGone ? 0.0 : 1.0;
-    if (earthA >= 0.02 && anim.earthR > 0) {
+    if (earthA >= 0.02 && anim.earthR > 0 && light) {
+      _drawDayGround(canvas, anim.earthX, anim.earthY, anim.earthR);
+    } else if (earthA >= 0.02 && anim.earthR > 0) {
       _drawEarth(canvas, anim.earthX, anim.earthY, anim.earthR, earthA);
     }
 
@@ -2182,7 +3150,8 @@ class _EffectsPainter extends CustomPainter {
     _smokePaint.shader = null;
 
     if (anim.launchFlame > 0.01 && anim.rocketVisible && anim.rocketWidth > 0) {
-      _drawLaunchFlame(canvas, anim.nozzle, anim.rocketWidth, anim.launchFlame, t);
+      _drawLaunchFlame(
+          canvas, anim.nozzle, anim.rocketWidth, anim.launchFlame, t);
     }
 
     // Stars come in quickly after lift-off — right into space.
@@ -2196,7 +3165,9 @@ class _EffectsPainter extends CustomPainter {
     );
     // Square the factor so elongation drops fast as soon as we slow down.
     final streakAmt = streakK * streakK;
-    if (starVis > 0.01) {
+    if (light) {
+      // Daytime: just the sun and the ship — no stars, no clouds.
+    } else if (starVis > 0.01) {
       final dim = anim.starDim.clamp(0.15, 1.0);
       for (final s in anim.stars) {
         // Small/far stars twinkle harder; near ones hold steadier.
@@ -2235,8 +3206,8 @@ class _EffectsPainter extends CustomPainter {
       }
     }
 
-    // Hub menu shooting stars — varied speed + brightness.
-    if (anim.shooting.isNotEmpty) {
+    // Hub menu shooting stars — varied speed + brightness (night only).
+    if (anim.shooting.isNotEmpty && !light) {
       for (final s in anim.shooting) {
         final a = _clamp01(s.life) * s.brightness;
         if (a <= 0.02) continue;
@@ -2266,7 +3237,8 @@ class _EffectsPainter extends CustomPainter {
           ..strokeCap = StrokeCap.round;
         canvas.drawLine(head, tail, _starPaint);
         _starPaint.shader = null;
-        _starDotPaint.color = Color.fromRGBO(255, 255, 255, 0.55 * a + 0.35 * headA);
+        _starDotPaint.color =
+            Color.fromRGBO(255, 255, 255, 0.55 * a + 0.35 * headA);
         canvas.drawCircle(head, s.width * 1.15, _starDotPaint);
         _starDotPaint.color = Color.fromRGBO(180, 215, 255, 0.18 * a);
         canvas.drawCircle(mid, s.width * 2.2, _starDotPaint);
@@ -2274,7 +3246,7 @@ class _EffectsPainter extends CustomPainter {
     }
 
     // Soft moon halo (texture itself is a separate Image layer).
-    if (anim.moonEnabled && anim.moonRise > 0.02) {
+    if (anim.moonEnabled && anim.moonRise > 0.02 && !light) {
       final mc = anim.moonCenter();
       final mr = anim.moonDiameter() * 0.5;
       // Faint rim light only — just enough to lift it off the dark sky.
@@ -2296,6 +3268,25 @@ class _EffectsPainter extends CustomPainter {
     // Exhaust: soft-edged smoke, additive fire near the nozzle.
     for (final p in anim.puffs) {
       final c = Offset(p.x, p.y);
+      if (light) {
+        // Vapour trail: white, a touch of cool grey at the edge.
+        final rr = p.r * 1.35;
+        final sa = math.min(1.0, p.life * 0.85);
+        _puffPaint
+          ..blendMode = BlendMode.srcOver
+          ..shader = ui.Gradient.radial(
+            c,
+            rr,
+            [
+              Color.fromRGBO(255, 255, 255, sa),
+              Color.fromRGBO(236, 242, 248, sa * 0.6),
+              const Color.fromRGBO(236, 242, 248, 0),
+            ],
+            const [0.0, 0.5, 1.0],
+          );
+        canvas.drawCircle(c, rr, _puffPaint);
+        continue;
+      }
       if (p.life > 0.8) {
         final heat = _clamp01((p.life - 0.8) / 0.2);
         final g = _lerp(150, 240, p.life).round();
@@ -2335,7 +3326,7 @@ class _EffectsPainter extends CustomPainter {
       ..shader = null
       ..blendMode = BlendMode.srcOver;
 
-    if (anim.rocketVisible && anim.rocketWidth > 0) {
+    if (anim.rocketVisible && anim.rocketWidth > 0 && !light) {
       final glowR = 70 * (anim.rocketWidth / 512) * 4 * anim.glowFlicker;
       final nozzle = anim.nozzle;
       if (_glowShader == null ||
@@ -2378,7 +3369,6 @@ class _EffectsPainter extends CustomPainter {
       _glowPaint.shader = null;
     }
   }
-
 
   void _drawEarth(Canvas canvas, double cx, double cy, double r, double a) {
     final center = Offset(cx, cy);
@@ -2566,10 +3556,10 @@ class _EffectsPainter extends CustomPainter {
       ..color = Color.fromRGBO(120, 128, 140, a)
       ..strokeWidth = math.max(1.0, r * 0.007)
       ..strokeCap = StrokeCap.round;
-    canvas.drawLine(
-        Offset(towerX - tw, -deckH), Offset(towerX - tw, -deckH - towerH), steel);
-    canvas.drawLine(
-        Offset(towerX + tw, -deckH), Offset(towerX + tw, -deckH - towerH), steel);
+    canvas.drawLine(Offset(towerX - tw, -deckH),
+        Offset(towerX - tw, -deckH - towerH), steel);
+    canvas.drawLine(Offset(towerX + tw, -deckH),
+        Offset(towerX + tw, -deckH - towerH), steel);
     for (var i = 0; i < 5; i++) {
       final y0 = -deckH - towerH * i / 5;
       final y1 = -deckH - towerH * (i + 1) / 5;
@@ -2657,4 +3647,26 @@ double _easeOutCubic(double t) {
 double _easeInOut(double t) {
   if (t < 0.5) return 2 * t * t;
   return (1 - math.pow(-2 * t + 2, 2) / 2).toDouble();
+}
+
+
+/// Extends the standing photographer's monopod down to the levelled hull
+/// (art-frame space, 1024×1224).
+class _MonopodFootPainter extends CustomPainter {
+  const _MonopodFootPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 1024, size.height / 1224);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTRB(635, 356, 647, 467),
+        const Radius.circular(3),
+      ),
+      Paint()..color = const Color(0xFF0878E9),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_MonopodFootPainter old) => false;
 }

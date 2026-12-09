@@ -1,10 +1,13 @@
+import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart'
     show FirebaseFirestore, Settings;
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:io';
 import 'package:timezone/data/latest.dart' as tz_data;
 
@@ -27,6 +30,7 @@ import 'widgets/app_auth_shell.dart';
 import 'widgets/click_hand_cursor.dart';
 import 'widgets/top_toast.dart';
 import 'widgets/flo_boot_splash.dart';
+import 'widgets/flo_loading_rocket.dart';
 import 'widgets/preferences_dialog.dart';
 import 'widgets/update_available_dialog.dart';
 import 'gestures/mac_control_click.dart';
@@ -60,6 +64,24 @@ Future<void> main() async {
   // FloLaunchRoot keeps one continuous rocket instance, then fades it after
   // MyApp's first frames (avoids remounting the hero mid-flight).
   // Hold through lift-off + a real starfield cruise before the hub can depart.
+  // Read Light / Dark before the first frame so the splash matches.
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    ffThemeMode.value = FfThemeMode.fromName(prefs.getString('theme_mode'));
+    ffLightLoader.value =
+        FfLightLoader.fromName(prefs.getString('light_loader'));
+    ffLightMode.value = switch (ffThemeMode.value) {
+      FfThemeMode.dark => false,
+      FfThemeMode.light => true,
+      FfThemeMode.system =>
+        WidgetsBinding.instance.platformDispatcher.platformBrightness ==
+            Brightness.light,
+    };
+  } catch (_) {}
+  // Dark boot: keep the rocket off-frame from the very first frame. It used
+  // to start its fly-in, get paused in the corner while the app built, then
+  // carry on — which read as a stutter right as it entered.
+  if (!ffLightMode.value) FloLoadingRocket.entryHeld = true;
   runApp(const FloLaunchRoot());
   final splashStarted = DateTime.now();
 
@@ -74,9 +96,24 @@ Future<void> main() async {
   FloLaunchRoot.setStatus('Opening FloFile…');
 
   const minSplash = Duration(milliseconds: 5000);
-  final splashElapsed = DateTime.now().difference(splashStarted);
-  if (splashElapsed < minSplash) {
-    await Future<void>.delayed(minSplash - splashElapsed);
+  // Hold the splash for its minimum time. Called just before presenting on
+  // the paths that keep the old order.
+  Future<void> holdMinSplash() async {
+    final splashElapsed = DateTime.now().difference(splashStarted);
+    if (splashElapsed < minSplash) {
+      await Future<void>.delayed(minSplash - splashElapsed);
+    }
+  }
+
+  // Signed-in dark launches: build the app now, under the splash, while the
+  // rocket is still off-frame — its first build used to freeze the stars
+  // mid-intro. The hub then keeps the rocket cruising until the same moment
+  // it always left (min splash + 2 s).
+  final mountEarly = AuthService.instance.isSignedIn && !ffLightMode.value;
+  if (!mountEarly) FloLoadingRocket.entryHeld = false;
+  if (mountEarly) {
+    FloLaunchRoot.hubExitNotBefore =
+        splashStarted.add(minSplash + const Duration(milliseconds: 2000));
   }
 
   // Suppress debug output in console
@@ -139,10 +176,23 @@ Future<void> main() async {
   if (executablePath.contains('/Volumes/')) {
     print(
         'WARNING: App is running from a mounted volume. Please copy to Applications first.');
+    FloLoadingRocket.entryHeld = false;
+    FloLaunchRoot.hubExitNotBefore = null;
+    await holdMinSplash();
     FloLaunchRoot.present(const DmgWarningApp());
     return;
   }
 
+  if (mountEarly) {
+    FloLaunchRoot.present(const MyApp());
+    // Let the first build, layout and data load settle, then fly in.
+    await SchedulerBinding.instance.endOfFrame;
+    await SchedulerBinding.instance.endOfFrame;
+    await _waitForCalmFrames();
+    FloLoadingRocket.entryHeld = false;
+    return;
+  }
+  await holdMinSplash();
   FloLaunchRoot.present(const MyApp());
 }
 
@@ -256,10 +306,15 @@ class MyApp extends StatefulWidget {
   State<MyApp> createState() => _MyAppState();
 }
 
-class _MyAppState extends State<MyApp> {
+class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    ffThemeMode.addListener(_syncLightMode);
+    ffLightMode.addListener(_onLightModeChanged);
+    _syncLightMode();
+    _pushWindowAppearance();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final ctx = appNavigatorKey.currentContext;
       if (ctx != null && ctx.mounted) {
@@ -272,7 +327,55 @@ class _MyAppState extends State<MyApp> {
   }
 
   @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    ffThemeMode.removeListener(_syncLightMode);
+    ffLightMode.removeListener(_onLightModeChanged);
+    super.dispose();
+  }
+
+  @override
+  void didChangePlatformBrightness() => _syncLightMode();
+
+  static const _appearanceChannel = MethodChannel('caption_writer/appearance');
+
+  /// Tells the macOS window which mode we're in so its traffic lights and
+  /// title-bar strip match. Older native builds don't have the channel.
+  void _pushWindowAppearance() {
+    if (defaultTargetPlatform != TargetPlatform.macOS) return;
+    _appearanceChannel
+        .invokeMethod<void>('setLight', ffLightMode.value)
+        .catchError((Object _) {});
+  }
+
+  void _syncLightMode() {
+    ffLightMode.value = switch (ffThemeMode.value) {
+      FfThemeMode.dark => false,
+      FfThemeMode.light => true,
+      FfThemeMode.system =>
+        WidgetsBinding.instance.platformDispatcher.platformBrightness ==
+            Brightness.light,
+    };
+  }
+
+  /// Palette colours are static getters, so a theme switch has to rebuild
+  /// every widget, not just the ones that depend on Theme.
+  void _onLightModeChanged() {
+    _pushWindowAppearance();
+    if (!mounted) return;
+    setState(() {});
+    void markAll(Element e) {
+      e.markNeedsBuild();
+      e.visitChildren(markAll);
+    }
+
+    (context as Element).visitChildren(markAll);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final light = ffLightMode.value;
+    final ff = FfTokens.current;
     return Shortcuts(
       shortcuts: const <ShortcutActivator, Intent>{
         SingleActivator(LogicalKeyboardKey.comma, meta: true):
@@ -330,7 +433,7 @@ class _MyAppState extends State<MyApp> {
               // Keep thumb in the reserved gutter; content uses kFloScrollbarGutter.
               minThumbLength: 28,
             ),
-            popupMenuTheme: const PopupMenuThemeData(
+            popupMenuTheme: PopupMenuThemeData(
               color: FfTokens.sessionEl,
               surfaceTintColor: Colors.transparent,
               elevation: 16,
@@ -341,25 +444,25 @@ class _MyAppState extends State<MyApp> {
             ),
           ),
           darkTheme: ThemeData(
-            colorScheme: ColorScheme.dark(
-              primary: FfTokens.dark.accent,
-              onPrimary: FfTokens.dark.inkOnAccent,
-              secondary: FfTokens.dark.accent,
-              onSecondary: FfTokens.dark.inkOnAccent,
-              surface: FfTokens.dark.surface,
-              onSurface: FfTokens.dark.text,
+            colorScheme: (light ? ColorScheme.light : ColorScheme.dark)(
+              primary: ff.accent,
+              onPrimary: ff.inkOnAccent,
+              secondary: ff.accent,
+              onSecondary: ff.inkOnAccent,
+              surface: ff.surface,
+              onSurface: ff.text,
               error: FfTokens.danger,
               onError: FfTokens.inkOnGold,
             ),
-            scaffoldBackgroundColor: FfTokens.dark.bg,
-            canvasColor: FfTokens.dark.bg,
-            cardColor: FfTokens.dark.surface,
+            scaffoldBackgroundColor: ff.bg,
+            canvasColor: ff.bg,
+            cardColor: ff.surface,
             dialogTheme: DialogThemeData(
-              backgroundColor: FfTokens.dark.surface,
+              backgroundColor: ff.surface,
             ),
             snackBarTheme: SnackBarThemeData(
               backgroundColor: FfTokens.nocturneEl.withValues(alpha: 0.72),
-              contentTextStyle: const TextStyle(
+              contentTextStyle: TextStyle(
                 fontFamily: FfTokens.fontFamily,
                 fontSize: 13,
                 fontWeight: FontWeight.w500,
@@ -369,7 +472,7 @@ class _MyAppState extends State<MyApp> {
               elevation: 0,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(10),
-                side: const BorderSide(color: FfTokens.nocturneLn2),
+                side: BorderSide(color: FfTokens.nocturneLn2),
               ),
               actionTextColor: FfTokens.nocturneAc,
               closeIconColor: FfTokens.nocturneT2,
@@ -378,12 +481,12 @@ class _MyAppState extends State<MyApp> {
             fontFamily: FfTokens.fontFamily,
             iconTheme: IconThemeData(
               size: FfIcons.size,
-              color: FfTokens.dark.text,
+              color: ff.text,
             ),
-            textTheme: ThemeData(brightness: Brightness.dark).textTheme.apply(
+            textTheme: ThemeData(brightness: light ? Brightness.light : Brightness.dark).textTheme.apply(
                   fontFamily: FfTokens.fontFamily,
-                  bodyColor: FfTokens.dark.text,
-                  displayColor: FfTokens.dark.text,
+                  bodyColor: ff.text,
+                  displayColor: ff.text,
                 ).copyWith(
                   bodyLarge: const TextStyle(
                     fontFamily: FfTokens.fontFamily,
@@ -398,10 +501,10 @@ class _MyAppState extends State<MyApp> {
                     letterSpacing: 0,
                   ),
                 ),
-            extensions: const <ThemeExtension<dynamic>>[FfTokens.dark],
-            focusColor: FfTokens.dark.accent.withValues(alpha: 0.0),
+            extensions: <ThemeExtension<dynamic>>[ff],
+            focusColor: ff.accent.withValues(alpha: 0.0),
             splashFactory: NoSplash.splashFactory,
-            popupMenuTheme: const PopupMenuThemeData(
+            popupMenuTheme: PopupMenuThemeData(
               color: FfTokens.sessionEl,
               surfaceTintColor: Colors.transparent,
               elevation: 16,
@@ -423,4 +526,30 @@ class _MyAppState extends State<MyApp> {
       ),
     );
   }
+}
+
+
+/// Completes once the UI has drawn a run of smooth frames in a row (or after
+/// a cap), so the rocket never flies in on top of leftover startup work.
+Future<void> _waitForCalmFrames() {
+  const need = 18; // ~0.3 s of smooth frames
+  const cap = Duration(milliseconds: 2500);
+  final done = Completer<void>();
+  final sw = Stopwatch()..start();
+  var calm = 0;
+  Duration? last;
+  void tick(Duration now) {
+    if (done.isCompleted) return;
+    final gap = last == null ? Duration.zero : now - last!;
+    last = now;
+    calm = gap.inMicroseconds > 24000 ? 0 : calm + 1;
+    if (calm >= need || sw.elapsed >= cap) {
+      done.complete();
+      return;
+    }
+    SchedulerBinding.instance.scheduleFrameCallback(tick);
+  }
+
+  SchedulerBinding.instance.scheduleFrameCallback(tick);
+  return done.future;
 }

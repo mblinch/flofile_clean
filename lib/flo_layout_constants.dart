@@ -113,7 +113,7 @@ const Color kFloTealMid = Color(0xFF6A6E73); // --color-text-muted approx
 const Color kFloTealSelectedFill = Color(0xFF20313C);
 
 /// Submenu strip beside verb options (RBI, reactions, base, etc.) (--color-surface).
-const Color kFloTealSubmenuFill = Color(0xFF1E242A);
+const Color kFloTealSubmenuFill = Color(0xFF1A232D);
 
 /// Flat Nocturne fills — gradients kept as API but resolve to solid accent / soft.
 const LinearGradient kFloTealGradientHorizontal = LinearGradient(
@@ -133,14 +133,14 @@ const LinearGradient kFloTealGradientHorizontalLight = LinearGradient(
 const LinearGradient kFloTealGradientHorizontalHeader = LinearGradient(
   begin: Alignment.centerLeft,
   end: Alignment.centerRight,
-  colors: [Color(0xFF2A3035), Color(0xFF2A3035)],
+  colors: [Color(0xFF26313D), Color(0xFF26313D)],
 );
 
 /// Idle category rows in Keyboard Fire (--color-elevated).
 const LinearGradient kFloCategoryRowGradient = LinearGradient(
   begin: Alignment.centerLeft,
   end: Alignment.centerRight,
-  colors: [Color(0xFF181D22), Color(0xFF181D22)],
+  colors: [Color(0xFF161C25), Color(0xFF161C25)],
 );
 
 const LinearGradient kFloTealGradientVertical = LinearGradient(

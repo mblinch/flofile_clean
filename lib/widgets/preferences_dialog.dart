@@ -10,10 +10,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../screens/caption_v2/caption_v2_flag.dart';
 import '../services/admin_service.dart';
+import '../services/auth_service.dart';
+import '../services/usage_analytics_service.dart';
+import 'my_usage_data_view.dart';
 import '../services/camera_serial_service.dart';
 import '../services/crash_reporting_service.dart';
 import '../services/burst_detection_sound.dart';
 import '../services/ftp_complete_sound.dart';
+import '../theme/ff_backdrop.dart';
 import '../services/preferences_service.dart';
 import '../services/bluetooth_remote/bluetooth_remote_host.dart';
 import '../theme/ff_tokens.dart';
@@ -24,6 +28,7 @@ import 'camera_serial_dialog.dart';
 import 'app_styled_dialogs.dart';
 import 'caption_layout_builder_dialog.dart';
 import 'ftp_settings_panel.dart';
+import 'ff_glass_window.dart';
 import 'file_rename_dialog.dart';
 import 'personal_verb_editor.dart';
 import 'preferences_shared.dart';
@@ -79,8 +84,12 @@ class PreferencesDialog extends StatefulWidget {
 
 enum _PrefsCategory {
   account,
-  application,
+  general,
+  appearance,
+  workflow,
   sounds,
+  remote,
+  advanced,
   ftp,
   verbs,
   caption,
@@ -102,7 +111,7 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
 
   /// On phone: false = category list, true = selected category content.
   late bool _mobileInCategory;
-  Offset _dialogOffset = Offset.zero;
+  bool _saving = false;
 
   FfTokens get _t => Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
 
@@ -112,10 +121,18 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
     switch (c) {
       case _PrefsCategory.account:
         return 'Account';
-      case _PrefsCategory.application:
-        return 'Application';
+      case _PrefsCategory.general:
+        return 'General';
+      case _PrefsCategory.appearance:
+        return 'Appearance';
+      case _PrefsCategory.workflow:
+        return 'Workflow';
       case _PrefsCategory.sounds:
         return 'Sounds';
+      case _PrefsCategory.remote:
+        return 'Remote';
+      case _PrefsCategory.advanced:
+        return 'Advanced';
       case _PrefsCategory.ftp:
         return 'FTP';
       case _PrefsCategory.verbs:
@@ -129,10 +146,18 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
     switch (c) {
       case _PrefsCategory.account:
         return PhosphorIconsRegular.userCircle;
-      case _PrefsCategory.application:
+      case _PrefsCategory.general:
         return PhosphorIconsRegular.slidersHorizontal;
+      case _PrefsCategory.appearance:
+        return PhosphorIconsRegular.palette;
+      case _PrefsCategory.workflow:
+        return PhosphorIconsRegular.flowArrow;
       case _PrefsCategory.sounds:
         return PhosphorIconsRegular.speakerHigh;
+      case _PrefsCategory.remote:
+        return PhosphorIconsRegular.bluetooth;
+      case _PrefsCategory.advanced:
+        return PhosphorIconsRegular.wrench;
       case _PrefsCategory.ftp:
         return PhosphorIconsRegular.cloudArrowUp;
       case _PrefsCategory.verbs:
@@ -141,6 +166,31 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
         return PhosphorIconsRegular.textAa;
     }
   }
+
+  /// Bluetooth remote hosting only exists on desktop.
+  bool get _showBluetoothHost =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.macOS ||
+          defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.linux);
+
+  /// Categories in sidebar order, grouped: account · app settings · editors.
+  List<List<_PrefsCategory>> get _categoryGroups => [
+        const [_PrefsCategory.account],
+        [
+          _PrefsCategory.general,
+          _PrefsCategory.appearance,
+          _PrefsCategory.workflow,
+          _PrefsCategory.sounds,
+          if (_showBluetoothHost) _PrefsCategory.remote,
+          _PrefsCategory.advanced,
+        ],
+        const [
+          _PrefsCategory.ftp,
+          _PrefsCategory.verbs,
+          _PrefsCategory.caption,
+        ],
+      ];
 
   @override
   void initState() {
@@ -154,7 +204,7 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
     } else if (widget.openCaption) {
       _selectedCategory = _PrefsCategory.caption;
     } else {
-      _selectedCategory = _PrefsCategory.application;
+      _selectedCategory = _PrefsCategory.general;
     }
     _mobileInCategory = widget.openVerbs ||
         widget.openAccount ||
@@ -222,34 +272,6 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
       final sport = _currentPreferences?['currentSport']?.toString();
       _sportForDefault = (sport == null || sport.isEmpty) ? '' : sport;
     });
-  }
-
-  InputDecoration _fieldDecoration({String? hintText}) {
-    final radius = BorderRadius.circular(8);
-    return InputDecoration(
-      isDense: true,
-      filled: true,
-      fillColor: _t.sunken,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      hintText: hintText,
-      hintStyle: TextStyle(fontSize: 11, color: _t.textTertiary),
-      border: OutlineInputBorder(
-        borderRadius: radius,
-        borderSide: BorderSide.none,
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: radius,
-        borderSide: BorderSide.none,
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: radius,
-        borderSide: BorderSide(color: _t.accent),
-      ),
-      disabledBorder: OutlineInputBorder(
-        borderRadius: radius,
-        borderSide: BorderSide.none,
-      ),
-    );
   }
 
   Future<void> _leaveOrPop() async {
@@ -325,7 +347,7 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
             SizedBox(
               height: 52,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(4, 0, 8, 0),
+                padding: const EdgeInsets.symmetric(horizontal: 4),
                 child: Row(
                   children: [
                     IconButton(
@@ -364,8 +386,8 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
                         onPressed: () => unawaited(_leaveOrPop()),
                         icon: Icon(
                           PhosphorIconsRegular.x,
-                          color: _t.textSecondary,
-                          size: 18,
+                          color: _t.text,
+                          size: 20,
                         ),
                       ),
                   ],
@@ -385,6 +407,12 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
                       ? _buildPhoneCategoryBody()
                       : _buildPhoneCategoryList(),
             ),
+            if (!_isLoading) ...[
+              Divider(height: 1, thickness: 1, color: _t.divider),
+              _buildSaveFooter(
+                padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
+              ),
+            ],
             SizedBox(height: pad.bottom),
           ],
         ),
@@ -393,7 +421,7 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
   }
 
   Widget _buildPhoneCategoryList() {
-    const cats = _PrefsCategory.values;
+    final cats = [for (final g in _categoryGroups) ...g];
     return ListView.separated(
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
       itemCount: cats.length,
@@ -453,7 +481,7 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
       case _PrefsCategory.ftp:
         return Padding(
           padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-          child: _buildFtpContent(fill: true),
+          child: _buildFtpContent(),
         );
       default:
         return SingleChildScrollView(
@@ -463,147 +491,112 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
     }
   }
 
+  /// Commits anything not yet on disk (FTP form, caption template) and
+  /// closes. Every other setting already saves the moment it changes.
+  Future<void> _saveAndClose() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      final ftp = _ftpPanelKey.currentState;
+      if (ftp != null && ftp.hasUnsavedChanges) {
+        final ok = await ftp.save();
+        if (!ok) return; // keep the window open so the error stays visible
+      }
+      await _captionEditorKey.currentState?.persistEmbeddedEdits();
+      if (!mounted) return;
+      Navigator.of(context).pop();
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Widget _buildSaveFooter({
+    EdgeInsets padding = const EdgeInsets.fromLTRB(16, 10, 14, 10),
+  }) {
+    return GlassWindowSaveFooter(
+      note: 'Most settings save as you change them.',
+      saving: _saving,
+      padding: padding,
+      onSave: () => unawaited(_saveAndClose()),
+    );
+  }
+
   Widget _buildDesktopShell() {
     const sidebarWidth = 168.0;
     final size = MediaQuery.sizeOf(context);
-    final width = math.min(1400.0, size.width * 0.94);
-    final height = math.min(720.0, size.height * 0.90);
 
-    return Dialog(
-      backgroundColor: Colors.transparent,
-      insetPadding: const EdgeInsets.all(20),
-      child: Transform.translate(
-        offset: _dialogOffset,
-        child: Container(
-          width: width,
-          height: height,
-          decoration: BoxDecoration(
-            color: _t.bg,
-            borderRadius: BorderRadius.circular(FfTokens.radiusCard),
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(FfTokens.radiusCard),
-            child: Column(
+    return FfGlassWindow(
+      title: 'Preferences',
+      subtitle: _isLoading ? null : _categoryLabel(_selectedCategory),
+      icon: PhosphorIconsRegular.gearSix,
+      initialSize: Size(
+        math.min(1400.0, size.width * 0.94),
+        math.min(720.0, size.height * 0.90),
+      ),
+      onClose: () => unawaited(_leaveOrPop()),
+      footer: _isLoading ? null : _buildSaveFooter(),
+      child: _isLoading
+          ? Center(
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: _t.accent,
+              ),
+            )
+          : Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Container(
-                  width: double.infinity,
-                  height: 44,
-                  padding: const EdgeInsets.fromLTRB(16, 0, 8, 0),
-                  alignment: Alignment.centerLeft,
-                  child: Row(
+                  width: sidebarWidth,
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.14),
+                    border: Border(
+                      right: BorderSide(
+                        color: Colors.white.withValues(alpha: 0.06),
+                      ),
+                    ),
+                  ),
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
                     children: [
-                      Expanded(
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onPanUpdate: (details) {
-                            setState(() => _dialogOffset += details.delta);
-                          },
-                          child: MouseRegion(
-                            cursor: SystemMouseCursors.grab,
-                            child: Text(
-                              'PREFERENCES',
-                              style:
-                                  FfTokens.panelLabel(color: _t.textTertiary),
+                      for (final (i, group) in _categoryGroups.indexed) ...[
+                        if (i > 0)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                            child: Divider(
+                              height: 1,
+                              thickness: 1,
+                              color: _t.divider,
                             ),
                           ),
-                        ),
-                      ),
-                      Material(
-                        color: Colors.transparent,
-                        child: InkWell(
-                          onTap: () => unawaited(_leaveOrPop()),
-                          borderRadius: BorderRadius.circular(8),
-                          hoverColor: _t.hover,
-                          child: SizedBox(
-                            width: 28,
-                            height: 28,
-                            child: Icon(
-                              PhosphorIconsRegular.x,
-                              size: 16,
-                              color: _t.textSecondary,
-                            ),
+                        for (final cat in group)
+                          _buildSidebarTile(
+                            cat,
+                            _categoryLabel(cat),
+                            _categoryIcon(cat),
                           ),
-                        ),
-                      ),
+                      ],
                     ],
                   ),
                 ),
                 Expanded(
-                  child: _isLoading
-                      ? Center(
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: _t.accent,
-                          ),
-                        )
-                      : Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Container(
-                              width: sidebarWidth,
-                              color: _t.surface,
-                              child: ListView(
-                                padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
-                                children: [
-                                  for (final cat in _PrefsCategory.values)
-                                    _buildSidebarTile(
-                                      cat,
-                                      _categoryLabel(cat),
-                                      _categoryIcon(cat),
-                                    ),
-                                ],
-                              ),
-                            ),
-                            Expanded(
-                              child: DecoratedBox(
-                                decoration: const BoxDecoration(),
-                                child: _selectedCategory == _PrefsCategory.verbs
-                                    ? Padding(
-                                        padding: const EdgeInsets.fromLTRB(
-                                          16,
-                                          12,
-                                          16,
-                                          12,
-                                        ),
-                                        child: _buildVerbsContent(),
-                                      )
-                                    : _selectedCategory ==
-                                            _PrefsCategory.caption
-                                        ? _buildCaptionContent()
-                                        : _selectedCategory ==
-                                                _PrefsCategory.ftp
-                                            ? Padding(
-                                                padding:
-                                                    const EdgeInsets.fromLTRB(
-                                                  0,
-                                                  0,
-                                                  0,
-                                                  0,
-                                                ),
-                                                child: _buildFtpContent(
-                                                  fill: true,
-                                                ),
-                                              )
-                                            : SingleChildScrollView(
-                                                padding:
-                                                    const EdgeInsets.fromLTRB(
-                                                  32,
-                                                  26,
-                                                  32,
-                                                  32,
-                                                ),
-                                                child: _buildCategoryContent(),
-                                              ),
-                              ),
-                            ),
-                          ],
-                        ),
+                  child: switch (_selectedCategory) {
+                    _PrefsCategory.verbs => Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                        child: _buildVerbsContent(),
+                      ),
+                    _PrefsCategory.caption => _buildCaptionContent(),
+                    _PrefsCategory.ftp => _buildFtpContent(),
+                    _ => SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(32, 26, 32, 32),
+                        child: _buildCategoryContent(),
+                      ),
+                  },
                 ),
               ],
             ),
-          ),
-        ),
-      ),
     );
   }
 
@@ -662,12 +655,19 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
     switch (_selectedCategory) {
       case _PrefsCategory.account:
         return _buildAccountSection();
-      case _PrefsCategory.application:
-        return _buildApplicationContent();
+      case _PrefsCategory.general:
+        return _buildGeneralContent();
+      case _PrefsCategory.appearance:
+        return _buildAppearanceContent();
+      case _PrefsCategory.workflow:
+        return _buildWorkflowContent();
       case _PrefsCategory.sounds:
         return _buildSoundsContent();
+      case _PrefsCategory.remote:
+        return _buildRemoteContent();
+      case _PrefsCategory.advanced:
+        return _buildAdvancedContent();
       case _PrefsCategory.ftp:
-        return _buildFtpContent();
       case _PrefsCategory.verbs:
       case _PrefsCategory.caption:
         return const SizedBox.shrink();
@@ -681,9 +681,9 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
     final soundPath =
         _currentPreferences?['ftpCompleteSoundPath']?.toString().trim();
     final hasCustomPath = soundPath != null && soundPath.isNotEmpty;
-    final customFileExists = hasCustomPath && File(soundPath!).existsSync();
+    final customFileExists = hasCustomPath && File(soundPath).existsSync();
     final ftpSoundName =
-        hasCustomPath ? _basename(soundPath!) : 'Built-in chime';
+        hasCustomPath ? _basename(soundPath) : 'Built-in chime';
     final ftpSoundSubtitle = !hasCustomPath
         ? null
         : customFileExists
@@ -696,24 +696,10 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          'Sounds',
-          style: TextStyle(
-            fontFamily: FfTokens.fontFamily,
-            fontSize: 20,
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.2,
-            color: _t.text,
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          'Chimes for things that happen while you\'re looking at the photo.',
-          style: TextStyle(
-            fontFamily: FfTokens.fontFamily,
-            fontSize: 12.5,
-            color: _t.textSecondary,
-          ),
+        const PreferencesPageHeader(
+          title: 'Sounds',
+          description:
+              'Chimes for things that happen while you\'re looking at the photo.',
         ),
         const SizedBox(height: 26),
         _buildPrefSection(
@@ -852,41 +838,17 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
     );
   }
 
-  Widget _buildApplicationContent() {
-    final ftpMode = _currentPreferences?['ftpModeEnabled'] != false;
-    final bluetoothRemoteHost =
-        _currentPreferences?['bluetoothRemoteHostEnabled'] == true;
-    // Default on when unset (matches PreferencesService getter).
-    final bigPictureOnRemoteConnect =
-        _currentPreferences?['bigPictureOnRemoteConnect'] != false;
-    final serialBylines = _currentPreferences?['serialNumberBylines'] == true;
-    final burstOn = _currentPreferences?['burstDetectionEnabled'] == true;
-    final jerseyOcr = _currentPreferences?['jerseyOcrEnabled'] == true;
-    final firebarOn = _currentPreferences?['hideFirebar'] != true;
-    final plainBackgrounds = _currentPreferences?['plainBackgrounds'] == true;
-    final sendCrashReports = _currentPreferences?['sendCrashReports'] != false;
-    final showBluetoothHost = !kIsWeb &&
-        (defaultTargetPlatform == TargetPlatform.macOS ||
-            defaultTargetPlatform == TargetPlatform.windows ||
-            defaultTargetPlatform == TargetPlatform.linux);
-    final showJerseyOcr = defaultTargetPlatform == TargetPlatform.macOS;
+  Widget _buildGeneralContent() {
     final resolutionThreshold =
         _currentPreferences?['resolutionWarningThreshold'] as int? ?? 3000;
     final resolutionEnabled = resolutionThreshold > 0;
-    final fileRenamingEnabled =
-        _currentPreferences?['fileRenamingEnabled'] != false;
-    final showKeywords = _currentPreferences?['showKeywordsField'] == true;
-    final showPersonality =
-        _currentPreferences?['showPersonalityField'] != false;
-    final photoshopPath =
-        _currentPreferences?['photoshopPath']?.toString().trim() ?? '';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         PreferencesPageHeader(
-          title: 'Application',
-          description: 'How FloFile behaves while you caption, save and send.',
+          title: 'General',
+          description: 'Defaults for new sessions and saved photos.',
           trailing: AppcastUpdateService.shouldUseDartChecker
               ? _PrefButton(
                   label: 'Check for updates…',
@@ -944,9 +906,240 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
             ],
           ),
         ),
+      ],
+    );
+  }
+
+  Widget _buildAppearanceContent() {
+    final backgroundStyle = FfBackdropStyle.fromName(
+        _currentPreferences?['backgroundStyle'] as String?);
+    final themeMode =
+        FfThemeMode.fromName(_currentPreferences?['themeMode'] as String?);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const PreferencesPageHeader(
+          title: 'Appearance',
+          description: 'The look of FloFile.',
+        ),
         const SizedBox(height: 26),
         _buildPrefSection(
-          label: 'Workflow',
+          label: 'Theme',
+          child: _buildPrefCard(
+            rows: [
+              _buildPrefRow(
+                icon: PhosphorIconsRegular.circleHalf,
+                title: 'Mode',
+                description: !kLightModeAvailable
+                    ? 'Dark everywhere. Light mode is coming soon.'
+                    : switch (themeMode) {
+                        FfThemeMode.dark => 'Dark everywhere.',
+                        FfThemeMode.light =>
+                          'Light everywhere. Some screens are still being converted.',
+                        FfThemeMode.system => 'Follows your Mac\'s appearance.',
+                      },
+                trailing: _buildThemeModePicker(themeMode),
+              ),
+              _buildPrefRow(
+                icon: PhosphorIconsRegular.paintBucket,
+                title: 'Background style',
+                description: switch (backgroundStyle) {
+                  FfBackdropStyle.noir =>
+                    'Dark, washed with each view\'s colour.',
+                  FfBackdropStyle.plain => 'Neutral dark behind every view.',
+                },
+                trailing: _buildBackgroundStyleDropdown(backgroundStyle),
+              ),
+              if (kLightModeAvailable)
+                _buildPrefRow(
+                  icon: PhosphorIconsRegular.spinner,
+                  title: 'Loading animation',
+                  description:
+                      'Light mode only. Rocket launch types a caption while photos load.',
+                  trailing: _buildLightLoaderDropdown(),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Dark / Light / System segmented picker.
+  Widget _buildThemeModePicker(FfThemeMode current) {
+    Widget soon(String label) => Semantics(
+          label: '$label theme, coming soon',
+          child: Tooltip(
+            message: 'Coming soon',
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontFamily: FfTokens.fontFamily,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                      color: _t.textSecondary.withValues(alpha: 0.5),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(color: FfTokens.flatEdge),
+                    ),
+                    child: Text(
+                      'SOON',
+                      style: TextStyle(
+                        fontFamily: FfTokens.fontFamily,
+                        fontSize: 9,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.6,
+                        color: _t.textSecondary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+
+    Widget seg(FfThemeMode mode, String label) {
+      if (!kLightModeAvailable && mode != FfThemeMode.dark) return soon(label);
+      final selected = mode == current;
+      return MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () async {
+            setState(() {
+              final next = Map<String, dynamic>.from(_currentPreferences ?? {});
+              next['themeMode'] = mode.name;
+              _currentPreferences = next;
+            });
+            await _preferencesService.saveThemeMode(mode);
+          },
+          child: Semantics(
+            button: true,
+            selected: selected,
+            label: '$label theme',
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: selected ? _t.surface : Colors.transparent,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(
+                  color: selected ? FfTokens.flatEdge : Colors.transparent,
+                ),
+              ),
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: 12.5,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: selected ? _t.text : _t.textSecondary,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: FfTokens.flatFill,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: FfTokens.flatEdge),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          seg(FfThemeMode.dark, 'Dark'),
+          seg(FfThemeMode.light, 'Light'),
+          if (kLightModeAvailable) seg(FfThemeMode.system, 'System'),
+        ],
+      ),
+    );
+  }
+
+  /// Personality / Keywords visibility, shown on the Caption tab.
+  Widget _buildCaptionFieldsSection() {
+    final showKeywords = _currentPreferences?['showKeywordsField'] == true;
+    final showPersonality =
+        _currentPreferences?['showPersonalityField'] != false;
+    return _buildPrefSection(
+      label: 'Caption fields',
+      child: _buildPrefCard(
+        rows: [
+          _buildPrefRow(
+            icon: PhosphorIconsRegular.user,
+            title: 'Personality',
+            description: 'Shown in a column beside the main caption.',
+            isOn: showPersonality,
+            onTap: () => unawaited(_saveCaptionFieldVisibility(
+              isPersonality: true,
+              value: !showPersonality,
+            )),
+            trailing: _PrefsToggle(
+              value: showPersonality,
+              onChanged: (on) => unawaited(_saveCaptionFieldVisibility(
+                isPersonality: true,
+                value: on,
+              )),
+            ),
+          ),
+          _buildPrefRow(
+            icon: PhosphorIconsRegular.tag,
+            title: 'Keywords',
+            description: 'Shown after Personality.',
+            isOn: showKeywords,
+            onTap: () => unawaited(_saveCaptionFieldVisibility(
+              isPersonality: false,
+              value: !showKeywords,
+            )),
+            trailing: _PrefsToggle(
+              value: showKeywords,
+              onChanged: (on) => unawaited(_saveCaptionFieldVisibility(
+                isPersonality: false,
+                value: on,
+              )),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWorkflowContent() {
+    final ftpMode = _currentPreferences?['ftpModeEnabled'] != false;
+    final serialBylines = _currentPreferences?['serialNumberBylines'] == true;
+    final burstOn = _currentPreferences?['burstDetectionEnabled'] == true;
+    final jerseyOcr = _currentPreferences?['jerseyOcrEnabled'] == true;
+    final firebarOn = _currentPreferences?['hideFirebar'] != true;
+    final showJerseyOcr = defaultTargetPlatform == TargetPlatform.macOS;
+    final fileRenamingEnabled =
+        _currentPreferences?['fileRenamingEnabled'] != false;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const PreferencesPageHeader(
+          title: 'Workflow',
+          description: 'How FloFile behaves while you caption, save and send.',
+        ),
+        const SizedBox(height: 26),
+        _buildPrefSection(
+          label: 'Save & send',
           child: _buildPrefCard(
             rows: [
               _buildPrefRow(
@@ -1002,6 +1195,42 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
                 ),
               ),
               _buildPrefRow(
+                icon: PhosphorIconsRegular.camera,
+                title: 'Serial number bylines',
+                description:
+                    'Pick the byline from the camera\'s serial number.',
+                isOn: serialBylines,
+                onTap: () => unawaited(_setApplicationPref(
+                  'serialNumberBylines',
+                  !serialBylines,
+                  _preferencesService.saveSerialNumberBylines,
+                )),
+                trailing: _buildWorkflowEditControls(
+                  buttonLabel: 'Edit list',
+                  buttonIcon: PhosphorIconsRegular.pencilSimple,
+                  enabled: serialBylines,
+                  onPressed: serialBylines
+                      ? () => unawaited(_editSerialNumberBylines())
+                      : null,
+                  toggle: _PrefsToggle(
+                    value: serialBylines,
+                    onChanged: (_) => unawaited(_setApplicationPref(
+                      'serialNumberBylines',
+                      !serialBylines,
+                      _preferencesService.saveSerialNumberBylines,
+                    )),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 26),
+        _buildPrefSection(
+          label: 'Assists',
+          child: _buildPrefCard(
+            rows: [
+              _buildPrefRow(
                 icon: PhosphorIconsRegular.stack,
                 title: 'Burst detection',
                 description:
@@ -1043,34 +1272,6 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
                   ),
                 ),
               _buildPrefRow(
-                icon: PhosphorIconsRegular.camera,
-                title: 'Serial number bylines',
-                description:
-                    'Pick the byline from the camera\'s serial number.',
-                isOn: serialBylines,
-                onTap: () => unawaited(_setApplicationPref(
-                  'serialNumberBylines',
-                  !serialBylines,
-                  _preferencesService.saveSerialNumberBylines,
-                )),
-                trailing: _buildWorkflowEditControls(
-                  buttonLabel: 'Edit list',
-                  buttonIcon: PhosphorIconsRegular.pencilSimple,
-                  enabled: serialBylines,
-                  onPressed: serialBylines
-                      ? () => unawaited(_editSerialNumberBylines())
-                      : null,
-                  toggle: _PrefsToggle(
-                    value: serialBylines,
-                    onChanged: (_) => unawaited(_setApplicationPref(
-                      'serialNumberBylines',
-                      !serialBylines,
-                      _preferencesService.saveSerialNumberBylines,
-                    )),
-                  ),
-                ),
-              ),
-              _buildPrefRow(
                 icon: PhosphorIconsRegular.lightning,
                 title: 'Firebar',
                 description: 'Type-to-caption bar (⌘K).',
@@ -1092,59 +1293,49 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
             ],
           ),
         ),
+      ],
+    );
+  }
+
+  Widget _buildRemoteContent() {
+    final bluetoothRemoteHost =
+        _currentPreferences?['bluetoothRemoteHostEnabled'] == true;
+    // Default on when unset (matches PreferencesService getter).
+    final bigPictureOnRemoteConnect =
+        _currentPreferences?['bigPictureOnRemoteConnect'] != false;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const PreferencesPageHeader(
+          title: 'Remote',
+          description: 'Drive FloFile from your phone over Bluetooth.',
+        ),
         const SizedBox(height: 26),
         _buildPrefSection(
-          label: 'Caption fields',
-          child: _buildPrefCard(
-            rows: [
-              _buildPrefRow(
-                icon: PhosphorIconsRegular.user,
-                title: 'Personality',
-                description: 'Shown in a column beside the main caption.',
-                isOn: showPersonality,
-                onTap: () => unawaited(_saveCaptionFieldVisibility(
-                  isPersonality: true,
-                  value: !showPersonality,
-                )),
-                trailing: _PrefsToggle(
-                  value: showPersonality,
-                  onChanged: (on) => unawaited(_saveCaptionFieldVisibility(
-                    isPersonality: true,
-                    value: on,
-                  )),
-                ),
-              ),
-              _buildPrefRow(
-                icon: PhosphorIconsRegular.tag,
-                title: 'Keywords',
-                description:
-                    'Shown after Personality. Caption structure is edited under Caption.',
-                isOn: showKeywords,
-                onTap: () => unawaited(_saveCaptionFieldVisibility(
-                  isPersonality: false,
-                  value: !showKeywords,
-                )),
-                trailing: _PrefsToggle(
-                  value: showKeywords,
-                  onChanged: (on) => unawaited(_saveCaptionFieldVisibility(
-                    isPersonality: false,
-                    value: on,
-                  )),
-                ),
-              ),
-            ],
+          label: 'Bluetooth remote',
+          child: _buildBluetoothRemoteCard(
+            enabled: bluetoothRemoteHost,
+            bigPictureOnRemoteConnect: bigPictureOnRemoteConnect,
           ),
         ),
-        if (showBluetoothHost) ...[
-          const SizedBox(height: 26),
-          _buildPrefSection(
-            label: 'Bluetooth remote',
-            child: _buildBluetoothRemoteCard(
-              enabled: bluetoothRemoteHost,
-              bigPictureOnRemoteConnect: bigPictureOnRemoteConnect,
-            ),
-          ),
-        ],
+      ],
+    );
+  }
+
+  Widget _buildAdvancedContent() {
+    final sendCrashReports = _currentPreferences?['sendCrashReports'] != false;
+    final shareUsageStats = _currentPreferences?['shareUsageStats'] != false;
+    final photoshopPath =
+        _currentPreferences?['photoshopPath']?.toString().trim() ?? '';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const PreferencesPageHeader(
+          title: 'Advanced',
+          description: 'Other apps, diagnostics and support.',
+        ),
         const SizedBox(height: 26),
         _buildPrefSection(
           label: 'Integrations',
@@ -1169,53 +1360,6 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
             ],
           ),
         ),
-        if (_isAdmin) ...[
-          const SizedBox(height: 26),
-          _buildPrefSection(
-            label: 'Admin',
-            badge: 'Admin only',
-            child: _buildPrefCard(
-              rows: [
-                _buildPrefRow(
-                  icon: PhosphorIconsRegular.baseball,
-                  title: 'MLB inning timezone',
-                  description:
-                      'EXIF time is read as local time in this zone, then matched to MLB play-by-play.',
-                  trailing: _buildMlbTimezoneField(),
-                ),
-              ],
-            ),
-          ),
-        ],
-        const SizedBox(height: 26),
-        _buildPrefSection(
-          label: 'Appearance',
-          child: _buildPrefCard(
-            rows: [
-              _buildPrefRow(
-                icon: PhosphorIconsRegular.paintBucket,
-                title: 'Plain backgrounds',
-                description: plainBackgrounds
-                    ? 'Neutral dark behind every view.'
-                    : 'Turn on to drop the coloured glow behind each view.',
-                isOn: plainBackgrounds,
-                onTap: () => unawaited(_setApplicationPref(
-                  'plainBackgrounds',
-                  !plainBackgrounds,
-                  _preferencesService.savePlainBackgrounds,
-                )),
-                trailing: _PrefsToggle(
-                  value: plainBackgrounds,
-                  onChanged: (_) => unawaited(_setApplicationPref(
-                    'plainBackgrounds',
-                    !plainBackgrounds,
-                    _preferencesService.savePlainBackgrounds,
-                  )),
-                ),
-              ),
-            ],
-          ),
-        ),
         const SizedBox(height: 26),
         _buildPrefSection(
           label: 'Privacy & support',
@@ -1234,6 +1378,30 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
                 ),
               ),
               _buildPrefRow(
+                icon: PhosphorIconsRegular.chartBar,
+                title: 'Share usage stats',
+                description:
+                    'Anonymous counts of sessions, captions and FTP sends. Never who you are.',
+                isOn: shareUsageStats,
+                onTap: () => unawaited(_toggleUsageStats(shareUsageStats)),
+                trailing: _PrefsToggle(
+                  value: shareUsageStats,
+                  onChanged: (_) =>
+                      unawaited(_toggleUsageStats(shareUsageStats)),
+                ),
+              ),
+              _buildPrefRow(
+                icon: PhosphorIconsRegular.eye,
+                title: 'Your usage data',
+                description:
+                    'See exactly what this device has sent, or delete it.',
+                trailing: _PrefButton(
+                  label: 'View…',
+                  onPressed: () =>
+                      unawaited(MyUsageDataView.showDialogFor(context)),
+                ),
+              ),
+              _buildPrefRow(
                 icon: PhosphorIconsRegular.chatCircleText,
                 title: 'Report a problem',
                 description: 'Send logs and a note to support.',
@@ -1249,6 +1417,24 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
             ],
           ),
         ),
+        if (_isAdmin) ...[
+          const SizedBox(height: 26),
+          _buildPrefSection(
+            label: 'Admin',
+            badge: 'Admin only',
+            child: _buildPrefCard(
+              rows: [
+                _buildPrefRow(
+                  icon: PhosphorIconsRegular.baseball,
+                  title: 'MLB inning timezone',
+                  description:
+                      'EXIF time is read as local time in this zone, then matched to MLB play-by-play.',
+                  trailing: _buildMlbTimezoneField(),
+                ),
+              ],
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -1364,6 +1550,21 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
     await CrashReportingService.setEnabled(next);
   }
 
+  Future<void> _toggleUsageStats(bool currentValue) async {
+    final next = !currentValue;
+    await _setApplicationPref(
+      'shareUsageStats',
+      next,
+      _preferencesService.saveShareUsageStats,
+    );
+    final user = AuthService.instance.currentUser;
+    if (next && user != null && AuthService.instance.isSignedIn) {
+      await UsageAnalyticsService.instance.start(user);
+    } else if (!next) {
+      await UsageAnalyticsService.instance.stop();
+    }
+  }
+
   Future<void> _browsePhotoshopPath() async {
     final path = await NativeFilePicker.pickApplication();
     if (path == null || path.isEmpty || !mounted) {
@@ -1437,6 +1638,68 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
             }
             await _loadCurrentPreferences();
           } catch (_) {}
+        },
+      ),
+    );
+  }
+
+  static const _backgroundStyleLabels = {
+    FfBackdropStyle.noir: 'Colour theme',
+    FfBackdropStyle.plain: 'Plain',
+  };
+
+  Widget _buildBackgroundStyleDropdown(FfBackdropStyle current) {
+    return SizedBox(
+      width: 170,
+      child: DropdownFlutter<String>(
+        key: ValueKey<FfBackdropStyle>(current),
+        items: _backgroundStyleLabels.values.toList(),
+        initialItem: _backgroundStyleLabels[current],
+        closedHeaderPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        expandedHeaderPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        listItemPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: _prefDropdownDecoration(),
+        onChanged: (label) async {
+          final style = _backgroundStyleLabels.entries
+              .where((e) => e.value == label)
+              .firstOrNull
+              ?.key;
+          if (style == null) return;
+          setState(() {
+            final next = Map<String, dynamic>.from(_currentPreferences ?? {});
+            next['backgroundStyle'] = style.name;
+            _currentPreferences = next;
+          });
+          await _preferencesService.saveBackgroundStyle(style);
+        },
+      ),
+    );
+  }
+
+  Widget _buildLightLoaderDropdown() {
+    final current = ffLightLoader.value;
+    return SizedBox(
+      width: 170,
+      child: DropdownFlutter<String>(
+        key: ValueKey<FfLightLoader>(current),
+        items: [for (final l in FfLightLoader.values) l.label],
+        initialItem: current.label,
+        closedHeaderPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        expandedHeaderPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        listItemPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: _prefDropdownDecoration(),
+        onChanged: (label) async {
+          final loader =
+              FfLightLoader.values.where((l) => l.label == label).firstOrNull;
+          if (loader == null) return;
+          setState(() {});
+          await _preferencesService.saveLightLoader(loader);
         },
       ),
     );
@@ -1869,7 +2132,7 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
 
     if (error.contains('already started') ||
         error.contains('already advertising')) {
-      return const _BluetoothStatusView(
+      return _BluetoothStatusView(
         dotColor: FfTokens.gold,
         primaryText: 'Already broadcasting.',
         secondaryText: 'FloFile is visible to phones from an earlier start.',
@@ -1878,7 +2141,7 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
     }
 
     if (host.isListening || status.contains('advertising')) {
-      return const _BluetoothStatusView(
+      return _BluetoothStatusView(
         dotColor: FfTokens.sessionOk,
         primaryText: 'Ready to pair.',
       );
@@ -1892,7 +2155,7 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
       );
     }
 
-    return const _BluetoothStatusView(
+    return _BluetoothStatusView(
       dotColor: FfTokens.nocturneT2,
       primaryText: 'Pair when a caption session is open.',
     );
@@ -1922,6 +2185,7 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
     return CaptionLayoutBuilderDialog(
       key: _captionEditorKey,
       embedded: true,
+      preferencesFooter: _buildCaptionFieldsSection(),
     );
   }
 
@@ -1960,19 +2224,10 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
     );
   }
 
-  Widget _buildFtpContent({bool fill = false}) {
-    final panel = FtpSettingsPanel(
+  Widget _buildFtpContent() {
+    return FtpSettingsPanel(
       key: _ftpPanelKey,
       embedded: true,
-    );
-    if (fill) {
-      return panel;
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(height: 520, child: panel),
-      ],
     );
   }
 }
@@ -1995,9 +2250,9 @@ class _PrefButton extends StatelessWidget {
   const _PrefButton({
     required this.label,
     this.onPressed,
-    this.primary = false,
-    this.enabled = true,
-  }) : icon = null;
+  })  : icon = null,
+        primary = false,
+        enabled = true;
 
   const _PrefButton.icon({
     required this.label,
@@ -2114,7 +2369,7 @@ class _FtpSoundPicker extends StatelessWidget {
         tooltip: '',
         padding: EdgeInsets.zero,
         offset: const Offset(0, 6),
-        color: const Color(0xFF20262C),
+        color: const Color(0xFF1C2530),
         shadowColor: Colors.black.withValues(alpha: 0.55),
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
@@ -2255,7 +2510,7 @@ class _FtpSoundMenuItem extends StatelessWidget {
           ),
         ),
         if (selected)
-          const PhosphorIcon(
+          PhosphorIcon(
             PhosphorIconsBold.check,
             size: 14,
             color: FfTokens.accentHover,
@@ -2318,99 +2573,5 @@ class _PrefsToggle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return PreferencesToggle(value: value, onChanged: onChanged);
-  }
-}
-
-/// Mode buff toggle used in Preferences → Application.
-class _PrefsModeBuffButton extends StatelessWidget {
-  const _PrefsModeBuffButton({
-    required this.icon,
-    required this.label,
-    required this.tooltip,
-    required this.enabled,
-    required this.onToggle,
-    this.editLabel,
-    this.onEdit,
-  });
-
-  final IconData icon;
-  final String label;
-  final String tooltip;
-  final bool enabled;
-  final VoidCallback onToggle;
-  final String? editLabel;
-  final VoidCallback? onEdit;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
-    return Tooltip(
-      message: tooltip,
-      waitDuration: const Duration(milliseconds: 350),
-      child: InkWell(
-        onTap: onToggle,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Row(
-            children: [
-              PhosphorIcon(
-                icon,
-                size: 16,
-                color: enabled ? t.text : t.textSecondary,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  label,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: FfTokens.fontFamily,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                    color: t.text,
-                  ),
-                ),
-              ),
-              if (editLabel != null && onEdit != null) ...[
-                const SizedBox(width: 8),
-                Material(
-                  color: t.sunken,
-                  borderRadius: BorderRadius.circular(6),
-                  child: InkWell(
-                    onTap: onEdit,
-                    borderRadius: BorderRadius.circular(6),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: t.divider),
-                      ),
-                      child: Text(
-                        editLabel!,
-                        style: TextStyle(
-                          fontFamily: FfTokens.fontFamily,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w500,
-                          color: t.text,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-              const SizedBox(width: 4),
-              _PrefsToggle(
-                value: enabled,
-                onChanged: (_) => onToggle(),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 }

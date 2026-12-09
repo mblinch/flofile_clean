@@ -92,17 +92,21 @@ class _FloLoadingCaptionState extends State<FloLoadingCaption>
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: [
-                FfTokens.nocturneEl.withValues(alpha: 0.62),
-                FfTokens.nocturneDeep.withValues(alpha: 0.72),
-              ],
+              colors: ffLightMode.value
+                  ? const [Color(0xFFFFFFFF), Color(0xFFFFFFFF)]
+                  : [
+                      FfTokens.nocturneEl.withValues(alpha: 0.62),
+                      FfTokens.nocturneDeep.withValues(alpha: 0.72),
+                    ],
             ),
             border: Border.all(color: FfTokens.nocturneLn),
-            boxShadow: const [
+            boxShadow: [
               BoxShadow(
-                color: Color(0x66000000),
-                blurRadius: 32,
-                offset: Offset(0, 12),
+                color: ffLightMode.value
+                    ? const Color(0x1A18212B)
+                    : const Color(0x66000000),
+                blurRadius: ffLightMode.value ? 18 : 32,
+                offset: Offset(0, ffLightMode.value ? 6 : 12),
               ),
             ],
           ),
@@ -132,7 +136,7 @@ class _FloLoadingCaptionState extends State<FloLoadingCaption>
   }
 
   Widget _title() {
-    const base = TextStyle(
+    final base = TextStyle(
       fontFamily: FfTokens.fontFamily,
       fontSize: 20,
       fontWeight: FontWeight.w700,
@@ -149,13 +153,13 @@ class _FloLoadingCaptionState extends State<FloLoadingCaption>
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Text('FloFile ', style: base),
+          Text('FloFile ', style: base),
           ShaderMask(
             blendMode: BlendMode.srcIn,
-            shaderCallback: (rect) => const LinearGradient(
+            shaderCallback: (rect) => LinearGradient(
               colors: [Color(0xFF9FD3EE), FfTokens.accentHover],
             ).createShader(rect),
-            child: const Text('Captions', style: base),
+            child: Text('Captions', style: base),
           ),
         ],
       ),
@@ -184,7 +188,7 @@ class _FloLoadingCaptionState extends State<FloLoadingCaption>
           textAlign: TextAlign.center,
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
+          style: TextStyle(
             fontFamily: FfTokens.fontFamily,
             fontSize: FloLoadingCaption._statusFontSize,
             height: FloLoadingCaption._statusLineHeight,
@@ -201,10 +205,12 @@ class _FloLoadingCaptionState extends State<FloLoadingCaption>
     const w = FloLoadingCaption._trackWidth;
     const h = 4.0;
     final p = widget.progress;
-    const fillGradient = LinearGradient(
+    final fillGradient = LinearGradient(
       colors: [FfTokens.accentHover, Color(0xFF9FD3EE)],
     );
-    const glow = [BoxShadow(color: Color(0x809FD3EE), blurRadius: 8)];
+    final glow = ffLightMode.value
+        ? const <BoxShadow>[]
+        : const [BoxShadow(color: Color(0x809FD3EE), blurRadius: 8)];
 
     final Widget bar;
     if (p != null) {
@@ -218,7 +224,7 @@ class _FloLoadingCaptionState extends State<FloLoadingCaption>
           child: Container(
             width: math.max(h, w * value),
             height: h,
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               borderRadius: BorderRadius.all(Radius.circular(h / 2)),
               gradient: fillGradient,
               boxShadow: glow,
@@ -240,7 +246,7 @@ class _FloLoadingCaptionState extends State<FloLoadingCaption>
           child: Container(
             width: w * 0.45,
             height: h,
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               borderRadius: BorderRadius.all(Radius.circular(h / 2)),
               gradient: LinearGradient(
                 colors: [
@@ -266,7 +272,9 @@ class _FloLoadingCaptionState extends State<FloLoadingCaption>
           child: ClipRRect(
             borderRadius: BorderRadius.circular(h / 2),
             child: ColoredBox(
-              color: Colors.white.withValues(alpha: 0.08),
+              color: ffLightMode.value
+                  ? const Color(0x1418212B)
+                  : Colors.white.withValues(alpha: 0.08),
               child: bar,
             ),
           ),
@@ -278,7 +286,7 @@ class _FloLoadingCaptionState extends State<FloLoadingCaption>
           opacity: p == null ? 0 : 1,
           child: Text(
             p == null ? '100%' : '${(p.clamp(0.0, 1.0) * 100).round()}%',
-            style: const TextStyle(
+            style: TextStyle(
               fontFamily: FfTokens.fontFamily,
               fontSize: 11,
               fontWeight: FontWeight.w600,

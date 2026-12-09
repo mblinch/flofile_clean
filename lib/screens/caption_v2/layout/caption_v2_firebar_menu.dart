@@ -32,7 +32,7 @@ class FirebarAutocompleteMenu extends StatelessWidget {
     final query = controller.searchQuery.trim();
     final maxHeight =
         (MediaQuery.sizeOf(context).height - 180).clamp(120.0, 280.0);
-    const labelStyle = TextStyle(
+    final labelStyle = TextStyle(
       fontFamily: FfTokens.fontFamily,
       fontSize: 10,
       fontWeight: FontWeight.w600,
@@ -260,7 +260,7 @@ class _FirebarMenuRow extends StatelessWidget {
                               : FfTokens.nocturneT3,
                         ),
                       )
-                    : const PhosphorIcon(
+                    : PhosphorIcon(
                         PhosphorIconsRegular.lightning,
                         size: 14,
                         color: FfTokens.nocturneT3,
@@ -288,7 +288,7 @@ class _FirebarMenuRow extends StatelessWidget {
               const SizedBox(width: 10),
               Text(
                 meta,
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: FfTokens.fontFamily,
                   fontSize: 11,
                   color: FfTokens.nocturneT3,
@@ -304,7 +304,7 @@ class _FirebarMenuRow extends StatelessWidget {
                     color: FfTokens.nocturneEl.withValues(alpha: 0.9),
                     borderRadius: BorderRadius.circular(4),
                   ),
-                  child: const Text(
+                  child: Text(
                     '⇥',
                     style: TextStyle(
                       fontFamily: FfTokens.fontFamily,
@@ -330,7 +330,7 @@ class _FirebarMenuRow extends StatelessWidget {
       TextSpan(text: name.substring(0, index)),
       TextSpan(
         text: name.substring(index, index + query.length),
-        style: const TextStyle(
+        style: TextStyle(
           color: FfTokens.nocturneTx,
           fontWeight: FontWeight.w700,
         ),

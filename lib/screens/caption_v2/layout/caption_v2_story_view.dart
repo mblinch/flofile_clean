@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:phosphor_icons/phosphor_icons.dart';
 
+import '../../../theme/ff_panel.dart';
 import '../../../theme/ff_tokens.dart';
 import '../../../widgets/oriented_file_preview.dart';
 import '../data/caption_transfer_payload.dart';
@@ -86,7 +87,8 @@ String? _storyTimingTag(
   String path,
   CaptionClickSnapshot? clicks,
 ) {
-  if (clicks != null && clicks.hasButtons) return controller.timingTagFor(clicks);
+  if (clicks != null && clicks.hasButtons)
+    return controller.timingTagFor(clicks);
   if (!controller.isFloCaptioned(path)) return null;
   final text = controller.fileCaptionByPath[path] ?? '';
   if (text.trim().isEmpty) return null;
@@ -177,8 +179,8 @@ StoryCaption storyCaptionFor(CaptionV2Controller controller, String path) {
       final j = (pl.jerseyNumber ?? '').trim();
       final name = pl.fullName.trim();
       if (j.isNotEmpty && !numbers.contains(j)) numbers.add(j);
-      final line = [if (j.isNotEmpty) '#$j', if (name.isNotEmpty) name]
-          .join(' ');
+      final line =
+          [if (j.isNotEmpty) '#$j', if (name.isNotEmpty) name].join(' ');
       if (line.isNotEmpty && !players.contains(line)) players.add(line);
     }
   }
@@ -375,86 +377,76 @@ String storyClock(DateTime t, {bool meridiem = false}) {
 // Widgets
 // ---------------------------------------------------------------------------
 
-/// Grid | Story text switch for the thumbnail panel.
-class GridStorySwitch extends StatelessWidget {
-  const GridStorySwitch({
+/// Button in the thumbnail panel that opens the larger Game Story view.
+class GameStoryButton extends StatefulWidget {
+  const GameStoryButton({
     super.key,
-    required this.story,
     required this.tokens,
-    required this.onChanged,
-    this.scale = 1,
+    required this.onTap,
     this.compact = false,
   });
 
-  final bool story;
   final FfTokens tokens;
-  final ValueChanged<bool> onChanged;
-  final double scale;
+  final VoidCallback onTap;
 
-  /// Icons instead of words, for a narrow panel.
+  /// Icon only, for a narrow panel.
   final bool compact;
 
-  Widget _seg(String label, String tip, bool on, VoidCallback onTap) {
-    return Tooltip(
-      message: tip,
-      waitDuration: const Duration(milliseconds: 400),
-      child: GestureDetector(
-        onTap: onTap,
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 140),
-            padding: EdgeInsets.symmetric(
-              horizontal: 8 * scale,
-              vertical: 3 * scale,
-            ),
-            decoration: BoxDecoration(
-              color: on ? const Color(0xFF262A30) : Colors.transparent,
-              borderRadius: BorderRadius.circular(5),
-            ),
-            child: compact
-                ? PhosphorIcon(
-                    label == 'Grid'
-                        ? PhosphorIconsRegular.squaresFour
-                        : PhosphorIconsRegular.listBullets,
-                    size: 13 * scale,
-                    color: on ? tokens.text : tokens.textTertiary,
-                  )
-                : Text(
-                    label,
-                    style: TextStyle(
-                      fontFamily: FfTokens.fontFamily,
-                      fontSize: 11.5 * scale,
-                      fontWeight: on ? FontWeight.w600 : FontWeight.w500,
-                      color: on ? tokens.text : tokens.textTertiary,
-                    ),
-                  ),
-          ),
-        ),
-      ),
-    );
-  }
+  @override
+  State<GameStoryButton> createState() => _GameStoryButtonState();
+}
+
+class _GameStoryButtonState extends State<GameStoryButton> {
+  bool _hover = false;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(2),
-      decoration: BoxDecoration(
-        color: const Color(0xFF0C0E11),
-        borderRadius: BorderRadius.circular(7),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _seg('Grid', 'Thumbnail grid', !story, () => onChanged(false)),
-          _seg(
-            'Story',
-            'Photos in the order you shot them, with the verb and players '
-                'from each caption',
-            story,
-            () => onChanged(true),
+    final t = widget.tokens;
+    final fg = _hover ? t.text : t.textSecondary;
+    return Tooltip(
+      message: 'Game Story: photos in the order you shot them, with the verb '
+          'and players from each caption',
+      waitDuration: const Duration(milliseconds: 400),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            height: 24,
+            padding: EdgeInsets.symmetric(horizontal: widget.compact ? 6 : 9),
+            decoration: BoxDecoration(
+              color: _hover ? FfTokens.flatHover : FfTokens.flatFill,
+              borderRadius: BorderRadius.circular(7),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                PhosphorIcon(
+                  PhosphorIconsRegular.listBullets,
+                  size: 13,
+                  color: fg,
+                ),
+                if (!widget.compact) ...[
+                  const SizedBox(width: 6),
+                  Text(
+                    'Game Story',
+                    softWrap: false,
+                    style: TextStyle(
+                      fontFamily: FfTokens.fontFamily,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      height: 1.1,
+                      color: fg,
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
-        ],
+        ),
       ),
     );
   }
@@ -496,7 +488,7 @@ class StorySearchField extends StatelessWidget {
       height: height,
       fontSize: fontSize,
       hint: '',
-      fillColor: FfTokens.nocturneSunken,
+      fillColor: FfTokens.flatFill,
       onChanged: onChanged,
       onSubmitted: (_) => onSubmit(),
       trailing: count == null
@@ -573,6 +565,7 @@ class _CaptionV2StoryListState extends State<CaptionV2StoryList> {
   double get s => widget.scale;
 
   double get _headingH => 30 * s;
+
   /// Estimate only: rows grow with the caption. Used to get near an
   /// off-screen row before revealing it exactly.
   double get _rowH => 96 * s;
@@ -1163,7 +1156,8 @@ Future<void> showCaptionV2StoryPopup(
 }) {
   return showDialog<void>(
     context: context,
-    barrierColor: Colors.black.withValues(alpha: 0.72),
+    // Light scrim so the frosted panel still has something to blur.
+    barrierColor: Colors.black.withValues(alpha: 0.35),
     builder: (_) => _CaptionV2StoryPopup(controller: controller, query: query),
   );
 }
@@ -1223,92 +1217,86 @@ class _CaptionV2StoryPopupState extends State<_CaptionV2StoryPopup> {
     return Dialog(
       insetPadding: const EdgeInsets.all(24),
       backgroundColor: Colors.transparent,
-      child: Container(
+      child: SizedBox(
         width: size.width * 0.92,
         height: size.height * 0.88,
-        clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-          color: tokens.surface,
-          borderRadius: BorderRadius.circular(FfTokens.radiusWindow),
-          border: Border.all(color: tokens.divider),
-          boxShadow: const [
-            BoxShadow(
-              color: Colors.black54,
-              blurRadius: 24,
-              offset: Offset(0, 10),
-            ),
-          ],
-        ),
-        child: AnimatedBuilder(
-          animation: Listenable.merge([controller, _query]),
-          builder: (context, _) {
-            final searching = _query.text.trim().isNotEmpty;
-            return Column(
-              children: [
-                Container(
-                  height: 48,
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  decoration: BoxDecoration(
-                    color: tokens.badgeFill,
-                    border: Border(bottom: BorderSide(color: tokens.divider)),
-                  ),
-                  child: Row(
-                    children: [
-                      PhosphorIcon(PhosphorIconsRegular.listBullets,
-                          size: 17, color: tokens.accent),
-                      const SizedBox(width: 8),
-                      Text(
-                        'STORY · ${controller.imagePaths.length}',
-                        style: tokens.labelStyle,
+        child: FfPanel(
+          color: FfTokens.nocturneStage,
+          radius: FfTokens.radiusWindow,
+          child: AnimatedBuilder(
+            animation: Listenable.merge([controller, _query]),
+            builder: (context, _) {
+              final searching = _query.text.trim().isNotEmpty;
+              return Column(
+                children: [
+                  Container(
+                    height: 48,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    decoration: BoxDecoration(
+                      color: FfTokens.glassBar,
+                      border: Border(
+                        bottom: BorderSide(color: FfTokens.glassLine),
                       ),
-                      const SizedBox(width: 18),
-                      Expanded(
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 560),
-                            child: StorySearchField(
-                              controller: _query,
-                              focusNode: _focus,
-                              tokens: tokens,
-                              height: 30,
-                              fontSize: 13.5,
-                              matchCount: searching ? _matches().length : null,
-                              onChanged: (_) {},
-                              onSubmit: () => _step(1, fromStart: true),
-                              onStep: _step,
+                    ),
+                    child: Row(
+                      children: [
+                        PhosphorIcon(PhosphorIconsRegular.listBullets,
+                            size: 17, color: tokens.accent),
+                        const SizedBox(width: 8),
+                        Text(
+                          'GAME STORY · ${controller.imagePaths.length}',
+                          style: tokens.labelStyle,
+                        ),
+                        const SizedBox(width: 18),
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 560),
+                              child: StorySearchField(
+                                controller: _query,
+                                focusNode: _focus,
+                                tokens: tokens,
+                                height: 30,
+                                fontSize: 13.5,
+                                matchCount:
+                                    searching ? _matches().length : null,
+                                onChanged: (_) {},
+                                onSubmit: () => _step(1, fromStart: true),
+                                onStep: _step,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      IconButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        tooltip: 'Close',
-                        icon: const PhosphorIcon(PhosphorIconsRegular.x),
-                        color: tokens.textSecondary,
-                        iconSize: 18,
-                      ),
-                    ],
+                        const SizedBox(width: 12),
+                        IconButton(
+                          onPressed: () => Navigator.of(context).pop(),
+                          tooltip: 'Close',
+                          icon: const PhosphorIcon(PhosphorIconsRegular.x),
+                          color: tokens.textSecondary,
+                          iconSize: 18,
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                Expanded(
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 1100),
-                      child: CaptionV2StoryList(
-                        controller: controller,
-                        tokens: tokens,
-                        paths: controller.imagePaths,
-                        query: _query.text,
-                        scale: 1.4,
+                  Expanded(
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 1100),
+                        child: CaptionV2StoryList(
+                          controller: controller,
+                          tokens: tokens,
+                          paths: controller.imagePaths,
+                          query: _query.text,
+                          scale: 1.4,
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ],
-            );
-          },
+                ],
+              );
+            },
+          ),
         ),
       ),
     );

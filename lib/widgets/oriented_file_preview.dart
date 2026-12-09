@@ -125,7 +125,7 @@ class _OrientedFilePreviewState extends State<OrientedFilePreview> {
   @override
   Widget build(BuildContext context) {
     if (_bytes == null) {
-      return const ColoredBox(
+      return ColoredBox(
         color: FfTokens.nocturneStage,
         child: Center(
           child: SizedBox(

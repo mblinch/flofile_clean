@@ -69,7 +69,7 @@ class PhotoPreviewInfoBar extends StatelessWidget {
       fontSize: large ? 13.5 : 12,
       height: 1.2,
       color: large
-          ? const Color(0xFFA9B1B9)
+          ? ffAdapt(const Color(0xFFA9B1B9))
           : (bare ? FfTokens.nocturneT3 : tokens.textTertiary),
       fontWeight: FontWeight.w500,
       fontFeatures: large ? const [FontFeature.tabularFigures()] : null,
@@ -121,11 +121,10 @@ class PhotoPreviewInfoBar extends StatelessWidget {
           ? const EdgeInsets.fromLTRB(18, 12, 16, 12)
           : const EdgeInsets.fromLTRB(14, 8, 12, 8),
       decoration: BoxDecoration(
-        color: large ? FfTokens.glassBar : tokens.surface,
+        // Same glass bar as the caption panel's header.
+        color: FfTokens.glassBar,
         border: Border(
-          bottom: BorderSide(
-            color: large ? FfTokens.glassLine : tokens.divider,
-          ),
+          bottom: BorderSide(color: FfTokens.glassLine),
         ),
       ),
       child: fitted,
@@ -209,7 +208,6 @@ class PhotoPreviewActionBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
-    final timingFix = controller.timingOrderConflicts()[path];
     return SizedBox(
       height: withInfo ? 50 : 30,
       width: double.infinity,
@@ -228,7 +226,7 @@ class PhotoPreviewActionBar extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   softWrap: false,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
@@ -239,7 +237,7 @@ class PhotoPreviewActionBar extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 16),
-              ..._trailing(tokens, timingFix),
+              ..._trailing(tokens),
             ] else ...[
               Expanded(
                 child: Text(
@@ -247,7 +245,7 @@ class PhotoPreviewActionBar extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   softWrap: false,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -257,7 +255,7 @@ class PhotoPreviewActionBar extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 12),
-              ..._trailing(tokens, timingFix),
+              ..._trailing(tokens),
             ],
           ],
         ),
@@ -265,15 +263,7 @@ class PhotoPreviewActionBar extends StatelessWidget {
     );
   }
 
-  List<Widget> _trailing(FfTokens tokens, String? timingFix) => [
-        if (!editSession.editing && timingFix != null) ...[
-          TimingConflictChip(
-            controller: controller,
-            path: path,
-            expected: timingFix,
-          ),
-          const SizedBox(width: 10),
-        ],
+  List<Widget> _trailing(FfTokens tokens) => [
         if (!editSession.editing) ...[
           PhotoPreviewStatusIcons(
             state: controller.frameStateFor(path),
@@ -304,67 +294,6 @@ class PhotoPreviewActionBar extends StatelessWidget {
       ];
 }
 
-/// Amber warning when a photo's caption states a game timing that can't
-/// be right: the photos shot around it say a different period. Tap for
-/// the details.
-class TimingConflictChip extends StatelessWidget {
-  const TimingConflictChip({
-    super.key,
-    required this.controller,
-    required this.path,
-    required this.expected,
-  });
-
-  static const Color amber = Color(0xFFFFB020);
-
-  final CaptionV2Controller controller;
-  final String path;
-  final String expected;
-
-  @override
-  Widget build(BuildContext context) {
-    final said = controller.photoTimingTag(path) ?? '?';
-    final message = 'Caption says ${controller.timingTagWords(said)}, but '
-        'the photos shot around it are '
-        '${controller.timingTagWords(expected)}. Games don\'t go back a '
-        'period: check the timing on this caption.';
-    return Tooltip(
-      message: message,
-      triggerMode: TooltipTriggerMode.tap,
-      showDuration: const Duration(seconds: 5),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-        decoration: BoxDecoration(
-          color: amber.withValues(alpha: 0.14),
-          borderRadius: BorderRadius.circular(5),
-          border: Border.all(color: amber.withValues(alpha: 0.55)),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const PhosphorIcon(
-              PhosphorIconsFill.warning,
-              size: 12,
-              color: amber,
-            ),
-            const SizedBox(width: 4),
-            Text(
-              '$said?',
-              style: const TextStyle(
-                fontFamily: FfTokens.fontFamily,
-                fontSize: 10.5,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.5,
-                color: amber,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class PhotoPreviewStatusIcons extends StatelessWidget {
   const PhotoPreviewStatusIcons({
     super.key,
@@ -377,7 +306,7 @@ class PhotoPreviewStatusIcons extends StatelessWidget {
   final FfTokens tokens;
   final bool bare;
 
-  static const Color _okGreen = Color(0xFF7FD6A0);
+  static Color get _okGreen => ffAdapt(const Color(0xFF7FD6A0));
 
   @override
   Widget build(BuildContext context) {

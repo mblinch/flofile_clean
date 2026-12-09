@@ -26,8 +26,8 @@ class RosterAlsoRow extends StatelessWidget {
 
   static const double height = 30;
   static const double _gap = 6;
-  static const _chip = Color(0xFF1F262D);
-  static const _hairline = Color(0x12FFFFFF);
+  static Color get _chip => ffAdapt(const Color(0xFF131A27));
+  static Color get _hairline => ffAdapt(const Color(0x12FFFFFF));
 
   @override
   Widget build(BuildContext context) {
@@ -59,16 +59,16 @@ class RosterAlsoRow extends StatelessWidget {
               children: [
                 TextSpan(
                   text: line.roleAbbrev,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
                     fontSize: 10,
                     fontWeight: FontWeight.w700,
-                    color: Color(0xFF6A6E73),
+                    color: ffAdapt(const Color(0xFF6A6E73)),
                   ),
                 ),
                 TextSpan(
                   text: ' ${line.shortLastName}',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
@@ -148,7 +148,7 @@ class _AlsoChip extends StatelessWidget {
           maxLines: 1,
           softWrap: false,
           textAlign: TextAlign.center,
-          style: const TextStyle(
+          style: TextStyle(
             fontFamily: FfTokens.fontFamily,
             fontSize: 12.5,
             fontWeight: FontWeight.w600,
@@ -156,33 +156,33 @@ class _AlsoChip extends StatelessWidget {
           ),
         );
 
+    // Flat, like the roster tiles: one even cool-blue wash and a hairline.
+    final wash = ffAdapt(const Color(0xFF94B3DA));
     final chip = Material(
-      color: FfGlassSheen.tint(
-        selected ? FfTokens.nocturneAccentSoft : RosterAlsoRow._chip,
-        selected: selected,
-      ),
+      color: selected
+          ? FfTokens.accentHover.withValues(alpha: 0.18)
+          : wash.withValues(alpha: 0.06),
       borderRadius: BorderRadius.circular(8),
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(8),
-        child: CustomPaint(
-          painter: FfGlassSheen(radius: 8, selected: selected),
-          child: Container(
-            height: RosterAlsoRow.height,
-            padding: const EdgeInsets.symmetric(horizontal: 4),
+        hoverColor: wash.withValues(alpha: 0.05),
+        child: Container(
+          height: RosterAlsoRow.height,
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: selected
+                  ? FfTokens.accentHover.withValues(alpha: 0.9)
+                  : wash.withValues(alpha: 0.08),
+            ),
+          ),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
             alignment: Alignment.center,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color:
-                    selected ? FfTokens.accentHover : RosterAlsoRow._hairline,
-              ),
-            ),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.center,
-              child: labelChild,
-            ),
+            child: labelChild,
           ),
         ),
       ),

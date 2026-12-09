@@ -253,7 +253,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
           backgroundColor: FfTokens.sessionPanel,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
-            side: const BorderSide(color: FfTokens.sessionLn),
+            side: BorderSide(color: FfTokens.sessionLn),
           ),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 380),
@@ -263,7 +263,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text(
+                  Text(
                     'Save FTP changes?',
                     style: TextStyle(
                       fontFamily: FfTokens.fontFamily,
@@ -273,7 +273,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  const Text(
+                  Text(
                     'This profile has changes that aren’t saved yet. '
                     'FTP profiles are saved locally on this device. Host, '
                     'username, password, and paths are never synced to your '
@@ -780,7 +780,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
   Widget _sectionLabel(String text) {
     return Text(
       text,
-      style: const TextStyle(
+      style: TextStyle(
         fontFamily: FfTokens.fontFamily,
         fontSize: 11,
         fontWeight: FontWeight.w600,
@@ -795,7 +795,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
       children: [
         Text(
           text,
-          style: const TextStyle(
+          style: TextStyle(
             fontFamily: FfTokens.fontFamily,
             fontSize: 12,
             fontWeight: FontWeight.w500,
@@ -807,7 +807,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
           Container(
             width: 4,
             height: 4,
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               color: FfTokens.sessionT3,
               shape: BoxShape.circle,
             ),
@@ -817,7 +817,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
           const Spacer(),
           Text(
             opt,
-            style: const TextStyle(
+            style: TextStyle(
               fontFamily: FfTokens.fontFamily,
               fontSize: 11,
               fontWeight: FontWeight.w400,
@@ -970,13 +970,13 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                       child: TextField(
                         controller: _nameController,
                         autofocus: _creatingNew,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontFamily: FfTokens.fontFamily,
                           fontSize: 16,
                           fontWeight: FontWeight.w600,
                           color: FfTokens.sessionTx,
                         ),
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           isDense: true,
                           border: InputBorder.none,
                           hintText: 'Profile name',
@@ -1080,7 +1080,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                 ),
               ),
               const SizedBox(height: 16),
-              const Divider(height: 1, color: FfTokens.sessionLn),
+              Divider(height: 1, color: FfTokens.sessionLn),
               const SizedBox(height: 16),
               _sectionLabel('Upload options'),
               const SizedBox(height: 10),
@@ -1094,13 +1094,13 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                       child: AppDialogControlShell(
                         child: TextField(
                           controller: _duplicateFolderController,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontFamily: 'JetBrains Mono',
                             fontSize: 12.5,
                             color: FfTokens.sessionTx,
                           ),
                           decoration: appDialogBareFieldDecoration().copyWith(
-                            prefixIcon: const Padding(
+                            prefixIcon: Padding(
                               padding: EdgeInsets.only(right: 4),
                               child: PhosphorIcon(
                                 PhosphorIconsRegular.folderSimple,
@@ -1148,7 +1148,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                       : () => _insertRenameToken(FtpRenameTokens.n),
                 ),
                 const SizedBox(height: 8),
-                const Text(
+                Text(
                   'Optional variables',
                   style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
@@ -1194,7 +1194,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                     child: TextField(
                       controller: _renameController,
                       focusNode: _renameFocus,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontFamily: 'JetBrains Mono',
                         fontSize: 12.5,
                         color: FfTokens.sessionTx,
@@ -1208,7 +1208,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                   _renamePreview,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: 'JetBrains Mono',
                     fontSize: 11,
                     fontWeight: FontWeight.w500,
@@ -1273,7 +1273,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
 
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         border: Border(top: BorderSide(color: FfTokens.sessionLn)),
       ),
       child: LayoutBuilder(
@@ -1336,7 +1336,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.end,
-        children: const [
+        children: [
           PhosphorIcon(
             PhosphorIconsRegular.lockSimple,
             size: 13,
@@ -1410,12 +1410,12 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                   Container(
                     margin: const EdgeInsets.only(top: 8),
                     padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
-                    decoration: const BoxDecoration(
+                    decoration: BoxDecoration(
                       border: Border(
                         top: BorderSide(color: FfTokens.sessionLn),
                       ),
                     ),
-                    child: const Column(
+                    child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         _LegendRow(
@@ -1434,7 +1434,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
               ),
             ),
           ),
-          const VerticalDivider(width: 1, color: FfTokens.sessionLn),
+          VerticalDivider(width: 1, color: FfTokens.sessionLn),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1453,13 +1453,13 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                                   controller: _nameController,
                                   autofocus: _creatingNew,
                                   onChanged: (_) => setState(() {}),
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontFamily: FfTokens.fontFamily,
                                     fontSize: 17,
                                     fontWeight: FontWeight.w700,
                                     color: FfTokens.sessionTx,
                                   ),
-                                  decoration: const InputDecoration(
+                                  decoration: InputDecoration(
                                     isDense: true,
                                     border: InputBorder.none,
                                     hintText: 'Profile name',
@@ -1470,7 +1470,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                                 ),
                               ),
                               const SizedBox(width: 8),
-                              const PhosphorIcon(
+                              PhosphorIcon(
                                 PhosphorIconsRegular.pencilSimple,
                                 size: 13,
                                 color: FfTokens.sessionT3,
@@ -1677,7 +1677,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                                   spacing: 5,
                                   runSpacing: 5,
                                   children: [
-                                    const Padding(
+                                    Padding(
                                       padding: EdgeInsets.only(right: 3),
                                       child: Text(
                                         'Insert',
@@ -1755,7 +1755,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                                         alignment: Alignment.centerLeft,
                                         child: Text(
                                           requirement,
-                                          style: const TextStyle(
+                                          style: TextStyle(
                                             fontFamily: FfTokens.fontFamily,
                                             fontSize: 12,
                                             fontWeight: FontWeight.w600,
@@ -1766,7 +1766,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                                     }
                                     return Row(
                                       children: [
-                                        const Text(
+                                        Text(
                                           'Next file',
                                           style: TextStyle(
                                             fontFamily: FfTokens.fontFamily,
@@ -1780,7 +1780,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                                             _renamePreview,
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
+                                            style: TextStyle(
                                               fontFamily: 'JetBrains Mono',
                                               fontSize: 12.5,
                                               color: FfTokens.sessionTx,
@@ -1790,7 +1790,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                                         const SizedBox(width: 8),
                                         Text(
                                           '· sequence at ${FtpRenameTemplate.formatSequence(NumberSequenceService.instance.nextOrDefault, width: NumberSequenceService.instance.digitsOrDefault)}',
-                                          style: const TextStyle(
+                                          style: TextStyle(
                                             fontFamily: FfTokens.fontFamily,
                                             fontSize: 12,
                                             color: FfTokens.sessionT3,
@@ -1822,7 +1822,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
     return Container(
       height: 56,
       padding: const EdgeInsets.fromLTRB(20, 0, 16, 0),
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         border: Border(top: BorderSide(color: FfTokens.sessionLn)),
       ),
       child: Row(
@@ -1849,7 +1849,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                 Flexible(
                   child: RichText(
                     text: TextSpan(
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontFamily: FfTokens.fontFamily,
                         fontSize: 12.5,
                         color: FfTokens.sessionT2,
@@ -1969,13 +1969,13 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                 padding: EdgeInsets.fromLTRB(phone ? 12 : 18, 0, 10, 0),
                 child: Row(
                   children: [
-                    const PhosphorIcon(
+                    PhosphorIcon(
                       PhosphorIconsRegular.cloudArrowUp,
                       size: 18,
                       color: FfTokens.accentHover,
                     ),
                     const SizedBox(width: 10),
-                    const Expanded(
+                    Expanded(
                       child: Text(
                         'FTP profiles',
                         style: TextStyle(
@@ -1997,7 +1997,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                 ),
               ),
             ),
-            const Divider(height: 1, color: FfTokens.sessionLn),
+            Divider(height: 1, color: FfTokens.sessionLn),
             Padding(
               padding: EdgeInsets.fromLTRB(
                 phone ? 12 : 18,
@@ -2007,10 +2007,10 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
               ),
               child: const _FtpDeviceOnlyNotice(),
             ),
-            const Divider(height: 1, color: FfTokens.sessionLn),
+            Divider(height: 1, color: FfTokens.sessionLn),
             if (phone) ...[
               _buildMobileProfilePicker(),
-              const Divider(height: 1, color: FfTokens.sessionLn),
+              Divider(height: 1, color: FfTokens.sessionLn),
               Expanded(child: _buildBody()),
             ] else
               Expanded(
@@ -2018,7 +2018,7 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _buildSidebar(),
-                    const VerticalDivider(width: 1, color: FfTokens.sessionLn),
+                    VerticalDivider(width: 1, color: FfTokens.sessionLn),
                     Expanded(child: _buildBody()),
                   ],
                 ),
@@ -2043,7 +2043,7 @@ class _FtpDeviceOnlyNotice extends StatelessWidget {
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: FfTokens.sessionLn),
       ),
-      child: const Row(
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
@@ -2139,7 +2139,7 @@ class _LegendRow extends StatelessWidget {
         const SizedBox(width: 7),
         Text(
           label,
-          style: const TextStyle(
+          style: TextStyle(
             fontFamily: FfTokens.fontFamily,
             fontSize: 11,
             color: FfTokens.sessionT3,
@@ -2165,7 +2165,7 @@ class _DesktopGroup extends StatelessWidget {
           children: [
             Text(
               label.toUpperCase(),
-              style: const TextStyle(
+              style: TextStyle(
                 fontFamily: FfTokens.fontFamily,
                 fontSize: 10.5,
                 fontWeight: FontWeight.w600,
@@ -2174,7 +2174,7 @@ class _DesktopGroup extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            const Expanded(
+            Expanded(
               child:
                   Divider(height: 1, thickness: 1, color: FfTokens.sessionLn),
             ),
@@ -2244,7 +2244,7 @@ class _DesktopField extends StatelessWidget {
             children: [
               Text(
                 label,
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: FfTokens.fontFamily,
                   fontSize: 11,
                   fontWeight: FontWeight.w600,
@@ -2252,7 +2252,7 @@ class _DesktopField extends StatelessWidget {
                 ),
               ),
               if (required)
-                const Text(
+                Text(
                   ' *',
                   style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
@@ -2265,7 +2265,7 @@ class _DesktopField extends StatelessWidget {
                 const SizedBox(width: 4),
                 Tooltip(
                   message: labelTooltip!,
-                  child: const PhosphorIcon(
+                  child: PhosphorIcon(
                     PhosphorIconsRegular.info,
                     size: 12,
                     color: FfTokens.sessionT3,
@@ -2277,14 +2277,14 @@ class _DesktopField extends StatelessWidget {
               if (labelNote != null)
                 Text(
                   labelNote!,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
                     fontSize: 11,
                     color: FfTokens.sessionT3,
                   ),
                 ),
               if (optional)
-                const Text(
+                Text(
                   'Optional',
                   style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
@@ -2384,7 +2384,7 @@ class _DesktopDropdownField extends StatelessWidget {
                 Expanded(
                   child: Text(
                     value,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontFamily: FfTokens.fontFamily,
                       fontSize: 13,
                       fontWeight: FontWeight.w500,
@@ -2392,7 +2392,7 @@ class _DesktopDropdownField extends StatelessWidget {
                     ),
                   ),
                 ),
-                const PhosphorIcon(
+                PhosphorIcon(
                   PhosphorIconsBold.caretDown,
                   size: 11,
                   color: FfTokens.sessionT3,
@@ -2507,7 +2507,7 @@ class _RenameToggleRow extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text(
+              Text(
                 'Rename uploaded files',
                 style: TextStyle(
                   fontFamily: FfTokens.fontFamily,
@@ -2522,7 +2522,7 @@ class _RenameToggleRow extends StatelessWidget {
                     ? 'Files are renamed with your initials and a sequence '
                         'number so uploads never overwrite each other.'
                     : 'Files upload with their original camera names.',
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: FfTokens.fontFamily,
                   fontSize: 12,
                   height: 1.3,
@@ -2566,7 +2566,7 @@ class _DesktopToggleField extends StatelessWidget {
                 Expanded(
                   child: Text(
                     label,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontFamily: FfTokens.fontFamily,
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
@@ -2625,7 +2625,7 @@ class _InsertTokenChip extends StatelessWidget {
             ),
             if (requiredToken) ...[
               const SizedBox(width: 5),
-              const Text(
+              Text(
                 'req',
                 style: TextStyle(
                   fontFamily: FfTokens.fontFamily,
@@ -2692,7 +2692,7 @@ class _InsertFormatChip extends StatelessWidget {
                   const SizedBox(width: 5),
                   Text(
                     sample,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontFamily: FfTokens.fontFamily,
                       fontSize: 10.5,
                       color: FfTokens.sessionT3,
@@ -2705,7 +2705,7 @@ class _InsertFormatChip extends StatelessWidget {
           InkWell(
             onTap: onFormatTap,
             borderRadius: BorderRadius.circular(6),
-            child: const Padding(
+            child: Padding(
               padding: EdgeInsets.fromLTRB(2, 0, 7, 0),
               child: PhosphorIcon(
                 PhosphorIconsBold.caretDown,
@@ -2800,7 +2800,7 @@ class _ProfileRowState extends State<_ProfileRow> {
                   ),
                 ),
                 if (widget.isDefault)
-                  const Text(
+                  Text(
                     'DEFAULT',
                     style: TextStyle(
                       fontFamily: FfTokens.fontFamily,
@@ -2932,7 +2932,7 @@ class _DateFormatChipState extends State<_DateFormatChip> {
                     Text(
                       widget.sample,
                       softWrap: false,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontFamily: 'JetBrains Mono',
                         fontSize: 10,
                         fontWeight: FontWeight.w500,
@@ -2990,7 +2990,7 @@ class _RenameInitialsConfig extends StatelessWidget {
       children: [
         Row(
           children: [
-            const Expanded(
+            Expanded(
               child: Text(
                 'Your initials',
                 style: TextStyle(
@@ -3015,7 +3015,7 @@ class _RenameInitialsConfig extends StatelessWidget {
             child: TextField(
               controller: controller,
               textCapitalization: TextCapitalization.characters,
-              style: const TextStyle(
+              style: TextStyle(
                 fontFamily: 'JetBrains Mono',
                 fontSize: 12.5,
                 color: FfTokens.sessionTx,
@@ -3025,7 +3025,7 @@ class _RenameInitialsConfig extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 4),
-        const Text(
+        Text(
           'Used for {initials}. Leave blank to use the first letter of every '
           'name in Creator.',
           style: TextStyle(
@@ -3072,7 +3072,7 @@ class _RenameSequenceRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
+                Text(
                   'Sequence  {n}',
                   style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
@@ -3546,7 +3546,7 @@ class _RenameTemplateController extends TextEditingController {
     required bool withComposing,
   }) {
     final baseStyle = style ??
-        const TextStyle(
+        TextStyle(
           fontFamily: 'JetBrains Mono',
           fontSize: 12.5,
           color: FfTokens.sessionTx,

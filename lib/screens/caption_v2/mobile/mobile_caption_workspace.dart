@@ -4220,7 +4220,7 @@ class MobileDockBar extends StatelessWidget {
   Widget build(BuildContext context) {
     // ‹ · Save › · FTP · ••• — caption tools live in the ••• menu.
     return DecoratedBox(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: FfTokens.nocturneDeep,
         border: Border(top: BorderSide(color: _hairline)),
       ),

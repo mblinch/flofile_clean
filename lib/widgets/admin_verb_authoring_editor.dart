@@ -3236,13 +3236,13 @@ class _AdminVerbAuthoringEditorState extends State<AdminVerbAuthoringEditor> {
                               Container(
                                 width: 7,
                                 height: 7,
-                                decoration: const BoxDecoration(
+                                decoration: BoxDecoration(
                                   color: FfTokens.accent2,
                                   shape: BoxShape.circle,
                                 ),
                               )
                             else
-                              const PhosphorIcon(
+                              PhosphorIcon(
                                 PhosphorIconsFill.checkCircle,
                                 size: 14,
                                 color: FfTokens.sessionOk,
@@ -5345,7 +5345,7 @@ class _VerbFieldBoxState extends State<_VerbFieldBox> {
                     : Colors.transparent),
           ),
           boxShadow: focused
-              ? const [
+              ? [
                   BoxShadow(
                     color: FfTokens.sessionHot,
                     blurRadius: 0,
@@ -5912,7 +5912,7 @@ class _VerbEditorPaneState extends State<_VerbEditorPane> {
             color: focused ? t.accent : Colors.transparent,
           ),
           boxShadow: focused
-              ? const [
+              ? [
                   BoxShadow(
                     color: FfTokens.sessionHot,
                     blurRadius: 0,

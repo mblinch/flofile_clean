@@ -82,7 +82,7 @@ class AaTextSizeControl extends StatelessWidget {
                 ),
                 Padding(
                   padding: EdgeInsets.symmetric(vertical: dividerInset),
-                  child: const SizedBox(
+                  child: SizedBox(
                     width: 1,
                     child: ColoredBox(color: FfTokens.nocturneLn),
                   ),
@@ -99,7 +99,7 @@ class AaTextSizeControl extends StatelessWidget {
                 if (showFit) ...[
                   Padding(
                     padding: EdgeInsets.symmetric(vertical: dividerInset),
-                    child: const SizedBox(
+                    child: SizedBox(
                       width: 1,
                       child: ColoredBox(color: FfTokens.nocturneLn),
                     ),
@@ -160,7 +160,7 @@ class _AaButtonState extends State<_AaButton> {
       foreground = FfTokens.nocturneT2;
     } else if (_pressed) {
       background = FfTokens.nocturneAccentSoft;
-      foreground = Colors.white;
+      foreground = ffAdapt(Colors.white);
     } else if (_hovered) {
       background = FfTokens.nocturneHv;
       foreground = FfTokens.nocturneTx;

@@ -181,12 +181,16 @@ class _VerbsColumnState extends State<VerbsColumn> {
                       height: 26,
                       child: Align(
                         alignment: Alignment.centerLeft,
-                        child: Text(
-                          'VERBS',
-                          style: FfTokens.panelLabel(color: t.text),
-                          textHeightBehavior: const TextHeightBehavior(
-                            applyHeightToFirstAscent: false,
-                            applyHeightToLastDescent: false,
+                        // The action bolt (as on Visual's Verbs button)
+                        // stands in for a VERBS title.
+                        child: Tooltip(
+                          message: 'Verbs',
+                          waitDuration: const Duration(milliseconds: 400),
+                          child: Icon(
+                            Icons.bolt_rounded,
+                            size: 16,
+                            color: t.text,
+                            semanticLabel: 'Verbs',
                           ),
                         ),
                       ),
@@ -459,7 +463,7 @@ class _FirebarVerbReferenceState extends State<_FirebarVerbReference> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: tokens.microStyle.copyWith(
-              color: const Color(0xFFE8763A),
+              color: ffAdapt(const Color(0xFFE8763A)),
               fontSize: (rowHeight * 0.5).clamp(6.0, 10.0),
               height: 1,
               fontWeight: FontWeight.w700,

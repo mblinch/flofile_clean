@@ -25,7 +25,7 @@ class FfMenuColors {
   final Color border;
   final Color divider;
 
-  static const session = FfMenuColors(
+  static final session = FfMenuColors(
     fill: FfTokens.sessionPanel,
     hover: FfTokens.sessionHv,
     selected: FfTokens.sessionHv,
@@ -54,15 +54,16 @@ class FfMenuSurface extends StatelessWidget {
     required this.child,
     this.maxHeight = 300,
     this.color,
-    this.borderColor = FfTokens.sessionLn2,
-  });
+    Color? borderColor,
+  }) : _borderColor = borderColor;
 
   final Widget child;
   final double maxHeight;
   final Color? color;
-  final Color borderColor;
+  final Color? _borderColor;
+  Color get borderColor => _borderColor ?? FfTokens.sessionLn2;
 
-  static const shape = RoundedRectangleBorder(
+  static final shape = RoundedRectangleBorder(
     borderRadius: BorderRadius.all(Radius.circular(12)),
     side: BorderSide(color: FfTokens.sessionLn2),
   );
@@ -70,7 +71,7 @@ class FfMenuSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return DecoratedBox(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         borderRadius: BorderRadius.all(Radius.circular(12)),
         boxShadow: [
           BoxShadow(
@@ -142,7 +143,7 @@ class FfMenuResult<T> {
   final T? value;
 }
 
-const ffMenuTextStyle = TextStyle(
+final ffMenuTextStyle = TextStyle(
   fontFamily: FfTokens.fontFamily,
   fontSize: 13,
   fontWeight: FontWeight.w500,

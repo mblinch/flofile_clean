@@ -1034,14 +1034,14 @@ class _CaptionV2MetadataEditorState extends State<_CaptionV2MetadataEditor> {
         borderRadius: BorderRadius.circular(
           phone ? 14 : FfTokens.radiusWindow,
         ),
-        side: const BorderSide(color: FfTokens.nocturneLn2),
+        side: BorderSide(color: FfTokens.nocturneLn2),
       ),
       clipBehavior: Clip.antiAlias,
       child: SizedBox(
         width: (size.width - inset * 2).clamp(0.0, 1240.0),
         height: size.height - inset * 2,
         child: _loading
-            ? const Center(
+            ? Center(
                 child: SizedBox(
                   width: 28,
                   height: 28,
@@ -1195,7 +1195,7 @@ class _EditIptcResizeHandle extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onHorizontalDragUpdate: (details) => onDrag(details.delta.dx),
         onDoubleTap: onReset,
-        child: const Tooltip(
+        child: Tooltip(
           message: 'Drag to resize the preview. Double-click to reset.',
           waitDuration: Duration(milliseconds: 400),
           child: SizedBox(
@@ -1370,7 +1370,7 @@ class _EditIptcExifList extends StatelessWidget {
     final rows = _rows();
     if (rows.isEmpty && loading) {
       return _panel(
-        child: const Center(
+        child: Center(
           child: SizedBox(
             width: 22,
             height: 22,
@@ -1386,13 +1386,13 @@ class _EditIptcExifList extends StatelessWidget {
       // Hide the empty decorated box that previously looked like a blank panel.
       return const SizedBox.shrink();
     }
-    const labelStyle = TextStyle(
+    final labelStyle = TextStyle(
       fontSize: 11,
       height: 1.25,
       fontWeight: FontWeight.w500,
       color: FfTokens.nocturneT3,
     );
-    const valueStyle = TextStyle(
+    final valueStyle = TextStyle(
       fontSize: 12,
       height: 1.3,
       fontWeight: FontWeight.w500,

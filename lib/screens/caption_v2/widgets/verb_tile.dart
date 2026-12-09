@@ -35,8 +35,8 @@ class _CmdClickState extends State<CmdClick> {
 
   void _onTapDown(TapDownDetails _) {
     final kb = HardwareKeyboard.instance;
-    _handledByCmd = widget.onCmdTap != null &&
-        (kb.isMetaPressed || kb.isControlPressed);
+    _handledByCmd =
+        widget.onCmdTap != null && (kb.isMetaPressed || kb.isControlPressed);
   }
 
   void _onTapCancel() {
@@ -124,16 +124,13 @@ class _VerbTileState extends State<VerbTile> {
     final isMobile = MediaQuery.sizeOf(context).width < 1100;
     final tileHeight = widget.height ?? (isMobile ? 44.0 : 28.0);
     final veryCompact = tileHeight < 24;
-    final nameFont = tileHeight >= 26
-        ? 13.5
-        : (tileHeight * 0.62).clamp(6.0, 13.0);
-    final labelColor = widget.dimmed
-        ? t.text.withValues(alpha: 0.22)
-        : t.text;
+    final nameFont =
+        tileHeight >= 26 ? 13.5 : (tileHeight * 0.62).clamp(6.0, 13.0);
+    final labelColor = widget.dimmed ? t.text.withValues(alpha: 0.22) : t.text;
 
     Color? fill;
     if (widget.firebarSelected) {
-      fill = const Color(0xFF262D35);
+      fill = ffAdapt(const Color(0xFF222C39));
     } else if (widget.selected) {
       fill = FfTokens.firebar.withValues(alpha: 0.14);
     } else if (_hovered) {
@@ -177,7 +174,7 @@ class _VerbTileState extends State<VerbTile> {
                 border: widget.firebarSelected
                     ? null
                     : widget.selected
-                        ? const Border(
+                        ? Border(
                             left: BorderSide(
                               color: FfTokens.nocturneAc,
                               width: 2,
@@ -240,7 +237,8 @@ class _VerbTileState extends State<VerbTile> {
                         icon: const PhosphorIcon(PhosphorIconsFill.pushPin),
                       )
                     else
-                      PhosphorIcon(PhosphorIconsFill.pushPin,
+                      PhosphorIcon(
+                        PhosphorIconsFill.pushPin,
                         size: 13,
                         color: widget.dimmed
                             ? t.text.withValues(alpha: 0.38)

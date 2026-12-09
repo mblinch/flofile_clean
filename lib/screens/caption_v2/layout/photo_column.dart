@@ -55,8 +55,8 @@ String _ocrTargetDetail(JerseyOcrSuggestion match) {
 
 /// OCR target colours — the steel-blue accent line from the column chrome
 /// (#537690), brighter when hovered. Box, label, and chip hover share it.
-const _ocrTargetTeal = Color(0xFF537690);
-const _ocrTargetTealHot = Color(0xFF7FA6C2);
+Color get _ocrTargetTeal => ffAdapt(const Color(0xFF537690));
+Color get _ocrTargetTealHot => ffAdapt(const Color(0xFF7FA6C2));
 
 /// Inset around the thumbnail grid (also used for marquee hit-testing).
 const _kThumbGridPad = 4.0;
@@ -271,7 +271,7 @@ class _PhotoThumbnailResizeHandle extends StatelessWidget {
         child: Tooltip(
           message: 'Drag to resize the preview. Double-click to reset.',
           waitDuration: const Duration(milliseconds: 400),
-          child: const Padding(
+          child: Padding(
             padding: EdgeInsets.symmetric(vertical: 2),
             child: Center(
               child: SizedBox(
@@ -388,7 +388,7 @@ class _LowResolutionWarning extends StatelessWidget {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: FfTokens.dangerBg,
         border: Border(
           bottom: BorderSide(color: FfTokens.dangerBorder),
@@ -396,7 +396,7 @@ class _LowResolutionWarning extends StatelessWidget {
       ),
       child: Row(
         children: [
-          const PhosphorIcon(
+          PhosphorIcon(
             PhosphorIconsRegular.warning,
             color: FfTokens.danger,
             size: 14,
@@ -661,7 +661,7 @@ class _PhotoCard extends StatelessWidget {
               // Grey footer under the photo. The Firebar layout has no info
               // bar on top, so date, time and exposure join this one.
               DecoratedBox(
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                   color: FfTokens.glassBar,
                   border: Border(top: BorderSide(color: FfTokens.glassLine)),
                 ),
@@ -751,11 +751,11 @@ class AmbientPhotoGlow extends StatelessWidget {
                   ),
                   // Keep the edges of the stage dark so the glow reads as light
                   // spilling from the photo, not a coloured panel.
-                  const DecoratedBox(
+                  DecoratedBox(
                     decoration: BoxDecoration(
                       gradient: RadialGradient(
                         radius: 0.95,
-                        colors: [Color(0x00000000), Color(0x66000000)],
+                        colors: [ffAdapt(const Color(0x00000000)), ffAdapt(const Color(0x66000000))],
                       ),
                     ),
                   ),
@@ -1267,8 +1267,8 @@ class _PhotoLoupePreviewState extends State<PhotoLoupePreview>
                       child: IgnorePointer(
                         child: Center(
                           child: DecoratedBox(
-                            decoration: const BoxDecoration(
-                              color: Color(0xA6000000),
+                            decoration: BoxDecoration(
+                              color: ffAdapt(const Color(0xA6000000)),
                               borderRadius:
                                   BorderRadius.all(Radius.circular(6)),
                             ),
@@ -1281,8 +1281,8 @@ class _PhotoLoupePreviewState extends State<PhotoLoupePreview>
                                 widget.controller.jerseyOcrEnabled
                                     ? 'Hold for 100% + OCR  ·  Double-click to open'
                                     : 'Hold for 100%  ·  Double-click to open',
-                                style: const TextStyle(
-                                  color: Colors.white,
+                                style: TextStyle(
+                                  color: ffAdapt(Colors.white),
                                   fontSize: 11,
                                   fontWeight: FontWeight.w500,
                                   height: 1.1,
@@ -1348,7 +1348,7 @@ class _PhotoLoupePreviewState extends State<PhotoLoupePreview>
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             border: Border.all(
-              color: Colors.white.withValues(alpha: 0.92),
+              color: ffAdapt(Colors.white).withValues(alpha: 0.92),
               width: 2.5,
             ),
             boxShadow: [
@@ -1412,7 +1412,7 @@ class _PhotoLoupePreviewState extends State<PhotoLoupePreview>
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.75),
+                          color: ffAdapt(Colors.white).withValues(alpha: 0.75),
                           width: 1.2,
                         ),
                       ),
@@ -1507,8 +1507,8 @@ class _OcrNumberMarks extends StatelessWidget {
     final color = emphasized ? _ocrTargetTealHot : _ocrTargetTeal;
     final label = _ocrMatchLabel(match);
     final detail = _ocrTargetDetail(match);
-    const labelStyle = TextStyle(
-      color: Colors.white,
+    final labelStyle = TextStyle(
+      color: ffAdapt(Colors.white),
       fontSize: 10,
       fontWeight: FontWeight.w700,
       height: 1.1,
@@ -2232,8 +2232,8 @@ class PhotoSaveArrow extends StatelessWidget {
   final AxisDirection direction;
   final VoidCallback onPressed;
 
-  static const Color _fill = Color(0xB8101418); // rgba(16,20,24,.72)
-  static const Color _hover = Color(0xEB101418); // rgba(16,20,24,.92)
+  static Color get _fill => ffAdapt(const Color(0xB8101418)); // rgba(16,20,24,.72)
+  static Color get _hover => ffAdapt(const Color(0xEB101418)); // rgba(16,20,24,.92)
 
   @override
   Widget build(BuildContext context) {
@@ -2971,12 +2971,22 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
           split: split,
           tokens: tokens,
           story: _story,
-          onStoryChanged: (v) => setState(() {
-            _story = v;
-            _scrubHover.value = false;
-            _visibilitySignature = null;
-            if (!v) _queryFocus.unfocus();
-          }),
+          // Story opens the larger Story view and leaves the grid in place.
+          onStoryChanged: (v) {
+            if (v) {
+              showCaptionV2StoryPopup(context, controller, query: _query)
+                  .then((_) {
+                if (mounted) setState(() {});
+              });
+              return;
+            }
+            setState(() {
+              _story = false;
+              _scrubHover.value = false;
+              _visibilitySignature = null;
+              _queryFocus.unfocus();
+            });
+          },
           onSearch: _openSearch,
           search: StorySearchField(
             controller: _query,
@@ -3342,8 +3352,8 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: [
-                  Colors.white.withValues(alpha: selected ? 0.10 : 0.07),
-                  Colors.white.withValues(alpha: selected ? 0.05 : 0.025),
+                  ffAdapt(Colors.white).withValues(alpha: selected ? 0.10 : 0.07),
+                  ffAdapt(Colors.white).withValues(alpha: selected ? 0.05 : 0.025),
                 ],
               ),
               borderRadius: BorderRadius.circular(8),
@@ -3352,7 +3362,7 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
               border: Border.all(
                 color: selected
                     ? borderColor
-                    : Colors.white.withValues(alpha: 0.08),
+                    : ffAdapt(Colors.white).withValues(alpha: 0.08),
                 width: 2,
               ),
               boxShadow: selected
@@ -3398,7 +3408,7 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
                             child: ftp
                                 ? const _SentBadge()
                                 : captioned
-                                    ? const PhosphorIcon(
+                                    ? PhosphorIcon(
                                         PhosphorIconsRegular.checkCircle,
                                         size: 14,
                                         color: FfTokens.statusSaved,
@@ -3406,7 +3416,7 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
                                     : Container(
                                         width: 8,
                                         height: 8,
-                                        decoration: const BoxDecoration(
+                                        decoration: BoxDecoration(
                                           color: FfTokens.gold,
                                           shape: BoxShape.circle,
                                         ),
@@ -3474,16 +3484,16 @@ class _SentBadge extends StatelessWidget {
     return Container(
       width: 16,
       height: 16,
-      decoration: const BoxDecoration(
-        color: Color(0xFF7FD6A0),
+      decoration: BoxDecoration(
+        color: ffAdapt(const Color(0xFF7FD6A0)),
         shape: BoxShape.circle,
         boxShadow: [
           BoxShadow(
-              color: Color(0x80000000), blurRadius: 4, offset: Offset(0, 1)),
+              color: ffAdapt(const Color(0x80000000)), blurRadius: 4, offset: Offset(0, 1)),
         ],
       ),
       child:
-          const Icon(Icons.check_rounded, size: 11, color: Color(0xFF062A14)),
+          Icon(Icons.check_rounded, size: 11, color: ffAdapt(const Color(0xFF062A14))),
     );
   }
 }
@@ -3545,7 +3555,7 @@ class _GameTimeline extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(7, 0, 5, 2),
       decoration: BoxDecoration(
         border: Border(
-          top: BorderSide(color: Colors.white.withValues(alpha: 0.05)),
+          top: BorderSide(color: ffAdapt(Colors.white).withValues(alpha: 0.05)),
         ),
       ),
       child: Row(
@@ -3692,7 +3702,7 @@ class _TimelinePopupButtonState extends State<_TimelinePopupButton> {
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: _hover || open
-                      ? const Color(0xFF262A30)
+                      ? FfTokens.flatHover
                       : Colors.transparent,
                   borderRadius: BorderRadius.circular(5),
                 ),
@@ -3741,9 +3751,9 @@ class _TimelinePanel extends StatelessWidget {
       child: Container(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(14),
-          boxShadow: const [
+          boxShadow: [
             BoxShadow(
-              color: Color(0xB3000000),
+              color: ffAdapt(const Color(0xB3000000)),
               blurRadius: 40,
               offset: Offset(0, 16),
             ),
@@ -3764,9 +3774,9 @@ class _TimelinePanel extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 8, 8, 12),
       decoration: BoxDecoration(
-        color: const Color(0xE6121519),
+        color: ffAdapt(const Color(0xE6121519)),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
+        border: Border.all(color: ffAdapt(Colors.white).withValues(alpha: 0.1)),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -3881,7 +3891,7 @@ class _TimelineCloseButtonState extends State<_TimelineCloseButton> {
             height: 24,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: _hover ? const Color(0xFF2A2F36) : Colors.transparent,
+              color: _hover ? ffAdapt(const Color(0xFF2A2F36)) : Colors.transparent,
               borderRadius: BorderRadius.circular(7),
             ),
             child: PhosphorIcon(
@@ -3934,114 +3944,10 @@ class _GameTimelineTrackState extends State<_GameTimelineTrack> {
   double _hoverX = 0;
   double _width = 1;
 
-  /// Zoom into a burst: when the pointer reaches a tight cluster of photos,
-  /// the whole bar re-maps so the burst fills most of it (the rest squeezes
-  /// to the sides). Scrub past either end of the burst and it zooms back out.
-  ({int from, int to, double left, double spacing})? _lens;
-
-  /// Last zoom, kept so zooming out can animate.
-  ({int from, int to, double left, double spacing})? _lastLens;
-
-  /// Burst just zoomed out of; not re-zoomed until the pointer leaves it.
-  ({int from, int to})? _suppress;
-
-  static const double _lensPad = 10;
-
   /// Square grid the photos sit on; rebuilt with the width.
   _TimelineGrid _grid = _TimelineGrid.empty;
 
-  double _lensWidth(({int from, int to, double left, double spacing}) l) =>
-      (l.to - l.from) * l.spacing + _lensPad * 2;
-
   double _baseX(int i) => _grid.centerOf(i);
-
-  /// Tick [i]'s position while zoomed into [l].
-  double _zoomX(int i, ({int from, int to, double left, double spacing}) l) {
-    if (i >= l.from && i <= l.to) {
-      return l.left + _lensPad + (i - l.from) * l.spacing;
-    }
-    return _zoomBase(_baseX(i), l);
-  }
-
-  /// A base position (px) mapped through the zoom; outside the burst the
-  /// bar squeezes into the room either side.
-  double _zoomBase(
-    double bx,
-    ({int from, int to, double left, double spacing}) l,
-  ) {
-    final bFrom = _baseX(l.from);
-    final bTo = _baseX(l.to);
-    final first = l.left + _lensPad;
-    final last = first + (l.to - l.from) * l.spacing;
-    if (bx < bFrom) {
-      final room = l.left - 3 < 0 ? 0.0 : l.left - 3;
-      return bFrom <= 0 ? 0 : bx / bFrom * room;
-    }
-    if (bx > bTo) {
-      final right = l.left + _lensWidth(l) + 3;
-      final span = _width - bTo;
-      final room = _width - right < 0 ? 0.0 : _width - right;
-      return span <= 0 ? _width : right + (bx - bTo) / span * room;
-    }
-    if (bTo - bFrom <= 0) return first;
-    return first + (bx - bFrom) / (bTo - bFrom) * (last - first);
-  }
-
-  /// Where tick [i] is (zoomed when a burst is open).
-  double _xOf(int i) {
-    final l = _lens;
-    return l == null ? _baseX(i) : _zoomX(i, l);
-  }
-
-  ({int from, int to, double left, double spacing})? _lensAround(
-    int i,
-    double dx,
-  ) {
-    final ticks = widget.ticks;
-    final big = widget.zoom > 0.5;
-    final tight = big ? 9.0 : 6.0;
-    var a = i;
-    var b = i;
-    while (a > 0 && (ticks[a].x - ticks[a - 1].x) * _width < tight) {
-      a--;
-    }
-    while (b < ticks.length - 1 &&
-        (ticks[b + 1].x - ticks[b].x) * _width < tight) {
-      b++;
-    }
-    if (b == a) return null;
-    final n = b - a;
-    final fit = (_width * 0.78 - _lensPad * 2) / n;
-    final want = big ? 46.0 : 24.0;
-    final spacing = want < fit ? want : fit;
-    final natural = (ticks[b].x - ticks[a].x) * _width / n;
-    if (spacing <= natural * 1.6) return null;
-    final w = n * spacing + _lensPad * 2;
-    // Keep the photo under the pointer under the pointer as it zooms.
-    final maxLeft = _width - w < 0 ? 0.0 : _width - w;
-    final left = (dx - _lensPad - (i - a) * spacing).clamp(0.0, maxLeft);
-    return (from: a, to: b, left: left, spacing: spacing);
-  }
-
-  /// Tick under [dx], reading the zoom when one is open.
-  int _indexAt(double dx) {
-    final l = _lens;
-    if (l == null) return _nearest(dx);
-    final first = l.left + _lensPad;
-    final k = ((dx - first) / l.spacing).round();
-    if (k >= 0 && k <= l.to - l.from) return l.from + k;
-    // Outside the burst: nearest squeezed tick.
-    var best = 0;
-    var bestD = double.infinity;
-    for (var j = 0; j < widget.ticks.length; j++) {
-      final d = (_zoomX(j, l) - dx).abs();
-      if (d < bestD) {
-        bestD = d;
-        best = j;
-      }
-    }
-    return best;
-  }
 
   @override
   void dispose() {
@@ -4072,38 +3978,7 @@ class _GameTimelineTrackState extends State<_GameTimelineTrack> {
 
   void _hoverAt(Offset local) {
     if (widget.ticks.isEmpty) return;
-    final dx = local.dx;
-    // Only the big pop-up timeline zooms into bursts; the small bar stays
-    // on its grid.
-    final lensAllowed = widget.zoom >= 0.5;
-    final open = _lens;
-    if (open != null) {
-      final first = open.left + _lensPad;
-      final last = first + (open.to - open.from) * open.spacing;
-      // Past either end of the burst: zoom back out.
-      if (dx < first - open.spacing * 0.6 || dx > last + open.spacing * 0.6) {
-        setState(() {
-          _suppress = (from: open.from, to: open.to);
-          _lastLens = open;
-          _lens = null;
-        });
-      }
-    }
-    if (_lens == null && lensAllowed) {
-      final near = _nearest(dx);
-      final sup = _suppress;
-      if (sup != null && (near < sup.from || near > sup.to)) _suppress = null;
-      if (_suppress == null) {
-        final next = _lensAround(near, dx);
-        if (next != null) {
-          setState(() {
-            _lens = next;
-            _lastLens = next;
-          });
-        }
-      }
-    }
-    final i = _indexAt(dx);
+    final i = _nearest(local.dx);
     if (i == _hover && (_hoverX - local.dx).abs() < 0.5) return;
     setState(() {
       _hover = i;
@@ -4118,13 +3993,7 @@ class _GameTimelineTrackState extends State<_GameTimelineTrack> {
   void _leave() {
     if (_portal.isShowing) widget.onHoverChanged?.call(false);
     if (_portal.isShowing) _portal.hide();
-    if (_hover != null || _lens != null) {
-      setState(() {
-        _hover = null;
-        _lens = null;
-        _suppress = null;
-      });
-    }
+    if (_hover != null) setState(() => _hover = null);
   }
 
   /// Labelled period whose label sits under [local], when the pointer is
@@ -4153,7 +4022,7 @@ class _GameTimelineTrackState extends State<_GameTimelineTrack> {
       widget.onPick(widget.ticks[segment.firstTick].path);
       return;
     }
-    widget.onPick(widget.ticks[_indexAt(local.dx)].path);
+    widget.onPick(widget.ticks[_nearest(local.dx)].path);
   }
 
   String? _labelFor(double x) {
@@ -4176,7 +4045,7 @@ class _GameTimelineTrackState extends State<_GameTimelineTrack> {
     // The big pop-up timeline gets a much bigger preview.
     final big = widget.zoom >= 0.5;
     final cardW = big ? 440.0 : 148.0;
-    final left = (_xOf(i) - cardW / 2).clamp(-40.0, _width - cardW + 40.0);
+    final left = (_baseX(i) - cardW / 2).clamp(-40.0, _width - cardW + 40.0);
     // Positioned keeps the follower card-sized; unpositioned, the overlay
     // stretches it to the window and bottom-anchoring lands it up top.
     return Positioned(
@@ -4193,12 +4062,12 @@ class _GameTimelineTrackState extends State<_GameTimelineTrack> {
             width: cardW,
             padding: EdgeInsets.all(big ? 7 : 5),
             decoration: BoxDecoration(
-              color: const Color(0xF0181B20),
+              color: ffAdapt(const Color(0xF0181B20)),
               borderRadius: BorderRadius.circular(9),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
-              boxShadow: const [
+              border: Border.all(color: ffAdapt(Colors.white).withValues(alpha: 0.12)),
+              boxShadow: [
                 BoxShadow(
-                  color: Color(0xAA000000),
+                  color: ffAdapt(const Color(0xAA000000)),
                   blurRadius: 18,
                   offset: Offset(0, 8),
                 ),
@@ -4247,7 +4116,7 @@ class _GameTimelineTrackState extends State<_GameTimelineTrack> {
                           vertical: 1,
                         ),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF2A2F36),
+                          color: ffAdapt(const Color(0xFF2A2F36)),
                           borderRadius: BorderRadius.circular(4),
                         ),
                         child: Text(
@@ -4311,39 +4180,20 @@ class _GameTimelineTrackState extends State<_GameTimelineTrack> {
                   if (i != null) widget.onPick(widget.ticks[i].path);
                 },
                 onHorizontalDragEnd: (_) => _leave(),
-                child: TweenAnimationBuilder<double>(
-                  tween: Tween(end: _lens != null ? 1.0 : 0.0),
-                  // Zoom in springs open with a little overshoot; zoom out
-                  // eases back down.
-                  duration: Duration(milliseconds: _lens != null ? 420 : 300),
-                  curve: _lens != null
-                      ? Curves.easeOutBack
-                      : Curves.easeInOutCubic,
-                  builder: (context, t, _) {
-                    final l = _lens ?? _lastLens;
-                    final on = l != null && t > 0.001;
-                    double lerp(double a, double b) => a + (b - a) * t;
-                    return CustomPaint(
-                      size: Size(_width, widget.height),
-                      painter: _GameTimelinePainter(
-                        grid: _grid,
-                        hover: _hover,
-                        zoom: widget.zoom,
-                        xs: [
-                          for (var i = 0; i < widget.ticks.length; i++)
-                            on ? lerp(_baseX(i), _zoomX(i, l)) : _baseX(i),
-                        ],
-                        mapX: on ? (x) => lerp(x, _zoomBase(x, l)) : null,
-                        current: widget.currentIndex,
-                        conflicts: [
-                          for (var i = 0; i < widget.ticks.length; i++)
-                            if (widget.ticks[i].conflict) i,
-                        ],
-                        labelColor: widget.tokens.textTertiary,
-                        activeLabelColor: widget.tokens.text,
-                      ),
-                    );
-                  },
+                child: CustomPaint(
+                  size: Size(_width, widget.height),
+                  painter: _GameTimelinePainter(
+                    grid: _grid,
+                    hover: _hover,
+                    zoom: widget.zoom,
+                    current: widget.currentIndex,
+                    conflicts: [
+                      for (var i = 0; i < widget.ticks.length; i++)
+                        if (widget.ticks[i].conflict) i,
+                    ],
+                    labelColor: widget.tokens.textTertiary,
+                    activeLabelColor: widget.tokens.text,
+                  ),
                 ),
               ),
             ),
@@ -4556,9 +4406,9 @@ class _TimelineGrid {
   }
 }
 
-/// Paints the timeline: a dark track per period, one equal square per
-/// photo on a strict grid, a white block on the photo you're on, and an
-/// outline on the one under the pointer.
+/// Paints the timeline: a dark track per period with a waveform of where
+/// photos were shot, a white block on the photo you're on, and the bar
+/// under the pointer lit white.
 class _GameTimelinePainter extends CustomPainter {
   _GameTimelinePainter({
     required this.grid,
@@ -4566,8 +4416,6 @@ class _GameTimelinePainter extends CustomPainter {
     required this.labelColor,
     required this.activeLabelColor,
     this.zoom = 0,
-    this.xs,
-    this.mapX,
     this.current,
     this.conflicts = const [],
   });
@@ -4576,21 +4424,15 @@ class _GameTimelinePainter extends CustomPainter {
 
   /// Photos whose caption timing is out of game order, drawn in amber.
   final List<int> conflicts;
-  static const conflictColor = Color(0xFFFFB020);
+  static Color get conflictColor => ffAdapt(const Color(0xFFFFB020));
   final double zoom;
-
-  /// Photo centres (px), moved while the big timeline zooms into a burst.
-  final List<double>? xs;
-
-  /// Maps a grid position through that zoom.
-  final double Function(double x)? mapX;
   final int? current;
   final int? hover;
   final Color labelColor;
   final Color activeLabelColor;
 
-  static const _track = Color(0xFF22262C);
-  static const _square = Color(0xFFA3A8B0);
+  static Color get _track => ffAdapt(const Color(0xFF22262C));
+  static Color get _bar => ffAdapt(const Color(0xFFA3A8B0));
 
   /// Track centre line; labels use the room above it.
   static double midYFor(double height, double zoom) =>
@@ -4601,16 +4443,12 @@ class _GameTimelinePainter extends CustomPainter {
     final g = grid;
     if (g.cells.isEmpty) return;
     final midY = midYFor(size.height, zoom);
-    final sq = g.square;
-    final top = midY - sq / 2;
-    double map(double x) => mapX?.call(x) ?? x;
-    double xOf(int i) => xs?[i] ?? g.centerOf(i);
 
     final cur = current;
     var labelRight = double.negativeInfinity;
     for (final s in g.segments) {
-      final x0 = map(g.segmentLeft(s));
-      final x1 = map(g.segmentRight(s));
+      final x0 = g.segmentLeft(s);
+      final x1 = g.segmentRight(s);
       canvas.drawRRect(
         RRect.fromRectAndRadius(
           Rect.fromLTRB(
@@ -4646,74 +4484,12 @@ class _GameTimelinePainter extends CustomPainter {
       }
     }
 
-    if (g.wave) {
-      _paintWave(canvas, g, midY, cur, map, xOf);
-      return;
-    }
-
-    // One square per occupied cell; photos sharing a cell share a square.
-    final fill = Paint()..color = _square;
-    final drawn = <int>{};
-    for (var i = 0; i < g.cells.length; i++) {
-      final x = xOf(i);
-      final key = (x * 2).round();
-      if (!drawn.add(key)) continue;
-      canvas.drawRect(
-        Rect.fromLTWH((x - sq / 2).roundToDouble(), top, sq, sq),
-        fill,
-      );
-    }
-
-    // Out-of-order timing: amber, a little taller, over its cell mates.
-    final warn = Paint()..color = conflictColor;
-    for (final i in conflicts) {
-      if (i >= g.cells.length) continue;
-      final x = xOf(i);
-      canvas.drawRect(
-        Rect.fromLTWH((x - sq / 2).roundToDouble(), top - 2, sq, sq + 4),
-        warn,
-      );
-    }
-
-    final hv = hover;
-    if (hv != null &&
-        hv < g.cells.length &&
-        (cur == null || (xOf(hv) - xOf(cur)).abs() > 0.5)) {
-      final x = (xOf(hv) - sq / 2).roundToDouble();
-      canvas.drawRect(
-        Rect.fromLTWH(x - 1.5, top - 1.5, sq + 3, sq + 3),
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1
-          ..color = Colors.white,
-      );
-    }
-
-    if (cur != null && cur < g.cells.length) {
-      final x = (xOf(cur) - sq / 2).roundToDouble();
-      final block = Rect.fromLTWH(x - 3, midY - sq / 2 - 5, sq + 6, sq + 10);
-      // A dark rim lifts the block off its neighbours.
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(block.inflate(2), const Radius.circular(4)),
-        Paint()..color = const Color(0xFF14161A),
-      );
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(block, const Radius.circular(2.5)),
-        Paint()..color = Colors.white,
-      );
-    }
+    _paintWave(canvas, g, midY, cur);
   }
 
-  /// The small bar: a waveform along each period's track, taller where
-  /// more photos were shot, flat where none were.
-  void _paintWave(
-    Canvas canvas,
-    _TimelineGrid g,
-    double midY,
-    int? cur,
-    double Function(double x) map,
-    double Function(int i) xOf,
-  ) {
+  /// A waveform along each period's track, taller where more photos were
+  /// shot, flat where none were.
+  void _paintWave(Canvas canvas, _TimelineGrid g, double midY, int? cur) {
     final amp = g.trackHeight / 2 - 3;
     final conflictCells = <int>{
       for (final i in conflicts)
@@ -4746,12 +4522,12 @@ class _GameTimelinePainter extends CustomPainter {
     }
     if (peak <= 0) peak = 1;
 
-    final bar = Paint()..color = _square;
-    final quiet = Paint()..color = const Color(0xFF4A505A);
+    final bar = Paint()..color = _bar;
+    final quiet = Paint()..color = ffAdapt(const Color(0xFF4A505A));
     final warn = Paint()..color = conflictColor;
     final hoverCell =
         hover != null && hover! < g.cells.length ? g.cells[hover!] : null;
-    final hoverPaint = Paint()..color = Colors.white;
+    final hoverPaint = Paint()..color = ffAdapt(Colors.white);
     for (final s in g.segments) {
       for (var c = s.firstCell; c <= s.lastCell; c++) {
         final v = level[c] ?? 0;
@@ -4759,8 +4535,7 @@ class _GameTimelinePainter extends CustomPainter {
         final h = v < 0.12
             ? 1.0
             : (1 + (amp - 1) * math.pow(v / peak, 0.8)).roundToDouble();
-        final x =
-            (map(g.cellLeft(c) + g.square / 2) - g.square / 2).roundToDouble();
+        final x = g.cellLeft(c).roundToDouble();
         final paint = c == hoverCell
             ? hoverPaint
             : conflictCells.contains(c)
@@ -4780,16 +4555,16 @@ class _GameTimelinePainter extends CustomPainter {
 
     if (cur != null && cur < g.cells.length) {
       final w = g.square + 2;
-      final x = (xOf(cur) - w / 2).roundToDouble();
+      final x = (g.centerOf(cur) - w / 2).roundToDouble();
       final block =
           Rect.fromLTWH(x, midY - g.trackHeight / 2 - 2, w, g.trackHeight + 4);
       canvas.drawRRect(
         RRect.fromRectAndRadius(block.inflate(1.5), const Radius.circular(3)),
-        Paint()..color = const Color(0xFF14161A),
+        Paint()..color = ffAdapt(const Color(0xFF14161A)),
       );
       canvas.drawRRect(
         RRect.fromRectAndRadius(block, const Radius.circular(2)),
-        Paint()..color = Colors.white,
+        Paint()..color = ffAdapt(Colors.white),
       );
     }
   }
@@ -4798,7 +4573,7 @@ class _GameTimelinePainter extends CustomPainter {
   bool shouldRepaint(_GameTimelinePainter old) => true;
 }
 
-const double kThumbGroupHeaderHeight = 30;
+const double kThumbGroupHeaderHeight = 24;
 const Duration _kThumbChunkGap = Duration(minutes: 8);
 
 /// A break in shooting long enough to be an intermission, used to start
@@ -4989,7 +4764,7 @@ Widget captionThumbGroupHeader(
   return SizedBox(
     height: kThumbGroupHeaderHeight * scale,
     child: Padding(
-      padding: EdgeInsets.fromLTRB(inset, 8 * scale, 6, 4 * scale),
+      padding: EdgeInsets.fromLTRB(inset, 6 * scale, 6, 2 * scale),
       child: Row(
         children: [
           Text(
@@ -5012,7 +4787,7 @@ Widget captionThumbGroupHeader(
           Expanded(
             child: Container(
               height: big ? 1.5 : 1,
-              color: Colors.white.withValues(alpha: big ? 0.16 : 0.07),
+              color: ffAdapt(Colors.white).withValues(alpha: big ? 0.16 : 0.07),
             ),
           ),
           SizedBox(width: 8 * scale),
@@ -5239,11 +5014,10 @@ class _ThumbnailToolbar extends StatelessWidget {
     // Narrow panel: the Grid / Story switch goes to icons and the search
     // button gives way (⌘F still opens search).
     final compact = width < 470;
-    final storySwitch = GridStorySwitch(
-      story: story,
+    final storySwitch = GameStoryButton(
       tokens: tokens,
-      onChanged: onStoryChanged,
-      compact: compact && !story,
+      onTap: () => onStoryChanged(true),
+      compact: compact,
     );
     if (story) {
       return Container(
@@ -5333,16 +5107,14 @@ class _ThumbnailToolbar extends StatelessWidget {
 }
 
 extension on _ThumbnailToolbar {
-  /// Header / footer bars sized like the photo's (≈44 / 50px), so the two
-  /// panels line up side by side in the Firebar layout.
+  /// Compact header / footer bars around the thumbnail grid.
   Widget _buildSplit(BuildContext context, double width) {
     final header = split == 1;
     final iconOnly = width < 300;
-    final storySwitch = GridStorySwitch(
-      story: story,
+    final storySwitch = GameStoryButton(
       tokens: tokens,
-      onChanged: onStoryChanged,
-      compact: width < 340 && !story,
+      onTap: () => onStoryChanged(true),
+      compact: width < 340,
     );
     Widget scopeDropdown() => _ThumbnailScopeDropdown(
           tokens: tokens,
@@ -5419,9 +5191,9 @@ extension on _ThumbnailToolbar {
               ),
             ];
     }
-    const side = BorderSide(color: FfTokens.glassLine);
+    final side = BorderSide(color: FfTokens.glassLine);
     return Container(
-      height: header ? 44 : 50,
+      height: header ? 36 : 40,
       padding: const EdgeInsets.symmetric(horizontal: 10),
       decoration: BoxDecoration(
         color: FfTokens.glassBar,
@@ -5432,8 +5204,8 @@ extension on _ThumbnailToolbar {
   }
 }
 
-/// Dark recessed well grouping small icon buttons (matches the
-/// All / Grouped switch).
+/// Flat well grouping small icon buttons; same fill as the Grid / Story
+/// switch and the search field.
 class _ToolbarWell extends StatelessWidget {
   const _ToolbarWell({required this.children});
 
@@ -5445,9 +5217,8 @@ class _ToolbarWell extends StatelessWidget {
       height: 24,
       padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
-        color: const Color(0xFF0C0E11),
+        color: FfTokens.flatFill,
         borderRadius: BorderRadius.circular(7),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
       ),
       child: Row(mainAxisSize: MainAxisSize.min, children: children),
     );
@@ -5463,7 +5234,7 @@ class _WellDivider extends StatelessWidget {
         width: 1,
         height: 12,
         margin: const EdgeInsets.symmetric(horizontal: 3),
-        color: Colors.white.withValues(alpha: 0.09),
+        color: ffAdapt(Colors.white).withValues(alpha: 0.09),
       );
 }
 
@@ -5512,7 +5283,7 @@ class _WellDropSegmentState extends State<_WellDropSegment> {
           decoration: BoxDecoration(
             color: active
                 ? t.accent.withValues(alpha: _hover ? 0.24 : 0.16)
-                : (_hover ? const Color(0xFF262A30) : Colors.transparent),
+                : (_hover ? FfTokens.flatHover : Colors.transparent),
             borderRadius: BorderRadius.circular(5),
           ),
           child: Row(
@@ -6368,7 +6139,7 @@ class _ToolbarIconButtonState extends State<_ToolbarIconButton> {
             height: 20,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: hot ? const Color(0xFF262A30) : Colors.transparent,
+              color: hot ? FfTokens.flatHover : Colors.transparent,
               borderRadius: BorderRadius.circular(5),
             ),
             child: PhosphorIcon(
@@ -6449,7 +6220,7 @@ class _PhotoMissingFieldsChip extends StatelessWidget {
               borderRadius: BorderRadius.circular(999),
               border: Border.all(color: FfTokens.dangerBorder),
             ),
-            child: const Row(
+            child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 PhosphorIcon(
@@ -6503,7 +6274,7 @@ class MobileFrameThumb extends StatelessWidget {
             decoration: BoxDecoration(
               color: t.sunken,
               borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: Colors.white, width: 0.5),
+              border: Border.all(color: ffAdapt(Colors.white), width: 0.5),
             ),
             clipBehavior: Clip.antiAlias,
             child: path == null
@@ -6669,7 +6440,7 @@ class MobileFrameBanner extends StatelessWidget {
                           PhosphorIcon(
                             PhosphorIconsBold.check,
                             size: 12,
-                            color: const Color(0xFF7FD1A3),
+                            color: ffAdapt(const Color(0xFF7FD1A3)),
                           ),
                           const SizedBox(width: 5),
                           ConstrainedBox(
@@ -6678,11 +6449,11 @@ class MobileFrameBanner extends StatelessWidget {
                               statusLabel,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontFamily: FfTokens.fontFamily,
                                 fontSize: 11,
                                 fontWeight: FontWeight.w600,
-                                color: Colors.white,
+                                color: ffAdapt(Colors.white),
                               ),
                             ),
                           ),
@@ -6697,11 +6468,11 @@ class MobileFrameBanner extends StatelessWidget {
                     child: _MobilePhotoChip(
                       child: Text(
                         count,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontFamily: FfTokens.fontFamily,
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
-                          color: Colors.white,
+                          color: ffAdapt(Colors.white),
                         ),
                       ),
                     ),
@@ -6747,7 +6518,7 @@ class _MobilePhotoChip extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: const Color(0xBF0C1016),
+        color: ffAdapt(const Color(0xBF0C1016)),
         borderRadius: BorderRadius.circular(7),
       ),
       child: child,

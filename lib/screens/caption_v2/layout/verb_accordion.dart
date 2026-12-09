@@ -182,11 +182,11 @@ class VerbBandLetter extends StatelessWidget {
                 fontFamily: FfTokens.fontFamily,
                 fontSize: 16,
                 fontWeight: FontWeight.w800,
-                color: Colors.white,
+                color: ffAdapt(Colors.white),
                 height: 30 / 16,
                 shadows: [
                   Shadow(
-                    color: Colors.white.withValues(alpha: 0.4),
+                    color: ffAdapt(Colors.white).withValues(alpha: 0.4),
                     blurRadius: 8,
                   ),
                 ],
@@ -220,7 +220,7 @@ class VerbCategoryDropTarget extends StatelessWidget {
       builder: (context, candidate, rejected) {
         if (candidate.isEmpty) return child;
         return DecoratedBox(
-          decoration: const BoxDecoration(
+          decoration: BoxDecoration(
             border: Border(
               top: BorderSide(color: FfTokens.nocturneAc, width: 2),
             ),
@@ -251,15 +251,15 @@ class VerbCategoryDragHandle extends StatelessWidget {
         child: Draggable<String>(
           data: category,
           feedback: Material(
-            color: const Color(0xFF15242E),
+            color: ffAdapt(const Color(0xFF15242E)),
             elevation: 6,
             borderRadius: BorderRadius.circular(6),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               child: Text(
                 category,
-                style: const TextStyle(
-                  color: Colors.white,
+                style: TextStyle(
+                  color: ffAdapt(Colors.white),
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
                 ),
@@ -533,7 +533,8 @@ class DefaultVerbAccordionState extends State<DefaultVerbAccordion> {
           verbRowH <= 0 ? 0 : (availableForVerbs / verbRowH).floor();
       final twoUp = openVerbs.length > maxRowsOneUp && openVerbs.length > 1;
       if (controller.verbListAll) {
-        return pinnedH + openVerbs.length * verbRowH;
+        final all = _verbsFor('All').length;
+        return pinnedH + ((all + 1) ~/ 2) * verbRowH;
       }
       if (twoUp) {
         return categories.length * headerH +
@@ -649,7 +650,8 @@ class DefaultVerbAccordionState extends State<DefaultVerbAccordion> {
                             category: 'All',
                             verbs: verbs,
                             rowHeight: verbRow,
-                            twoUp: false,
+                            // A–Z always reads as two columns.
+                            twoUp: verbs.length > 1,
                             rearrangeable: false,
                             tokens: t,
                             controller: controller,
@@ -1077,14 +1079,14 @@ class _VerbSettingsCard extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: FfTokens.nocturneSf,
                   borderRadius: BorderRadius.circular(12),
-                  boxShadow: const [
+                  boxShadow: [
                     BoxShadow(
-                      color: Color(0x24E8EEF4), // ≈ .14
+                      color: ffAdapt(const Color(0x24E8EEF4)), // ≈ .14
                       blurRadius: 0,
                       spreadRadius: 1,
                     ),
                     BoxShadow(
-                      color: Color(0x8C000000), // .55
+                      color: ffAdapt(const Color(0x8C000000)), // .55
                       blurRadius: 44,
                       offset: Offset(0, 18),
                     ),
@@ -1097,7 +1099,7 @@ class _VerbSettingsCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       const _VsSectionLabel('LIST'),
-                      const Padding(
+                      Padding(
                         padding: EdgeInsets.fromLTRB(8, 2, 8, 8),
                         child: Row(
                           children: [
@@ -1156,33 +1158,26 @@ class _VerbSettingsCard extends StatelessWidget {
                           ),
                         ),
                       ),
-                      IgnorePointer(
-                        ignoring: listAll,
-                        child: Opacity(
-                          opacity: listAll ? 0.4 : 1,
-                          child: _VsRow(
-                            label: 'Group by',
-                            trailing: SizedBox(
-                              width: _controlWidth,
-                              child: _VsSegmented(
-                                children: [
-                                  _VsSegItem(
-                                    label: 'Letter',
-                                    selected:
-                                        !controller.verbIndexSortByCategory,
-                                    onTap: () => controller
-                                        .setVerbIndexSortByCategory(false),
-                                  ),
-                                  _VsSegItem(
-                                    label: 'Category',
-                                    selected:
-                                        controller.verbIndexSortByCategory,
-                                    onTap: () => controller
-                                        .setVerbIndexSortByCategory(true),
-                                  ),
-                                ],
+                      // Applies to both layouts: Index columns and A–Z bands.
+                      _VsRow(
+                        label: 'Group by',
+                        trailing: SizedBox(
+                          width: _controlWidth,
+                          child: _VsSegmented(
+                            children: [
+                              _VsSegItem(
+                                label: 'Category',
+                                selected: controller.verbIndexSortByCategory,
+                                onTap: () => controller
+                                    .setVerbIndexSortByCategory(true),
                               ),
-                            ),
+                              _VsSegItem(
+                                label: 'Letter',
+                                selected: !controller.verbIndexSortByCategory,
+                                onTap: () => controller
+                                    .setVerbIndexSortByCategory(false),
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -1204,7 +1199,7 @@ class _VerbSettingsCard extends StatelessWidget {
                       color: FfTokens.nocturneSf,
                       boxShadow: [
                         BoxShadow(
-                          color: const Color(0x24E8EEF4),
+                          color: ffAdapt(const Color(0x24E8EEF4)),
                           offset: opensAbove
                               ? const Offset(1, 1)
                               : const Offset(-1, -1),
@@ -1234,7 +1229,7 @@ class _VsSectionLabel extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
       child: Text(
         text,
-        style: const TextStyle(
+        style: TextStyle(
           fontFamily: FfTokens.fontFamily,
           fontSize: 10.5,
           fontWeight: FontWeight.w600,
@@ -1252,17 +1247,18 @@ class _VsRow extends StatelessWidget {
     required this.label,
     required this.trailing,
     this.indent = false,
-    this.labelColor = FfTokens.nocturneTx,
+    Color? labelColor,
     this.labelWeight = FontWeight.w500,
     this.labelSize = 13,
     this.subtext,
     this.onTap,
-  });
+  }) : _labelColor = labelColor;
 
   final String label;
   final Widget trailing;
   final bool indent;
-  final Color labelColor;
+  final Color? _labelColor;
+  Color get labelColor => _labelColor ?? FfTokens.nocturneTx;
   final FontWeight labelWeight;
   final double labelSize;
   final String? subtext;
@@ -1298,7 +1294,7 @@ class _VsRow extends StatelessWidget {
                     const SizedBox(height: 1),
                     Text(
                       subtext!,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontFamily: FfTokens.fontFamily,
                         fontSize: 11.5,
                         fontWeight: FontWeight.w400,
@@ -1390,11 +1386,11 @@ class _VsSegmented extends StatelessWidget {
   Widget build(BuildContext context) {
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: const Color(0xFF151A1E),
+        color: ffAdapt(const Color(0xFF151A1E)),
         borderRadius: BorderRadius.circular(7),
-        boxShadow: const [
+        boxShadow: [
           BoxShadow(
-            color: Color(0x14E8EEF4), // inset ≈ .08
+            color: ffAdapt(const Color(0x14E8EEF4)), // inset ≈ .08
             blurRadius: 0,
             spreadRadius: 1,
           ),
@@ -1435,7 +1431,7 @@ class _VsSegButtonState extends State<_VsSegButton> {
     final item = widget.item;
     final selected = item.selected;
     final color = selected
-        ? Colors.white
+        ? ffAdapt(Colors.white)
         : (_hovered ? FfTokens.nocturneTx : FfTokens.nocturneT2);
     Widget child = AnimatedContainer(
       duration: const Duration(milliseconds: 120),
@@ -1521,11 +1517,11 @@ class _VsTextSizeStepper extends StatelessWidget {
   Widget build(BuildContext context) {
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: const Color(0xFF151A1E),
+        color: ffAdapt(const Color(0xFF151A1E)),
         borderRadius: BorderRadius.circular(7),
-        boxShadow: const [
+        boxShadow: [
           BoxShadow(
-            color: Color(0x14E8EEF4),
+            color: ffAdapt(const Color(0x14E8EEF4)),
             blurRadius: 0,
             spreadRadius: 1,
           ),
@@ -1548,7 +1544,7 @@ class _VsTextSizeStepper extends StatelessWidget {
               child: Text(
                 '$value',
                 textAlign: TextAlign.center,
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: FfTokens.fontFamily,
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
@@ -1599,7 +1595,7 @@ class _VsAaBtnState extends State<_VsAaBtn> {
     final enabled = widget.enabled;
     final color = !enabled
         ? FfTokens.nocturneT3.withValues(alpha: 0.45)
-        : (_hovered ? Colors.white : FfTokens.nocturneT2);
+        : (_hovered ? ffAdapt(Colors.white) : FfTokens.nocturneT2);
     return Tooltip(
       message: widget.tooltip,
       waitDuration: const Duration(milliseconds: 400),
@@ -1746,7 +1742,7 @@ class _VerbSettingRow extends StatelessWidget {
                 name,
                 maxLines: 1,
                 softWrap: false,
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: FfTokens.fontFamily,
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
@@ -1759,7 +1755,7 @@ class _VerbSettingRow extends StatelessWidget {
                 hint,
                 maxLines: 1,
                 softWrap: false,
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: FfTokens.fontFamily,
                   fontSize: 12,
                   fontWeight: FontWeight.w400,
@@ -2152,7 +2148,7 @@ class _PinnedVerbSlot extends StatelessWidget {
       child: Row(
         children: [
           if (hasVerb) ...[
-            const Icon(
+            Icon(
               PhosphorIconsFill.pushPin,
               size: 10,
               color: FfTokens.pinned,
@@ -2424,6 +2420,23 @@ class _VerbBoard extends StatelessWidget {
     final mid = (verbs.length + 1) ~/ 2;
     final left = verbs.sublist(0, mid);
     final right = verbs.sublist(mid);
+    // A–Z: letter marker on each band's first verb, and again at the top of
+    // the right column when a band carries over.
+    List<String?>? letters;
+    if (category == 'All') {
+      letters = [
+        for (final band in verbLetterBands(verbs))
+          for (var i = 0; i < band.$2.length; i++) i == 0 ? band.$1 : '',
+      ];
+      if (mid < letters.length && letters[mid] == '') {
+        for (var j = mid - 1; j >= 0; j--) {
+          if (letters[j]!.isNotEmpty) {
+            letters[mid] = letters[j];
+            break;
+          }
+        }
+      }
+    }
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -2440,6 +2453,7 @@ class _VerbBoard extends StatelessWidget {
                   tokens: tokens,
                   onEditVerb: onEditVerb,
                   onVerbArmed: onVerbArmed,
+                  bandLetter: letters?[i],
                 ),
             ],
           ),
@@ -2457,6 +2471,7 @@ class _VerbBoard extends StatelessWidget {
                   tokens: tokens,
                   onEditVerb: onEditVerb,
                   onVerbArmed: onVerbArmed,
+                  bandLetter: letters?[mid + i],
                 ),
             ],
           ),

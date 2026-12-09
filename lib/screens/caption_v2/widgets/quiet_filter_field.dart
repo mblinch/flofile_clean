@@ -145,7 +145,10 @@ class _QuietFilterFieldState extends State<QuietFilterField> {
           borderRadius: BorderRadius.circular(widget.borderRadius),
           border: widget.showFocusBorder && _focused
               ? Border.all(color: t.accent, width: 1)
-              : null,
+              // Flat blue fields carry the tiles' hairline edge.
+              : widget.fillColor == FfTokens.flatFill
+                  ? Border.all(color: FfTokens.flatEdge)
+                  : null,
         ),
         child: Row(
           children: [

@@ -300,15 +300,15 @@ class _TopToast extends StatelessWidget {
     };
     final fill = switch (tone) {
       _Tone.info => FfTokens.nocturneAccentSoft,
-      _Tone.success => const Color(0xFF17271F),
-      _Tone.warn => const Color(0xFF2A2716),
-      _Tone.error => const Color(0xFF2E1B1B),
+      _Tone.success => ffAdapt(const Color(0xFF17271F)),
+      _Tone.warn => ffAdapt(const Color(0xFF2A2716)),
+      _Tone.error => ffAdapt(const Color(0xFF2E1B1B)),
     };
     final edge = switch (tone) {
       _Tone.info => FfTokens.nocturneAccentEdge,
-      _Tone.success => const Color(0x4D7FD6A0),
+      _Tone.success => ffAdapt(const Color(0x4D7FD6A0)),
       _Tone.warn => FfTokens.sessionWarnRing,
-      _Tone.error => const Color(0x66F07167),
+      _Tone.error => ffAdapt(const Color(0x66F07167)),
     };
     final icon = switch (tone) {
       _Tone.info => PhosphorIconsFill.info,
@@ -316,7 +316,7 @@ class _TopToast extends StatelessWidget {
       _Tone.warn => PhosphorIconsFill.warning,
       _Tone.error => PhosphorIconsFill.warningCircle,
     };
-    const textStyle = TextStyle(
+    final textStyle = TextStyle(
       fontFamily: FfTokens.fontFamily,
       fontSize: 12.5,
       fontWeight: FontWeight.w500,
@@ -348,16 +348,16 @@ class _TopToast extends StatelessWidget {
               color: fill,
               borderRadius: BorderRadius.circular(compact ? 999 : 16),
               border: Border.all(color: edge),
-              boxShadow: const [
+              boxShadow: [
                 BoxShadow(
-                  color: Color(0x73000000),
+                  color: ffAdapt(const Color(0x73000000)),
                   blurRadius: 16,
                   offset: Offset(0, 4),
                 ),
               ],
             ),
             child: IconTheme.merge(
-              data: const IconThemeData(color: FfTokens.nocturneTx, size: 16),
+              data: IconThemeData(color: FfTokens.nocturneTx, size: 16),
               child: DefaultTextStyle(
                 style: textStyle,
                 maxLines: compact ? 1 : 3,

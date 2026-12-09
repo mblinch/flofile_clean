@@ -28,6 +28,7 @@ import '../theme/ff_glow.dart';
 import '../theme/ff_tokens.dart';
 import 'app_compact_checkbox.dart';
 import 'app_styled_dialogs.dart';
+import 'admin_stats_panel.dart';
 import 'admin_verb_authoring_editor.dart';
 import 'verb_edit_plural_field.dart';
 import 'verb_edit_sub_options_section.dart';
@@ -36,6 +37,7 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import 'top_toast.dart';
 
 enum _AdminSection {
+  stats,
   verbs,
   captionStructures,
   rosterCompare,
@@ -1925,7 +1927,7 @@ class _AdminScreenState extends State<AdminScreen> {
                           color: FfTokens.gold,
                           borderRadius: BorderRadius.circular(10),
                         ),
-                        child: const Text(
+                        child: Text(
                           'Admin',
                           style: TextStyle(
                             fontFamily: FfTokens.labelFamily,
@@ -2015,6 +2017,16 @@ class _AdminScreenState extends State<AdminScreen> {
                                           children: [
                                             _sidebarTile(
                                               t,
+                                              _AdminSection.stats,
+                                              'Stats',
+                                            ),
+                                            Divider(
+                                              height: 1,
+                                              thickness: 1,
+                                              color: t.divider,
+                                            ),
+                                            _sidebarTile(
+                                              t,
                                               _AdminSection.verbs,
                                               'Verbs',
                                             ),
@@ -2067,7 +2079,9 @@ class _AdminScreenState extends State<AdminScreen> {
                                 Expanded(
                                   child: ColoredBox(
                                     color: t.bg,
-                                    child: _section == _AdminSection.verbs
+                                    child: _section == _AdminSection.stats
+                                        ? const AdminStatsPanel()
+                                        : _section == _AdminSection.verbs
                                         ? Padding(
                                             padding: const EdgeInsets.fromLTRB(
                                               _contentPadding,

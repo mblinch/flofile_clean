@@ -18,9 +18,9 @@ enum FrameState {
 /// Shared status colors for save / FTP icons and dots.
 class FrameStatusColors {
   FrameStatusColors._();
-  static const Color saved = FfTokens.statusSaved;
-  static const Color pending = FfTokens.favorites;
-  static const Color sent = FfTokens.statusSaved;
+  static final Color saved = FfTokens.statusSaved;
+  static final Color pending = FfTokens.favorites;
+  static final Color sent = FfTokens.statusSaved;
 }
 
 /// Hollow/amber (todo) / disk (saved) / disk (sent).
@@ -41,7 +41,7 @@ class FrameStatusDot extends StatelessWidget {
         return Container(
           width: size,
           height: size,
-          decoration: const BoxDecoration(
+          decoration: BoxDecoration(
             shape: BoxShape.circle,
             color: FrameStatusColors.pending,
           ),
@@ -79,7 +79,7 @@ class FrameStatusBadges extends StatelessWidget {
         child: Container(
           width: 6,
           height: 6,
-          decoration: const BoxDecoration(
+          decoration: BoxDecoration(
             shape: BoxShape.circle,
             color: FrameStatusColors.pending,
           ),
@@ -115,7 +115,7 @@ class FrameStatusBadges extends StatelessWidget {
         width: badgeSize,
         height: badgeSize,
         alignment: Alignment.center,
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           color: FfTokens.thumbStatusChrome,
           shape: BoxShape.circle,
         ),

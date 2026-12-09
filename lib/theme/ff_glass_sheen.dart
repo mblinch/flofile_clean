@@ -3,6 +3,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import 'ff_tokens.dart' show ffLightMode;
+
 /// Glass face for small chips: paints over the chip's own fill (and, by
 /// default, under its label so text stays crisp).
 ///
@@ -43,7 +45,9 @@ class FfGlassSheen extends CustomPainter {
   /// Chip fill made see-through so the coloured ground shows in the glass.
   /// Selected chips become dark blue glass: deep enough to stand out from
   /// the milky unselected chips, lit by the accent rim and inner glow.
-  static Color tint(Color c, {bool selected = false}) => selected
+  static Color tint(Color c, {bool selected = false}) => ffLightMode.value
+      ? (selected ? const Color(0xFFE3EFF5) : const Color(0xFFFFFFFF))
+      : selected
       ? const Color(0xFF08141D).withValues(alpha: 0.86)
       : c.withValues(alpha: 0.09);
 
@@ -51,7 +55,14 @@ class FfGlassSheen extends CustomPainter {
   /// show through its own fill as a dark smudge, so keep it faint.
   /// Selected chips get a soft accent glow instead.
   static BoxShadow chipShadow({bool hovered = false, bool selected = false}) =>
-      selected
+      ffLightMode.value
+          ? BoxShadow(
+              color: const Color(0xFF18212B)
+                  .withValues(alpha: hovered ? 0.12 : 0.06),
+              blurRadius: hovered ? 6 : 2,
+              offset: const Offset(0, 1),
+            )
+          : selected
           ? BoxShadow(
               color: accent.withValues(alpha: hovered ? 0.5 : 0.38),
               blurRadius: 14,
@@ -82,6 +93,19 @@ class FfGlassSheen extends CustomPainter {
     final k = strength * (pressed ? 0.45 : 1.0);
     final rect = Offset.zero & size;
     final rrect = RRect.fromRectAndRadius(rect, Radius.circular(radius));
+    if (ffLightMode.value) {
+      // Classic light: a plain hairline, accent-tinted when selected.
+      canvas.drawRRect(
+        rrect.deflate(0.5),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1
+          ..color = selected
+              ? const Color(0xFF9CC2D6)
+              : const Color(0xFF18212B).withValues(alpha: pressed ? 0.20 : 0.12),
+      );
+      return;
+    }
     switch (style) {
       case FfGlassStyle.frosted:
         _paintFrosted(canvas, rect, rrect, k);

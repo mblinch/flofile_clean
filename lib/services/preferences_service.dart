@@ -12,6 +12,7 @@ import '../caption_style/sport_verb_categories.dart';
 import '../caption_style/verb_defaults_bundle.dart';
 import '../caption_style/verb_sort_mode.dart';
 import '../theme/ff_backdrop.dart';
+import '../theme/ff_tokens.dart';
 import 'app_defaults_firestore_service.dart';
 import 'camera_serial_service.dart';
 import 'ftp_credential_store.dart';
@@ -214,17 +215,24 @@ class PreferencesService {
   /// Verb panel layout: false is category cascade, true is one A–Z list.
   static const String _keyVerbListAll = 'verb_list_all';
 
-  /// Verb Index sort: "letter" (default) or "category".
+  /// Verb Index sort: "category" (default) or "letter".
   static const String _keyVerbIndexSort = 'verb_index_sort';
 
   /// One-time: force Letter grouping as the shipped default for existing installs.
   static const String _keyVerbIndexSortLetterDefaultV1 =
       'verb_index_sort_letter_default_v1';
 
+  /// One-time: ship Index + Group by Category as the default for every install.
+  static const String _keyVerbIndexCategoryDefaultV2 =
+      'verb_index_category_default_v2';
+
   /// Verb Index font step: 0→13px / 1→15px / 2→17px.
   static const String _keyVerbIndexFontStep = 'verb_index_font_step';
   static const String _keyVerbIndexShowSuggestions =
       'verb_index_show_suggestions';
+
+  /// A–Z verb arrangement: "rows" | "columns".
+  static const String _keyVerbIndexArrange = 'verb_index_arrange';
   static const String _keyVerbIndexFavoritesOnly = 'verb_index_favorites_only';
 
   /// Verb Index filter bar: "all" | "faves" | "mostUsed".
@@ -350,9 +358,14 @@ class PreferencesService {
       'burst_detection_sound_enabled';
   static const String _keyHideFirebar = 'hide_firebar';
   static const String _keyPlainBackgrounds = 'plain_backgrounds';
+  static const String _keyBackgroundStyle = 'background_style';
+  static const String _keyThemeMode = 'theme_mode';
+  static const String _keyLightLoader = 'light_loader';
 
   /// Beta default on: send crash / error reports (Sentry). Never includes captions or paths.
   static const String _keySendCrashReports = 'send_crash_reports';
+  static const String _keyShareUsageStats = 'share_usage_stats';
+  static const String _keyPrivacyChoiceConfirmed = 'privacy_choice_confirmed_v1';
   static const String _keyAutoAdvanceTabs = 'auto_advance_tabs';
 
   /// JSON list of recent desktop game sessions (folder + matchup) for the hub.
@@ -513,7 +526,11 @@ class PreferencesService {
       await _instance!.noteCameraSerialsChanged();
     };
     await CameraSerialService.instance.initialize();
-    ffPlainBackdrop.value = _prefs!.getBool(_keyPlainBackgrounds) ?? false;
+    ffBackdropStyle.value = _readBackgroundStyle(_prefs!);
+    ffThemeMode.value =
+        FfThemeMode.fromName(_prefs!.getString(_keyThemeMode));
+    ffLightLoader.value =
+        FfLightLoader.fromName(_prefs!.getString(_keyLightLoader));
     return _instance!;
   }
 
@@ -984,17 +1001,43 @@ class PreferencesService {
     return base;
   }
 
-  /// When true, workspace and loading backgrounds are plain dark instead of
-  /// the coloured palettes.
-  Future<bool> getPlainBackgrounds() async {
-    final prefs = await _getPrefs();
-    return prefs.getBool(_keyPlainBackgrounds) ?? false;
+  /// Workspace and loading background style: noir or plain. Falls
+  /// back to the older plain on/off switch when no style was saved.
+  static FfBackdropStyle _readBackgroundStyle(SharedPreferences prefs) {
+    final name = prefs.getString(_keyBackgroundStyle);
+    if (name != null) return FfBackdropStyle.fromName(name);
+    return (prefs.getBool(_keyPlainBackgrounds) ?? false)
+        ? FfBackdropStyle.plain
+        : FfBackdropStyle.noir;
   }
 
-  Future<void> savePlainBackgrounds(bool plain) async {
+  Future<FfBackdropStyle> getBackgroundStyle() async =>
+      _readBackgroundStyle(await _getPrefs());
+
+  Future<void> saveBackgroundStyle(FfBackdropStyle style) async {
     final prefs = await _getPrefs();
-    await prefs.setBool(_keyPlainBackgrounds, plain);
-    ffPlainBackdrop.value = plain;
+    await prefs.setString(_keyBackgroundStyle, style.name);
+    await prefs.setBool(_keyPlainBackgrounds, style == FfBackdropStyle.plain);
+    ffBackdropStyle.value = style;
+    _afterLocalPreferencesChanged();
+  }
+
+  /// Appearance: which loading animation Light mode shows.
+  Future<void> saveLightLoader(FfLightLoader loader) async {
+    final prefs = await _getPrefs();
+    await prefs.setString(_keyLightLoader, loader.name);
+    ffLightLoader.value = loader;
+    _afterLocalPreferencesChanged();
+  }
+
+  /// Appearance: dark, light or follow the system.
+  Future<FfThemeMode> getThemeMode() async =>
+      FfThemeMode.fromName((await _getPrefs()).getString(_keyThemeMode));
+
+  Future<void> saveThemeMode(FfThemeMode mode) async {
+    final prefs = await _getPrefs();
+    await prefs.setString(_keyThemeMode, mode.name);
+    ffThemeMode.value = mode;
     _afterLocalPreferencesChanged();
   }
 
@@ -1012,6 +1055,31 @@ class PreferencesService {
   }
 
   /// When true (default in beta), crash / error reports may be sent.
+  /// Product usage analytics (sessions, captions saved, FTP sends) for
+  /// signed-in users. On by default; users can opt out in Preferences.
+  Future<bool> getShareUsageStats() async {
+    final prefs = await _getPrefs();
+    return prefs.getBool(_keyShareUsageStats) ?? true;
+  }
+
+  Future<void> saveShareUsageStats(bool enabled) async {
+    final prefs = await _getPrefs();
+    await prefs.setBool(_keyShareUsageStats, enabled);
+    _afterLocalPreferencesChanged();
+  }
+
+  /// True once the user has seen and confirmed the first-launch privacy
+  /// choices (crash reports + usage stats). Per device, not cloud-synced.
+  Future<bool> getPrivacyChoiceConfirmed() async {
+    final prefs = await _getPrefs();
+    return prefs.getBool(_keyPrivacyChoiceConfirmed) ?? false;
+  }
+
+  Future<void> savePrivacyChoiceConfirmed(bool confirmed) async {
+    final prefs = await _getPrefs();
+    await prefs.setBool(_keyPrivacyChoiceConfirmed, confirmed);
+  }
+
   Future<bool> getSendCrashReports() async {
     final prefs = await _getPrefs();
     return prefs.getBool(_keySendCrashReports) ?? true;
@@ -2748,6 +2816,9 @@ class PreferencesService {
 
   Future<void> saveVerbSortMode(VerbSortMode mode) async {
     final prefs = await _getPrefs();
+    // Unchanged: don't mark settings dirty. Launch re-saves A–Z every time,
+    // which used to trigger a full settings export + cloud upload 3 s later.
+    if (prefs.getString(_keyVerbSortMode) == mode.storageValue) return;
     await prefs.setString(_keyVerbSortMode, mode.storageValue);
     _afterLocalPreferencesChanged();
   }
@@ -2814,26 +2885,28 @@ class PreferencesService {
   Future<void> saveVerbListAll(bool value) async {
     final prefs = await _getPrefs();
     await prefs.setBool(_keyVerbListAll, value);
-    if (prefs.getBool(_keyVerbIndexSortLetterDefaultV1) != true) {
-      await prefs.setBool(_keyVerbIndexSortLetterDefaultV1, true);
+    if (prefs.getBool(_keyVerbIndexCategoryDefaultV2) != true) {
+      await prefs.setBool(_keyVerbIndexCategoryDefaultV2, true);
     }
     _afterLocalPreferencesChanged();
   }
 
-  /// Ships Index + Group by Letter once for existing installs.
+  /// Ships Index + Group by Category once for existing installs; a later
+  /// pick of either control sticks.
   Future<void> _ensureVerbIndexLetterDefault(SharedPreferences prefs) async {
-    if (prefs.getBool(_keyVerbIndexSortLetterDefaultV1) == true) return;
+    if (prefs.getBool(_keyVerbIndexCategoryDefaultV2) == true) return;
     await prefs.setBool(_keyVerbListAll, false);
-    await prefs.setString(_keyVerbIndexSort, 'letter');
+    await prefs.setString(_keyVerbIndexSort, 'category');
     await prefs.setBool(_keyVerbIndexSortLetterDefaultV1, true);
+    await prefs.setBool(_keyVerbIndexCategoryDefaultV2, true);
   }
 
   Future<String> getVerbIndexSort() async {
     final prefs = await _getPrefs();
     await _ensureVerbIndexLetterDefault(prefs);
-    // Letter (A–W) is the polish default; category remains optional.
-    final raw = (prefs.getString(_keyVerbIndexSort) ?? 'letter').trim();
-    return raw == 'category' ? 'category' : 'letter';
+    // Category is the default; Letter (A–W) remains optional.
+    final raw = (prefs.getString(_keyVerbIndexSort) ?? 'category').trim();
+    return raw == 'letter' ? 'letter' : 'category';
   }
 
   Future<void> saveVerbIndexSort(String value) async {
@@ -2843,8 +2916,8 @@ class PreferencesService {
       value == 'category' ? 'category' : 'letter',
     );
     // Choosing either side after ship counts as migrated.
-    if (prefs.getBool(_keyVerbIndexSortLetterDefaultV1) != true) {
-      await prefs.setBool(_keyVerbIndexSortLetterDefaultV1, true);
+    if (prefs.getBool(_keyVerbIndexCategoryDefaultV2) != true) {
+      await prefs.setBool(_keyVerbIndexCategoryDefaultV2, true);
     }
     _afterLocalPreferencesChanged();
   }
@@ -2909,6 +2982,18 @@ class PreferencesService {
   Future<void> saveVerbIndexShowSuggestions(bool value) async {
     final prefs = await _getPrefs();
     await prefs.setBool(_keyVerbIndexShowSuggestions, value);
+    _afterLocalPreferencesChanged();
+  }
+
+  Future<String> getVerbIndexArrange() async {
+    final prefs = await _getPrefs();
+    final raw = prefs.getString(_keyVerbIndexArrange) ?? 'rows';
+    return raw == 'columns' ? 'columns' : 'rows';
+  }
+
+  Future<void> saveVerbIndexArrange(String value) async {
+    final prefs = await _getPrefs();
+    await prefs.setString(_keyVerbIndexArrange, value);
     _afterLocalPreferencesChanged();
   }
 
@@ -3506,8 +3591,10 @@ class PreferencesService {
       'ftpCompleteSoundEnabled': await getFtpCompleteSoundEnabled(),
       'burstDetectionSoundEnabled': await getBurstDetectionSoundEnabled(),
       'hideFirebar': await getHideFirebar(),
-      'plainBackgrounds': await getPlainBackgrounds(),
+      'backgroundStyle': (await getBackgroundStyle()).name,
+      'themeMode': (await getThemeMode()).name,
       'sendCrashReports': await getSendCrashReports(),
+      'shareUsageStats': await getShareUsageStats(),
       'jerseyOcrEnabled': await getJerseyOcrEnabled(),
       'resolutionWarningThreshold': await getResolutionWarningThreshold(),
       'saveJpegQuality': await getSaveJpegQuality(),
@@ -3818,8 +3905,20 @@ class PreferencesService {
     if (preferences.containsKey('hideFirebar')) {
       await saveHideFirebar(preferences['hideFirebar'] as bool);
     }
-    if (preferences['plainBackgrounds'] is bool) {
-      await savePlainBackgrounds(preferences['plainBackgrounds'] as bool);
+    if (preferences['themeMode'] is String) {
+      await saveThemeMode(
+          FfThemeMode.fromName(preferences['themeMode'] as String));
+    }
+    if (preferences['backgroundStyle'] is String) {
+      await saveBackgroundStyle(
+          FfBackdropStyle.fromName(preferences['backgroundStyle'] as String));
+    } else if (preferences['plainBackgrounds'] is bool) {
+      await saveBackgroundStyle(preferences['plainBackgrounds'] as bool
+          ? FfBackdropStyle.plain
+          : FfBackdropStyle.noir);
+    }
+    if (preferences['shareUsageStats'] is bool) {
+      await saveShareUsageStats(preferences['shareUsageStats'] as bool);
     }
     if (preferences.containsKey('sendCrashReports')) {
       await saveSendCrashReports(preferences['sendCrashReports'] as bool);
@@ -5293,6 +5392,17 @@ class PreferencesService {
   /// Preserves each sport's personal [customVerbs], favorites, and favorite teams.
   ///
   /// Used while [forceAdminVerbsPreservingCustomsUntilRelease] is true.
+  /// Map keys sorted recursively, so equal settings encode identically no
+  /// matter what order they were built in.
+  static Object? _canonicalJson(Object? v) {
+    if (v is Map) {
+      final keys = v.keys.map((k) => k.toString()).toList()..sort();
+      return {for (final k in keys) k: _canonicalJson(v[k])};
+    }
+    if (v is Iterable) return [for (final e in v) _canonicalJson(e)];
+    return v;
+  }
+
   Future<bool> forceAdminVerbsPreservingUserCustoms() async {
     final catalog = AppDefaultsFirestoreService.getCachedCatalog();
     if (catalog == null || catalog.verbSettingsBySport.isEmpty) {
@@ -5303,6 +5413,9 @@ class PreferencesService {
     var changed = false;
     _beginSuppressUserTypedMark();
     try {
+      // Read the current settings once (was re-exported for every sport,
+      // which stalled the UI at launch).
+      final existing = await exportVerbSettingsBySport();
       for (final sport in AppDefaultsFirestoreService.catalogSports) {
         final adminRaw = catalog.sportVerbSettings(sport);
         if (adminRaw == null || adminRaw.isEmpty) continue;
@@ -5337,10 +5450,18 @@ class PreferencesService {
         final complete = VerbDefaultsBundle.ensureComplete(next, sport);
         bySport[sport] = complete;
 
-        final existing = await exportVerbSettingsBySport();
         final before = existing[sport];
         try {
-          if (json.encode(before) != json.encode(complete)) {
+          // Compare only fields the local store actually keeps: catalog-only
+          // keys (e.g. defaultCategories) never round-trip, and used to make
+          // this look changed on every launch — a full rewrite + upload.
+          final bm = before;
+          final keys = bm == null ? complete.keys : bm.keys;
+          final differs = bm == null ||
+              keys.any((k) =>
+                  json.encode(_canonicalJson(bm[k])) !=
+                  json.encode(_canonicalJson(complete[k])));
+          if (differs) {
             changed = true;
           }
         } catch (_) {
@@ -5349,6 +5470,8 @@ class PreferencesService {
       }
 
       if (bySport.isEmpty) return false;
+      // Nothing differs: skip the full rewrite (and the caller's upload).
+      if (!changed) return false;
       await importPreferences({'verbSettingsBySport': bySport});
       return changed;
     } finally {

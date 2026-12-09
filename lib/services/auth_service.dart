@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
@@ -10,6 +12,7 @@ import 'current_user_service.dart';
 import 'device_license_service.dart';
 import 'mac_auth_keychain.dart';
 import 'preferences_service.dart';
+import 'usage_analytics_service.dart';
 import 'user_preferences_firestore_service.dart';
 
 /// Firebase Authentication via Google Sign-In.
@@ -96,9 +99,20 @@ class AuthService {
     }
   }
 
+  /// Account whose sign-in sync already ran (or is running) this launch.
+  /// The auth stream re-emits the current user right after we call
+  /// [_onUserChanged] directly, which used to run the whole sync twice.
+  String? _syncedUid;
+
   Future<void> _onUserChanged(User? user) async {
-    if (user == null) return;
+    if (user == null) {
+      _syncedUid = null;
+      return;
+    }
     if (_signInSkipped) return;
+    if (_syncedUid == user.uid) return;
+    _syncedUid = user.uid;
+    unawaited(UsageAnalyticsService.instance.start(user));
     try {
       final prefs = await PreferencesService.getInstance();
       await prefs.setSyncAccountId(user.uid);
@@ -193,6 +207,9 @@ class AuthService {
   }
 
   Future<void> signOut() async {
+    try {
+      await UsageAnalyticsService.instance.stop();
+    } catch (_) {}
     _signInSkipped = false;
     await _clearAuthSession();
   }

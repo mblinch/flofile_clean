@@ -275,7 +275,7 @@ class _PhotoHistogramState extends State<PhotoHistogram> {
               color: tall ? FfTokens.photoHeader : tokens.sunken,
               borderRadius: BorderRadius.circular(tall ? 8 : 6),
               boxShadow: tall
-                  ? const [
+                  ? [
                       BoxShadow(
                         color: FfTokens.nocturneLn,
                         blurRadius: 0,

@@ -853,7 +853,7 @@ class _CaptionV2IptcDialogState extends State<CaptionV2IptcDialog> {
       backgroundColor: FfTokens.sessionPanel,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        side: const BorderSide(color: FfTokens.sessionLn),
+        side: BorderSide(color: FfTokens.sessionLn),
       ),
       clipBehavior: Clip.antiAlias,
       child: SizedBox(
@@ -974,7 +974,7 @@ class _SaveIptcTemplateNameDialogState
       backgroundColor: FfTokens.sessionPanel,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        side: const BorderSide(color: FfTokens.sessionLn),
+        side: BorderSide(color: FfTokens.sessionLn),
       ),
       child: SizedBox(
         width: 380,
@@ -986,7 +986,7 @@ class _SaveIptcTemplateNameDialogState
             children: [
               Text(
                 widget.title,
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: FfTokens.fontFamily,
                   fontSize: 15,
                   fontWeight: FontWeight.w600,
@@ -994,7 +994,7 @@ class _SaveIptcTemplateNameDialogState
                 ),
               ),
               const SizedBox(height: 14),
-              const Text(
+              Text(
                 'Name',
                 style: TextStyle(
                   fontFamily: FfTokens.fontFamily,
@@ -1006,7 +1006,7 @@ class _SaveIptcTemplateNameDialogState
               TextField(
                 controller: _controller,
                 autofocus: true,
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: FfTokens.fontFamily,
                   fontSize: 13,
                   color: FfTokens.sessionTx,
@@ -1016,7 +1016,7 @@ class _SaveIptcTemplateNameDialogState
                   filled: true,
                   fillColor: FfTokens.sessionEl,
                   prefixText: widget.prefix,
-                  prefixStyle: const TextStyle(
+                  prefixStyle: TextStyle(
                     fontFamily: FfTokens.fontFamily,
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
@@ -1040,7 +1040,7 @@ class _SaveIptcTemplateNameDialogState
                 const SizedBox(height: 8),
                 Text(
                   _error!,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -1053,7 +1053,7 @@ class _SaveIptcTemplateNameDialogState
                 children: [
                   TextButton(
                     onPressed: () => Navigator.of(context).pop(),
-                    child: const Text(
+                    child: Text(
                       'Cancel',
                       style: TextStyle(
                         fontFamily: FfTokens.fontFamily,
@@ -1065,7 +1065,7 @@ class _SaveIptcTemplateNameDialogState
                   const Spacer(),
                   TextButton(
                     onPressed: () => _pop(asNew: true),
-                    child: const Text(
+                    child: Text(
                       'Save as new',
                       style: TextStyle(
                         fontFamily: FfTokens.fontFamily,

@@ -1220,7 +1220,7 @@ class StructureFormulaPalette extends StatelessWidget {
           enabled: false,
           child: Text(
             group.$1.toUpperCase(),
-            style: const TextStyle(
+            style: TextStyle(
               fontFamily: FfTokens.fontFamily,
               fontSize: 10,
               fontWeight: FontWeight.w700,

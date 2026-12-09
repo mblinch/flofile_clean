@@ -427,7 +427,7 @@ class _EditFilmstripThumbState extends State<_EditFilmstripThumb> {
                   ),
                 ),
                 if (widget.dirty)
-                  const Positioned(
+                  Positioned(
                     right: 5,
                     top: 5,
                     child: DecoratedBox(

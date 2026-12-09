@@ -39,6 +39,8 @@ class FfGlow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Light mode: no glows.
+    if (ffLightMode.value) return child;
     final color = glowColor ?? FfTokens.glow;
     return Stack(
       clipBehavior: Clip.none,

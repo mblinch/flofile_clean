@@ -114,7 +114,7 @@ class _FtpActiveSheet extends StatelessWidget {
                         style: TextButton.styleFrom(
                           foregroundColor: FfTokens.danger,
                           backgroundColor: FfTokens.dangerBg,
-                          side: const BorderSide(color: FfTokens.dangerBorder),
+                          side: BorderSide(color: FfTokens.dangerBorder),
                           padding: const EdgeInsets.symmetric(horizontal: 12),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(8),

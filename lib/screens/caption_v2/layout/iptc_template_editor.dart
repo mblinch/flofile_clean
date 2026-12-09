@@ -12,11 +12,11 @@ import '../../../widgets/teal_action_button.dart';
 import '../caption_v2_flag.dart';
 
 /// Blank field the caption structure still needs.
-const Color _captionWarn = FfTokens.sessionWarn;
+final Color _captionWarn = FfTokens.sessionWarn;
 final Color _captionWarnLine = FfTokens.sessionWarnRing;
 
 /// Blank field the wire still needs for filing (e.g. Getty).
-const Color _filingWarn = FfTokens.sessionWarn;
+final Color _filingWarn = FfTokens.sessionWarn;
 final Color _filingWarnLine = FfTokens.sessionWarnRing;
 
 enum _FieldAlert { none, caption, filing }
@@ -3849,7 +3849,7 @@ class _PhoneCollapsibleGroup extends StatelessWidget {
                       const SizedBox(width: 10),
                       Text(
                         data.title,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontFamily: FfTokens.fontFamily,
                           fontSize: 14,
                           fontWeight: FontWeight.w600,
@@ -3864,7 +3864,7 @@ class _PhoneCollapsibleGroup extends StatelessWidget {
                                 data.summary,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontFamily: FfTokens.fontFamily,
                                   fontSize: 13,
                                   color: FfTokens.sessionT3,
@@ -3872,7 +3872,7 @@ class _PhoneCollapsibleGroup extends StatelessWidget {
                               ),
                       ),
                       if (complete)
-                        const PhosphorIcon(
+                        PhosphorIcon(
                           PhosphorIconsBold.check,
                           size: 11,
                           color: FfTokens.sessionOk,
@@ -3881,7 +3881,7 @@ class _PhoneCollapsibleGroup extends StatelessWidget {
                         Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const PhosphorIcon(
+                            PhosphorIcon(
                               PhosphorIconsFill.warningCircle,
                               size: 11,
                               color: FfTokens.gold,
@@ -3889,7 +3889,7 @@ class _PhoneCollapsibleGroup extends StatelessWidget {
                             const SizedBox(width: 4),
                             Text(
                               '$missing',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontFamily: FfTokens.fontFamily,
                                 fontSize: 11,
                                 fontWeight: FontWeight.w600,
@@ -3903,7 +3903,7 @@ class _PhoneCollapsibleGroup extends StatelessWidget {
                       AnimatedRotation(
                         turns: open ? 0.5 : 0,
                         duration: const Duration(milliseconds: 200),
-                        child: const PhosphorIcon(
+                        child: PhosphorIcon(
                           PhosphorIconsRegular.caretDown,
                           size: 13,
                           color: FfTokens.sessionT3,
@@ -3918,7 +3918,7 @@ class _PhoneCollapsibleGroup extends StatelessWidget {
           AnimatedCrossFade(
             firstChild: const SizedBox(width: double.infinity, height: 0),
             secondChild: DecoratedBox(
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 border: Border(
                   top: BorderSide(color: FfTokens.sessionLn),
                 ),
@@ -3928,7 +3928,7 @@ class _PhoneCollapsibleGroup extends StatelessWidget {
                 children: [
                   for (var r = 0; r < data.rows.length; r++) ...[
                     if (r > 0)
-                      const Divider(
+                      Divider(
                         height: 1,
                         thickness: 1,
                         color: FfTokens.sessionLn,
@@ -3940,7 +3940,7 @@ class _PhoneCollapsibleGroup extends StatelessWidget {
                         children: [
                           for (var c = 0; c < data.rows[r].length; c++) ...[
                             if (c > 0)
-                              const VerticalDivider(
+                              VerticalDivider(
                                 width: 1,
                                 thickness: 1,
                                 color: FfTokens.sessionLn,
@@ -4012,7 +4012,7 @@ class _PhoneFromCaption extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const SizedBox(
+    return SizedBox(
       height: 26,
       child: Row(
         children: [
@@ -4187,7 +4187,7 @@ class _PhoneMiniTextFieldState extends State<_PhoneMiniTextField> {
           counterText: '',
           border: InputBorder.none,
           hintText: widget.placeholder,
-          hintStyle: const TextStyle(
+          hintStyle: TextStyle(
             fontFamily: FfTokens.fontFamily,
             fontSize: 14,
             color: FfTokens.sessionT3,
@@ -4225,13 +4225,13 @@ class _PhoneMiniUrgency extends StatelessWidget {
           value: level,
           isExpanded: true,
           isDense: true,
-          icon: const PhosphorIcon(
+          icon: PhosphorIcon(
             PhosphorIconsRegular.caretDown,
             size: 13,
             color: FfTokens.sessionT3,
           ),
           dropdownColor: FfTokens.sessionPanel,
-          style: const TextStyle(
+          style: TextStyle(
             fontFamily: FfTokens.fontFamily,
             fontSize: 14,
             color: FfTokens.sessionTx,

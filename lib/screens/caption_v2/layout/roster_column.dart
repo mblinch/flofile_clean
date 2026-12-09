@@ -816,13 +816,13 @@ class _PlayerWheelState extends State<_PlayerWheel> {
                 ),
                 Positioned.fill(
                   child: ShaderMask(
-                    shaderCallback: (bounds) => const LinearGradient(
+                    shaderCallback: (bounds) => LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
                       colors: [
                         Colors.transparent,
-                        Colors.white,
-                        Colors.white,
+                        ffAdapt(Colors.white),
+                        ffAdapt(Colors.white),
                         Colors.transparent,
                       ],
                       stops: [0, 0.22, 0.78, 1],
@@ -1323,7 +1323,7 @@ class CaptionV2ColumnCard extends StatelessWidget {
     final outlined = accentOutline || focused;
     // Near-black like Big Picture roster card — chips (#242B32) pop harder.
     return FfPanel(
-      color: const Color(0xFF0C0F12),
+      color: ffAdapt(const Color(0xFF0C0F12)),
       radius: FfTokens.radiusCard,
       clipBehavior: Clip.none,
       elevated: outlined,

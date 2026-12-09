@@ -18,6 +18,7 @@ import '../services/preferences_service.dart';
 import '../theme/ff_tokens.dart';
 import 'app_styled_dialogs.dart';
 import 'camera_serial_dialog.dart';
+import 'ff_glass_window.dart';
 
 /// Preview inputs loaded from a real image in the edit folder.
 class FileRenamePreviewData {
@@ -125,8 +126,7 @@ class FileRenameDialog extends StatefulWidget {
     FileRenamePreviewData? preview,
     @Deprecated('Use preview') DateTime? previewDate,
   }) {
-    final tokens =
-        Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
+    final tokens = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
     final data = preview ??
         (previewDate != null ? FileRenamePreviewData(date: previewDate) : null);
     return showDialog<String>(
@@ -208,10 +208,13 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
   String _dateFormat = FtpRenameDateFormats.defaultFormat;
   String _timeFormat = FtpRenameTimeFormats.defaultFormat;
   String _photoFormat = FtpRenamePhotographerFormats.defaultFormat;
+
   /// Letter case per token kind (`date`, `away`, `iptc:Creator`, …).
   final Map<String, String> _cases = {};
+
   /// Whole-filename caps (AA / aa).
   String _globalCase = FtpRenameCaseFormats.defaultFormat;
+
   /// Default gap inserted between variables.
   String _defaultSep = FtpRenameTemplate.defaultSeparator;
   String _initials = '';
@@ -331,8 +334,7 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
     return out;
   }
 
-  String _caseOf(String kind) =>
-      FtpRenameCaseFormats.normalize(_cases[kind]);
+  String _caseOf(String kind) => FtpRenameCaseFormats.normalize(_cases[kind]);
 
   String _bodyOfTok(String rawTok) => FtpRenameCaseFormats.split(rawTok).body;
 
@@ -538,12 +540,10 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
 
   FtpRenameContext _previewContext(int seqOffset) {
     final photo = _preview.photographer;
-    final away = _preview.awayTeam.trim().isNotEmpty
-        ? _preview.awayTeam.trim()
-        : 'LAK';
-    final home = _preview.homeTeam.trim().isNotEmpty
-        ? _preview.homeTeam.trim()
-        : 'TOR';
+    final away =
+        _preview.awayTeam.trim().isNotEmpty ? _preview.awayTeam.trim() : 'LAK';
+    final home =
+        _preview.homeTeam.trim().isNotEmpty ? _preview.homeTeam.trim() : 'TOR';
     return FtpRenameContext(
       sourcePath: _previewSourcePath,
       date: _previewDate,
@@ -752,7 +752,7 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
             shadowColor: Colors.black.withValues(alpha: 0.55),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(FfTokens.radiusWindow),
-              side: const BorderSide(color: FfTokens.panelOutline),
+              side: BorderSide(color: FfTokens.panelOutline),
             ),
             clipBehavior: Clip.antiAlias,
             child: Column(
@@ -837,9 +837,7 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
                                     ? PhosphorIconsBold.check
                                     : PhosphorIconsRegular.plus,
                                 size: 15,
-                                color: on
-                                    ? FfTokens.sessionOk
-                                    : t.textTertiary,
+                                color: on ? FfTokens.sessionOk : t.textTertiary,
                               ),
                             ],
                           ),
@@ -883,9 +881,8 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
     final kind = _tokenKind(_toks[j]);
     final label = _chipLabel(_toks[j]);
     if (_isRequiredKind(kind)) {
-      final title = kind == FtpRenameTokens.n
-          ? 'Sequence required'
-          : 'Initials required';
+      final title =
+          kind == FtpRenameTokens.n ? 'Sequence required' : 'Initials required';
       final body = kind == FtpRenameTokens.n
           ? '{$label} can’t be removed — every file name needs a sequence number.'
           : '{$label} can’t be removed — every file name needs initials.';
@@ -1329,9 +1326,26 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
     final inset = phone
         ? EdgeInsets.zero
         : const EdgeInsets.symmetric(horizontal: 16, vertical: 16);
-    final dialogH = phone
-        ? screenH
-        : (screenH * 0.88).clamp(600.0, screenH - 32);
+    final dialogH =
+        phone ? screenH : (screenH * 0.88).clamp(600.0, screenH - 32);
+    if (!phone) {
+      return FfGlassWindow(
+        title: 'File renaming',
+        subtitle: _profileName,
+        icon: PhosphorIconsRegular.textAa,
+        initialSize: Size(1150, (screenH * 0.88).clamp(600.0, screenH - 32)),
+        minSize: const Size(760, 480),
+        onClose: () => Navigator.of(context).pop(),
+        footer: _loading || _error != null
+            ? null
+            : GlassWindowSaveFooter(
+                note: 'Applies on FTP upload',
+                onCancel: () => Navigator.of(context).pop(),
+                onSave: _save,
+              ),
+        child: _buildMainArea(t),
+      );
+    }
     return Dialog(
       backgroundColor: Colors.transparent,
       insetPadding: inset,
@@ -1351,7 +1365,7 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
             ),
             side: phone
                 ? BorderSide.none
-                : const BorderSide(color: FfTokens.panelOutline),
+                : BorderSide(color: FfTokens.panelOutline),
           ),
           clipBehavior: Clip.antiAlias,
           child: SizedBox(
@@ -1360,65 +1374,65 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _buildHeader(t),
-                if (_loading)
-                  const Expanded(
-                    child: Center(
-                      child: SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                    ),
-                  )
-                else if (_error != null)
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(22, 20, 22, 20),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                            _error!,
-                            style: TextStyle(
-                              fontFamily: FfTokens.fontFamily,
-                              fontSize: 13,
-                              color: t.textSecondary,
-                            ),
-                          ),
-                          const Spacer(),
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: ElevatedGreyButton(
-                              label: 'Close',
-                              fontSize: 12,
-                              onPressed: () => Navigator.of(context).pop(),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
-                else
-                  Expanded(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(22, 18, 22, 8),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          _buildPreviewAndSequence(t),
-                          const SizedBox(height: 18),
-                          _buildPattern(t),
-                          const SizedBox(height: 18),
-                          _buildAddGrid(t),
-                        ],
-                      ),
-                    ),
-                  ),
+                Expanded(child: _buildMainArea(t)),
                 if (!_loading && _error == null) _buildFooter(t),
               ],
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  /// Loading spinner, load error, or the editor itself.
+  Widget _buildMainArea(FfTokens t) {
+    if (_loading) {
+      return const Center(
+        child: SizedBox(
+          width: 22,
+          height: 22,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+      );
+    }
+    if (_error != null) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(22, 20, 22, 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              _error!,
+              style: TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 13,
+                color: t.textSecondary,
+              ),
+            ),
+            const Spacer(),
+            Align(
+              alignment: Alignment.centerRight,
+              child: ElevatedGreyButton(
+                label: 'Close',
+                fontSize: 12,
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(22, 18, 22, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildPreviewAndSequence(t),
+          const SizedBox(height: 18),
+          _buildPattern(t),
+          const SizedBox(height: 18),
+          _buildAddGrid(t),
+        ],
       ),
     );
   }
@@ -1557,7 +1571,7 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
                   borderRadius: BorderRadius.circular(8),
                 ),
                 alignment: Alignment.center,
-                child: const PhosphorIcon(
+                child: PhosphorIcon(
                   PhosphorIconsRegular.signature,
                   size: 18,
                   color: FfTokens.accentHover,
@@ -1832,13 +1846,17 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
             ],
             onTap: () {
               _gapIndex = index;
-              _gapCursor = _gapCtrls[index].selection.baseOffset
+              _gapCursor = _gapCtrls[index]
+                  .selection
+                  .baseOffset
                   .clamp(0, _gapCtrls[index].text.length);
               setState(() {});
             },
             onChanged: (_) {
               _gapIndex = index;
-              _gapCursor = _gapCtrls[index].selection.baseOffset
+              _gapCursor = _gapCtrls[index]
+                  .selection
+                  .baseOffset
                   .clamp(0, _gapCtrls[index].text.length);
             },
           ),
@@ -1867,9 +1885,10 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
           alignment: Alignment.centerLeft,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(4),
-            color: highlight ? FfTokens.sessionOn.withValues(alpha: 0.12) : null,
+            color:
+                highlight ? FfTokens.sessionOn.withValues(alpha: 0.12) : null,
             boxShadow: selected
-                ? const [
+                ? [
                     BoxShadow(
                       color: FfTokens.sessionOnRing,
                       blurRadius: 0,
@@ -1987,7 +2006,7 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
                   borderRadius: BorderRadius.circular(8),
                 ),
                 alignment: Alignment.center,
-                child: const PhosphorIcon(
+                child: PhosphorIcon(
                   PhosphorIconsRegular.hash,
                   size: 18,
                   color: FfTokens.accentHover,
@@ -2330,9 +2349,8 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
         LayoutBuilder(
           builder: (context, constraints) {
             final wide = constraints.maxWidth >= 520;
-            final tileW = wide
-                ? (constraints.maxWidth - 4) / 2
-                : constraints.maxWidth;
+            final tileW =
+                wide ? (constraints.maxWidth - 4) / 2 : constraints.maxWidth;
             final iptcKinds = <String>[
               for (final tok in _toks)
                 if (_isIptcKind(_tokenKind(tok))) _tokenKind(tok),
@@ -2449,9 +2467,8 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
       child: Row(
         children: [
           MouseRegion(
-            cursor: required
-                ? SystemMouseCursors.basic
-                : SystemMouseCursors.click,
+            cursor:
+                required ? SystemMouseCursors.basic : SystemMouseCursors.click,
             child: GestureDetector(
               onTap: toggle,
               behavior: HitTestBehavior.opaque,
@@ -2560,9 +2577,8 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
           ),
           const SizedBox(width: 8),
           MouseRegion(
-            cursor: required
-                ? SystemMouseCursors.basic
-                : SystemMouseCursors.click,
+            cursor:
+                required ? SystemMouseCursors.basic : SystemMouseCursors.click,
             child: GestureDetector(
               onTap: toggle,
               child: PhosphorIcon(

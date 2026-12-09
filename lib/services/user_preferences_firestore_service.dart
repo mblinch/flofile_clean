@@ -119,12 +119,28 @@ class UserPreferencesFirestoreService {
     }
   }
 
+  static DateTime? _quietUntil;
+
+  /// Postpone debounced uploads until [d] from now (replaces any earlier
+  /// hold). Used while the loading animation is on screen.
+  static void holdUploadsFor(Duration d) {
+    _quietUntil = DateTime.now().add(d);
+  }
+
   /// Debounced upload after local edits while signed in.
   static void scheduleUpload(PreferencesService prefs) {
     if (!isAvailable || _signedInUid == null) return;
     _pendingUploadPrefs = prefs;
     _uploadDebounceTimer?.cancel();
     _uploadDebounceTimer = Timer(_uploadDebounce, () {
+      // The native Firestore write parses the whole settings bundle on the
+      // main thread (~0.1 s), which freezes any animation on screen. Wait
+      // out quiet periods (session loading) and try again after.
+      final quiet = _quietUntil;
+      if (quiet != null && DateTime.now().isBefore(quiet)) {
+        scheduleUpload(prefs);
+        return;
+      }
       final p = _pendingUploadPrefs;
       _pendingUploadPrefs = null;
       if (p == null) return;

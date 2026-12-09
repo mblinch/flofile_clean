@@ -4,6 +4,7 @@ import 'dart:io';
 import '../services/camera_serial_service.dart';
 import '../theme/ff_tokens.dart';
 import 'app_styled_dialogs.dart';
+import 'ff_glass_window.dart';
 import 'photographer_name_field.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'top_toast.dart';
@@ -195,8 +196,10 @@ class _CameraSerialDialogState extends State<CameraSerialDialog> {
     final originalKey = camera.existingSerialKey(originalSerial);
     final otherKey = camera.existingSerialKey(nextSerial);
     if (otherKey != null && otherKey != originalKey) {
-      final who = camera.getPhotographerForSerial(nextSerial) ?? 'another photographer';
-      _showSnackBar('Serial $nextSerial is already mapped to $who', isError: true);
+      final who =
+          camera.getPhotographerForSerial(nextSerial) ?? 'another photographer';
+      _showSnackBar('Serial $nextSerial is already mapped to $who',
+          isError: true);
       return;
     }
     try {
@@ -593,6 +596,25 @@ class _CameraSerialDialogState extends State<CameraSerialDialog> {
     final phone = size.width < 600;
     final pad = MediaQuery.paddingOf(context);
 
+    if (!phone) {
+      return AppDialogFfStyle(
+        enabled: true,
+        child: FfGlassWindow(
+          title: 'Serial numbers',
+          subtitle: 'Photographer bylines from camera serials',
+          icon: PhosphorIconsRegular.camera,
+          initialSize: const Size(960, 600),
+          minSize: const Size(640, 400),
+          onClose: () => Navigator.of(context).pop(),
+          footer: GlassWindowSaveFooter(
+            note: 'Each change saves to your account as you make it.',
+            onSave: () => Navigator.of(context).pop(),
+          ),
+          child: _buildBody(t, phone: false, pad: pad),
+        ),
+      );
+    }
+
     return AppDialogFfStyle(
       enabled: true,
       child: Dialog(
@@ -672,115 +694,113 @@ class _CameraSerialDialogState extends State<CameraSerialDialog> {
                     ],
                   ),
                 ),
-                Expanded(
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      phone ? 12 : 18,
-                      16,
-                      phone ? 12 : 18,
-                      phone ? 8 + pad.bottom : 16,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _buildAddToolbar(t, phone: phone),
-                        const SizedBox(height: 12),
-                        if (!phone) ...[
-                          _listHeader(t),
-                          Divider(height: 1, color: t.divider),
-                        ] else ...[
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  'Mappings',
-                                  style: t.metaStyle.copyWith(
-                                    fontSize: 11,
-                                    color: t.textTertiary,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                              _nameSortControl(t),
-                              const SizedBox(width: 8),
-                              Expanded(child: _searchField(t)),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                        ],
-                        Expanded(
-                          child: _filteredMappings.isEmpty
-                              ? Center(
-                                  child: Text(
-                                    _searchQuery.isEmpty
-                                        ? 'No serials yet'
-                                        : 'No matches',
-                                    style: t.metaStyle.copyWith(
-                                      color: t.textTertiary,
-                                    ),
-                                  ),
-                                )
-                              : ListView.separated(
-                                  itemCount: _filteredMappings.length,
-                                  separatorBuilder: (_, __) => phone
-                                      ? const SizedBox(height: 8)
-                                      : Divider(
-                                          height: 1,
-                                          color: t.divider,
-                                        ),
-                                  itemBuilder: (context, index) {
-                                    final entry = _filteredMappings[index];
-                                    final serialNumber = entry.key;
-                                    final photographerName = entry.value;
-                                    final data = widget.cameraService
-                                        .getPhotographerData(serialNumber);
-                                    final initials = data?['initials'] ?? '';
-                                    final body = data?['body'] ?? '';
-                                    if (_editingSerial == serialNumber) {
-                                      return _SerialEditRow(
-                                        serial: serialNumber,
-                                        name: photographerName,
-                                        initials: initials,
-                                        compact: phone,
-                                        onCancel: () => setState(
-                                          () => _editingSerial = null,
-                                        ),
-                                        onSave: (serial, name, initials) =>
-                                            _saveEdit(
-                                          originalSerial: serialNumber,
-                                          serial: serial,
-                                          name: name,
-                                          initials: initials,
-                                        ),
-                                      );
-                                    }
-                                    return _SerialMappingRow(
-                                      name: _displayName(
-                                        photographerName,
-                                        lastFirst:
-                                            _nameSort == _NameSort.last,
-                                      ),
-                                      serial: serialNumber,
-                                      body: body,
-                                      initials: initials,
-                                      compact: phone,
-                                      onEdit: () => setState(
-                                        () => _editingSerial = serialNumber,
-                                      ),
-                                      onRemove: () =>
-                                          _removeCamera(serialNumber),
-                                    );
-                                  },
-                                ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+                Expanded(child: _buildBody(t, phone: phone, pad: pad)),
               ],
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildBody(FfTokens t,
+      {required bool phone, required EdgeInsets pad}) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        phone ? 12 : 18,
+        16,
+        phone ? 12 : 18,
+        phone ? 8 + pad.bottom : 16,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildAddToolbar(t, phone: phone),
+          const SizedBox(height: 12),
+          if (!phone) ...[
+            _listHeader(t),
+            Divider(height: 1, color: t.divider),
+          ] else ...[
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Mappings',
+                    style: t.metaStyle.copyWith(
+                      fontSize: 11,
+                      color: t.textTertiary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                _nameSortControl(t),
+                const SizedBox(width: 8),
+                Expanded(child: _searchField(t)),
+              ],
+            ),
+            const SizedBox(height: 8),
+          ],
+          Expanded(
+            child: _filteredMappings.isEmpty
+                ? Center(
+                    child: Text(
+                      _searchQuery.isEmpty ? 'No serials yet' : 'No matches',
+                      style: t.metaStyle.copyWith(
+                        color: t.textTertiary,
+                      ),
+                    ),
+                  )
+                : ListView.separated(
+                    itemCount: _filteredMappings.length,
+                    separatorBuilder: (_, __) => phone
+                        ? const SizedBox(height: 8)
+                        : Divider(
+                            height: 1,
+                            color: t.divider,
+                          ),
+                    itemBuilder: (context, index) {
+                      final entry = _filteredMappings[index];
+                      final serialNumber = entry.key;
+                      final photographerName = entry.value;
+                      final data = widget.cameraService
+                          .getPhotographerData(serialNumber);
+                      final initials = data?['initials'] ?? '';
+                      final body = data?['body'] ?? '';
+                      if (_editingSerial == serialNumber) {
+                        return _SerialEditRow(
+                          serial: serialNumber,
+                          name: photographerName,
+                          initials: initials,
+                          compact: phone,
+                          onCancel: () => setState(
+                            () => _editingSerial = null,
+                          ),
+                          onSave: (serial, name, initials) => _saveEdit(
+                            originalSerial: serialNumber,
+                            serial: serial,
+                            name: name,
+                            initials: initials,
+                          ),
+                        );
+                      }
+                      return _SerialMappingRow(
+                        name: _displayName(
+                          photographerName,
+                          lastFirst: _nameSort == _NameSort.last,
+                        ),
+                        serial: serialNumber,
+                        body: body,
+                        initials: initials,
+                        compact: phone,
+                        onEdit: () => setState(
+                          () => _editingSerial = serialNumber,
+                        ),
+                        onRemove: () => _removeCamera(serialNumber),
+                      );
+                    },
+                  ),
+          ),
+        ],
       ),
     );
   }

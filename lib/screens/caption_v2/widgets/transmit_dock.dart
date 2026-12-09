@@ -17,52 +17,48 @@ import 'frame_status_dot.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
 /// Primary Save & next fill (Nocturne action bar — Action Bar.html).
-const LinearGradient _kActionTealGradient = LinearGradient(
+final LinearGradient _kActionTealGradient = LinearGradient(
   begin: Alignment.topCenter,
   end: Alignment.bottomCenter,
   colors: [
-    Color(0xFF243848),
-    Color(0xFF15242E),
-    Color(0xFF0E181F),
+    ffAdapt(const Color(0xFF243848)),
+    ffAdapt(const Color(0xFF15242E)),
+    ffAdapt(const Color(0xFF0E181F)),
   ],
   stops: [0.0, 0.55, 1.0],
 );
 
-const LinearGradient _kActionTealGradientHover = LinearGradient(
+final LinearGradient _kActionTealGradientHover = LinearGradient(
   begin: Alignment.topCenter,
   end: Alignment.bottomCenter,
   colors: [
-    Color(0xFF2E4658),
-    Color(0xFF1A2E3A),
-    Color(0xFF121F28),
+    ffAdapt(const Color(0xFF2E4658)),
+    ffAdapt(const Color(0xFF1A2E3A)),
+    ffAdapt(const Color(0xFF121F28)),
   ],
   stops: [0.0, 0.55, 1.0],
 );
 
-const LinearGradient _kActionTealGradientPressed = LinearGradient(
+final LinearGradient _kActionTealGradientPressed = LinearGradient(
   begin: Alignment.topCenter,
   end: Alignment.bottomCenter,
   colors: [
-    Color(0xFF1A2A36),
-    Color(0xFF0C141A),
-    Color(0xFF080E12),
+    ffAdapt(const Color(0xFF1A2A36)),
+    ffAdapt(const Color(0xFF0C141A)),
+    ffAdapt(const Color(0xFF080E12)),
   ],
   stops: [0.0, 0.55, 1.0],
 );
 
 const double _kActionRowHeight = 36;
 const double _kActionChipHeight = 28;
-const double _kToolIconSize = 28;
+const double _kToolIconSize = 34;
 
 /// Icon-only tool cluster width (4×28 + pad) — Refresh lives in the FTP menu.
 const double _kToolsIconsWidth = 134; // icon + small word under each
 
 /// Icon+label tool cluster (Copy/Paste/Paste last/History).
 const double _kToolsLabeledWidth = 268;
-
-/// Widest the tool cluster stretches to (~140pt per button); past this the
-/// extra room stays as a gap before the FTP info box.
-const double _kToolsMaxWidth = 560;
 
 /// Approx widths used when deciding whether labels fit with Burst reserved.
 const double _kApproxSavePrevWidth = 84; // « + "Save"
@@ -83,21 +79,21 @@ const double _kMinActionSpacer = 16;
 
 // Dock look shared with the Firebar layout: a dark tray, solid quiet
 // buttons for Save / FTP, borderless tools that light up on hover.
-const Color _kDockTrayBg = Color(0xFF0F1215);
-const Color _kDockBtnBg = Color(0xFF1A1F24);
-const Color _kDockBtnBgHover = Color(0xFF1E2429);
-const Color _kDockBtnInk = Color(0xFFA9B1B9);
-const Color _kDockBtnInkHover = Color(0xFFE8EEF4);
-const Color _kDockToolInk = Color(0xFF858D95);
-const Color _kActionSecondaryBg = Color(0xFF181D22);
-const Color _kActionHairline = Color(0x12FFFFFF); // rgba(255,255,255,.07)
-const Color _kSavePrevInk = Color(0xFFBFD3DF);
-const Color _kFtpOk = Color(0xFF7FD6A0);
-const Color _kBurstFill = Color(0x0FE8C547); // rgba(232,197,71,.06)
-const Color _kBurstFillHover = Color(0x1EE8C547); // rgba(232,197,71,.12)
-const Color _kBurstInset = Color(0x73E8C547); // rgba(232,197,71,.45)
-const Color _kVerbAccent = Color(0xFF9FC3D6);
-const Color _kHistoryRest = Color(0xFFD8DEE4);
+Color get _kDockTrayBg => ffAdapt(const Color(0xFF0F1215));
+Color get _kDockBtnBg => ffAdapt(const Color(0xFF171E27));
+Color get _kDockBtnBgHover => ffAdapt(const Color(0xFF1E2429));
+Color get _kDockBtnInk => ffAdapt(const Color(0xFFA9B1B9));
+Color get _kDockBtnInkHover => ffAdapt(const Color(0xFFE8EEF4));
+Color get _kDockToolInk => ffAdapt(const Color(0xFF858D95));
+Color get _kActionSecondaryBg => ffAdapt(const Color(0xFF161C25));
+Color get _kActionHairline => ffAdapt(const Color(0x12FFFFFF)); // rgba(255,255,255,.07)
+Color get _kSavePrevInk => ffAdapt(const Color(0xFFBFD3DF));
+Color get _kFtpOk => ffAdapt(const Color(0xFF7FD6A0));
+Color get _kBurstFill => ffAdapt(const Color(0x0FE8C547)); // rgba(232,197,71,.06)
+Color get _kBurstFillHover => ffAdapt(const Color(0x1EE8C547)); // rgba(232,197,71,.12)
+Color get _kBurstInset => ffAdapt(const Color(0x73E8C547)); // rgba(232,197,71,.45)
+Color get _kVerbAccent => ffAdapt(const Color(0xFF9FC3D6));
+Color get _kHistoryRest => ffAdapt(const Color(0xFFD8DEE4));
 
 String get _modKey =>
     defaultTargetPlatform == TargetPlatform.macOS ? '⌘' : 'Ctrl';
@@ -413,7 +409,11 @@ class CaptionV2ActionRow extends StatelessWidget {
             ? const SizedBox.shrink()
             : Align(
                 alignment: Alignment.centerRight,
-                child: _FtpInfoFit(info: info, plain: true),
+                // A pill around the status so it reads as one unit.
+                child: _FtpInfoFit(
+                  info: info,
+                  radius: _kActionRowHeight / 2,
+                ),
               );
         final middle = LayoutBuilder(
           builder: (context, box) {
@@ -437,18 +437,25 @@ class CaptionV2ActionRow extends StatelessWidget {
             final labels = free >=
                 labeledMin + (info != null ? infoMin : _kMinActionSpacer);
             final toolsMin = labels ? labeledMin : iconsMin;
-            // The tools take all the room the info box does not need, so the
-            // bar is filled edge to edge; past the cap the spare room stays
-            // as a gap before the info box.
-            final room =
-                free - (info != null ? infoNatural : _kMinActionSpacer);
-            final toolsWidth = room.clamp(
-              toolsMin,
-              math.max(toolsMin, _kToolsMaxWidth * textScale),
-            );
+            // The info box keeps its natural width (shrinking only when the
+            // tools need the room); the tools fill whatever is left, so
+            // Save » sits right up against the info box with no gap.
+            final infoWidth = info == null
+                ? 0.0
+                : math.max(infoMin, math.min(infoNatural, free - toolsMin));
             return Row(
               children: [
-                toolsFor(labels, width: toolsWidth.toDouble()),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, tb) => Align(
+                      alignment: Alignment.centerLeft,
+                      child: toolsFor(
+                        labels,
+                        width: math.max(toolsMin, tb.maxWidth),
+                      ),
+                    ),
+                  ),
+                ),
                 if (next != null) ...[
                   const SizedBox(width: 8),
                   next,
@@ -457,8 +464,10 @@ class CaptionV2ActionRow extends StatelessWidget {
                   const SizedBox(width: 8),
                   burst,
                 ],
-                const SizedBox(width: 8),
-                Expanded(child: infoSlot()),
+                if (info != null) ...[
+                  const SizedBox(width: 8),
+                  SizedBox(width: infoWidth, child: infoSlot()),
+                ],
               ],
             );
           },
@@ -735,9 +744,9 @@ class _SaveToBurstButton extends StatefulWidget {
 
 class _SaveToBurstButtonState extends State<_SaveToBurstButton>
     with SingleTickerProviderStateMixin {
-  static const _gold = Color(0xFFE8C547);
-  static const _goldInk = Color(0xFF1A1606);
-  static const _flashFill = Color(0x66E8C547);
+  static Color get _gold => ffAdapt(const Color(0xFFE8C547));
+  static Color get _goldInk => ffAdapt(const Color(0xFF1A1606));
+  static Color get _flashFill => ffAdapt(const Color(0x66E8C547));
 
   final OverlayPortalController _portal = OverlayPortalController();
   final LayerLink _link = LayerLink();
@@ -1000,7 +1009,7 @@ class _SaveToBurstButtonState extends State<_SaveToBurstButton>
                           size: 13,
                           color: Color.lerp(
                             _gold,
-                            Colors.white,
+                            ffAdapt(Colors.white),
                             t * 0.45,
                           ),
                         ),
@@ -1017,12 +1026,12 @@ class _SaveToBurstButtonState extends State<_SaveToBurstButton>
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 5),
                           decoration: BoxDecoration(
-                            color: Color.lerp(_gold, Colors.white, t * 0.35),
+                            color: Color.lerp(_gold, ffAdapt(Colors.white), t * 0.35),
                             borderRadius: BorderRadius.circular(4),
                           ),
                           child: Text(
                             '$_count',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontFamily: FfTokens.fontFamily,
                               fontSize: 11,
                               fontWeight: FontWeight.w700,
@@ -1066,8 +1075,8 @@ class _BurstFilmstripPopover extends StatelessWidget {
   final VoidCallback onNone;
   final VoidCallback onSave;
 
-  static const _gold = Color(0xFFE8C547);
-  static const _goldInk = Color(0xFF1A1606);
+  static Color get _gold => ffAdapt(const Color(0xFFE8C547));
+  static Color get _goldInk => ffAdapt(const Color(0xFF1A1606));
 
   @override
   Widget build(BuildContext context) {
@@ -1121,9 +1130,9 @@ class _BurstFilmstripPopover extends StatelessWidget {
           color: _kActionSecondaryBg,
           borderRadius: BorderRadius.circular(10),
           border: Border.all(color: _kActionHairline, width: panelBorder),
-          boxShadow: const [
+          boxShadow: [
             BoxShadow(
-              color: Color(0x80000000),
+              color: ffAdapt(const Color(0x80000000)),
               blurRadius: 32,
               offset: Offset(0, 12),
             ),
@@ -1135,7 +1144,7 @@ class _BurstFilmstripPopover extends StatelessWidget {
           children: [
             Row(
               children: [
-                const Icon(
+                Icon(
                   PhosphorIconsFill.lightning,
                   size: 12,
                   color: _gold,
@@ -1146,7 +1155,7 @@ class _BurstFilmstripPopover extends StatelessWidget {
                     'Burst · $n frames',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontFamily: FfTokens.fontFamily,
                       fontSize: 11,
                       fontWeight: FontWeight.w600,
@@ -1184,11 +1193,11 @@ class _BurstFilmstripPopover extends StatelessWidget {
                   onTap: onSave,
                   builder: (hovered, pressed) {
                     final bg = !canSave
-                        ? const Color(0xFF3A3420)
+                        ? ffAdapt(const Color(0xFF3A3420))
                         : pressed
-                            ? const Color(0xFFC9A93A)
+                            ? ffAdapt(const Color(0xFFC9A93A))
                             : hovered
-                                ? const Color(0xFFF0D15C)
+                                ? ffAdapt(const Color(0xFFF0D15C))
                                 : _gold;
                     final fg = canSave ? _goldInk : FfTokens.nocturneT3;
                     return _BarShell(
@@ -1334,10 +1343,10 @@ class _BurstFrameThumb extends StatefulWidget {
 }
 
 class _BurstFrameThumbState extends State<_BurstFrameThumb> {
-  static const _gold = Color(0xFFE8C547);
-  static const _goldInk = Color(0xFF1A1606);
-  static const _nowMount = Color(0xFF20313C);
-  static const _cell = Color(0xFF262D35);
+  static Color get _gold => ffAdapt(const Color(0xFFE8C547));
+  static Color get _goldInk => ffAdapt(const Color(0xFF1A1606));
+  static Color get _nowMount => ffAdapt(const Color(0xFF20313C));
+  static Color get _cell => ffAdapt(const Color(0xFF222C39));
   static const _size = 180.0;
   static const _pad = 12.0;
   static const _loupeSize = 78.0;
@@ -1382,7 +1391,7 @@ class _BurstFrameThumbState extends State<_BurstFrameThumb> {
         ? FfTokens.nocturneAc
         : selected
             ? _gold
-            : const Color(0x0FE8EEF4);
+            : ffAdapt(const Color(0x0FE8EEF4));
     final borderWidth = isCurrent || selected ? 1.5 : 1.0;
     Widget thumb = OrientedFilePreview(
       path: widget.path,
@@ -1445,7 +1454,7 @@ class _BurstFrameThumbState extends State<_BurstFrameThumb> {
                           color: FfTokens.nocturneAc,
                           borderRadius: BorderRadius.circular(3),
                         ),
-                        child: const Text(
+                        child: Text(
                           'Original',
                           style: TextStyle(
                             fontFamily: FfTokens.fontFamily,
@@ -1453,7 +1462,7 @@ class _BurstFrameThumbState extends State<_BurstFrameThumb> {
                             fontWeight: FontWeight.w700,
                             letterSpacing: 0.54,
                             height: 1.3,
-                            color: Colors.white,
+                            color: ffAdapt(Colors.white),
                           ),
                         ),
                       ),
@@ -1467,14 +1476,14 @@ class _BurstFrameThumbState extends State<_BurstFrameThumb> {
                         height: 16,
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
-                          color: selected ? _gold : const Color(0xFF181D22),
+                          color: selected ? _gold : ffAdapt(const Color(0xFF161C25)),
                           borderRadius: BorderRadius.circular(4),
                           border: selected
                               ? null
-                              : Border.all(color: const Color(0x40E8EEF4)),
+                              : Border.all(color: ffAdapt(const Color(0x40E8EEF4))),
                         ),
                         child: selected
-                            ? const Icon(
+                            ? Icon(
                                 PhosphorIconsBold.check,
                                 size: 10,
                                 color: _goldInk,
@@ -1497,19 +1506,19 @@ class _BurstFrameThumbState extends State<_BurstFrameThumb> {
                           decoration: BoxDecoration(
                             color: _loupeArmed
                                 ? FfTokens.nocturneAc
-                                : const Color(0xCC181D22),
+                                : ffAdapt(const Color(0xCC181D22)),
                             borderRadius: BorderRadius.circular(4),
                             border: Border.all(
                               color: _loupeArmed
                                   ? FfTokens.nocturneAc
-                                  : const Color(0x40E8EEF4),
+                                  : ffAdapt(const Color(0x40E8EEF4)),
                             ),
                           ),
                           child: Icon(
                             PhosphorIconsRegular.magnifyingGlass,
                             size: 11,
                             color: _loupeArmed
-                                ? Colors.white
+                                ? ffAdapt(Colors.white)
                                 : FfTokens.nocturneT2,
                           ),
                         ),
@@ -1559,7 +1568,7 @@ class _BurstFrameThumbState extends State<_BurstFrameThumb> {
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             border: Border.all(
-              color: Colors.white.withValues(alpha: 0.92),
+              color: ffAdapt(Colors.white).withValues(alpha: 0.92),
               width: 2,
             ),
             boxShadow: [
@@ -1707,13 +1716,13 @@ class _ShortcutKeycap extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
       decoration: BoxDecoration(
-        color: const Color(0x0FE8EEF4),
+        color: ffAdapt(const Color(0x0FE8EEF4)),
         borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: const Color(0x2EE8EEF4)),
+        border: Border.all(color: ffAdapt(const Color(0x2EE8EEF4))),
       ),
       child: Text(
         label,
-        style: const TextStyle(
+        style: TextStyle(
           fontFamily: FfTokens.fontFamily,
           fontSize: 10.5,
           fontWeight: FontWeight.w600,
@@ -1782,9 +1791,9 @@ class _ToolGroup extends StatelessWidget {
     return [
       for (final l in labeled ? _labels : _stackedLabels)
         labeled
-            // 6 pad + 14 icon + 4 gap + text + 6 pad
-            ? (30 + text(l, 11.5)).ceilToDouble() + 1
-            : math.max(_kToolIconSize, (6 + text(l, 8.5)).ceilToDouble() + 1),
+            // 6 pad + 21 icon + 6 gap + text + 6 pad
+            ? (39 + text(l, 14.5)).ceilToDouble() + 1
+            : math.max(_kToolIconSize, (8 + text(l, 12)).ceilToDouble() + 1),
     ];
   }
 
@@ -1816,7 +1825,7 @@ class _ToolGroup extends StatelessWidget {
     return Container(
       width: width,
       height: _kActionRowHeight,
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: Colors.transparent),
@@ -1893,9 +1902,11 @@ class _ToolIconButton extends StatelessWidget {
           constraints: stacked && labeled
               ? const BoxConstraints(minWidth: _kToolIconSize)
               : null,
-          height: _kToolIconSize,
+          // Fill the row (inside the group's 1px border) so the hover box
+          // and hit area are as big as the bar.
+          height: _kActionRowHeight - 2,
           padding: labeled
-              ? EdgeInsets.symmetric(horizontal: stacked ? 3 : 6)
+              ? EdgeInsets.symmetric(horizontal: stacked ? 4 : 6)
               : EdgeInsets.zero,
           alignment: Alignment.center,
           decoration: BoxDecoration(
@@ -1907,7 +1918,7 @@ class _ToolIconButton extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.center,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(icon, size: 13, color: fg),
+                    Icon(icon, size: 20, color: fg),
                     const SizedBox(height: 1),
                     Text(
                       label!,
@@ -1915,7 +1926,7 @@ class _ToolIconButton extends StatelessWidget {
                       softWrap: false,
                       style: TextStyle(
                         fontFamily: FfTokens.fontFamily,
-                        fontSize: 8.5,
+                        fontSize: 12,
                         fontWeight: FontWeight.w600,
                         color: fg,
                         height: 1,
@@ -1927,8 +1938,8 @@ class _ToolIconButton extends StatelessWidget {
                   ? Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(icon, size: 14, color: fg),
-                        const SizedBox(width: 4),
+                        Icon(icon, size: 21, color: fg),
+                        const SizedBox(width: 6),
                         Flexible(
                           child: Text(
                             label!,
@@ -1937,7 +1948,7 @@ class _ToolIconButton extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontFamily: FfTokens.fontFamily,
-                              fontSize: 11.5,
+                              fontSize: 14.5,
                               fontWeight: FontWeight.w600,
                               color: fg,
                               height: 1,
@@ -1946,7 +1957,7 @@ class _ToolIconButton extends StatelessWidget {
                         ),
                       ],
                     )
-                  : Icon(icon, size: 15, color: fg),
+                  : Icon(icon, size: 22, color: fg),
         );
       },
     );
@@ -2194,10 +2205,10 @@ class _CaptionHistoryMenu extends StatelessWidget {
         decoration: BoxDecoration(
           color: _kActionSecondaryBg,
           borderRadius: BorderRadius.circular(11),
-          border: Border.all(color: const Color(0x24E8EEF4)),
-          boxShadow: const [
+          border: Border.all(color: ffAdapt(const Color(0x24E8EEF4))),
+          boxShadow: [
             BoxShadow(
-              color: Color(0x8C000000),
+              color: ffAdapt(const Color(0x8C000000)),
               blurRadius: 44,
               offset: Offset(0, 18),
             ),
@@ -2211,7 +2222,7 @@ class _CaptionHistoryMenu extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(9, 4, 4, 5),
               child: Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Text(
                       'RECENT CAPTIONS',
                       style: TextStyle(
@@ -2224,7 +2235,7 @@ class _CaptionHistoryMenu extends StatelessWidget {
                       ),
                     ),
                   ),
-                  const Text(
+                  Text(
                     'Last 5',
                     style: TextStyle(
                       fontFamily: FfTokens.fontFamily,
@@ -2263,7 +2274,7 @@ class _CaptionHistoryMenu extends StatelessWidget {
               ),
             ),
             if (entries.isEmpty) ...[
-              const Padding(
+              Padding(
                 padding: EdgeInsets.fromLTRB(9, 8, 9, 12),
                 child: Text(
                   'No saved captions yet',
@@ -2302,12 +2313,12 @@ class _CaptionHistoryMenu extends StatelessWidget {
 final _captionHistoryFootnote = Container(
   margin: const EdgeInsets.only(top: 3),
   padding: const EdgeInsets.fromLTRB(9, 6, 9, 5),
-  decoration: const BoxDecoration(
+  decoration: BoxDecoration(
     border: Border(
-      top: BorderSide(color: Color(0x14E8EEF4)),
+      top: BorderSide(color: ffAdapt(const Color(0x14E8EEF4))),
     ),
   ),
-  child: const Text(
+  child: Text(
     'Template text (dateline, venue, credit) is added automatically',
     style: TextStyle(
       fontFamily: FfTokens.fontFamily,
@@ -2513,13 +2524,13 @@ class _CaptionHistoryRow extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
             decoration: BoxDecoration(
               color: viewed
-                  ? const Color(0x244A7A96)
+                  ? ffAdapt(const Color(0x244A7A96))
                   : active
                       ? FfTokens.nocturneSunken
                       : Colors.transparent,
               borderRadius: BorderRadius.circular(7),
               border:
-                  viewed ? Border.all(color: const Color(0x664A7A96)) : null,
+                  viewed ? Border.all(color: ffAdapt(const Color(0x664A7A96))) : null,
             ),
             child: Stack(
               clipBehavior: Clip.none,
@@ -2536,9 +2547,9 @@ class _CaptionHistoryRow extends StatelessWidget {
                         border: Border.all(
                           color: viewed
                               ? FfTokens.nocturneAc
-                              : const Color(0x1EE8EEF4),
+                              : ffAdapt(const Color(0x1EE8EEF4)),
                         ),
-                        color: viewed ? const Color(0x334A7A96) : null,
+                        color: viewed ? ffAdapt(const Color(0x334A7A96)) : null,
                       ),
                       child: Text(
                         '$index',
@@ -2569,7 +2580,7 @@ class _CaptionHistoryRow extends StatelessWidget {
                     const SizedBox(width: 8),
                     Text(
                       '${formatCaptionHistoryAgo(entry.savedAt)} ago',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontFamily: FfTokens.fontFamily,
                         fontSize: 11,
                         color: FfTokens.nocturneT3,
@@ -2613,7 +2624,7 @@ class _CaptionHistoryRow extends StatelessWidget {
   }
 
   static List<InlineSpan> _bodySpans(CaptionHistoryEntry entry) {
-    const base = TextStyle(
+    final base = TextStyle(
       fontFamily: FfTokens.fontFamily,
       fontSize: 15,
       height: 21 / 15,
@@ -2621,7 +2632,7 @@ class _CaptionHistoryRow extends StatelessWidget {
       fontWeight: FontWeight.w400,
     );
     final body = entry.body;
-    if (body.isEmpty) return [const TextSpan(text: '', style: base)];
+    if (body.isEmpty) return [TextSpan(text: '', style: base)];
 
     final players = entry.playersText.trim();
     final verb = entry.verbText.trim();
@@ -2653,7 +2664,7 @@ class _CaptionHistoryRow extends StatelessWidget {
 
     emitMatch(
       players,
-      base.copyWith(color: Colors.white, fontWeight: FontWeight.w500),
+      base.copyWith(color: ffAdapt(Colors.white), fontWeight: FontWeight.w500),
     );
     emitMatch(
       verb,
@@ -2704,8 +2715,8 @@ class _CaptionHistoryThumbState extends State<_CaptionHistoryThumb> {
     final ring = widget.highlighted
         ? FfTokens.nocturneAc
         : _hover
-            ? const Color(0x66E8EEF4)
-            : const Color(0x1EE8EEF4);
+            ? ffAdapt(const Color(0x66E8EEF4))
+            : ffAdapt(const Color(0x1EE8EEF4));
 
     final tile = SizedBox(
       width: _CaptionHistoryThumb._w,
@@ -2725,7 +2736,7 @@ class _CaptionHistoryThumbState extends State<_CaptionHistoryThumb> {
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(4),
                 child: ColoredBox(
-                  color: const Color(0xFF262D35),
+                  color: ffAdapt(const Color(0xFF222C39)),
                   child: exists
                       ? OrientedFilePreview(
                           path: filePath,
@@ -2735,7 +2746,7 @@ class _CaptionHistoryThumbState extends State<_CaptionHistoryThumb> {
                         )
                       : filePath.isEmpty
                           ? null
-                          : const Center(
+                          : Center(
                               child: PhosphorIcon(
                                 PhosphorIconsRegular.imageBroken,
                                 size: 14,
@@ -2758,16 +2769,16 @@ class _CaptionHistoryThumbState extends State<_CaptionHistoryThumb> {
                   decoration: BoxDecoration(
                     color: _hover || widget.highlighted
                         ? FfTokens.nocturneAc
-                        : const Color(0xE0181D22),
+                        : ffAdapt(const Color(0xE0181D22)),
                     borderRadius: BorderRadius.circular(4),
                     border: Border.all(
                       color: _hover || widget.highlighted
                           ? FfTokens.nocturneAc
-                          : const Color(0x40E8EEF4),
+                          : ffAdapt(const Color(0x40E8EEF4)),
                     ),
-                    boxShadow: const [
+                    boxShadow: [
                       BoxShadow(
-                        color: Color(0x66000000),
+                        color: ffAdapt(const Color(0x66000000)),
                         blurRadius: 4,
                         offset: Offset(0, 1),
                       ),
@@ -2777,7 +2788,7 @@ class _CaptionHistoryThumbState extends State<_CaptionHistoryThumb> {
                     PhosphorIconsRegular.magnifyingGlass,
                     size: 11,
                     color: _hover || widget.highlighted
-                        ? Colors.white
+                        ? ffAdapt(Colors.white)
                         : FfTokens.nocturneTx,
                   ),
                 ),
@@ -2869,14 +2880,14 @@ class _FtpProgressTrack extends StatelessWidget {
     final value = (progress ?? 0).clamp(0.0, 1.0);
     final percent = '${(value * 100).round()}%';
     final showQueue = queued > 0 && batchTotal > 1 && batchIndex > 0;
-    const sendingStyle = TextStyle(
+    final sendingStyle = TextStyle(
       fontFamily: FfTokens.fontFamily,
       fontSize: 13,
       fontWeight: FontWeight.w500,
       color: FfTokens.nocturneT2,
       height: 1,
     );
-    const percentStyle = TextStyle(
+    final percentStyle = TextStyle(
       fontFamily: FfTokens.fontFamily,
       fontSize: 13,
       fontWeight: FontWeight.w600,
@@ -2894,7 +2905,7 @@ class _FtpProgressTrack extends StatelessWidget {
             Text.rich(
               TextSpan(
                 children: [
-                  const TextSpan(text: 'Sending', style: sendingStyle),
+                  TextSpan(text: 'Sending', style: sendingStyle),
                   const TextSpan(text: '  '),
                   TextSpan(text: percent, style: percentStyle),
                 ],
@@ -2908,7 +2919,7 @@ class _FtpProgressTrack extends StatelessWidget {
                 'Picture $batchIndex of $batchTotal',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: FfTokens.fontFamily,
                   fontSize: 12,
                   fontWeight: FontWeight.w500,
@@ -2995,8 +3006,9 @@ class _FtpInfoFit extends StatelessWidget {
   /// Box width with the full profile, counts and the full History chip.
   static double naturalWidth(FtpInfoSummary info, TextScaler scaler) {
     final text = _FtpInfoBox.textWidth(info, scaler);
-    // Matches build(): 12 pad + text + 10 gap + 84 chip + 5 pad + 2 border.
-    return 12 + text + 10 + 84 + 5 + 2;
+    // Matches build(): 12 pad + text + 10 gap + 36 history icon + 5 pad +
+    // 2 border. Over-reserving here left a gap between Save » and the pill.
+    return 12 + text + 10 + 36 + 5 + 2;
   }
 
   /// Narrowest box that still shows the profile start and all counts.
@@ -3013,27 +3025,22 @@ class _FtpInfoFit extends StatelessWidget {
         if (box.maxWidth < minWidth(info, MediaQuery.textScalerOf(context))) {
           return const SizedBox.shrink();
         }
-        // History button: icon + word when there is room, icon alone when
-        // tight, dropped last (the whole panel still opens history).
-        // Measured, so the counts are never squeezed to make room for it.
-        final text =
-            _FtpInfoBox.textWidth(info, MediaQuery.textScalerOf(context));
+        // History button: a boxed icon, dropped last when tight (the whole
+        // panel still opens history). Measured, so the counts are never
+        // squeezed to make room for it.
         // 12 left pad + text + 10 gap + chip + 5 right pad (+2 border).
-        final room = box.maxWidth - 12 - text - 10 - 5 - 2;
         final shortText = _FtpInfoBox.textWidth(
           info,
           MediaQuery.textScalerOf(context),
           maxProfile: 64,
         );
         final roomShortProfile = box.maxWidth - 12 - shortText - 10 - 5 - 2;
+        // The profile name ellipsizes before the History button drops.
         final history = info.onTap == null
             ? _FtpHistoryButtonSize.none
-            : room >= 84
-                ? _FtpHistoryButtonSize.full
-                // The profile name ellipsizes before History drops.
-                : roomShortProfile >= 28
-                    ? _FtpHistoryButtonSize.icon
-                    : _FtpHistoryButtonSize.none;
+            : roomShortProfile >= 38
+                ? _FtpHistoryButtonSize.icon
+                : _FtpHistoryButtonSize.none;
         return _FtpInfoBox(
           info: info,
           history: history,
@@ -3071,7 +3078,7 @@ class FtpInfoBar extends StatelessWidget {
       _FtpInfoFit(info: info, height: height, radius: radius, plain: plain);
 }
 
-enum _FtpHistoryButtonSize { none, icon, full }
+enum _FtpHistoryButtonSize { none, icon }
 
 class _FtpInfoBox extends StatelessWidget {
   const _FtpInfoBox({
@@ -3102,6 +3109,12 @@ class _FtpInfoBox extends StatelessWidget {
         color: color,
         height: 1.1,
         fontFeatures: const [FontFeature.tabularFigures()],
+        // Etched into the bar: a dark lip above the glyphs and a faint
+        // light catch below, as if cut into the surface.
+        shadows: [
+          Shadow(color: ffAdapt(const Color(0xCC000000)), offset: Offset(0, -1)),
+          Shadow(color: ffAdapt(const Color(0x1FFFFFFF)), offset: Offset(0, 1)),
+        ],
       );
 
   static String _profileText(FtpInfoSummary info) =>
@@ -3250,10 +3263,7 @@ class _FtpInfoBox extends StatelessWidget {
                 Text.rich(counts, maxLines: 1, softWrap: false),
                 if (history != _FtpHistoryButtonSize.none) ...[
                   const SizedBox(width: 10),
-                  _FtpHistoryChip(
-                    showLabel: history == _FtpHistoryButtonSize.full,
-                    lit: hovered,
-                  ),
+                  _FtpHistoryChip(lit: hovered),
                 ],
               ],
             ),
@@ -3319,14 +3329,14 @@ class _JustSentSwapState extends State<_JustSentSwap> {
         Container(
           width: 16,
           height: 16,
-          decoration: const BoxDecoration(
+          decoration: BoxDecoration(
             color: _kFtpOk,
             shape: BoxShape.circle,
           ),
-          child: const Icon(
+          child: Icon(
             PhosphorIconsBold.check,
             size: 10,
-            color: Color(0xFF0B2A18),
+            color: ffAdapt(const Color(0xFF0B2A18)),
           ),
         ),
         if (path.isNotEmpty) ...[
@@ -3396,49 +3406,33 @@ class _JustSentSwapState extends State<_JustSentSwap> {
   }
 }
 
-/// The "History" button inside the FTP info panel. Visual only: the whole
-/// panel is the tap target, so hovering anywhere lights it.
+/// The History button inside the FTP info panel: an icon in a small boxed
+/// container. Visual only: the whole panel is the tap target, so hovering
+/// anywhere lights it.
 class _FtpHistoryChip extends StatelessWidget {
-  const _FtpHistoryChip({required this.showLabel, required this.lit});
+  const _FtpHistoryChip({required this.lit});
 
-  final bool showLabel;
   final bool lit;
 
   @override
   Widget build(BuildContext context) {
-    final color = lit ? FfTokens.nocturneTx : FfTokens.nocturneT2;
     return AnimatedContainer(
       duration: const Duration(milliseconds: 120),
+      width: 36,
       height: 26,
-      padding: EdgeInsets.symmetric(horizontal: showLabel ? 8 : 6),
+      alignment: Alignment.center,
       decoration: BoxDecoration(
         color: lit ? FfTokens.nocturneBg : FfTokens.nocturneSunken,
-        borderRadius: BorderRadius.circular(7),
-        border: Border.all(color: _kActionHairline),
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(
+          color: lit ? ffAdapt(const Color(0x59FFFFFF)) : ffAdapt(const Color(0x38FFFFFF)),
+        ),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            PhosphorIconsRegular.clockCounterClockwise,
-            size: 14,
-            color: color,
-            semanticLabel: showLabel ? null : 'View history',
-          ),
-          if (showLabel) ...[
-            const SizedBox(width: 5),
-            Text(
-              'History',
-              style: TextStyle(
-                fontFamily: FfTokens.fontFamily,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: color,
-                height: 1.1,
-              ),
-            ),
-          ],
-        ],
+      child: Icon(
+        PhosphorIconsRegular.clockCounterClockwise,
+        size: 14,
+        color: lit ? FfTokens.nocturneTx : FfTokens.nocturneT2,
+        semanticLabel: 'View history',
       ),
     );
   }
@@ -3467,8 +3461,8 @@ class _FtpSendingButton extends StatelessWidget {
   final VoidCallback? onOpen;
   final VoidCallback? onStop;
 
-  static const _fill = Color(0xFF2F5670);
-  static const _fillEdge = Color(0xFF4A7A96);
+  static Color get _fill => ffAdapt(const Color(0xFF2F5670));
+  static Color get _fillEdge => ffAdapt(const Color(0xFF4A7A96));
 
   bool get _hasThumb => !stopping && (thumbPath?.trim().isNotEmpty ?? false);
 
@@ -3515,7 +3509,7 @@ class _FtpSendingButton extends StatelessWidget {
                   builder: (context, v, _) => FractionallySizedBox(
                     widthFactor: v,
                     heightFactor: 1,
-                    child: const DecoratedBox(
+                    child: DecoratedBox(
                       decoration: BoxDecoration(
                         color: _fill,
                         border: Border(
@@ -3601,7 +3595,7 @@ class _FtpSendingButton extends StatelessWidget {
               ),
             ),
           ),
-          child: const Icon(
+          child: Icon(
             PhosphorIconsBold.x,
             size: 14,
             color: FfTokens.danger,
@@ -4135,12 +4129,12 @@ class _UtilityButtonState extends State<_UtilityButton> {
 
     // Teal gradient fill for the caption action row; hover brightens the rim.
     final fg =
-        Colors.white.withValues(alpha: enabled || !dimWhenDisabled ? 1 : 0.55);
+        ffAdapt(Colors.white).withValues(alpha: enabled || !dimWhenDisabled ? 1 : 0.55);
     final border = hovering || primary
-        ? Colors.white.withValues(alpha: 0.92)
+        ? ffAdapt(Colors.white).withValues(alpha: 0.92)
         : tokens.accent
             .withValues(alpha: enabled || !dimWhenDisabled ? 0.95 : 0.4);
-    final glowColor = hovering || primary ? Colors.white : tokens.accent;
+    final glowColor = hovering || primary ? ffAdapt(Colors.white) : tokens.accent;
     final gradient = pressing
         ? _kActionTealGradientPressed
         : hovering
@@ -4212,7 +4206,7 @@ class _UtilityButtonState extends State<_UtilityButton> {
                       softWrap: false,
                       style: tokens.keyHintStyle.copyWith(
                         fontSize: 10,
-                        color: Colors.white.withValues(alpha: 0.85),
+                        color: ffAdapt(Colors.white).withValues(alpha: 0.85),
                         shadows: enabled ? _textGlow(glowColor) : null,
                       ),
                     ),
@@ -4283,20 +4277,20 @@ class _OutlinedActionButtonState extends State<_OutlinedActionButton> {
     final emphasized = widget.emphasized;
     final enabled = widget.enabled;
     final hovering = enabled && _hovered;
-    final glowColor = hovering || emphasized ? Colors.white : tokens.accent;
+    final glowColor = hovering || emphasized ? ffAdapt(Colors.white) : tokens.accent;
 
     // Emphasized (Save & Next): dark teal fill + white glowing outline.
     // Secondary (Transmit): transparent + teal outline glow.
     // Hover: white rim + white glow.
     final borderColor = emphasized
         ? (enabled
-            ? Colors.white.withValues(alpha: 0.92)
-            : Colors.white.withValues(alpha: 0.35))
+            ? ffAdapt(Colors.white).withValues(alpha: 0.92)
+            : ffAdapt(Colors.white).withValues(alpha: 0.35))
         : (enabled
-            ? (hovering ? Colors.white.withValues(alpha: 0.92) : tokens.accent)
+            ? (hovering ? ffAdapt(Colors.white).withValues(alpha: 0.92) : tokens.accent)
             : tokens.accent.withValues(alpha: 0.35));
     final textColor = emphasized
-        ? (enabled ? Colors.white : Colors.white.withValues(alpha: 0.45))
+        ? (enabled ? ffAdapt(Colors.white) : ffAdapt(Colors.white).withValues(alpha: 0.45))
         : (enabled ? tokens.text : tokens.textSecondary);
     final fill = emphasized
         ? (enabled
@@ -4365,7 +4359,7 @@ class _OutlinedActionButtonState extends State<_OutlinedActionButton> {
                           softWrap: false,
                           style: tokens.keyHintStyle.copyWith(
                             color: emphasized
-                                ? Colors.white.withValues(alpha: 0.78)
+                                ? ffAdapt(Colors.white).withValues(alpha: 0.78)
                                 : null,
                             shadows: enabled
                                 ? [

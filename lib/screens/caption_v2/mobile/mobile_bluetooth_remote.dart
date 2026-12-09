@@ -162,7 +162,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
   static const _contentPad = 12.0;
 
   /// Near-black behind the grey cards and bottom dock.
-  static const _panelBg = FfTokens.nocturneDeep;
+  static final _panelBg = FfTokens.nocturneDeep;
 
   /// rgba(255,255,255,.07)
   static const _hairline = Color(0x12FFFFFF);
@@ -2169,6 +2169,10 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (_localFtpInfo() case final info?) ...[
+            info,
+            const SizedBox(height: 5),
+          ],
           _toolsRow(s),
           if (saveError != null && saveError.isNotEmpty) ...[
             const SizedBox(height: 4),
@@ -2189,10 +2193,6 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
             ),
           ],
           const SizedBox(height: 4),
-          if (_localFtpInfo() case final info?) ...[
-            info,
-            const SizedBox(height: 5),
-          ],
           _dock(s),
         ],
       ),
@@ -2201,7 +2201,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
 
   /// Desktop visual layout (local session, FTP on): the same FTP info as
   /// the Firebar dock — profile, sent · to send · failed, History — in a
-  /// quiet tray above ‹ Save · FTP · Save ›.
+  /// quiet tray above the Copy · Paste tool row.
   Widget? _localFtpInfo() {
     final c = widget.localController;
     if (c == null) return null;
@@ -4102,7 +4102,9 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     final held = _holdVerbPickerEnabled && _verbList?.player.code == p.code;
     final numberColor =
         held ? Colors.white : (on ? _selectedLabel : MobileDesign.text);
-    Color borderColor = Colors.transparent;
+    // Desktop (Visual mode) matches the Info roster: flat navy tiles with a
+    // navy hairline, surname in spaced capitals, glowing jersey number.
+    Color borderColor = _isLocal ? const Color(0x14FFFFFF) : Colors.transparent;
     if (held) {
       borderColor = const Color(0xFF8FD3F5);
     } else if (on) {
@@ -4112,7 +4114,11 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     }
     final fill = held
         ? const Color(0xFF16232C)
-        : (on ? MobileDesign.accentSoft : _rosterChip);
+        : _isLocal
+            ? (on
+                ? FfTokens.accentHover.withValues(alpha: 0.18)
+                : const Color(0x0FFFFFFF))
+            : (on ? MobileDesign.accentSoft : _rosterChip);
 
     Widget tileFace() {
       return SizedBox.expand(
@@ -4120,7 +4126,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
           // Frosted glass + reflection; off while held (it glows instead).
           painter: FfGlassSheen(
             radius: radius,
-            strength: held ? 0 : 1.0,
+            strength: held || _isLocal ? 0 : 1.0,
             selected: on,
           ),
           child: DecoratedBox(
@@ -4146,15 +4152,15 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   _RemoteFitText(
-                    short,
+                    _isLocal ? short.toUpperCase() : short,
                     maxLines: 1,
                     textAlign: TextAlign.center,
                     minFontSize: 6.5,
                     style: TextStyle(
                       fontFamily: MobileDesign.font,
-                      fontSize: nameSize,
+                      fontSize: _isLocal ? nameSize * 0.85 : nameSize,
                       fontWeight: FontWeight.w600,
-                      letterSpacing: 0.45,
+                      letterSpacing: _isLocal ? 1.2 : 0.45,
                       height: 1.05,
                       color: held
                           ? const Color(0xFF9FC7DB)

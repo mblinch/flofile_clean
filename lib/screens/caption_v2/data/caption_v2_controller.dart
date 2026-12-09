@@ -31,6 +31,7 @@ import '../../../metadata/caption_metadata_writer.dart';
 import '../../../metadata/jpeg/dart_jpeg_caption_writer.dart';
 import '../../../metadata/jpeg/dart_jpeg_metadata_reader.dart';
 import '../../../metadata/jpeg/jpeg_pick_flags.dart';
+import '../../../services/user_preferences_firestore_service.dart';
 import '../../../services/api_manager.dart';
 import '../../../services/flofile_storage_service.dart';
 import '../../../services/burst_detection_sound.dart';
@@ -38,6 +39,7 @@ import '../../../services/card_ingest_service.dart';
 import '../../../services/ftp_complete_sound.dart';
 import '../../../services/ftp_rename_template.dart';
 import '../../../services/ftpclient_service.dart';
+import '../../../services/usage_analytics_service.dart';
 import '../../../services/number_sequence_service.dart';
 import '../../../services/flo_caption_mark.dart';
 import '../../../services/iptc_template_apply_service.dart';
@@ -667,9 +669,13 @@ class CaptionV2Controller extends ChangeNotifier {
   double? verbIndexFitFontSize;
 
   /// Verb Index sort: false = letter rows, true = category groups.
-  bool verbIndexSortByCategory = false;
+  bool verbIndexSortByCategory = true;
 
   bool verbIndexShowSuggestions = true;
+
+  /// A–Z verb arrangement: "rows" (one row per letter) or "columns"
+  /// (letter rows in two columns).
+  String verbIndexArrange = 'rows';
 
   /// Legacy: true when filter mode is Faves (kept for older call sites).
   bool get verbIndexFavoritesOnly =>
@@ -712,12 +718,20 @@ class CaptionV2Controller extends ChangeNotifier {
   static const int verbFontStepMin = -6;
   static const int verbFontStepMax = 12;
 
+  /// A–Z auto-fit only grows this far past the default (about +1.5px) when a
+  /// short list (e.g. game timing hid verbs) leaves room; aA can go further.
+  static const int verbFontFitGrowMaxStep = 3;
+
   /// Verb Index type range (gear stepper). Fit may use tenths inside it.
   /// Design default is 14px; Fit shrinks below this when needed, and grows
-  /// up to [verbIndexFontSizeMax] to fill empty space under the last letter.
+  /// up to [verbIndexFitFontSizeMax] to fill empty space under the last letter.
   static const double verbIndexFontSizeDefault = 14;
   static const double verbIndexFontSizeMin = 12;
   static const double verbIndexFontSizeMax = 20;
+
+  /// Index Fit never grows type past this to fill spare room; the gear / aA
+  /// stepper can still go up to [verbIndexFontSizeMax].
+  static const double verbIndexFitFontSizeMax = 16;
 
   double get verbFontScale =>
       1 + verbFontStep * (verbFontStepPx / verbFontBasePx);
@@ -2047,6 +2061,13 @@ class CaptionV2Controller extends ChangeNotifier {
     verbIndexSortByCategory = value;
     notifyListeners();
     await _prefs?.saveVerbIndexSort(value ? 'category' : 'letter');
+  }
+
+  Future<void> setVerbIndexArrange(String value) async {
+    if (verbIndexArrange == value) return;
+    verbIndexArrange = value;
+    notifyListeners();
+    await _prefs?.saveVerbIndexArrange(value);
   }
 
   Future<void> setVerbIndexShowSuggestions(bool value) async {
@@ -4598,6 +4619,7 @@ class CaptionV2Controller extends ChangeNotifier {
     verbIndexFontSize = await _prefs!.getVerbIndexFontSize();
     verbIndexSortByCategory = (await _prefs!.getVerbIndexSort()) == 'category';
     verbIndexShowSuggestions = await _prefs!.getVerbIndexShowSuggestions();
+    verbIndexArrange = await _prefs!.getVerbIndexArrange();
     verbIndexFilterMode = VerbIndexFilterModeStorage.fromStorage(
       await _prefs!.getVerbIndexFilterMode(),
     );
@@ -4880,6 +4902,11 @@ class CaptionV2Controller extends ChangeNotifier {
     _awayRosterPasted = singleTeamMode || awayRosterOverride != null;
     _rosterHistoryGameDate = null;
     _rosterHistoryApplied = false;
+    // Keep the settings backup off the main thread's back while the
+    // loading animation plays (released shortly after the session opens).
+    UserPreferencesFirestoreService.holdUploadsFor(
+      const Duration(seconds: 30),
+    );
     sessionLoading = true;
     sessionLoadingLabel = 'Loading team rosters…';
     sessionReady = false;
@@ -4913,6 +4940,9 @@ class CaptionV2Controller extends ChangeNotifier {
     await _preloadSessionDuringLoad();
     await applyDatedRosterHistory(chooseOlderRoster: chooseOlderRoster);
 
+    UserPreferencesFirestoreService.holdUploadsFor(
+      const Duration(seconds: 4),
+    );
     _completeSessionLoadProgress();
     sessionLoading = false;
     sessionLoadingLabel = null;
@@ -8434,13 +8464,56 @@ class CaptionV2Controller extends ChangeNotifier {
   /// Short timing tag (PRE, 1ST, OT, Q2, 1H...) for a caption's buttons, or
   /// null when the caption style leaves timing out. It repeats what the
   /// caption says; it is never a guess at when the photo was taken.
-  String? timingTagFor(CaptionClickSnapshot clicks) {
+  String? timingTagFor(CaptionClickSnapshot clicks) => _timingTag(
+        preGame: clicks.preGame,
+        postGame: clicks.postGame,
+        half: clicks.timingHalf,
+        inning: clicks.inning,
+      );
+
+  /// Pick the period buttons that write [tag] (the inverse of
+  /// [timingTagFor]): the one-tap fix for a timing-order conflict.
+  void applyTimingTag(String tag) {
+    switch (tag) {
+      case 'PRE':
+        setPre(true);
+        return;
+      case 'POST':
+        setPost(true);
+        return;
+      case 'OT':
+      case 'ET':
+        if (supportsTimingHalves && !timingByQuarter) {
+          setTimingByQuarter(true);
+        }
+        setInning(timingRegulationCount + 1);
+        return;
+      case '1H':
+      case '2H':
+        if (supportsTimingHalves) {
+          setTimingHalf(tag);
+        } else {
+          setInning(tag == '1H' ? 1 : 2);
+        }
+        return;
+    }
+    final n = int.tryParse(tag.replaceAll(RegExp(r'[^0-9]'), ''));
+    if (n == null || n <= 0) return;
+    if (supportsTimingHalves && !timingByQuarter) setTimingByQuarter(true);
+    setInning(n);
+  }
+
+  String? _timingTag({
+    required bool preGame,
+    required bool postGame,
+    required String? half,
+    required int? inning,
+  }) {
     if (!captionTemplate.includeTimingPhrase) return null;
-    if (clicks.preGame) return 'PRE';
-    if (clicks.postGame) return 'POST';
-    final half = clicks.timingHalf;
+    if (preGame) return 'PRE';
+    if (postGame) return 'POST';
     if (half == '1H' || half == '2H') return half;
-    final n = clicks.inning;
+    final n = inning;
     if (n == null || n <= 0) return null;
     final s = sport.toLowerCase();
     if (n > timingRegulationCount) {
@@ -15113,6 +15186,16 @@ class CaptionV2Controller extends ChangeNotifier {
       final wroteCaption = clearingSavedEmpty
           ? false
           : (shouldWriteCaption || generatedCaption || manualCaption);
+      // Analytics: only frames whose caption was actually (re)written.
+      if (shouldWriteCaption && !clearingSavedEmpty) {
+        UsageAnalyticsService.instance.recordCaptionsSaved(
+          count: succeeded.length,
+          mode: manualCaption
+              ? 'manual'
+              : (freeformMode ? 'freeform' : 'generated'),
+          sport: sport,
+        );
+      }
       if (clearingSavedEmpty) {
         for (final pth in succeeded) {
           captionedImages.remove(pth);
@@ -15936,6 +16019,9 @@ class CaptionV2Controller extends ChangeNotifier {
           cancelToken?.cancelled == true ||
           result.error == 'Cancelled';
       success = result.success && !cancelled;
+      if (!cancelled) {
+        UsageAnalyticsService.instance.recordFtpUpload(success: success);
+      }
       if (success) {
         _ftpSessionOk++;
         if (!_ftpSessionSucceededPaths.contains(path)) {

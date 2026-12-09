@@ -9,7 +9,6 @@ import '../../../caption_style/verb_index_filter_mode.dart';
 import '../../../services/mlb_api_service.dart';
 import '../../../services/mac_spell_check_service.dart';
 import '../../../theme/ff_panel.dart';
-import '../../../theme/ff_glass_sheen.dart';
 import '../../../theme/ff_tokens.dart';
 import '../data/caption_v2_controller.dart';
 import '../data/staff_line.dart';
@@ -51,7 +50,11 @@ class DrumPicker extends StatefulWidget {
     this.onPageChanged,
     this.compactMobile = false,
     this.numberColumns,
+    this.verbHeaderAccessory,
   });
+
+  /// Shown right under the Verbs header (the game-time row).
+  final Widget? verbHeaderAccessory;
 
   final CaptionV2Controller controller;
   final DrumPickerMode mode;
@@ -114,6 +117,9 @@ class _DrumPickerState extends State<DrumPicker> {
   int _verbMatchCount = 0;
   Size? _lastVerbLaneSize;
   bool _verbFitScheduled = false;
+
+  /// Layout / grouping / filter / list size last fitted to; a change refits.
+  String? _verbFitSignature;
   Size? _lastWindowSizeForPlayerFit;
   Size? _lastRosterBodySize;
   bool _playerFitScheduled = false;
@@ -161,6 +167,7 @@ class _DrumPickerState extends State<DrumPicker> {
     _awayIndex = _selectedPlayerIndex(controller.awayRoster, false);
     unawaited(controller.ensureStaffLoaded());
     _verbIndex = _selectedVerbIndex();
+    _refitVerbsOnListChange(); // seed the signature
   }
 
   @override
@@ -210,7 +217,37 @@ class _DrumPickerState extends State<DrumPicker> {
         _trimOpenCategories();
       }
     }
+    _refitVerbsOnListChange();
     setState(() {});
+  }
+
+  /// Refit verb text so the whole list stays in view whenever what it shows
+  /// changes. Font step is left out so a manual aA nudge sticks.
+  void _refitVerbsOnListChange() {
+    final verbs = _verbs;
+    final signature = [
+      controller.verbListAll,
+      controller.verbIndexSortByCategory,
+      controller.verbIndexFilterMode,
+      controller.verbIndexArrange,
+      controller.gamePhase,
+      verbs.length,
+      verbs.where((v) => v.isFavorite).length,
+    ].join('|');
+    final previous = _verbFitSignature;
+    _verbFitSignature = signature;
+    if (previous == null || previous == signature) return;
+    _scheduleVerbFit();
+  }
+
+  void _scheduleVerbFit() {
+    if (_verbFitScheduled) return;
+    _verbFitScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      _verbFitScheduled = false;
+      if (!mounted) return;
+      await _fitVerbText();
+    });
   }
 
   void _syncCustomVerbField() {
@@ -573,7 +610,8 @@ class _DrumPickerState extends State<DrumPicker> {
     }
   }
 
-  /// Largest A–Z list font step whose rows still fit the verb list height.
+  /// Largest A–Z list font step (capped near default) whose rows still fit
+  /// the verb list height.
   Future<void> _fitAzVerbFont() async {
     final box = _azListBodyKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
@@ -588,28 +626,35 @@ class _DrumPickerState extends State<DrumPicker> {
         byCategory ? _azCategoryBands(applyFilter: applyModeFilter) : null;
     final listVerbs = byCategory
         ? [for (final band in bands!) ...band.$2]
-        : (applyModeFilter ? _azApplyFilterMode(_verbs) : _verbs);
+        : _azVisible(_verbs, applyModeFilter: applyModeFilter);
     if (listVerbs.isEmpty) return;
+    final allBands = bands ?? verbLetterBands(listVerbs);
+    final canTwo = box.size.width >= _VerbAccordion.twoColumnMinWidth;
 
-    final headerCount =
-        byCategory ? (bands?.length ?? 0) : verbLetterBands(listVerbs).length;
-    const headerH = 14.0;
-
+    // Largest step that fits in one column; if none does, the largest that
+    // fits once the list splits into two (the list goes two-up by itself).
     var best = CaptionV2Controller.verbFontStepMin;
-    for (var step = CaptionV2Controller.verbFontStepMax;
-        step >= CaptionV2Controller.verbFontStepMin;
-        step--) {
-      final scale = 1 +
-          step *
-              (CaptionV2Controller.verbFontStepPx /
-                  CaptionV2Controller.verbFontBasePx);
-      final rowH = _VerbAccordion.rowHeight * scale * heightScale;
-      final needed = listVerbs.length * rowH +
-          headerCount * (_VerbAccordion.letterGroupGap + headerH);
-      // Leave room under the last verb so it never clips above CUSTOM.
-      if (needed <= available - 12) {
-        best = step;
-        break;
+    search:
+    for (final twoColumns in [false, if (canTwo) true]) {
+      // Shrink as far as needed, but only grow a little into spare room.
+      for (var step = CaptionV2Controller.verbFontFitGrowMaxStep;
+          step >= CaptionV2Controller.verbFontStepMin;
+          step--) {
+        final scale = 1 +
+            step *
+                (CaptionV2Controller.verbFontStepPx /
+                    CaptionV2Controller.verbFontBasePx);
+        final needed = azBandedListHeight(
+          bands: allBands,
+          rowHeight: _VerbAccordion.rowHeight * scale * heightScale,
+          fontSize: 13 * scale,
+          categoryBands: byCategory,
+          twoColumns: twoColumns,
+        );
+        if (needed <= available) {
+          best = step;
+          break search;
+        }
       }
     }
     await controller.setVerbFontStep(best);
@@ -915,7 +960,7 @@ class _DrumPickerState extends State<DrumPicker> {
   }
 
   /// Panel body behind number chips / verb list.
-  static const _rosterCardBg = Color(0xFF101418);
+  static Color get _rosterCardBg => ffAdapt(const Color(0xFF101418));
 
   Widget _columnShell({
     required FfTokens tokens,
@@ -1464,13 +1509,8 @@ class _DrumPickerState extends State<DrumPicker> {
     }
     final first = _lastVerbLaneSize == null;
     _lastVerbLaneSize = size;
-    if (first || _verbFitScheduled) return;
-    _verbFitScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      _verbFitScheduled = false;
-      if (!mounted) return;
-      await _fitVerbText();
-    });
+    if (first) return;
+    _scheduleVerbFit();
   }
 
   Widget _verbLane(FfTokens tokens) {
@@ -1490,6 +1530,9 @@ class _DrumPickerState extends State<DrumPicker> {
         return Column(
           children: [
             _verbTopLine(tokens),
+            if (widget.verbHeaderAccessory != null)
+              // Edge to edge: the phase tabs meet the column sides.
+              widget.verbHeaderAccessory!,
             Expanded(
               child: controller.verbListAll
                   ? _azListLane(tokens: tokens)
@@ -1602,7 +1645,7 @@ class _DrumPickerState extends State<DrumPicker> {
         byCategory ? _azCategoryBands(applyFilter: applyModeFilter) : null;
     final listVerbs = byCategory
         ? [for (final band in bands!) ...band.$2]
-        : (applyModeFilter ? _azApplyFilterMode(_verbs) : _verbs);
+        : _azVisible(_verbs, applyModeFilter: applyModeFilter);
     final selectedIndex = listVerbs.isEmpty
         ? 0
         : listVerbs
@@ -1631,7 +1674,7 @@ class _DrumPickerState extends State<DrumPicker> {
                   letterBands: !byCategory,
                   categoryBands: byCategory,
                   bands: bands,
-                  oneColumn: true,
+                  autoTwoColumns: true,
                   scrollable: true,
                   onVerbArmed: (index) {
                     _arm(DrumLane.verbs);
@@ -1669,6 +1712,19 @@ class _DrumPickerState extends State<DrumPicker> {
         ),
       ),
     );
+  }
+
+  /// A–Z rows: verbs that don't fit the game timing (Pre / During / Post)
+  /// are hidden, like the Index layout; then the Faves / Frequent filter.
+  List<EffectiveVerb> _azVisible(
+    List<EffectiveVerb> verbs, {
+    required bool applyModeFilter,
+  }) {
+    final timed = [
+      for (final v in verbs)
+        if (controller.verbFitsTiming(v.key)) v,
+    ];
+    return applyModeFilter ? _azApplyFilterMode(timed) : timed;
   }
 
   List<EffectiveVerb> _azApplyFilterMode(List<EffectiveVerb> verbs) {
@@ -1744,9 +1800,7 @@ class _DrumPickerState extends State<DrumPicker> {
             if (v.label.toLowerCase().contains(query)) v,
         ];
       }
-      if (applyFilter) {
-        verbs = _azApplyFilterMode(verbs);
-      }
+      verbs = _azVisible(verbs, applyModeFilter: applyFilter);
       if (verbs.isEmpty) continue;
       final sorted = [...verbs]..sort(
           (a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()),
@@ -1777,7 +1831,7 @@ class _AzQuickVerbsStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return DecoratedBox(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         border: Border(
           bottom: BorderSide(color: FfTokens.nocturneLn, width: 1),
         ),
@@ -1789,7 +1843,7 @@ class _AzQuickVerbsStrip extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(right: 22),
               child: verbs.isEmpty
-                  ? const Text(
+                  ? Text(
                       '—',
                       style: TextStyle(
                         fontFamily: FfTokens.fontFamily,
@@ -1834,7 +1888,7 @@ class _AzQuickVerbsStrip extends StatelessWidget {
                   child: InkWell(
                     onTap: onEdit,
                     borderRadius: BorderRadius.circular(7),
-                    child: const SizedBox(
+                    child: SizedBox(
                       width: 22,
                       height: 22,
                       child: Icon(
@@ -1873,7 +1927,7 @@ class _AzQuickVerbPickerDialog extends StatefulWidget {
 }
 
 class _AzQuickVerbPickerDialogState extends State<_AzQuickVerbPickerDialog> {
-  static const _starInk = Color(0xFF7FB4CF);
+  static Color get _starInk => ffAdapt(const Color(0xFF7FB4CF));
 
   @override
   Widget build(BuildContext context) {
@@ -1881,33 +1935,33 @@ class _AzQuickVerbPickerDialogState extends State<_AzQuickVerbPickerDialog> {
       backgroundColor: FfTokens.nocturneSf,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: const BorderSide(color: FfTokens.nocturneLn),
+        side: BorderSide(color: FfTokens.nocturneLn),
       ),
       titlePadding: const EdgeInsets.fromLTRB(16, 14, 8, 0),
       contentPadding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
       title: Row(
         children: [
-          const PhosphorIcon(
+          PhosphorIcon(
             PhosphorIconsFill.star,
             size: 16,
             color: _starInk,
           ),
           const SizedBox(width: 8),
-          const Expanded(
+          Expanded(
             child: Text(
               'Quick verbs',
               style: TextStyle(
                 fontFamily: FfTokens.fontFamily,
                 fontSize: 15,
                 fontWeight: FontWeight.w700,
-                color: Color(0xFFE8EEF4),
+                color: ffAdapt(const Color(0xFFE8EEF4)),
                 decoration: TextDecoration.none,
               ),
             ),
           ),
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text(
+            child: Text(
               'Done',
               style: TextStyle(
                 fontFamily: FfTokens.fontFamily,
@@ -1948,7 +2002,7 @@ class _AzQuickVerbPickerDialogState extends State<_AzQuickVerbPickerDialog> {
                   fontSize: 13.5,
                   fontWeight: FontWeight.w500,
                   color:
-                      lockedOut ? FfTokens.nocturneT3 : const Color(0xFFE8EEF4),
+                      lockedOut ? FfTokens.nocturneT3 : ffAdapt(const Color(0xFFE8EEF4)),
                   decoration: TextDecoration.none,
                 ),
               ),
@@ -2051,15 +2105,17 @@ class _DrumCustomVerbField extends StatelessWidget {
       height: 26,
       padding: const EdgeInsets.fromLTRB(12, 0, 4, 0),
       decoration: BoxDecoration(
-        color: FfTokens.nocturneSunken,
+        color: FfTokens.flatFill,
         borderRadius: BorderRadius.circular(9),
-        border: pinned
-            ? Border.all(color: FfTokens.pinned.withValues(alpha: 0.55))
-            : null,
+        border: Border.all(
+          color: pinned
+              ? FfTokens.pinned.withValues(alpha: 0.55)
+              : FfTokens.flatEdge,
+        ),
       ),
       child: Row(
         children: [
-          const PhosphorIcon(
+          PhosphorIcon(
             PhosphorIconsRegular.plus,
             size: 14,
             color: FfTokens.nocturneT3,
@@ -2074,7 +2130,7 @@ class _DrumCustomVerbField extends StatelessWidget {
               onChanged: onChanged,
               spellCheckConfiguration: floSpellCheckConfiguration(),
               contextMenuBuilder: floSpellCheckContextMenuBuilder,
-              style: const TextStyle(
+              style: TextStyle(
                 fontFamily: FfTokens.fontFamily,
                 fontSize: 13,
                 fontWeight: FontWeight.w400,
@@ -2661,6 +2717,31 @@ class _HoverOnlyState extends State<_HoverOnly> {
   }
 }
 
+/// Estimated height of a banded A–Z list (letter or category bands),
+/// including the scroll padding. With [twoColumns], the taller column.
+@visibleForTesting
+double azBandedListHeight({
+  required List<(String, List<EffectiveVerb>)> bands,
+  required double rowHeight,
+  required double fontSize,
+  required bool categoryBands,
+  required bool twoColumns,
+}) {
+  // Category title: 6 + 2 padding, (fontSize - 1) text, 6 under the group.
+  final bandExtra =
+      categoryBands ? fontSize + 13 : _VerbAccordion.letterGroupGap;
+  final columns = twoColumns ? verbLetterBandColumns(bands) : [bands];
+  var tallest = 0.0;
+  for (final column in columns) {
+    var h = 0.0;
+    for (final band in column) {
+      h += band.$2.length * rowHeight + bandExtra;
+    }
+    tallest = math.max(tallest, h);
+  }
+  return tallest + 18; // scroll padding: 8 top, 10 bottom
+}
+
 class _VerbRows extends StatefulWidget {
   const _VerbRows({
     super.key,
@@ -2679,7 +2760,7 @@ class _VerbRows extends StatefulWidget {
     this.letterBands = false,
     this.categoryBands = false,
     this.bands,
-    this.oneColumn = false,
+    this.autoTwoColumns = false,
     this.heightScale = 1,
   });
 
@@ -2705,8 +2786,9 @@ class _VerbRows extends StatefulWidget {
   /// Optional prebuilt bands; when null and [letterBands], derived from verbs.
   final List<(String, List<EffectiveVerb>)>? bands;
 
-  /// When true with letter/category bands, never split into two columns.
-  final bool oneColumn;
+  /// One column while the list fits the lane height; two when it would
+  /// overflow (and the lane is wide enough).
+  final bool autoTwoColumns;
 
   /// Multiplies row height (fixed at cozy = 1.0).
   final double heightScale;
@@ -2932,10 +3014,26 @@ class _VerbRowsState extends State<_VerbRows> {
           final width = constraints.maxWidth;
           // Two columns down to ~200px; only collapse when the lane is too
           // narrow for two readable chips (or width is unbounded).
-          final twoColumns = !widget.oneColumn &&
-              !widget.categoryBands &&
-              width.isFinite &&
-              width >= _VerbAccordion.twoColumnMinWidth;
+          final wideEnough =
+              width.isFinite && width >= _VerbAccordion.twoColumnMinWidth;
+          final bool twoColumns;
+          if (widget.autoTwoColumns) {
+            final height = constraints.maxHeight;
+            twoColumns = wideEnough &&
+                height.isFinite &&
+                azBandedListHeight(
+                      bands: widget.bands ?? verbLetterBands(widget.verbs),
+                      rowHeight: _VerbAccordion.rowHeight *
+                          widget.controller.verbFontScale *
+                          widget.heightScale,
+                      fontSize: widget.fontSize,
+                      categoryBands: widget.categoryBands,
+                      twoColumns: false,
+                    ) >
+                    height;
+          } else {
+            twoColumns = !widget.categoryBands && wideEnough;
+          }
           final body = _bandedBody(twoColumns: twoColumns);
           if (widget.scrollable) return _wrapScroll(body);
           return Padding(
@@ -3395,7 +3493,7 @@ class _VerbAccordionRow extends StatelessWidget {
     final pinned = controller.isVerbPinned(verb.key);
     // Faves look like every other verb — no special gold colour.
     final labelColor =
-        selected ? const Color(0xFFCFE7F3) : const Color(0xFFDDE3E8);
+        selected ? ffAdapt(const Color(0xFFCFE7F3)) : ffAdapt(const Color(0xFFDDE3E8));
     final borderColor = selected
         ? FfTokens.accentHover
         : (pinned ? FfTokens.nocturneAccentEdge : null);
@@ -3800,15 +3898,16 @@ class _PolishNumberRoster extends StatelessWidget {
     this.onSecondaryTap,
     this.favoritesMode = false,
     this.isFavorite,
-    this.teamColor = FfTokens.accentHover,
+    Color? teamColor,
     this.isLastUsed,
     this.usage,
     this.staff = const [],
     this.isStaffSelected,
     this.onStaffTap,
-  });
+  }) : _teamColor = teamColor;
 
-  final Color teamColor;
+  final Color? _teamColor;
+  Color get teamColor => _teamColor ?? FfTokens.accentHover;
   final bool Function(Player player)? isLastUsed;
   final double Function(Player player)? usage;
   final List<Player> players;
@@ -3962,15 +4061,16 @@ class _PolishTileGrid extends StatelessWidget {
     this.onSecondaryTap,
     this.favoritesMode = false,
     this.isFavorite,
-    this.teamColor = FfTokens.accentHover,
+    Color? teamColor,
     this.isLastUsed,
     this.usage,
     this.staff = const [],
     this.isStaffSelected,
     this.onStaffTap,
-  });
+  }) : _teamColor = teamColor;
 
-  final Color teamColor;
+  final Color? _teamColor;
+  Color get teamColor => _teamColor ?? FfTokens.accentHover;
   final bool Function(Player player)? isLastUsed;
   final double Function(Player player)? usage;
   final List<Player> players;
@@ -4074,13 +4174,13 @@ class _PolishGridTile extends StatefulWidget {
     this.onSecondaryTap,
     this.favorite = false,
     this.favoritesMode = false,
-    this.teamColor = FfTokens.accentHover,
+    Color? teamColor,
     this.lastUsed = false,
     this.usage = 0,
     this.nameOverride,
     this.labelOverride,
     this.coach = false,
-  });
+  }) : _teamColor = teamColor;
 
   /// Coaching-staff tile: slightly different chip colour.
   final bool coach;
@@ -4102,7 +4202,8 @@ class _PolishGridTile extends StatefulWidget {
   final ValueChanged<Offset>? onSecondaryTap;
 
   /// Accent for the last-used ring and usage meter.
-  final Color teamColor;
+  final Color? _teamColor;
+  Color get teamColor => _teamColor ?? FfTokens.accentHover;
 
   /// The most recently picked player — gets a team-coloured ring.
   final bool lastUsed;
@@ -4118,120 +4219,137 @@ class _PolishGridTileState extends State<_PolishGridTile> {
   bool _hovered = false;
   bool _pressed = false;
 
-  /// Match Desktop captioning clean number chips.
-  static const _chip = Color(0xFF1F262D);
-  static const _chipHover = Color(0xFF283039);
-  static const _coachChip = Color(0xFF252C34);
-  static const _coachChipHover = Color(0xFF2D353F);
-  static const _selectedLabel = Color(0xFFCFE7F3);
-  static const _selectedName = Color(0xFF9FC7DB);
-  static const _radius = 10.0;
+  static const _radius = 12.0;
+
+  Widget _haloFace({
+    required bool selected,
+    required bool hovered,
+    required bool lastUsedRing,
+    required Color team,
+    required bool favGlow,
+    required String last,
+    required String jerseyLabel,
+  }) {
+    final accent = FfTokens.accentHover;
+    // Flat: one even see-through fill and a hairline edge.
+    final fill = selected
+        ? accent.withValues(alpha: 0.18)
+        // Cool blue-white wash: leans blue rather than neutral grey.
+        : ffAdapt(const Color(0xFF94B3DA)).withValues(
+            alpha: widget.coach ? 0.10 : (hovered ? 0.10 : 0.06),
+          );
+    final edgeColor = selected
+        ? accent.withValues(alpha: 0.9)
+        : lastUsedRing
+            ? team.withValues(alpha: 0.9)
+            : widget.pinned
+                ? FfTokens.nocturneAccentEdge
+                : ffAdapt(const Color(0xFF94B3DA))
+                    .withValues(alpha: hovered ? 0.16 : 0.08);
+    final nameColor = selected
+        ? ffAdapt(const Color(0xFFB4D4E6))
+        : ffAdapt(Colors.white).withValues(alpha: hovered ? 0.78 : 0.55);
+    final numberColor = favGlow
+        ? FfTokens.gold
+        : (selected ? ffAdapt(const Color(0xFFEAF5FB)) : ffAdapt(Colors.white));
+    final glowColor = selected ? accent : numberColor;
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 160),
+      curve: Curves.easeOut,
+      height: widget.height,
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: fill,
+        borderRadius: BorderRadius.circular(_radius),
+        border: Border.all(color: edgeColor),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
+        // Name and number sit together as one centred group.
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _FittingLastName(
+              text: last,
+              color: nameColor,
+              // Modest tracking so typical surnames (up to ~9 letters) all
+              // fit at the same size and spacing; only long names tighten.
+              letterSpacing: 0.6,
+              weight: FontWeight.w600,
+              // Names grow with the tile as the grid is scaled up.
+              baseSize: (widget.jerseyFontSize * 0.3).clamp(9.5, 18.0),
+            ),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.center,
+                child: Text(
+                  jerseyLabel,
+                  maxLines: 1,
+                  softWrap: false,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: _rosterNumberStyle.family,
+                    fontSize:
+                        widget.jerseyFontSize * _rosterNumberStyle.scale - 2,
+                    // Nearest named weight picks the same font file as
+                    // Visual mode; the variation tunes variable fonts.
+                    fontWeight: FontWeight.values[
+                        (_rosterNumberStyle.weight / 100).round().clamp(1, 9) -
+                            1],
+                    fontVariations: [
+                      FontVariation('wght', _rosterNumberStyle.weight),
+                    ],
+                    fontStyle: _rosterNumberStyle.italic
+                        ? FontStyle.italic
+                        : FontStyle.normal,
+                    height: 1.04,
+                    letterSpacing:
+                        _rosterNumberStyle.tracking * widget.jerseyFontSize,
+                    color: numberColor,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                    shadows: FfTokens.jerseyGlow(
+                      color: glowColor,
+                      selected: selected,
+                      favourite: favGlow,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    // Flat see-through tile: surname in spaced capitals over a glowing
+    // numeral.
     final selected = widget.selected;
     final goalie =
         widget.labelOverride == null && _RosterPolish.isGoalie(widget.player);
-    final team = widget.teamColor;
-    final fill = FfGlassSheen.tint(
-      selected
-          ? FfTokens.nocturneAccentSoft
-          : widget.coach
-              ? (_hovered ? _coachChipHover : _coachChip)
-              : (_hovered ? _chipHover : _chip),
-      selected: selected,
-    );
-    final lastUsedRing = widget.lastUsed && !selected;
-    Color borderColor = Colors.transparent;
-    if (selected) {
-      borderColor = FfTokens.accentHover; // bright accent ring
-    } else if (lastUsedRing) {
-      borderColor = team.withValues(alpha: 0.9);
-    } else if (widget.pinned) {
-      borderColor = FfTokens.nocturneAccentEdge;
-    }
-    final nameColor = selected ? _selectedName : FfTokens.nocturneT2;
+    final hovered = _hovered && !selected;
     final favGlow = widget.favoritesMode && widget.favorite;
-    final numberColor = favGlow
-        ? FfTokens.gold
-        : (selected ? _selectedLabel : FfTokens.nocturneTx);
     final last = (widget.nameOverride ?? _RosterPolish.lastName(widget.player))
         .toUpperCase();
     final jersey = widget.player.jerseyNumber?.trim();
     final jerseyLabel = widget.labelOverride ??
         ((jersey == null || jersey.isEmpty) ? '—' : jersey);
     final faded = widget.favoritesMode && !widget.favorite;
+    final goalieMark = ffAdapt(const Color(0xFFB4D4E6));
 
-    final face = AnimatedContainer(
-      duration: const Duration(milliseconds: 140),
-      curve: Curves.easeOut,
-      height: widget.height,
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(3, 8, 3, 5),
-      decoration: BoxDecoration(
-        // Lit from above: a touch lighter at the top edge.
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color.lerp(fill, Colors.white, 0.06)!, fill],
-          stops: const [0, 0.6],
-        ),
-        borderRadius: BorderRadius.circular(_radius),
-        border: Border.all(
-          color: borderColor,
-          width: lastUsedRing ? 1.5 : 1,
-        ),
-        boxShadow: [
-          FfGlassSheen.chipShadow(hovered: _hovered, selected: selected),
-          if (lastUsedRing)
-            BoxShadow(
-              color: team.withValues(alpha: 0.35),
-              blurRadius: 14,
-              spreadRadius: -2,
-            ),
-        ],
-      ),
-      // Soft clip so jersey text-shadow glow can bloom past the tile.
-      clipBehavior: Clip.none,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _FittingLastName(
-            text: last,
-            color: nameColor,
-            letterSpacing: 0.8,
-            weight: FontWeight.w700,
-          ),
-          const SizedBox(height: 1),
-          // Scale the number down to the tile — never clip digits.
-          Expanded(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.center,
-              child: Text(
-                jerseyLabel,
-                maxLines: 1,
-                softWrap: false,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontFamily: 'InterTight',
-                  fontSize: widget.jerseyFontSize * 1.06,
-                  fontWeight: FontWeight.w800,
-                  height: 1.04,
-                  letterSpacing: -0.035 * widget.jerseyFontSize,
-                  color: numberColor,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                  shadows: FfTokens.jerseyGlow(
-                    color: numberColor,
-                    selected: selected,
-                    favourite: favGlow,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
+    final face = _haloFace(
+      selected: selected,
+      hovered: hovered,
+      lastUsedRing: widget.lastUsed && !selected,
+      team: widget.teamColor,
+      favGlow: favGlow,
+      last: last,
+      jerseyLabel: jerseyLabel,
     );
 
     final tile = MouseRegion(
@@ -4262,37 +4380,36 @@ class _PolishGridTileState extends State<_PolishGridTile> {
               child: Stack(
                 clipBehavior: Clip.none,
                 children: [
-                  // Frosted glass + reflection over the lit face.
-                  CustomPaint(
-                    foregroundPainter: FfGlassSheen(
-                      radius: _radius,
-                      pressed: _pressed,
-                      selected: selected,
-                    ),
-                    child: face,
-                  ),
+                  face,
                   if (goalie)
+                    // Tucked into the bottom-right corner, small and
+                    // glow-free, so it sits in the gap beside the numeral
+                    // instead of touching it.
                     Positioned(
-                      right: 3,
-                      bottom: 3,
+                      right: 2,
+                      bottom: 2,
                       child: IgnorePointer(
                         child: Container(
-                          height: 13,
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          width: 11,
+                          height: 11,
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
-                            color: FfTokens.gold.withValues(alpha: 0.16),
-                            borderRadius: BorderRadius.circular(4),
+                            shape: BoxShape.circle,
+                            color: goalieMark.withValues(alpha: 0.12),
+                            border: Border.all(
+                              color: goalieMark.withValues(alpha: 0.7),
+                              width: 0.8,
+                            ),
                           ),
-                          child: const Text(
+                          child: Text(
                             'G',
+                            textAlign: TextAlign.center,
                             style: TextStyle(
-                              fontFamily: FfTokens.fontFamily,
-                              fontSize: 8.5,
+                              fontFamily: FfTokens.labelFamily,
+                              fontSize: 7,
                               fontWeight: FontWeight.w800,
-                              letterSpacing: 0.4,
                               height: 1,
-                              color: FfTokens.gold,
+                              color: goalieMark,
                             ),
                           ),
                         ),
@@ -4310,6 +4427,21 @@ class _PolishGridTileState extends State<_PolishGridTile> {
   }
 }
 
+/// Roster tile numbers: Inter Tight extra-bold, as in Visual mode.
+const ({
+  String family,
+  double weight,
+  double scale,
+  double tracking,
+  bool italic,
+}) _rosterNumberStyle = (
+  family: 'InterTight',
+  weight: 800,
+  scale: 1.06,
+  tracking: -0.035,
+  italic: false,
+);
+
 /// Circular pin mark — same chrome as Big Picture remote chips.
 class _PolishPinBadge extends StatelessWidget {
   const _PolishPinBadge();
@@ -4320,8 +4452,8 @@ class _PolishPinBadge extends StatelessWidget {
       width: 16,
       height: 16,
       alignment: Alignment.center,
-      decoration: const BoxDecoration(
-        color: Color(0xFF5A8EAB),
+      decoration: BoxDecoration(
+        color: ffAdapt(const Color(0xFF5A8EAB)),
         shape: BoxShape.circle,
         boxShadow: [
           BoxShadow(
@@ -4331,10 +4463,10 @@ class _PolishPinBadge extends StatelessWidget {
           ),
         ],
       ),
-      child: const Icon(
+      child: Icon(
         PhosphorIconsFill.pushPin,
         size: 9,
-        color: Color(0xFF0C1A22),
+        color: ffAdapt(const Color(0xFF0C1A22)),
       ),
     );
   }
@@ -4346,6 +4478,7 @@ class _FittingLastName extends StatelessWidget {
     required this.color,
     this.letterSpacing = 0.3,
     this.weight = FontWeight.w500,
+    this.baseSize = 9.5,
   });
 
   final String text;
@@ -4353,7 +4486,8 @@ class _FittingLastName extends StatelessWidget {
   final double letterSpacing;
   final FontWeight weight;
 
-  static const double _baseSize = 9.5;
+  /// Preferred name size; grows with the tile when the grid is scaled up.
+  final double baseSize;
 
   /// Long names give up letter spacing before size, so a row of tiles keeps
   /// one name size; only very long names shrink, and never below this.
@@ -4383,7 +4517,7 @@ class _FittingLastName extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxW = constraints.maxWidth;
-        var size = _baseSize;
+        var size = baseSize;
         var spacing = letterSpacing;
         final gaps = text.length > 1 ? text.length - 1 : 1;
         Size? finalSize;
@@ -4397,7 +4531,7 @@ class _FittingLastName extends StatelessWidget {
             final tight = _measure(text, size, spacing).width;
             // 2) Still too wide: shrink, but not below [_minSize].
             if (tight > maxW) {
-              size = (_baseSize * maxW / tight).clamp(_minSize, _baseSize);
+              size = (baseSize * maxW / tight).clamp(_minSize, baseSize);
             }
             finalSize = _measure(text, size, spacing);
           }
@@ -4628,7 +4762,7 @@ class _PolishListRowState extends State<_PolishListRow> {
     final nameSize = 13.5 * scale;
     final favGlow = widget.favoritesMode && widget.favorite;
     final faded = widget.favoritesMode && !widget.favorite;
-    final jerseyColor = favGlow ? FfTokens.gold : const Color(0xFFF2F6FA);
+    final jerseyColor = favGlow ? FfTokens.gold : ffAdapt(const Color(0xFFF2F6FA));
 
     final row = MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -4650,7 +4784,7 @@ class _PolishListRowState extends State<_PolishListRow> {
               decoration: BoxDecoration(
                 color: selected
                     ? FfTokens.nocturneAccentSoft
-                    : (_hovered ? const Color(0x0FE8EEF4) : Colors.transparent),
+                    : (_hovered ? ffAdapt(const Color(0x0FE8EEF4)) : Colors.transparent),
                 borderRadius: BorderRadius.circular(7),
                 border: selected
                     ? Border.all(color: FfTokens.nocturneAccentEdge)
@@ -4710,7 +4844,7 @@ class _PolishListRowState extends State<_PolishListRow> {
                               fontWeight: FontWeight.w500,
                               height: 1,
                               color:
-                                  selected ? Colors.white : FfTokens.nocturneTx,
+                                  selected ? ffAdapt(Colors.white) : FfTokens.nocturneTx,
                             ),
                           ),
                         ],
@@ -4738,7 +4872,7 @@ class _PolishListRowState extends State<_PolishListRow> {
                             fontSize: 10 * scale,
                             fontWeight: FontWeight.w800,
                             height: 1,
-                            color: Colors.white,
+                            color: ffAdapt(Colors.white),
                           ),
                         ),
                       ),
@@ -4757,7 +4891,7 @@ class _PolishListRowState extends State<_PolishListRow> {
                     color: FfTokens.accentHover,
                     shape: BoxShape.circle,
                     border: Border.all(
-                      color: const Color(0xFF181D22),
+                      color: ffAdapt(const Color(0xFF161C25)),
                       width: 2,
                     ),
                   ),
@@ -5075,10 +5209,10 @@ class _RosterTopBarState extends State<_RosterTopBar>
     return Container(
       height: _RosterTopBar.barHeight,
       padding: const EdgeInsets.fromLTRB(14, 0, 8, 0),
-      decoration: const BoxDecoration(
-        color: Color(0x08FFFFFF),
+      decoration: BoxDecoration(
+        color: ffAdapt(const Color(0x0A94B3DA)),
         border: Border(
-          bottom: BorderSide(color: Color(0x12FFFFFF)),
+          bottom: BorderSide(color: ffAdapt(const Color(0x12FFFFFF))),
         ),
       ),
       child: LayoutBuilder(
@@ -5100,13 +5234,13 @@ class _RosterTopBarState extends State<_RosterTopBar>
                           applyHeightToFirstAscent: false,
                           applyHeightToLastDescent: false,
                         ),
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontFamily: FfTokens.fontFamily,
                           fontSize: 16,
                           fontWeight: FontWeight.w800,
                           letterSpacing: 0.64,
                           height: 1,
-                          color: Colors.white,
+                          color: ffAdapt(Colors.white),
                           decoration: TextDecoration.none,
                         ),
                       ),
@@ -5163,7 +5297,7 @@ class _RosterTopBarState extends State<_RosterTopBar>
                             height: 28,
                             hovered: _favHovered || widget.favoritesOn,
                             active: widget.favoritesOn,
-                            activeColor: const Color(0x1FE8C547),
+                            activeColor: ffAdapt(const Color(0x1FE8C547)),
                             onHover: (v) => setState(() => _favHovered = v),
                             onTap: widget.onFavoritesToggle,
                             tooltip: 'Favorite players',
@@ -5259,10 +5393,10 @@ class _RosterVSep extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: tight ? 1 : 3),
-      child: const SizedBox(
+      child: SizedBox(
         width: 1,
         height: 18,
-        child: ColoredBox(color: Color(0x1EE8EEF4)), // .12
+        child: ColoredBox(color: ffAdapt(const Color(0x1EE8EEF4))), // .12
       ),
     );
   }
@@ -5341,11 +5475,11 @@ class _RosterExpandingSearch extends StatelessWidget {
   Widget build(BuildContext context) {
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: FfTokens.nocturneSunken,
+        color: FfTokens.flatFill,
         borderRadius: BorderRadius.circular(7),
-        boxShadow: const [
+        boxShadow: [
           BoxShadow(
-            color: Color(0x594A7A96), // rgba(74,122,150,.35)
+            color: ffAdapt(const Color(0x594A7A96)), // rgba(74,122,150,.35)
             blurRadius: 0,
             spreadRadius: 2,
           ),
@@ -5357,7 +5491,7 @@ class _RosterExpandingSearch extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 7),
           child: Row(
             children: [
-              const PhosphorIcon(
+              PhosphorIcon(
                 PhosphorIconsRegular.magnifyingGlass,
                 size: 14,
                 color: FfTokens.nocturneT2,
@@ -5369,7 +5503,7 @@ class _RosterExpandingSearch extends StatelessWidget {
                   child: TextField(
                     controller: controller,
                     focusNode: focusNode,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontFamily: FfTokens.fontFamily,
                       fontSize: 13,
                       fontWeight: FontWeight.w400,
@@ -5378,7 +5512,7 @@ class _RosterExpandingSearch extends StatelessWidget {
                     ),
                     cursorColor: FfTokens.nocturneAc,
                     cursorHeight: 13,
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       isCollapsed: true,
                       border: InputBorder.none,
                       contentPadding: EdgeInsets.zero,
@@ -5432,13 +5566,13 @@ class _RosterSearchCloseState extends State<_RosterSearchClose> {
           height: 18,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: _hovered ? const Color(0x14E8EEF4) : Colors.transparent,
+            color: _hovered ? ffAdapt(const Color(0x14E8EEF4)) : Colors.transparent,
             borderRadius: BorderRadius.circular(4),
           ),
           child: PhosphorIcon(
             PhosphorIconsRegular.x,
             size: 11,
-            color: _hovered ? FfTokens.nocturneTx : const Color(0xFF6A6E73),
+            color: _hovered ? FfTokens.nocturneTx : ffAdapt(const Color(0xFF6A6E73)),
           ),
         ),
       ),
@@ -5490,11 +5624,11 @@ class _RosterPinSlotState extends State<_RosterPinSlot> {
       constraints: const BoxConstraints(maxWidth: 160),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: const Color(0xFF20313C),
+          color: ffAdapt(const Color(0xFF20313C)),
           borderRadius: BorderRadius.circular(7),
-          boxShadow: const [
+          boxShadow: [
             BoxShadow(
-              color: Color(0xFF3A6076),
+              color: ffAdapt(const Color(0xFF3A6076)),
               blurRadius: 0,
               spreadRadius: 1,
             ),
@@ -5507,10 +5641,10 @@ class _RosterPinSlotState extends State<_RosterPinSlot> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const PhosphorIcon(
+                PhosphorIcon(
                   PhosphorIconsFill.pushPin,
                   size: 11,
-                  color: Color(0xFF7FB4CF),
+                  color: ffAdapt(const Color(0xFF7FB4CF)),
                 ),
                 const SizedBox(width: 5),
                 Flexible(
@@ -5527,12 +5661,12 @@ class _RosterPinSlotState extends State<_RosterPinSlot> {
                         maxLines: 1,
                         softWrap: false,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontFamily: FfTokens.fontFamily,
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
                           height: 1,
-                          color: Color(0xFFCFE7F3),
+                          color: ffAdapt(const Color(0xFFCFE7F3)),
                           decoration: TextDecoration.none,
                         ),
                       ),
@@ -5557,7 +5691,7 @@ class _RosterPinSlotState extends State<_RosterPinSlot> {
                           height: 1,
                           color: _closeHovered
                               ? FfTokens.nocturneTx
-                              : const Color(0xFF7FB4CF),
+                              : ffAdapt(const Color(0xFF7FB4CF)),
                         ),
                       ),
                     ),
@@ -6373,16 +6507,16 @@ class _RosterGearCard extends StatelessWidget {
         children: [
           DecoratedBox(
             decoration: BoxDecoration(
-              color: const Color(0xFF1E242A),
+              color: ffAdapt(const Color(0xFF1A232D)),
               borderRadius: BorderRadius.circular(12),
-              boxShadow: const [
+              boxShadow: [
                 BoxShadow(
-                  color: Color(0x24E8EEF4), // .14
+                  color: ffAdapt(const Color(0x24E8EEF4)), // .14
                   blurRadius: 0,
                   spreadRadius: 1,
                 ),
                 BoxShadow(
-                  color: Color(0x8C000000), // .55
+                  color: ffAdapt(const Color(0x8C000000)), // .55
                   blurRadius: 44,
                   offset: Offset(0, 18),
                 ),
@@ -6394,7 +6528,7 @@ class _RosterGearCard extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Padding(
+                  Padding(
                     padding: EdgeInsets.fromLTRB(8, 8, 8, 4),
                     child: Text(
                       'ROSTER',
@@ -6403,12 +6537,12 @@ class _RosterGearCard extends StatelessWidget {
                         fontSize: 10.5,
                         fontWeight: FontWeight.w600,
                         letterSpacing: 0.84, // .08em
-                        color: Color(0xFF6A6E73),
+                        color: ffAdapt(const Color(0xFF6A6E73)),
                         decoration: TextDecoration.none,
                       ),
                     ),
                   ),
-                  const Padding(
+                  Padding(
                     padding: EdgeInsets.fromLTRB(8, 2, 8, 8),
                     child: Row(
                       children: [
@@ -6476,10 +6610,10 @@ class _RosterGearCard extends StatelessWidget {
                     ),
                   ),
                   if (onAddPlayer != null || onEditTeam != null)
-                    const Padding(
+                    Padding(
                       padding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                       child: ColoredBox(
-                        color: Color(0x14E8EEF4), // .08
+                        color: ffAdapt(const Color(0x14E8EEF4)), // .08
                         child: SizedBox(height: 1),
                       ),
                     ),
@@ -6510,10 +6644,10 @@ class _RosterGearCard extends StatelessWidget {
                 width: 9,
                 height: 9,
                 decoration: BoxDecoration(
-                  color: const Color(0xFF1E242A),
+                  color: ffAdapt(const Color(0xFF1A232D)),
                   boxShadow: [
                     BoxShadow(
-                      color: const Color(0x24E8EEF4),
+                      color: ffAdapt(const Color(0x24E8EEF4)),
                       offset: opensAbove
                           ? const Offset(1, 1)
                           : const Offset(-1, -1),
@@ -6550,11 +6684,11 @@ class _RosterGearRow extends StatelessWidget {
             Expanded(
               child: Text(
                 label,
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: FfTokens.fontFamily,
                   fontSize: 13,
                   fontWeight: FontWeight.w500,
-                  color: Color(0xFFE8EEF4),
+                  color: ffAdapt(const Color(0xFFE8EEF4)),
                   decoration: TextDecoration.none,
                 ),
               ),
@@ -6599,7 +6733,7 @@ class _RosterGearActionState extends State<_RosterGearAction> {
           height: 32,
           padding: const EdgeInsets.symmetric(horizontal: 8),
           decoration: BoxDecoration(
-            color: _hovered ? const Color(0xFF262D35) : Colors.transparent,
+            color: _hovered ? ffAdapt(const Color(0xFF222C39)) : Colors.transparent,
             borderRadius: BorderRadius.circular(8),
           ),
           child: Row(
@@ -6607,16 +6741,16 @@ class _RosterGearActionState extends State<_RosterGearAction> {
               PhosphorIcon(
                 widget.icon,
                 size: 15,
-                color: const Color(0xFF959AA0),
+                color: ffAdapt(const Color(0xFF959AA0)),
               ),
               const SizedBox(width: 8),
               Text(
                 widget.label,
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: FfTokens.fontFamily,
                   fontSize: 13,
                   fontWeight: FontWeight.w500,
-                  color: Color(0xFFE8EEF4),
+                  color: ffAdapt(const Color(0xFFE8EEF4)),
                   decoration: TextDecoration.none,
                 ),
               ),
@@ -6652,11 +6786,11 @@ class _RosterSegPills extends StatelessWidget {
   Widget build(BuildContext context) {
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: const Color(0xFF151A1E),
+        color: ffAdapt(const Color(0xFF151A1E)),
         borderRadius: BorderRadius.circular(7),
-        boxShadow: const [
+        boxShadow: [
           BoxShadow(
-            color: Color(0x14E8EEF4), // inset approx via outer stroke
+            color: ffAdapt(const Color(0x14E8EEF4)), // inset approx via outer stroke
             blurRadius: 0,
             spreadRadius: 1,
           ),
@@ -6717,8 +6851,8 @@ class _RosterSegPillState extends State<_RosterSegPill> {
   Widget build(BuildContext context) {
     final selected = widget.selected;
     final ink = selected
-        ? Colors.white
-        : (_hovered ? const Color(0xFFE8EEF4) : const Color(0xFF959AA0));
+        ? ffAdapt(Colors.white)
+        : (_hovered ? ffAdapt(const Color(0xFFE8EEF4)) : ffAdapt(const Color(0xFF959AA0)));
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
@@ -6732,12 +6866,12 @@ class _RosterSegPillState extends State<_RosterSegPill> {
           padding: const EdgeInsets.symmetric(horizontal: 4),
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: selected ? const Color(0xFF20313C) : Colors.transparent,
+            color: selected ? ffAdapt(const Color(0xFF20313C)) : Colors.transparent,
             borderRadius: BorderRadius.circular(5),
             boxShadow: selected
-                ? const [
+                ? [
                     BoxShadow(
-                      color: Color(0xFF3A6076),
+                      color: ffAdapt(const Color(0xFF3A6076)),
                       blurRadius: 0,
                       spreadRadius: 1,
                     ),
@@ -6795,11 +6929,11 @@ class _RosterTextSizeStepper extends StatelessWidget {
   Widget build(BuildContext context) {
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: const Color(0xFF151A1E),
+        color: ffAdapt(const Color(0xFF151A1E)),
         borderRadius: BorderRadius.circular(7),
-        boxShadow: const [
+        boxShadow: [
           BoxShadow(
-            color: Color(0x14E8EEF4),
+            color: ffAdapt(const Color(0x14E8EEF4)),
             blurRadius: 0,
             spreadRadius: 1,
           ),
@@ -6819,11 +6953,11 @@ class _RosterTextSizeStepper extends StatelessWidget {
               child: Text(
                 '$value',
                 textAlign: TextAlign.center,
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: FfTokens.fontFamily,
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
-                  color: Color(0xFFE8EEF4),
+                  color: ffAdapt(const Color(0xFFE8EEF4)),
                   decoration: TextDecoration.none,
                   fontFeatures: [FontFeature.tabularFigures()],
                 ),
@@ -6866,8 +7000,8 @@ class _RosterAaBtnState extends State<_RosterAaBtn> {
   Widget build(BuildContext context) {
     final enabled = widget.enabled;
     final color = !enabled
-        ? const Color(0xFF959AA0).withValues(alpha: 0.45)
-        : (_hovered ? Colors.white : const Color(0xFF959AA0));
+        ? ffAdapt(const Color(0xFF959AA0)).withValues(alpha: 0.45)
+        : (_hovered ? ffAdapt(Colors.white) : ffAdapt(const Color(0xFF959AA0)));
     return MouseRegion(
       cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
       onEnter: enabled ? (_) => setState(() => _hovered = true) : null,
@@ -6881,7 +7015,7 @@ class _RosterAaBtnState extends State<_RosterAaBtn> {
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: _hovered && enabled
-                ? const Color(0xFF262D35)
+                ? ffAdapt(const Color(0xFF222C39))
                 : Colors.transparent,
             borderRadius: BorderRadius.circular(7),
           ),
@@ -6981,12 +7115,12 @@ class _PlayerGearCard extends StatelessWidget {
     final showGroup = groupByPosition != null && onGroupByPosition != null;
 
     return DecoratedBox(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: FfTokens.nocturneEl,
         borderRadius: BorderRadius.all(Radius.circular(12)),
         boxShadow: [
           BoxShadow(
-            color: Color(0x80000000),
+            color: ffAdapt(const Color(0x80000000)),
             blurRadius: 40,
             offset: Offset(0, 16),
           ),
@@ -7006,7 +7140,7 @@ class _PlayerGearCard extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(10, 4, 2, 4),
               child: Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Text(
                       'PLAYER PANEL',
                       style: TextStyle(
@@ -7029,7 +7163,7 @@ class _PlayerGearCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Text(
+                    Text(
                       'Show',
                       style: TextStyle(
                         fontFamily: FfTokens.fontFamily,
@@ -7061,7 +7195,7 @@ class _PlayerGearCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Text(
+                    Text(
                       'Ordering:',
                       style: TextStyle(
                         fontFamily: FfTokens.fontFamily,
@@ -7081,7 +7215,7 @@ class _PlayerGearCard extends StatelessWidget {
             ],
             if (showReset || onEditTeam != null) ...[
               const SizedBox(height: 2),
-              const Padding(
+              Padding(
                 padding: EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                 child: DecoratedBox(
                   decoration: BoxDecoration(color: FfTokens.nocturneLn),
@@ -7241,7 +7375,7 @@ class _ShowSegment extends StatelessWidget {
   }
 }
 
-const _gearValueStyle = TextStyle(
+final _gearValueStyle = TextStyle(
   fontFamily: FfTokens.fontFamily,
   fontSize: 13,
   fontWeight: FontWeight.w600,
@@ -7275,7 +7409,7 @@ class _GearSettingRow extends StatelessWidget {
                   name,
                   maxLines: 1,
                   softWrap: false,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
@@ -7287,7 +7421,7 @@ class _GearSettingRow extends StatelessWidget {
                   hint,
                   maxLines: 1,
                   softWrap: false,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
                     fontSize: 12,
                     color: FfTokens.nocturneT3,

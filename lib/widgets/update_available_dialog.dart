@@ -389,7 +389,7 @@ class UpdateTakeoverDialog extends StatelessWidget {
                 color: FfTokens.nocturneEl,
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(color: FfTokens.nocturneLn2),
-                boxShadow: const [
+                boxShadow: [
                   BoxShadow(
                     color: FfTokens.sessionMenuShadow,
                     blurRadius: 40,
@@ -414,7 +414,7 @@ class UpdateTakeoverDialog extends StatelessWidget {
                               Border.all(color: FfTokens.nocturneAccentEdge),
                         ),
                         alignment: Alignment.center,
-                        child: const PhosphorIcon(
+                        child: PhosphorIcon(
                           PhosphorIconsFill.rocketLaunch,
                           size: 22,
                           color: FfTokens.bylinePreview,
@@ -427,7 +427,7 @@ class UpdateTakeoverDialog extends StatelessWidget {
                           children: [
                             Text(
                               'FloFile $version is available',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 color: FfTokens.nocturneTx,
                                 fontSize: 18,
                                 fontWeight: FontWeight.w700,
@@ -440,7 +440,7 @@ class UpdateTakeoverDialog extends StatelessWidget {
                                 if (current != null) 'You’re on $current',
                                 _releasedCopy(release),
                               ].whereType<String>().join(' · '),
-                              style: const TextStyle(
+                              style: TextStyle(
                                 color: FfTokens.nocturneT2,
                                 fontSize: 12.5,
                               ),
@@ -451,7 +451,7 @@ class UpdateTakeoverDialog extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 18),
-                  const Text(
+                  Text(
                     'Updating takes about a minute. Your sessions, captions '
                     'and FTP settings stay put.',
                     style: TextStyle(
@@ -473,7 +473,7 @@ class UpdateTakeoverDialog extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text(
+                          Text(
                             'WHAT’S NEW',
                             style: TextStyle(
                               color: FfTokens.nocturneT3,
@@ -488,7 +488,7 @@ class UpdateTakeoverDialog extends StatelessWidget {
                             child: SingleChildScrollView(
                               child: Text(
                                 notes,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   color: FfTokens.nocturneTx,
                                   fontSize: 13,
                                   height: 1.5,
@@ -699,7 +699,7 @@ class _UpdatePillState extends State<_UpdatePill>
                 const SizedBox(width: 8),
                 Text(
                   'FloFile $version is available',
-                  style: const TextStyle(
+                  style: TextStyle(
                     color: FfTokens.nocturneTx,
                     fontSize: 12,
                     fontWeight: FontWeight.w500,

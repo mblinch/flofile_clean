@@ -26,9 +26,9 @@ class FreeformPill extends StatelessWidget {
   }
 
   Widget _desktopPill() {
-    const chip = Color(0xFF1E242A);
-    const labelOff = Color(0xFFC9D0D6);
-    const labelOn = Color(0xFFCFE7F3);
+    final chip = ffAdapt(const Color(0xFF1A232D));
+    final labelOff = ffAdapt(const Color(0xFFC9D0D6));
+    final labelOn = ffAdapt(const Color(0xFFCFE7F3));
     final compact = height < 26;
     return Material(
       color: Colors.transparent,
@@ -39,10 +39,10 @@ class FreeformPill extends StatelessWidget {
           height: height,
           padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 10),
           decoration: BoxDecoration(
-            color: on ? const Color(0xFF20313C) : chip,
+            color: on ? ffAdapt(const Color(0xFF20313C)) : chip,
             borderRadius: BorderRadius.circular(compact ? 6 : 7),
             border: on
-                ? Border.all(color: const Color(0xFF3A6076), width: 1)
+                ? Border.all(color: ffAdapt(const Color(0xFF3A6076)), width: 1)
                 : null,
           ),
           child: Row(
@@ -75,7 +75,7 @@ class FreeformPill extends StatelessWidget {
     final secondary = MobileDesign.textSecondary;
     final primary = MobileDesign.text;
     final offFill = MobileDesign.hover;
-    const offBorder = Color(0xFF4A5158);
+    final offBorder = ffAdapt(const Color(0xFF4A5158));
 
     return Material(
       color: Colors.transparent,
@@ -86,10 +86,10 @@ class FreeformPill extends StatelessWidget {
           height: 22,
           padding: const EdgeInsets.symmetric(horizontal: 8),
           decoration: BoxDecoration(
-            color: on ? const Color(0xFF20313C) : offFill,
+            color: on ? ffAdapt(const Color(0xFF20313C)) : offFill,
             borderRadius: BorderRadius.circular(6),
             border: Border.all(
-              color: on ? const Color(0xFF3A6076) : offBorder,
+              color: on ? ffAdapt(const Color(0xFF3A6076)) : offBorder,
               width: 1,
             ),
           ),
@@ -99,7 +99,7 @@ class FreeformPill extends StatelessWidget {
               PhosphorIcon(
                 PhosphorIconsRegular.pencilSimpleLine,
                 size: 13,
-                color: on ? const Color(0xFF5A8EAB) : secondary,
+                color: on ? ffAdapt(const Color(0xFF5A8EAB)) : secondary,
               ),
               const SizedBox(width: 4),
               Text(

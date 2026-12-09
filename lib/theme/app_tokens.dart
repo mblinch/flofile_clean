@@ -24,13 +24,13 @@ abstract class AppTokens {
   static const Color midSlate = kFloTealMid;
 
   /// Pressed/emphasis surface (--color-elevated).
-  static const Color accentDeep = Color(0xFF181D22);
+  static const Color accentDeep = Color(0xFF161C25);
 
   /// Top chrome bar (flat elevated; gradient API retained).
   static const LinearGradient topBarGradient = kFloTealGradientHorizontal;
 
   /// Fixed elevated surface used by the compact top chrome.
-  static const Color topBarSurface = Color(0xFF181D22);
+  static const Color topBarSurface = Color(0xFF161C25);
 
   /// Hairline beneath the compact top chrome (--color-divider).
   static const Color topBarBorder = Color(0x1EE8EEF4);

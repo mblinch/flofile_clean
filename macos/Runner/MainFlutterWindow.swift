@@ -28,6 +28,20 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
     }
   }
 
+  /// By default a click on an inactive window only brings it forward and
+  /// never reaches Flutter, so title-bar controls (the mode toggle) seem to
+  /// miss the first click — while hover still lights them up, because
+  /// mouse tracking is on in every state. Flutter has no setting for this,
+  /// so the view's class answers acceptsFirstMouse with YES.
+  private static func acceptFirstMouse(on view: NSView) {
+    let cls: AnyClass = type(of: view)
+    let sel = #selector(NSView.acceptsFirstMouse(for:))
+    guard let method = class_getInstanceMethod(cls, sel) else { return }
+    let block: @convention(block) (AnyObject, NSEvent?) -> Bool = { _, _ in true }
+    class_replaceMethod(
+      cls, sel, imp_implementationWithBlock(block), method_getTypeEncoding(method))
+  }
+
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     // Default (in-key-window) drops hover moves; the photo loupe tracks the cursor.
@@ -38,6 +52,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
     self.backgroundColor = boot
     flutterViewController.backgroundColor = boot
     self.contentViewController = flutterViewController
+    Self.acceptFirstMouse(on: flutterViewController.view)
     self.delegate = self
     
     // Set specific window size for the app
@@ -78,6 +93,25 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
       with: flutterViewController.registrar(forPlugin: "JerseyOcrPlugin"))
     MacAuthKeychainPlugin.register(
       with: flutterViewController.registrar(forPlugin: "MacAuthKeychainPlugin"))
+
+    // Dart picks Light or Dark; the window follows so the traffic lights
+    // and title-bar strip are drawn for the right background.
+    let appearance = FlutterMethodChannel(
+      name: "caption_writer/appearance",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    appearance.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "setLight", let light = call.arguments as? Bool else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      self?.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
+      let bg = light
+        ? NSColor(srgbRed: 0xF6 / 255.0, green: 0xF6 / 255.0, blue: 0xF7 / 255.0, alpha: 1)
+        : NSColor(srgbRed: 16.0 / 255.0, green: 19.0 / 255.0, blue: 21.0 / 255.0, alpha: 1)
+      self?.backgroundColor = bg
+      result(nil)
+    }
 
     // Dart drives the "update available" nag; Sparkle still installs.
     let updater = FlutterMethodChannel(

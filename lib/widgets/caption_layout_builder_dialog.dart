@@ -42,6 +42,7 @@ class CaptionLayoutBuilderDialog extends StatefulWidget {
   const CaptionLayoutBuilderDialog({
     super.key,
     this.embedded = false,
+    this.preferencesFooter,
     this.adminMode = false,
     bool? allowEditCoreStyles,
     this.initialWire,
@@ -68,6 +69,9 @@ class CaptionLayoutBuilderDialog extends StatefulWidget {
 
   /// When true, renders without [Dialog] chrome (for embedding in admin).
   final bool embedded;
+
+  /// Extra sections shown under Structure when embedded in Preferences.
+  final Widget? preferencesFooter;
 
   /// New Session "Already in files": date/geo chips + preview values come from
   /// each file's IPTC (dotted chip marker + dashed underline in preview).
@@ -4154,7 +4158,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
                             controller: ctrl,
                             autofocus: true,
                             cursorColor: FfTokens.nocturneAc,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontFamily: FfTokens.fontFamily,
                               fontSize: 13,
                               fontWeight: FontWeight.w500,
@@ -8315,7 +8319,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
                       Container(
                         width: 8,
                         height: 8,
-                        decoration: const BoxDecoration(
+                        decoration: BoxDecoration(
                           color: FfTokens.accent2,
                           shape: BoxShape.circle,
                         ),
@@ -8859,6 +8863,10 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
               );
             },
           ),
+          if (widget.preferencesFooter != null) ...[
+            const SizedBox(height: 18),
+            widget.preferencesFooter!,
+          ],
         ],
       ),
     );
@@ -9084,7 +9092,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
   /// Fixed slate fill for formula preview snippets — same in every state so
   /// chips don't flash selectedFill / faded sunken while editing.
   /// Field chips in the structure row.
-  static const Color _snippetFill = FfTokens.nocturneSunken;
+  static final Color _snippetFill = FfTokens.nocturneSunken;
 
   /// Punctuation and separator inputs. Same sunken fill as the field chips.
 
@@ -9107,7 +9115,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
   );
 
   /// Preview chips + player sample share [_snippetFill] with light body text.
-  _SegmentTint get _segmentTint => const _SegmentTint(
+  _SegmentTint get _segmentTint => _SegmentTint(
         bg: _snippetFill,
         fg: Color(0xFFE4EAF2),
       );
@@ -9510,7 +9518,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(4),
         boxShadow: selected
-            ? const [
+            ? [
                 BoxShadow(
                   color: FfTokens.sessionOnRing,
                   blurRadius: 0,
@@ -10347,7 +10355,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(4),
             boxShadow: selected || linked
-                ? const [
+                ? [
                     BoxShadow(
                       color: FfTokens.sessionOnRing,
                       blurRadius: 0,

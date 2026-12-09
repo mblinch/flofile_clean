@@ -30,6 +30,32 @@ class CaptionChipData {
   bool get isEmpty => label == null || label!.trim().isEmpty;
 }
 
+/// The open photo's caption states a game timing its neighbours rule out
+/// (a 3rd-period caption among 2nd-period shots). The period strip flags
+/// it: a dashed amber ring on [expected] and a badge that picks it.
+class TimingCheck {
+  const TimingCheck({
+    required this.said,
+    required this.expected,
+    required this.saidWords,
+    required this.expectedWords,
+    this.onFix,
+  });
+
+  /// Timing tags (PRE, 2ND, Q3, 1H, OT…).
+  final String said;
+  final String expected;
+
+  /// The same, in words ("3rd period").
+  final String saidWords;
+  final String expectedWords;
+
+  /// Picks [expected] on the period buttons.
+  final VoidCallback? onFix;
+}
+
+Color get _kTimingAmber => ffAdapt(const Color(0xFFFFB020));
+
 /// Caption sentence with player / verb / RBI / inning as inline editable chips.
 ///
 /// A dashed outlined chip means that value is still empty.
@@ -92,6 +118,8 @@ class CaptionStrip extends StatelessWidget {
     this.onEditTap,
     this.headerActions,
     this.footer,
+    this.periodElsewhere = false,
+    this.timingCheck,
     this.firebarActive = false,
     this.firebarShellKey,
     this.fillHeight = false,
@@ -219,6 +247,14 @@ class CaptionStrip extends StatelessWidget {
   final Widget? headerActions;
   final Widget? footer;
 
+  /// The game-time row lives elsewhere (under the Verbs header, via
+  /// [periodRow]); the card drops its bottom bar and the editor's note
+  /// moves into the header beside Freeform.
+  final bool periodElsewhere;
+
+  /// Timing-order warning shown in the period strip, if any.
+  final TimingCheck? timingCheck;
+
   /// When true, period + Firebar share one orange shell border.
   final bool firebarActive;
 
@@ -259,7 +295,36 @@ class CaptionStrip extends StatelessWidget {
       return _CompactCaptionStrip(strip: this, tokens: t);
     }
 
-    final period = _periodBar(t);
+    final period = periodElsewhere ? null : _periodBar(t);
+    final notes = periodElsewhere &&
+            showGettyEditorsNotes &&
+            onGettyEditorsNoteChanged != null
+        ? Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                "EDITOR'S NOTE",
+                maxLines: 1,
+                softWrap: false,
+                style: TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 10.5,
+                  letterSpacing: 1.47,
+                  height: 1,
+                  color: ffAdapt(const Color(0xFF6A6E73)),
+                ),
+              ),
+              const SizedBox(width: 6),
+              _GettyEditorsNoteDropdown(
+                selected: selectedGettyEditorsNote,
+                customText: gettyEditorsNoteCustomText,
+                tokens: t,
+                onChanged: onGettyEditorsNoteChanged!,
+              ),
+            ],
+          )
+        : null;
     final panel = _CaptionPanel(
       tokens: t,
       onTap: onEditTap,
@@ -274,7 +339,18 @@ class CaptionStrip extends StatelessWidget {
               tokens: t,
               onChanged: onPersonalityChanged!,
             ),
-      headerActions: headerActions,
+      headerActions: notes == null
+          ? headerActions
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (headerActions != null) ...[
+                  headerActions!,
+                  const SizedBox(width: 12),
+                ],
+                notes,
+              ],
+            ),
       periodFooter: period,
       childBuilder: (captionSize) => _captionText(
         t,
@@ -334,7 +410,7 @@ class CaptionStrip extends StatelessWidget {
     final captionStyle = t.captionStyle.copyWith(
       fontSize: captionSize,
       fontWeight: FontWeight.w400,
-      color: const Color(0xFFE2E7EC),
+      color: ffAdapt(const Color(0xFFE2E7EC)),
       height: 1.45,
     );
     final lineHeight = captionSize * 1.45;
@@ -400,12 +476,21 @@ class CaptionStrip extends StatelessWidget {
     );
   }
 
+  /// Just the game-time row (no editor's note), for placing outside the
+  /// caption card — under the Verbs header. Null when there is nothing to
+  /// pick.
+  Widget? periodRow(BuildContext context) {
+    final t = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
+    return _periodBar(t, notes: false, footer: false);
+  }
+
   /// Period strip for the caption card footer — same chrome as Big Picture.
-  Widget? _periodBar(FfTokens t) {
+  Widget? _periodBar(FfTokens t, {bool notes = true, bool footer = true}) {
+    final withNotes = notes && showGettyEditorsNotes;
     if (inningLabel == null &&
         onPreTap == null &&
         onPostTap == null &&
-        !showGettyEditorsNotes) {
+        !withNotes) {
       return null;
     }
     return _InningCard(
@@ -436,14 +521,16 @@ class CaptionStrip extends StatelessWidget {
       mlbTimestampLoading: mlbTimestampLoading,
       mlbTimestampMatched: mlbTimestampMatched,
       onMlbTimestampTap: onMlbTimestampTap,
-      showGettyEditorsNotes: showGettyEditorsNotes,
+      showGettyEditorsNotes: withNotes,
       selectedGettyEditorsNote: selectedGettyEditorsNote,
       gettyEditorsNoteCustomText: gettyEditorsNoteCustomText,
       onGettyEditorsNoteChanged: onGettyEditorsNoteChanged,
       stepperOnly: inningStepperOnly,
+      timingCheck: timingCheck,
       tokens: t,
-      flat: true,
-      cardFooter: true,
+      flat: footer,
+      cardFooter: footer,
+      showLabel: footer,
     );
   }
 }
@@ -468,7 +555,7 @@ class _FirebarPeriodShell extends StatelessWidget {
       key: shellKey,
       duration: const Duration(milliseconds: 150),
       decoration: BoxDecoration(
-        color: active ? const Color(0xFF1E242A) : Colors.transparent,
+        color: active ? ffAdapt(const Color(0xFF1A232D)) : Colors.transparent,
         borderRadius: BorderRadius.circular(10),
       ),
       child: Stack(
@@ -673,6 +760,7 @@ class _CompactCaptionStrip extends StatelessWidget {
             gettyEditorsNoteCustomText: strip.gettyEditorsNoteCustomText,
             onGettyEditorsNoteChanged: strip.onGettyEditorsNoteChanged,
             stepperOnly: strip.inningStepperOnly,
+            timingCheck: strip.timingCheck,
             tokens: tokens,
           ),
         ],
@@ -854,7 +942,7 @@ class _CaptionEditorState extends State<_CaptionEditor>
     final baseStyle = t.captionStyle.copyWith(
       fontSize: widget.fontSize,
       fontWeight: FontWeight.w400,
-      color: const Color(0xFFE2E7EC),
+      color: ffAdapt(const Color(0xFFE2E7EC)),
       height: 1.45,
     );
     final text = _controller.text;
@@ -906,7 +994,7 @@ class _CaptionEditorState extends State<_CaptionEditor>
                   flash: _flash,
                   flashStrength: strength,
                   flashColor:
-                      _flashTyped ? const Color(0xFFFFFFFF) : FfTokens.firebar,
+                      _flashTyped ? ffAdapt(const Color(0xFFFFFFFF)) : FfTokens.firebar,
                   flashGlow: _flashTyped,
                   typing: _typingFx(text),
                 ),
@@ -1093,7 +1181,7 @@ final _captionWordChar = RegExp(r"[A-Za-z0-9#'’\-]");
 }
 
 /// Dateline and credit colour — quieter than the live sentence.
-const _captionBoilerplateColor = Color(0xFF8D959D);
+Color get _captionBoilerplateColor => ffAdapt(const Color(0xFF8D959D));
 
 /// Spaces and list glue between player-name, jersey, and team chips.
 final _captionHighlightGlue = RegExp(r'^\s*((of the|and|,)\s*)*$');
@@ -1126,7 +1214,7 @@ TextSpan _captionAnnotatedSpan(
   required List<CaptionProvenanceSpan> provenance,
   required TextStyle base,
   required Color firebarColor,
-  Color verbColor = FfTokens.captionVerb,
+  Color? verbColor,
   required Color provenanceColor,
   required FfTokens tokens,
   required bool interactiveTips,
@@ -1134,10 +1222,12 @@ TextSpan _captionAnnotatedSpan(
   CaptionFrame? frame,
   ({int start, int end})? flash,
   double flashStrength = 0,
-  Color flashColor = FfTokens.firebar,
+  Color? flashColor,
   bool flashGlow = false,
   _TypingFx? typing,
 }) {
+  verbColor ??= FfTokens.captionVerb;
+  flashColor ??= FfTokens.firebar;
   final hiding = typing != null && typing.end <= text.length;
   if (hiding) interactiveTips = false;
   final ranges = <_CaptionAnnoRange>[];
@@ -1305,11 +1395,11 @@ TextSpan _captionAnnotatedSpan(
               width: 1.5,
               height: size * 1.2,
               decoration: BoxDecoration(
-                color: const Color(0xFFFFFFFF),
+                color: ffAdapt(const Color(0xFFFFFFFF)),
                 borderRadius: BorderRadius.circular(1),
                 boxShadow: [
                   BoxShadow(
-                    color: const Color(0xFFFFFFFF).withValues(alpha: 0.35),
+                    color: ffAdapt(const Color(0xFFFFFFFF)).withValues(alpha: 0.35),
                     blurRadius: 5,
                   ),
                 ],
@@ -1331,7 +1421,7 @@ TextSpan _captionAnnotatedSpan(
 
   TextStyle faded(TextStyle s, double o) {
     if (o >= 1) return s;
-    final color = s.color ?? base.color ?? const Color(0xFFE2E7EC);
+    final color = s.color ?? base.color ?? ffAdapt(const Color(0xFFE2E7EC));
     return s.copyWith(
       color: color.withValues(alpha: color.a * o),
       shadows: [
@@ -1575,7 +1665,7 @@ class _ProvenanceTipState extends State<_ProvenanceTip> {
           decorationThickness: 1,
           color: _hovered && widget.underlineColor != null
               ? Color.lerp(
-                  base?.color ?? const Color(0xFFE2E7EC),
+                  base?.color ?? ffAdapt(const Color(0xFFE2E7EC)),
                   widget.underlineColor,
                   0.35,
                 )
@@ -1753,11 +1843,10 @@ class _CaptionPanelState extends State<_CaptionPanel> {
   double _captionSize = PreferencesService.captionTextSizeDefault;
   PreferencesService? _prefs;
 
-  static const _chip = Color(0xFF1E242A);
-  static const _hairline = Color(0x12FFFFFF); // rgba(255,255,255,.07)
-  static const _barWash = Color(0x08FFFFFF);
-  static const _captionTitle = Color(0xFF9AA0A6);
-  static const _multiAlert = Color(0xFFF5D000);
+  static Color get _chip => ffAdapt(const Color(0xFF1A232D));
+  static Color get _hairline => ffAdapt(const Color(0x12FFFFFF)); // rgba(255,255,255,.07)
+  static Color get _barWash => ffAdapt(const Color(0x0A94B3DA)); // panel-header blue wash
+  static Color get _multiAlert => ffAdapt(const Color(0xFFF5D000));
 
   /// Match Big Picture / remote caption card.
   static const _radius = 14.0;
@@ -1818,7 +1907,7 @@ class _CaptionPanelState extends State<_CaptionPanel> {
             maxLines: 1,
             softWrap: false,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
+            style: TextStyle(
               fontFamily: FfTokens.fontFamily,
               fontSize: 10.5,
               fontWeight: FontWeight.w700,
@@ -1846,21 +1935,22 @@ class _CaptionPanelState extends State<_CaptionPanel> {
                       PhosphorIconsRegular.pencilSimple,
                       size: 15,
                       color: _styleHovered
-                          ? const Color(0xFFE8EEF4)
+                          ? ffAdapt(const Color(0xFFE8EEF4))
                           : FfTokens.accentHover,
                     ),
                     const SizedBox(width: 8),
-                    const Text(
-                      'Caption',
+                    // Same label style as the VERBS / team panel headers.
+                    Text(
+                      'CAPTION',
                       maxLines: 1,
                       softWrap: false,
                       style: TextStyle(
-                        fontFamily: 'InterTight',
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: -0.1,
+                        fontFamily: FfTokens.fontFamily,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1.56,
                         height: 1,
-                        color: _captionTitle,
+                        color: ffAdapt(Colors.white),
                       ),
                     ),
                   ],
@@ -1879,7 +1969,7 @@ class _CaptionPanelState extends State<_CaptionPanel> {
               height: 20,
               child: Row(
                 children: [
-                  const Text(
+                  Text(
                     'PERSONALITY',
                     softWrap: false,
                     style: TextStyle(
@@ -1888,7 +1978,7 @@ class _CaptionPanelState extends State<_CaptionPanel> {
                       fontWeight: FontWeight.w700,
                       letterSpacing: 1.47,
                       height: 1,
-                      color: Color(0xFF6A6E73),
+                      color: ffAdapt(const Color(0xFF6A6E73)),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -1906,9 +1996,10 @@ class _CaptionPanelState extends State<_CaptionPanel> {
       ),
     );
 
+    // 36px like the VERBS / team panel headers.
     final headerBar = Container(
-      height: 26,
-      padding: const EdgeInsets.fromLTRB(16, 0, 10, 0),
+      height: 36,
+      padding: const EdgeInsets.fromLTRB(14, 0, 10, 0),
       decoration: BoxDecoration(
         color: multi ? _multiAlert.withValues(alpha: 0.07) : _barWash,
         border: Border(
@@ -2021,8 +2112,12 @@ class _InningCard extends StatefulWidget {
     this.stepperOnly = false,
     this.flat = false,
     this.cardFooter = false,
+    this.showLabel = true,
+    this.timingCheck,
     required this.tokens,
   });
+
+  final TimingCheck? timingCheck;
 
   final String? inningLabel;
   final String timingUnitLabel;
@@ -2063,6 +2158,10 @@ class _InningCard extends StatefulWidget {
 
   /// Flush footer of the caption card (Big Picture / remote chrome).
   final bool cardFooter;
+
+  /// "GAME TIME" label (and its on/off tap). Off under the Verbs header,
+  /// where the column is too narrow for it and the buttons.
+  final bool showLabel;
   final FfTokens tokens;
 
   @override
@@ -2079,14 +2178,45 @@ class _InningCardState extends State<_InningCard> {
         widget.onInningSelected != null;
     final showQuarters =
         widget.onQuarterModeChanged == null || widget.quarterMode;
+    final halfChips =
+        canSquares && !showQuarters && widget.onHalfSelected != null;
+    // Where the timing check says this photo belongs, as a button.
+    final want = widget.timingCheck?.expected;
+    final suggestPre = want == 'PRE';
+    final suggestPost = want == 'POST';
+    String? suggestHalf;
+    int? suggestInning;
+    if (want != null && !suggestPre && !suggestPost) {
+      if (want == '1H' || want == '2H') {
+        if (halfChips) {
+          suggestHalf = want;
+        } else if (widget.segmentPrefix == null) {
+          suggestInning = want == '1H' ? 1 : 2;
+        }
+      } else if (want == 'OT' || want == 'ET') {
+        suggestInning = widget.regulationCount + 1;
+      } else {
+        suggestInning = int.tryParse(want.replaceAll(RegExp(r'[^0-9]'), ''));
+      }
+      if (halfChips && suggestInning != null) {
+        if (suggestInning > widget.regulationCount) {
+          suggestHalf = null;
+        } else {
+          suggestHalf =
+              suggestInning <= widget.regulationCount ~/ 2 ? '1H' : '2H';
+          suggestInning = null;
+        }
+      }
+    }
     final periodButtons = <Widget>[
-      if (widget.onPreTap != null) ...[
+      if (widget.onPreTap != null && widget.showLabel) ...[
         SizedBox(
           width: 44,
           height: 24,
           child: _ToggleChip(
             label: 'Pre',
             selected: widget.preSelected,
+            suggested: suggestPre,
             tokens: t,
             onTap: widget.onPreTap,
           ),
@@ -2101,6 +2231,7 @@ class _InningCardState extends State<_InningCard> {
           extraLabel: widget.extraLabel,
           segmentPrefix: widget.segmentPrefix,
           quarterSelected: widget.selectedHalf == null,
+          suggested: suggestInning,
           tokens: t,
           disabled: widget.inningDisabled,
           onActivate: widget.onInningActivate,
@@ -2113,6 +2244,7 @@ class _InningCardState extends State<_InningCard> {
           child: _ToggleChip(
             label: '1H',
             selected: !widget.inningDisabled && widget.selectedHalf == '1H',
+            suggested: suggestHalf == '1H',
             tokens: t,
             onTap: () => widget.onHalfSelected!('1H'),
           ),
@@ -2124,6 +2256,7 @@ class _InningCardState extends State<_InningCard> {
           child: _ToggleChip(
             label: '2H',
             selected: !widget.inningDisabled && widget.selectedHalf == '2H',
+            suggested: suggestHalf == '2H',
             tokens: t,
             onTap: () => widget.onHalfSelected!('2H'),
           ),
@@ -2137,6 +2270,8 @@ class _InningCardState extends State<_InningCard> {
             selected: !widget.inningDisabled &&
                 widget.selectedHalf == null &&
                 (widget.inning ?? 1) > widget.regulationCount,
+            suggested:
+                suggestInning != null && suggestInning > widget.regulationCount,
             tokens: t,
             onTap: () => widget.onInningSelected!(widget.regulationCount + 1),
           ),
@@ -2153,7 +2288,7 @@ class _InningCardState extends State<_InningCard> {
             onActivate: widget.onInningActivate,
           ),
         ),
-      if (widget.onPostTap != null) ...[
+      if (widget.onPostTap != null && widget.showLabel) ...[
         if (canSquares || widget.inningLabel != null) const SizedBox(width: 4),
         SizedBox(
           width: 48,
@@ -2161,6 +2296,7 @@ class _InningCardState extends State<_InningCard> {
           child: _ToggleChip(
             label: 'Post',
             selected: widget.postSelected,
+            suggested: suggestPost,
             tokens: t,
             onTap: widget.onPostTap,
           ),
@@ -2182,6 +2318,10 @@ class _InningCardState extends State<_InningCard> {
       ],
     ];
 
+    if (!widget.showLabel) {
+      return _phaseTabs(t, timingOn, periodButtons);
+    }
+
     final footer = widget.cardFooter;
     return Container(
       height: 32,
@@ -2190,69 +2330,86 @@ class _InningCardState extends State<_InningCard> {
           : const EdgeInsets.fromLTRB(2, 0, 2, 0),
       decoration: BoxDecoration(
         color: footer
-            ? const Color(0x08FFFFFF)
+            ? ffAdapt(const Color(0x08FFFFFF))
             : widget.flat
                 ? Colors.transparent
-                : const Color(0xFF1E242A),
+                : ffAdapt(const Color(0xFF1A232D)),
         borderRadius: footer ? null : BorderRadius.circular(10),
         border: footer
-            ? const Border(
-                top: BorderSide(color: Color(0x12FFFFFF)),
+            ? Border(
+                top: BorderSide(color: ffAdapt(const Color(0x12FFFFFF))),
               )
             : null,
       ),
       child: Row(
         children: [
-          Padding(
-            padding:
-                EdgeInsets.only(left: footer ? 0 : 8, right: footer ? 8 : 6),
-            child: Tooltip(
-              message: timingOn
-                  ? 'Time of game on — tap to turn off'
-                  : 'Time of game off — tap to turn on',
-              waitDuration: const Duration(milliseconds: 400),
-              child: InkWell(
-                onTap: widget.onTimingPhraseEnabledChanged == null
-                    ? null
-                    : () => widget.onTimingPhraseEnabledChanged!(!timingOn),
-                borderRadius: BorderRadius.circular(4),
+          if (widget.showLabel)
+            Padding(
+              padding:
+                  EdgeInsets.only(left: footer ? 0 : 8, right: footer ? 8 : 6),
+              child: Tooltip(
+                message: timingOn
+                    ? 'Time of game on — tap to turn off'
+                    : 'Time of game off — tap to turn on',
+                waitDuration: const Duration(milliseconds: 400),
+                child: InkWell(
+                  onTap: widget.onTimingPhraseEnabledChanged == null
+                      ? null
+                      : () => widget.onTimingPhraseEnabledChanged!(!timingOn),
+                  borderRadius: BorderRadius.circular(4),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      // Names the game phase the chips have picked.
+                      widget.preSelected
+                          ? 'PRE GAME'
+                          : widget.postSelected
+                              ? 'POST GAME'
+                              : 'GAME TIME',
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: FfTokens.fontFamily,
+                        fontSize: footer ? 10.5 : 11,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: footer ? 1.47 : 0.8,
+                        height: 1,
+                        color: timingOn
+                            ? ffAdapt(const Color(0xFF6A6E73))
+                            : ffAdapt(const Color(0xFF6A6E73)).withValues(alpha: 0.45),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          Expanded(
+            child: Opacity(
+              opacity: timingOn || widget.stepperOnly ? 1 : 0.4,
+              child: IgnorePointer(
+                ignoring: !(timingOn || widget.stepperOnly),
                 child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    widget.timingUnitLabel.toUpperCase(),
-                    maxLines: 1,
-                    softWrap: false,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontFamily: FfTokens.fontFamily,
-                      fontSize: footer ? 10.5 : 11,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: footer ? 1.47 : 0.8,
-                      height: 1,
-                      color: timingOn
-                          ? const Color(0xFF6A6E73)
-                          : const Color(0xFF6A6E73).withValues(alpha: 0.45),
+                  // Centred when there is no label (under the Verbs header).
+                  alignment: widget.showLabel
+                      ? Alignment.centerLeft
+                      : Alignment.center,
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: periodButtons,
                     ),
                   ),
                 ),
               ),
             ),
           ),
-          Expanded(
-            child: Opacity(
-              opacity: timingOn || widget.stepperOnly ? 1 : 0.4,
-              child: IgnorePointer(
-                ignoring: !(timingOn || widget.stepperOnly),
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: periodButtons,
-                  ),
-                ),
-              ),
+          if (widget.timingCheck != null)
+            Padding(
+              padding: const EdgeInsets.only(left: 8),
+              child: _TimingCheckBadge(check: widget.timingCheck!),
             ),
-          ),
           if (widget.showGettyEditorsNotes &&
               widget.onGettyEditorsNoteChanged != null) ...[
             const SizedBox(width: 10),
@@ -2266,7 +2423,7 @@ class _InningCardState extends State<_InningCard> {
                 fontSize: footer ? 10.5 : 10,
                 letterSpacing: footer ? 1.47 : 0.15,
                 height: 1,
-                color: const Color(0xFF6A6E73),
+                color: ffAdapt(const Color(0xFF6A6E73)),
               ),
             ),
             const SizedBox(width: 6),
@@ -2295,6 +2452,284 @@ class _InningCardState extends State<_InningCard> {
       ),
     );
   }
+
+  /// Under the Verbs header: Pre-game / Game / Post-game tabs that always
+  /// work (sorting the shoot does not depend on game time being in the
+  /// caption) and the period buttons under the Game tab. Whether game time
+  /// goes into the caption is a caption-style setting.
+  Widget _phaseTabs(FfTokens t, bool timingOn, List<Widget> periods) {
+    final pre = widget.preSelected;
+    final post = widget.postSelected;
+    final game = !pre && !post;
+    void goPre() {
+      if (!pre) widget.onPreTap?.call();
+    }
+
+    void goPost() {
+      if (!post) widget.onPostTap?.call();
+    }
+
+    void goGame() {
+      if (pre) widget.onPreTap?.call();
+      if (post) widget.onPostTap?.call();
+    }
+
+    final tabs = _PhaseTabBar(
+      tokens: t,
+      selected: pre ? 0 : (post ? 2 : 1),
+      tabs: [
+        ('Pre-game', widget.onPreTap == null ? null : goPre),
+        ('Game', goGame),
+        ('Post-game', widget.onPostTap == null ? null : goPost),
+      ],
+    );
+    final showPeriods = game && periods.isNotEmpty;
+    final check = widget.timingCheck;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        tabs,
+        AnimatedSize(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: !showPeriods
+              ? const SizedBox(width: double.infinity)
+              : TweenAnimationBuilder<double>(
+                  tween: Tween(begin: 0, end: 1),
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  builder: (context, v, child) => Opacity(
+                    opacity: v,
+                    child: Transform.translate(
+                      offset: Offset(0, -4 * (1 - v)),
+                      child: child,
+                    ),
+                  ),
+                  // Periods in a full-width pill whose notch points up at
+                  // the Game tab, so they read as Game's own options.
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: CustomPaint(
+                      painter: const _NotchedPillPainter(),
+                      child: Container(
+                        height: 26,
+                        margin: const EdgeInsets.only(top: 5),
+                        padding: const EdgeInsets.symmetric(horizontal: 3),
+                        child: Opacity(
+                          opacity: timingOn || widget.stepperOnly ? 1 : 0.4,
+                          child: IgnorePointer(
+                            ignoring: !(timingOn || widget.stepperOnly),
+                            child: Center(
+                              child: SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                child: SizedBox(
+                                  height: 20,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: periods,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+        ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: check == null
+              ? const SizedBox(width: double.infinity)
+              : Padding(
+                  padding: const EdgeInsets.fromLTRB(6, 6, 6, 0),
+                  child: _TimingCheckLine(check: check),
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Pre-game / Game / Post-game: a recessed track with a raised thumb that
+/// glides to the picked phase.
+class _PhaseTabBar extends StatefulWidget {
+  const _PhaseTabBar({
+    required this.tokens,
+    required this.selected,
+    required this.tabs,
+  });
+
+  final FfTokens tokens;
+  final int selected;
+  final List<(String, VoidCallback?)> tabs;
+
+  @override
+  State<_PhaseTabBar> createState() => _PhaseTabBarState();
+}
+
+class _PhaseTabBarState extends State<_PhaseTabBar> {
+  int _hover = -1;
+
+  static const _glide = Cubic(0.22, 1.12, 0.36, 1);
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.tokens;
+    final n = widget.tabs.length;
+    final x = n <= 1 ? 0.0 : -1 + 2 * widget.selected / (n - 1);
+    // Its own full-width fill (no border), square-cornered like the thumb.
+    return Container(
+      height: 28,
+      color: ffAdapt(const Color(0xFF151B21)),
+      child: Stack(
+        children: [
+          AnimatedAlign(
+            duration: const Duration(milliseconds: 320),
+            curve: _glide,
+            alignment: Alignment(x, 0),
+            child: FractionallySizedBox(
+              widthFactor: 1 / n,
+              heightFactor: 1,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.zero,
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [ffAdapt(const Color(0xFF2B343E)), ffAdapt(const Color(0xFF212932))],
+                  ),
+                  border: Border.all(color: ffAdapt(const Color(0x1CFFFFFF))),
+                  boxShadow: [
+                    BoxShadow(
+                      color: ffAdapt(const Color(0x73000000)),
+                      blurRadius: 6,
+                      offset: Offset(0, 2),
+                    ),
+                  ],
+                ),
+                // Specular line along the top edge.
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: Container(
+                    height: 1,
+                    margin: const EdgeInsets.symmetric(horizontal: 8),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          ffAdapt(const Color(0x00FFFFFF)),
+                          ffAdapt(const Color(0x29FFFFFF)),
+                          ffAdapt(const Color(0x00FFFFFF)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Row(
+            children: [
+              for (var i = 0; i < n; i++)
+                Expanded(
+                  child: MouseRegion(
+                    cursor: widget.tabs[i].$2 == null
+                        ? SystemMouseCursors.basic
+                        : SystemMouseCursors.click,
+                    onEnter: (_) => setState(() => _hover = i),
+                    onExit: (_) => setState(() {
+                      if (_hover == i) _hover = -1;
+                    }),
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: widget.tabs[i].$2,
+                      child: Center(
+                        child: AnimatedDefaultTextStyle(
+                          duration: const Duration(milliseconds: 160),
+                          style: TextStyle(
+                            fontFamily: FfTokens.fontFamily,
+                            fontSize: 12,
+                            height: 1,
+                            letterSpacing: 0.1,
+                            fontWeight: i == widget.selected
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                            color: i == widget.selected
+                                ? t.text
+                                : i == _hover
+                                    ? t.textSecondary
+                                    : t.textTertiary,
+                          ),
+                          child: Text(
+                            widget.tabs[i].$1,
+                            maxLines: 1,
+                            softWrap: false,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Full-width rounded pill with a small notch on top pointing up at the
+/// centre (Game) tab.
+class _NotchedPillPainter extends CustomPainter {
+  const _NotchedPillPainter();
+
+  static const _notchW = 10.0;
+  static const _notchH = 5.0;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const top = _notchH;
+    final r = (size.height - top) / 2;
+    final rect =
+        Rect.fromLTRB(0.5, top + 0.5, size.width - 0.5, size.height - 0.5);
+    final cx = size.width / 2;
+    final path = Path()
+      ..moveTo(rect.left + r, rect.top)
+      ..lineTo(cx - _notchW / 2, rect.top)
+      ..lineTo(cx, rect.top - _notchH + 0.5)
+      ..lineTo(cx + _notchW / 2, rect.top)
+      ..lineTo(rect.right - r, rect.top)
+      ..arcToPoint(Offset(rect.right - r, rect.bottom),
+          radius: Radius.circular(r))
+      ..lineTo(rect.left + r, rect.bottom)
+      ..arcToPoint(Offset(rect.left + r, rect.top), radius: Radius.circular(r))
+      ..close();
+    canvas.drawPath(
+      path,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [ffAdapt(const Color(0x0AFFFFFF)), ffAdapt(const Color(0x03FFFFFF))],
+        ).createShader(rect),
+    );
+    canvas.drawPath(
+      path,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..strokeJoin = StrokeJoin.round
+        ..color = ffAdapt(const Color(0x1CFFFFFF)),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_NotchedPillPainter oldDelegate) => false;
 }
 
 class _MetadataBar extends StatefulWidget {
@@ -2435,7 +2870,7 @@ class _PersonalityBarState extends State<_PersonalityBar> {
       fontFamily: FfTokens.fontFamily,
       fontSize: 13.5,
       fontWeight: FontWeight.w600,
-      color: const Color(0xFFE8EEF4),
+      color: ffAdapt(const Color(0xFFE8EEF4)),
       height: 1,
     );
     // EditableText, not TextField — plain name at rest; chip field while editing.
@@ -2448,7 +2883,7 @@ class _PersonalityBarState extends State<_PersonalityBar> {
         padding: EdgeInsets.symmetric(horizontal: editing ? 6 : 0),
         alignment: Alignment.centerLeft,
         decoration: BoxDecoration(
-          color: editing ? const Color(0xFF262D35) : Colors.transparent,
+          color: editing ? ffAdapt(const Color(0xFF222C39)) : Colors.transparent,
           borderRadius: BorderRadius.circular(6),
           border:
               editing ? Border.all(color: FfTokens.nocturneAccentEdge) : null,
@@ -2546,6 +2981,7 @@ class _InningSquares extends StatefulWidget {
     required this.extraLabel,
     required this.segmentPrefix,
     required this.quarterSelected,
+    this.suggested,
     required this.tokens,
     required this.disabled,
     required this.onActivate,
@@ -2558,6 +2994,9 @@ class _InningSquares extends StatefulWidget {
   final String extraLabel;
   final String? segmentPrefix;
   final bool quarterSelected;
+
+  /// Period the timing check points at (dashed amber ring).
+  final int? suggested;
   final FfTokens tokens;
   final bool disabled;
   final VoidCallback? onActivate;
@@ -2656,6 +3095,7 @@ class _InningSquaresState extends State<_InningSquares> {
                     selected: widget.quarterSelected &&
                         !widget.disabled &&
                         widget.selected == innings[i],
+                    suggested: widget.suggested == innings[i],
                     tokens: widget.tokens,
                     onTap: () => widget.onSelected(innings[i]),
                   ),
@@ -2683,6 +3123,8 @@ class _InningSquaresState extends State<_InningSquares> {
                     selected: widget.quarterSelected &&
                         !widget.disabled &&
                         widget.selected == widget.regulationCount + 1,
+                    suggested: widget.suggested != null &&
+                        widget.suggested! > widget.regulationCount,
                     tokens: widget.tokens,
                     onTap: () => widget.onSelected(widget.regulationCount + 1),
                   ),
@@ -2700,12 +3142,14 @@ class _InningSquare extends StatefulWidget {
   const _InningSquare({
     required this.label,
     required this.selected,
+    this.suggested = false,
     required this.tokens,
     required this.onTap,
   });
 
   final String label;
   final bool selected;
+  final bool suggested;
   final FfTokens tokens;
   final VoidCallback onTap;
 
@@ -2729,36 +3173,42 @@ class _InningSquareState extends State<_InningSquare> {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: widget.onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 120),
-            height: 32,
-            width: double.infinity,
-            alignment: Alignment.center,
-            clipBehavior: Clip.none,
-            decoration: BoxDecoration(
-              color: widget.selected
-                  ? const Color(0xFF2A3035)
-                  : (_hovered
-                      ? const Color(0xFFE8EEF4).withValues(alpha: 0.06)
-                      : Colors.transparent),
-              borderRadius: BorderRadius.circular(7),
-              border: widget.selected
-                  ? Border.all(color: const Color(0x2EE8EEF4))
-                  : null,
-              boxShadow: null,
-            ),
-            child: Text(
-              widget.label,
-              style: TextStyle(
-                fontFamily: FfTokens.fontFamily,
-                fontSize: widget.label.length > 2 ? 11 : 13,
-                fontWeight: widget.selected ? FontWeight.w600 : FontWeight.w400,
-                letterSpacing: 0,
+          child: _SuggestedRing(
+            on: widget.suggested && !widget.selected,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              height: 32,
+              width: double.infinity,
+              alignment: Alignment.center,
+              clipBehavior: Clip.none,
+              decoration: BoxDecoration(
                 color: widget.selected
-                    ? const Color(0xFFE8EEF4)
+                    ? ffAdapt(const Color(0xFF26313D))
                     : (_hovered
-                        ? const Color(0xFFE8EEF4)
-                        : const Color(0xFF959AA0)),
+                        ? ffAdapt(const Color(0xFFE8EEF4)).withValues(alpha: 0.06)
+                        : Colors.transparent),
+                borderRadius: BorderRadius.circular(7),
+                border: widget.selected
+                    ? Border.all(color: ffAdapt(const Color(0x2EE8EEF4)))
+                    : null,
+                boxShadow: null,
+              ),
+              child: Text(
+                widget.label,
+                style: TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: widget.label.length > 2 ? 11 : 13,
+                  fontWeight:
+                      widget.selected ? FontWeight.w600 : FontWeight.w400,
+                  letterSpacing: 0,
+                  color: widget.selected
+                      ? ffAdapt(const Color(0xFFE8EEF4))
+                      : widget.suggested
+                          ? _kTimingAmber
+                          : (_hovered
+                              ? ffAdapt(const Color(0xFFE8EEF4))
+                              : ffAdapt(const Color(0xFF959AA0))),
+                ),
               ),
             ),
           ),
@@ -3236,12 +3686,16 @@ class _ToggleChip extends StatefulWidget {
   const _ToggleChip({
     required this.label,
     required this.selected,
+    this.suggested = false,
     required this.tokens,
     this.onTap,
   });
 
   final String label;
   final bool selected;
+
+  /// The timing check points here (dashed amber ring).
+  final bool suggested;
   final FfTokens tokens;
   final VoidCallback? onTap;
 
@@ -3266,26 +3720,33 @@ class _ToggleChipState extends State<_ToggleChip> {
         onExit: (_) => setState(() => _hovered = false),
         child: GestureDetector(
           onTap: widget.onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 120),
-            width: double.infinity,
-            height: double.infinity,
-            alignment: Alignment.center,
-            clipBehavior: Clip.none,
-            decoration: BoxDecoration(
-              color: selected ? tokens.hover : Colors.transparent,
-              borderRadius: BorderRadius.circular(7),
-              border: selected ? Border.all(color: tokens.inputBorder) : null,
-              boxShadow: null,
-            ),
-            child: Text(
-              widget.label,
-              style: TextStyle(
-                fontFamily: FfTokens.fontFamily,
-                fontSize: 12,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                letterSpacing: 0,
-                color: selected ? tokens.text : tokens.textSecondary,
+          child: _SuggestedRing(
+            on: widget.suggested && !selected,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              width: double.infinity,
+              height: double.infinity,
+              alignment: Alignment.center,
+              clipBehavior: Clip.none,
+              decoration: BoxDecoration(
+                color: selected ? tokens.hover : Colors.transparent,
+                borderRadius: BorderRadius.circular(7),
+                border: selected ? Border.all(color: tokens.inputBorder) : null,
+                boxShadow: null,
+              ),
+              child: Text(
+                widget.label,
+                style: TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: 12,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                  letterSpacing: 0,
+                  color: selected
+                      ? tokens.text
+                      : widget.suggested
+                          ? _kTimingAmber
+                          : tokens.textSecondary,
+                ),
               ),
             ),
           ),
@@ -3335,5 +3796,283 @@ class _DashedRRectPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _DashedRRectPainter oldDelegate) {
     return oldDelegate.color != color || oldDelegate.radius != radius;
+  }
+}
+
+/// Dashed amber ring on the period the timing check points at: "it goes
+/// here", without the weight of a selection.
+class _SuggestedRing extends StatelessWidget {
+  const _SuggestedRing({required this.on, required this.child});
+
+  final bool on;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: on ? 1 : 0),
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+      child: child,
+      builder: (context, v, child) {
+        if (v == 0) return child!;
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            color: _kTimingAmber.withValues(alpha: 0.08 * v),
+            borderRadius: BorderRadius.circular(7),
+          ),
+          child: CustomPaint(
+            foregroundPainter: _DashedRRectPainter(
+              color: _kTimingAmber.withValues(alpha: 0.85 * v),
+              radius: 7,
+            ),
+            child: child,
+          ),
+        );
+      },
+    );
+  }
+}
+
+String _timingCheckTooltip(TimingCheck c) =>
+    'Caption says ${c.saidWords}, but the photos shot around it are '
+    '${c.expectedWords}. Games don\'t go back a period.'
+    '${c.onFix == null ? '' : '\nClick to switch to ${c.expectedWords}.'}';
+
+/// Amber "3RD → 2ND" badge in the period strip: what the caption says, where
+/// the shoot puts it. Click picks the right period.
+class _TimingCheckBadge extends StatefulWidget {
+  const _TimingCheckBadge({required this.check});
+
+  final TimingCheck check;
+
+  @override
+  State<_TimingCheckBadge> createState() => _TimingCheckBadgeState();
+}
+
+class _TimingCheckBadgeState extends State<_TimingCheckBadge> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.check;
+    final canFix = c.onFix != null;
+    const tagStyle = TextStyle(
+      fontFamily: FfTokens.fontFamily,
+      fontSize: 10.5,
+      fontWeight: FontWeight.w700,
+      letterSpacing: 0.6,
+      height: 1,
+      fontFeatures: [FontFeature.tabularFigures()],
+    );
+    return _TimingCheckEntrance(
+      child: Tooltip(
+        message: _timingCheckTooltip(c),
+        waitDuration: const Duration(milliseconds: 300),
+        child: Semantics(
+          button: canFix,
+          label: 'Timing check: caption says ${c.saidWords}, '
+              'photos around it are ${c.expectedWords}',
+          child: MouseRegion(
+            cursor: canFix ? SystemMouseCursors.click : MouseCursor.defer,
+            onEnter: (_) => setState(() => _hovered = true),
+            onExit: (_) => setState(() => _hovered = false),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: c.onFix,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 140),
+                height: 22,
+                padding: const EdgeInsets.fromLTRB(6, 0, 8, 0),
+                decoration: BoxDecoration(
+                  color: _kTimingAmber.withValues(
+                    alpha: _hovered && canFix ? 0.22 : 0.12,
+                  ),
+                  borderRadius: BorderRadius.circular(11),
+                  border: Border.all(
+                    color: _kTimingAmber.withValues(
+                      alpha: _hovered && canFix ? 0.8 : 0.45,
+                    ),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    PhosphorIcon(
+                      PhosphorIconsFill.warning,
+                      size: 12,
+                      color: _kTimingAmber,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      c.said,
+                      style: tagStyle.copyWith(
+                        color: _kTimingAmber.withValues(alpha: 0.6),
+                        decoration: TextDecoration.lineThrough,
+                        decorationColor: _kTimingAmber.withValues(alpha: 0.6),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: PhosphorIcon(
+                        PhosphorIconsBold.arrowRight,
+                        size: 10,
+                        color: _kTimingAmber.withValues(alpha: 0.75),
+                      ),
+                    ),
+                    Text(
+                      c.expected,
+                      style: tagStyle.copyWith(color: _kTimingAmber),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The narrow-column version (under the Verbs header): a sentence with the
+/// badge's fix as a trailing action.
+class _TimingCheckLine extends StatelessWidget {
+  const _TimingCheckLine({required this.check});
+
+  final TimingCheck check;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = check;
+    return _TimingCheckEntrance(
+      child: Tooltip(
+        message: _timingCheckTooltip(c),
+        waitDuration: const Duration(milliseconds: 300),
+        child: Container(
+          height: 26,
+          padding: const EdgeInsets.fromLTRB(8, 0, 3, 0),
+          decoration: BoxDecoration(
+            color: _kTimingAmber.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: _kTimingAmber.withValues(alpha: 0.35)),
+          ),
+          child: Row(
+            children: [
+              PhosphorIcon(
+                PhosphorIconsFill.warning,
+                size: 12,
+                color: _kTimingAmber,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text.rich(
+                  TextSpan(
+                    children: [
+                      const TextSpan(text: 'Caption says '),
+                      TextSpan(
+                        text: c.saidWords,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      const TextSpan(text: ' · shot in '),
+                      TextSpan(
+                        text: c.expectedWords,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ],
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  softWrap: false,
+                  style: TextStyle(
+                    fontFamily: FfTokens.fontFamily,
+                    fontSize: 11,
+                    height: 1,
+                    color: _kTimingAmber.withValues(alpha: 0.9),
+                  ),
+                ),
+              ),
+              if (c.onFix != null) ...[
+                const SizedBox(width: 6),
+                _TimingFixButton(label: 'Use ${c.expected}', onTap: c.onFix!),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TimingFixButton extends StatefulWidget {
+  const _TimingFixButton({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  State<_TimingFixButton> createState() => _TimingFixButtonState();
+}
+
+class _TimingFixButtonState extends State<_TimingFixButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: widget.label,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            height: 20,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: _kTimingAmber.withValues(alpha: _hovered ? 0.28 : 0.16),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(
+              widget.label,
+              style: TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.4,
+                height: 1,
+                color: _kTimingAmber,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Fades and settles the timing warning in, so it arrives rather than pops.
+class _TimingCheckEntrance extends StatelessWidget {
+  const _TimingCheckEntrance({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+      child: child,
+      builder: (context, v, child) => Opacity(
+        opacity: v,
+        child: Transform.scale(scale: 0.94 + 0.06 * v, child: child),
+      ),
+    );
   }
 }

@@ -436,8 +436,8 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       _missingFilingIptc.isEmpty;
 
   /// Missing IPTC gaps — yellow so they match the editor field highlights.
-  static const Color _filingWarnColor = FfTokens.sessionWarn;
-  static const Color _captionWarnColor = FfTokens.sessionWarn;
+  static final Color _filingWarnColor = FfTokens.sessionWarn;
+  static final Color _captionWarnColor = FfTokens.sessionWarn;
 
   /// Named missing fields for the Fill gaps note — caption (red) then filing
   /// (grey), matching the IPTC editor legend.
@@ -447,7 +447,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       for (final name in names) {
         if (spans.isNotEmpty) {
           spans.add(
-            const TextSpan(
+            TextSpan(
               text: ' · ',
               style: TextStyle(
                 color: FfTokens.sessionT3,
@@ -1816,9 +1816,9 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
               color: FfTokens.sessionPanel,
               borderRadius: BorderRadius.circular(14),
               border: Border.all(color: FfTokens.sessionLn),
-              boxShadow: const [
+              boxShadow: [
                 BoxShadow(
-                  color: Color(0x8C000000),
+                  color: ffAdapt(const Color(0x8C000000)),
                   blurRadius: 60,
                   offset: Offset(0, 24),
                 ),
@@ -2633,7 +2633,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                   _error!,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
                     fontSize: 12,
                     color: FfTokens.danger,
@@ -2692,7 +2692,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
             ),
             child: Row(
               children: [
-                const Expanded(
+                Expanded(
                   child: _FooterStatus(
                     icon: PhosphorIconsRegular.textAa,
                     iconColor: FfTokens.sessionT3,
@@ -2823,7 +2823,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
   // Phone New Session (Mobile New Session.html)
   // ---------------------------------------------------------------------------
 
-  static const _kPhoneSectionLabel = TextStyle(
+  static final _kPhoneSectionLabel = TextStyle(
     fontFamily: FfTokens.fontFamily,
     fontSize: 11,
     fontWeight: FontWeight.w600,
@@ -2831,7 +2831,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     color: FfTokens.sessionT3,
   );
 
-  static const _kPhoneFieldLabel = TextStyle(
+  static final _kPhoneFieldLabel = TextStyle(
     fontFamily: FfTokens.fontFamily,
     fontSize: 10,
     fontWeight: FontWeight.w600,
@@ -2941,7 +2941,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
         padding: const EdgeInsets.only(left: 16, right: 8),
         child: Row(
           children: [
-            const Expanded(
+            Expanded(
               child: Text(
                 'New session',
                 maxLines: 1,
@@ -2976,7 +2976,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
             return MenuAnchor(
               alignmentOffset: const Offset(0, 6),
               consumeOutsideTap: true,
-              style: const MenuStyle(
+              style: MenuStyle(
                 backgroundColor: WidgetStatePropertyAll(FfTokens.nocturneSf),
                 surfaceTintColor: WidgetStatePropertyAll(Colors.transparent),
                 elevation: WidgetStatePropertyAll(12),
@@ -3017,13 +3017,13 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                               width: 30,
                               height: 30,
                               alignment: Alignment.center,
-                              decoration: const BoxDecoration(
+                              decoration: BoxDecoration(
                                 color: FfTokens.nocturneAccentDeep,
                                 shape: BoxShape.circle,
                               ),
                               child: Text(
                                 initials,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontFamily: FfTokens.fontFamily,
                                   fontSize: 11,
                                   fontWeight: FontWeight.w700,
@@ -3052,7 +3052,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                         ),
                       ),
                       const SizedBox(width: 2),
-                      const PhosphorIcon(
+                      PhosphorIcon(
                         PhosphorIconsRegular.caretDown,
                         size: 16,
                         color: FfTokens.sessionT2,
@@ -3107,7 +3107,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                       width: 220,
                       child: Row(
                         children: [
-                          const Expanded(
+                          Expanded(
                             child: Text(
                               'Layout',
                               style: TextStyle(
@@ -3120,7 +3120,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                           ),
                           Text(
                             mobileOn ? 'Phone' : 'Desktop',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontFamily: FfTokens.fontFamily,
                               fontSize: 12,
                               fontWeight: FontWeight.w500,
@@ -3140,7 +3140,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                       ),
                     );
                   },
-                  child: const SizedBox(
+                  child: SizedBox(
                     width: 220,
                     child: Text(
                       'Settings',
@@ -3175,7 +3175,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
           ),
           if (favorite) ...[
             const SizedBox(width: 4),
-            const PhosphorIcon(
+            PhosphorIcon(
               PhosphorIconsFill.star,
               size: 10,
               color: FfTokens.gold,
@@ -3273,7 +3273,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
         borderWidth: 1,
         semanticLabel: 'Swap home and away',
         onPressed: _teamsUnlocked ? _swapTeams : null,
-        child: const PhosphorIcon(
+        child: PhosphorIcon(
           PhosphorIconsRegular.arrowsLeftRight,
           size: 14,
           color: FfTokens.sessionT2,
@@ -3360,7 +3360,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                     ),
                   ),
                   const SizedBox(width: 4),
-                  const PhosphorIcon(
+                  PhosphorIcon(
                     PhosphorIconsRegular.caretDown,
                     size: 11,
                     color: FfTokens.sessionT3,
@@ -3405,7 +3405,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
               title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
+              style: TextStyle(
                 fontFamily: FfTokens.fontFamily,
                 fontSize: 14,
                 fontWeight: FontWeight.w500,
@@ -3417,7 +3417,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
             const SizedBox(width: 8),
             Text(
               trailing,
-              style: const TextStyle(
+              style: TextStyle(
                 fontFamily: FfTokens.fontFamily,
                 fontSize: 12,
                 fontWeight: FontWeight.w500,
@@ -3535,7 +3535,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                             ),
                           ),
                         ),
-                        const PhosphorIcon(
+                        PhosphorIcon(
                           PhosphorIconsRegular.caretDown,
                           size: 14,
                           color: FfTokens.sessionT3,
@@ -3574,7 +3574,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text(
+          Text(
             'EXAMPLE',
             style: TextStyle(
               fontFamily: FfTokens.fontFamily,
@@ -3625,7 +3625,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
               const SizedBox(height: 8),
               Text(
                 _phoneIptcHint,
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: FfTokens.fontFamily,
                   fontSize: 12,
                   height: 16 / 12,
@@ -3644,7 +3644,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
   /// Phone New Session IPTC cards — no outer chrome (Mobile IPTC.html).
   Widget _buildPhoneInlineIptc() {
     if (!_folderChosen) {
-      return const Padding(
+      return Padding(
         padding: EdgeInsets.symmetric(vertical: 12),
         child: Text(
           'Choose photos to see IPTC fields.',
@@ -3746,7 +3746,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
         onPressed: _jumpPhoneToMissingIptc,
         child: Row(
           children: [
-            const PhosphorIcon(
+            PhosphorIcon(
               PhosphorIconsFill.warningCircle,
               size: 16,
               color: FfTokens.gold,
@@ -3758,7 +3758,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.left,
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: FfTokens.fontFamily,
                   fontSize: 13,
                   fontWeight: FontWeight.w500,
@@ -3767,7 +3767,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                 ),
               ),
             ),
-            const PhosphorIcon(
+            PhosphorIcon(
               PhosphorIconsRegular.caretRight,
               size: 14,
               color: FfTokens.sessionT3,
@@ -3778,7 +3778,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     } else if (showAllSet) {
       status = Row(
         children: [
-          const PhosphorIcon(
+          PhosphorIcon(
             PhosphorIconsFill.checkCircle,
             size: 16,
             color: FfTokens.sessionOk,
@@ -3789,7 +3789,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
               'All $_filingWireLabel IPTC fields set',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
+              style: TextStyle(
                 fontFamily: FfTokens.fontFamily,
                 fontSize: 13,
                 fontWeight: FontWeight.w500,
@@ -3805,7 +3805,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     }
 
     return Container(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         border: Border(
           top: BorderSide(color: FfTokens.sessionLn),
         ),
@@ -3870,7 +3870,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     return Container(
       padding: EdgeInsets.fromLTRB(8, expand ? 6 : 8, 8, expand ? 4 : 8),
       decoration: showDivider
-          ? const BoxDecoration(
+          ? BoxDecoration(
               border: Border(
                 bottom: BorderSide(color: FfTokens.sessionLn),
               ),
@@ -4012,7 +4012,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text(
+          Text(
             'Caption Example (Randomly generated)',
             style: _kSectionLabel,
           ),
@@ -4131,7 +4131,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
         const SizedBox(height: 4),
         _setupGate(
           unlocked: _teamsUnlocked,
-          child: const Row(
+          child: Row(
             children: [
               SizedBox(width: 112),
               SizedBox(width: 6),
@@ -4224,14 +4224,14 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
           Expanded(
             child: Text.rich(
               TextSpan(
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: FfTokens.fontFamily,
                   fontSize: 12,
                   height: 1.3,
                   color: FfTokens.sessionT2,
                 ),
                 children: [
-                  const TextSpan(
+                  TextSpan(
                     text: 'Fields missing: ',
                     style: TextStyle(
                       color: FfTokens.sessionTx,
@@ -4255,7 +4255,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     required VoidCallback onGo,
   }) {
     return Container(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         border: Border(top: BorderSide(color: FfTokens.sessionLn)),
       ),
       child: Padding(
@@ -4292,28 +4292,28 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     final missingCount = _missingCaptionIptc.length + _missingFilingIptc.length;
     if (_setupStep == 1) {
       if (!_sportChosen) {
-        return const _FooterStatus(
+        return _FooterStatus(
           icon: PhosphorIconsRegular.info,
           iconColor: FfTokens.sessionT3,
           text: 'Pick a league to continue',
         );
       }
       if (!_awayFilled || !_homeFilled) {
-        return const _FooterStatus(
+        return _FooterStatus(
           icon: PhosphorIconsRegular.info,
           iconColor: FfTokens.sessionT3,
           text: 'Pick both teams to continue',
         );
       }
       if (!_folderChosen) {
-        return const _FooterStatus(
+        return _FooterStatus(
           icon: PhosphorIconsRegular.info,
           iconColor: FfTokens.sessionT3,
           text: 'Choose an images folder',
         );
       }
       if (!_wireChosen) {
-        return const _FooterStatus(
+        return _FooterStatus(
           icon: PhosphorIconsRegular.info,
           iconColor: FfTokens.sessionT3,
           text: 'Choose Getty, Imagn, AP, or CP',
@@ -4327,7 +4327,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
           onLink: () => unawaited(_openIptcForMissingFields()),
         );
       }
-      return const _FooterStatus(
+      return _FooterStatus(
         icon: PhosphorIconsFill.checkCircle,
         iconColor: FfTokens.sessionOk,
         text: 'Ready',
@@ -4343,7 +4343,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
           onLink: () => unawaited(_openIptcForMissingFields()),
         );
       }
-      return const _FooterStatus(
+      return _FooterStatus(
         icon: PhosphorIconsRegular.fileMagnifyingGlass,
         iconColor: FfTokens.sessionT3,
         text: 'Underlined values are read from each file',
@@ -4358,7 +4358,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
         onLink: () => unawaited(_openIptcForMissingFields()),
       );
     }
-    return const _FooterStatus(
+    return _FooterStatus(
       icon: PhosphorIconsFill.checkCircle,
       iconColor: FfTokens.sessionOk,
       text: 'IPTC template complete',
@@ -4407,7 +4407,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     return Container(
       padding: EdgeInsets.fromLTRB(10, topPadding, 10, bottomPadding),
       decoration: showDivider
-          ? const BoxDecoration(
+          ? BoxDecoration(
               border: Border(
                 bottom: BorderSide(color: FfTokens.sessionLn),
               ),
@@ -4558,7 +4558,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.right,
-              style: const TextStyle(
+              style: TextStyle(
                 fontFamily: FfTokens.fontFamily,
                 fontSize: 11,
                 fontWeight: FontWeight.w500,
@@ -4579,7 +4579,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                 path,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: FfTokens.fontFamily,
                   fontSize: 12,
                   fontWeight: FontWeight.w500,
@@ -4590,7 +4590,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
             const SizedBox(width: 8),
             Text(
               photoLabel,
-              style: const TextStyle(
+              style: TextStyle(
                 fontFamily: FfTokens.fontFamily,
                 fontSize: 11,
                 fontWeight: FontWeight.w500,
@@ -4886,7 +4886,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       ),
       clipBehavior: Clip.antiAlias,
       child: !_folderChosen
-          ? const Padding(
+          ? Padding(
               padding: EdgeInsets.symmetric(horizontal: 12, vertical: 20),
               child: Text(
                 'Choose a folder to see IPTC fields.',
@@ -5083,7 +5083,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
             ],
           ),
         const SizedBox(height: 8),
-        const Row(
+        Row(
           children: [
             Text(
               'Away',
@@ -5106,7 +5106,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
         ),
         if (_loadingTeams && availableTeamsEmpty) ...[
           const SizedBox(height: 6),
-          const Text(
+          Text(
             'Loading team list…',
             style: TextStyle(
               fontFamily: FfTokens.fontFamily,
@@ -5171,7 +5171,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const PhosphorIcon(
+                PhosphorIcon(
                   PhosphorIconsRegular.newspaper,
                   size: 15,
                   color: FfTokens.sessionT3,
@@ -5179,7 +5179,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                 const SizedBox(width: 7),
                 Text(
                   _selectedWireLabel,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
@@ -5195,7 +5195,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const PhosphorIcon(
+                PhosphorIcon(
                   PhosphorIconsRegular.folder,
                   size: 15,
                   color: FfTokens.sessionT3,
@@ -5203,7 +5203,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                 const SizedBox(width: 7),
                 Text(
                   folderName,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
@@ -5213,7 +5213,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                 const SizedBox(width: 7),
                 Text(
                   countLabel,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
                     fontSize: 12,
                     fontWeight: FontWeight.w500,
@@ -5239,7 +5239,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                   ),
                 ),
                 const SizedBox(width: 7),
-                const Text(
+                Text(
                   'IPTC',
                   style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
@@ -5251,7 +5251,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                 const SizedBox(width: 7),
                 Text(
                   srcLabel,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
                     fontSize: 12,
                     fontWeight: FontWeight.w500,
@@ -5275,7 +5275,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                 const SizedBox(width: 7),
                 Text(
                   _sportChosen ? _leagueLabel(_sport!) : 'League',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
@@ -5293,7 +5293,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
               children: [
                 Text(
                   awayAbbr.isEmpty ? '—' : awayAbbr,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
@@ -5301,7 +5301,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                   ),
                 ),
                 const SizedBox(width: 6),
-                const Text(
+                Text(
                   'at',
                   style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
@@ -5313,7 +5313,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                 const SizedBox(width: 6),
                 Text(
                   homeAbbr.isEmpty ? '—' : homeAbbr,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
@@ -5324,7 +5324,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                   const SizedBox(width: 7),
                   Text(
                     venue,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontFamily: FfTokens.fontFamily,
                       fontSize: 12,
                       fontWeight: FontWeight.w500,
@@ -5374,8 +5374,8 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     final subtitle = chosen
         ? (_imageCount == 1 ? '1 photo' : '$_imageCount photos')
         : 'Choose a folder';
-    const captionWarn = FfTokens.danger;
-    const filingWarn = _filingWarnColor;
+    final captionWarn = FfTokens.danger;
+    final filingWarn = _filingWarnColor;
     final showIptcTip = chosen && !_pickingFolder && !_scanningIptc;
     final iptcNeedsAdd = showIptcTip && _hasIptcFieldWarnings;
     final iptcComplete = showIptcTip && _iptcComplete;
@@ -5424,7 +5424,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                 ),
                 if (_iptcAppliedElsewhere && showIptcTip) ...[
                   const SizedBox(width: 8),
-                  const Text(
+                  Text(
                     'Applied elsewhere',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -5447,7 +5447,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                   ),
                 ] else if (iptcComplete) ...[
                   const SizedBox(width: 8),
-                  const Text(
+                  Text(
                     'Enough existing IPTC',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -5469,7 +5469,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                 const SizedBox(width: 8),
                 Text(
                   _pickingFolder ? 'Opening…' : subtitle,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
                     fontSize: 12,
                     fontWeight: FontWeight.w500,
@@ -5491,13 +5491,13 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     final complete = _iptcComplete;
     final scanning = enabled && _scanningIptc;
     final needsAdd = enabled && !scanning && _hasIptcFieldWarnings;
-    const captionWarn = FfTokens.danger;
-    const filingWarn = _filingWarnColor;
+    final captionWarn = FfTokens.danger;
+    final filingWarn = _filingWarnColor;
     final elsewhere = _iptcAppliedElsewhere;
 
     final Widget statusIcon;
     if (!enabled) {
-      statusIcon = const PhosphorIcon(
+      statusIcon = PhosphorIcon(
         PhosphorIconsRegular.tag,
         size: 15,
         color: FfTokens.sessionT3,
@@ -5544,7 +5544,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
           children: [
             statusIcon,
             const SizedBox(width: 7),
-            const Text(
+            Text(
               'IPTC',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -5652,7 +5652,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                               ),
                     )
                   : (_sport == 'soccer'
-                      ? const Text(
+                      ? Text(
                           'ESPN MLS',
                           style: TextStyle(
                             fontFamily: FfTokens.fontFamily,
@@ -5746,7 +5746,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       color: Colors.transparent,
       hoverColor: FfTokens.sessionHv,
       onPressed: _teamsUnlocked ? _swapTeams : null,
-      child: const SizedBox(
+      child: SizedBox(
         width: 30,
         child: PhosphorIcon(
           PhosphorIconsRegular.arrowsLeftRight,
@@ -5783,7 +5783,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
           ),
         if (_loadingTeams && availableTeamsEmpty) ...[
           const SizedBox(height: 6),
-          const Text(
+          Text(
             'Loading team list…',
             style: TextStyle(
               fontFamily: FfTokens.fontFamily,
@@ -5839,7 +5839,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
 
     return Row(
       children: [
-        const Text(
+        Text(
           'Caption',
           style: TextStyle(
             fontFamily: FfTokens.fontFamily,
@@ -6022,7 +6022,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       valueListenable: AdminService.previewAsNonAdmin,
       builder: (context, _, __) {
         final soccerNote = _sport == 'soccer'
-            ? const Text(
+            ? Text(
                 'Always use ESPN MLS rosters for soccer',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -6136,7 +6136,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       color: Colors.transparent,
       hoverColor: FfTokens.sessionHv,
       onPressed: _teamsUnlocked ? _swapTeams : null,
-      child: const SizedBox(
+      child: SizedBox(
         width: 28,
         child: PhosphorIcon(
           PhosphorIconsRegular.arrowsLeftRight,
@@ -6218,7 +6218,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
             ),
           if (_loadingTeams && availableTeamsEmpty) ...[
             SizedBox(height: compact ? 4 : 8),
-            const Text(
+            Text(
               'Loading team list…',
               style: TextStyle(
                 fontFamily: FfTokens.fontFamily,
@@ -6229,7 +6229,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
           ],
           if (_offline && _sportChosen) ...[
             SizedBox(height: compact ? 4 : 8),
-            const Text(
+            Text(
               'Offline list',
               style: TextStyle(
                 fontFamily: FfTokens.fontFamily,
@@ -6450,7 +6450,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       return const SizedBox.expand();
     }
     if (_loadingStyles) {
-      return const Center(
+      return Center(
         child: SizedBox(
           width: 16,
           height: 16,
@@ -6611,7 +6611,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text('Session options', style: _kSectionLabel),
+          Text('Session options', style: _kSectionLabel),
           const SizedBox(height: 8),
           LayoutBuilder(
             builder: (context, constraints) {
@@ -6647,7 +6647,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     final Widget status;
     if (_setupStep == 1) {
       if (!_wireChosen) {
-        status = const _FooterStatus(
+        status = _FooterStatus(
           icon: PhosphorIconsRegular.info,
           iconColor: FfTokens.sessionT3,
           text: 'Choose Getty, Imagn, AP, or CP',
@@ -6659,13 +6659,13 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
           text: 'Filing to $_selectedWireLabel — choose an images folder',
         );
       } else if (!_sportChosen) {
-        status = const _FooterStatus(
+        status = _FooterStatus(
           icon: PhosphorIconsRegular.info,
           iconColor: FfTokens.sessionT3,
           text: 'Pick a league to continue',
         );
       } else if (!_awayFilled || !_homeFilled) {
-        status = const _FooterStatus(
+        status = _FooterStatus(
           icon: PhosphorIconsRegular.info,
           iconColor: FfTokens.sessionT3,
           text: 'Pick both teams to continue',
@@ -6686,7 +6686,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
           onLink: () => unawaited(_openIptcForMissingFields()),
         );
       } else {
-        status = const _FooterStatus(
+        status = _FooterStatus(
           icon: PhosphorIconsFill.checkCircle,
           iconColor: FfTokens.sessionOk,
           text: 'Ready',
@@ -6702,7 +6702,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
           onLink: () => unawaited(_openIptcForMissingFields()),
         );
       } else {
-        status = const _FooterStatus(
+        status = _FooterStatus(
           icon: PhosphorIconsRegular.fileMagnifyingGlass,
           iconColor: FfTokens.sessionT3,
           text: 'Underlined values are read from each file',
@@ -6717,7 +6717,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
         onLink: () => unawaited(_openIptcForMissingFields()),
       );
     } else {
-      status = const _FooterStatus(
+      status = _FooterStatus(
         icon: PhosphorIconsFill.checkCircle,
         iconColor: FfTokens.sessionOk,
         text: 'IPTC template complete',
@@ -6729,7 +6729,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     if (_setupStep != 3) {
       return Container(
         padding: EdgeInsets.fromLTRB(24, 10, 24, 10 + bottomInset),
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           color: FfTokens.sessionPanel,
           border: Border(top: BorderSide(color: FfTokens.sessionLn)),
         ),
@@ -6739,7 +6739,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
 
     return Container(
       padding: EdgeInsets.fromLTRB(24, 10, 24, 10 + bottomInset),
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: FfTokens.sessionPanel,
         border: Border(top: BorderSide(color: FfTokens.sessionLn)),
       ),
@@ -7272,7 +7272,7 @@ class _Mark {
   final bool filled;
 }
 
-const _kSectionLabel = TextStyle(
+final _kSectionLabel = TextStyle(
   fontFamily: FfTokens.fontFamily,
   fontSize: 11,
   fontWeight: FontWeight.w600,
@@ -7280,7 +7280,7 @@ const _kSectionLabel = TextStyle(
   color: FfTokens.sessionT3,
 );
 
-const _kBody = TextStyle(
+final _kBody = TextStyle(
   fontFamily: FfTokens.fontFamily,
   color: FfTokens.sessionTx,
 );
@@ -7517,7 +7517,7 @@ class _FolderDropRow extends StatelessWidget {
                 title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: FfTokens.fontFamily,
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
@@ -7529,7 +7529,7 @@ class _FolderDropRow extends StatelessWidget {
                 subtitle,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: FfTokens.fontFamily,
                   fontSize: 11,
                   color: FfTokens.sessionT3,
@@ -7744,7 +7744,7 @@ class _SessionSelect extends StatelessWidget {
               Flexible(child: trailing!),
             ],
             const SizedBox(width: 8),
-            const PhosphorIcon(
+            PhosphorIcon(
               PhosphorIconsRegular.caretDown,
               size: 14,
               color: FfTokens.sessionT3,
@@ -7793,13 +7793,14 @@ class _SessionSwitch extends StatelessWidget {
     required this.value,
     required this.onChanged,
     this.alignment = Alignment.centerRight,
-    this.activeColor = FfTokens.sessionOn,
-  });
+    Color? activeColor,
+  }) : _activeColor = activeColor;
 
   final bool value;
   final ValueChanged<bool>? onChanged;
   final Alignment alignment;
-  final Color activeColor;
+  final Color? _activeColor;
+  Color get activeColor => _activeColor ?? FfTokens.sessionOn;
 
   @override
   Widget build(BuildContext context) {
@@ -7825,7 +7826,7 @@ class _SessionSwitch extends StatelessWidget {
             // Darker than sessionEl / option card fills so the off state reads.
             return FfTokens.sessionBg;
           }),
-          trackOutlineColor: const WidgetStatePropertyAll(FfTokens.sessionLn2),
+          trackOutlineColor: WidgetStatePropertyAll(FfTokens.sessionLn2),
         ),
       ),
     );
@@ -7899,7 +7900,7 @@ class _SessionOptionCard extends StatelessWidget {
                           maxLines: 1,
                           softWrap: false,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontFamily: FfTokens.fontFamily,
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
@@ -7913,7 +7914,7 @@ class _SessionOptionCard extends StatelessWidget {
                           maxLines: 1,
                           softWrap: false,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontFamily: FfTokens.fontFamily,
                             fontSize: 11,
                             height: 1.15,
@@ -8117,7 +8118,7 @@ class _OptionRow extends StatelessWidget {
     return Container(
       padding: padded ? const EdgeInsets.symmetric(vertical: 10) : null,
       decoration: divider
-          ? const BoxDecoration(
+          ? BoxDecoration(
               border: Border(top: BorderSide(color: FfTokens.sessionLn)),
             )
           : null,
@@ -8446,7 +8447,7 @@ class _TeamDropdownState extends State<_TeamDropdown> {
                 controller: _searchController,
                 focusNode: _searchFocus,
                 autofocus: true,
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: FfTokens.fontFamily,
                   fontSize: 13,
                   color: FfTokens.sessionTx,
@@ -8480,7 +8481,7 @@ class _TeamDropdownState extends State<_TeamDropdown> {
                   for (final name in rest) _menuRow(name),
                 ],
                 if (favorites.isEmpty && rest.isEmpty)
-                  const Padding(
+                  Padding(
                     padding: EdgeInsets.fromLTRB(10, 8, 10, 8),
                     child: Text(
                       'No teams yet',
@@ -8579,7 +8580,7 @@ class _TeamDropdownState extends State<_TeamDropdown> {
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
-          const Positioned(
+          Positioned(
             right: 10,
             child: PhosphorIcon(
               PhosphorIconsRegular.caretDown,
@@ -8606,14 +8607,14 @@ class _TeamDropdownState extends State<_TeamDropdown> {
             ),
           ),
           if (favorited) ...[
-            const PhosphorIcon(
+            PhosphorIcon(
               PhosphorIconsFill.star,
               size: 14,
               color: FfTokens.sessionWarn,
             ),
             const SizedBox(width: 6),
           ],
-          const PhosphorIcon(
+          PhosphorIcon(
             PhosphorIconsRegular.caretDown,
             size: 12,
             color: FfTokens.sessionT3,
@@ -8676,7 +8677,7 @@ class _MenuHeader extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
       child: Text(
         label.toUpperCase(),
-        style: const TextStyle(
+        style: TextStyle(
           fontFamily: FfTokens.fontFamily,
           fontSize: 10,
           fontWeight: FontWeight.w600,
@@ -8742,7 +8743,7 @@ class _PasteRosterButton extends StatelessWidget {
               ],
             ),
           ),
-          const PhosphorIcon(
+          PhosphorIcon(
             PhosphorIconsRegular.caretRight,
             size: 14,
             color: FfTokens.sessionT3,
@@ -8785,33 +8786,33 @@ class _GoTimeButtonState extends State<_GoTimeButton> {
   bool _pressed = false;
 
   /// Same teal ramp as TealActionButton / primary ElevatedGreyButton.
-  static const _rest = LinearGradient(
+  static final _rest = LinearGradient(
     begin: Alignment.topCenter,
     end: Alignment.bottomCenter,
     colors: [
-      Color(0xFF243848),
-      Color(0xFF15242E),
-      Color(0xFF0E181F),
+      ffAdapt(const Color(0xFF243848)),
+      ffAdapt(const Color(0xFF15242E)),
+      ffAdapt(const Color(0xFF0E181F)),
     ],
     stops: [0.0, 0.45, 1.0],
   );
-  static const _hoverGrad = LinearGradient(
+  static final _hoverGrad = LinearGradient(
     begin: Alignment.topCenter,
     end: Alignment.bottomCenter,
     colors: [
-      Color(0xFF2E4658),
-      Color(0xFF1A2E3A),
-      Color(0xFF121F28),
+      ffAdapt(const Color(0xFF2E4658)),
+      ffAdapt(const Color(0xFF1A2E3A)),
+      ffAdapt(const Color(0xFF121F28)),
     ],
     stops: [0.0, 0.45, 1.0],
   );
-  static const _down = LinearGradient(
+  static final _down = LinearGradient(
     begin: Alignment.topCenter,
     end: Alignment.bottomCenter,
     colors: [
-      Color(0xFF1A2A36),
-      Color(0xFF0C141A),
-      Color(0xFF080E12),
+      ffAdapt(const Color(0xFF1A2A36)),
+      ffAdapt(const Color(0xFF0C141A)),
+      ffAdapt(const Color(0xFF080E12)),
     ],
     stops: [0.0, 0.45, 1.0],
   );
@@ -8820,7 +8821,7 @@ class _GoTimeButtonState extends State<_GoTimeButton> {
   Widget build(BuildContext context) {
     final enabled = widget.enabled && !widget.loading;
     final active = widget.enabled;
-    final fg = active ? Colors.white : Colors.white.withValues(alpha: 0.4);
+    final fg = active ? ffAdapt(Colors.white) : ffAdapt(Colors.white).withValues(alpha: 0.4);
     final buttonHeight = widget.height ?? (widget.compact ? 32 : 36);
     final gradient = !active
         ? null
@@ -8854,7 +8855,7 @@ class _GoTimeButtonState extends State<_GoTimeButton> {
             decoration: BoxDecoration(
               color: active
                   ? null
-                  : const Color(0xFF15242E).withValues(alpha: 0.55),
+                  : ffAdapt(const Color(0xFF15242E)).withValues(alpha: 0.55),
               gradient: gradient,
               borderRadius: BorderRadius.circular(
                 widget.fullWidth ? 12 : FfTokens.radiusChip,
@@ -8863,12 +8864,12 @@ class _GoTimeButtonState extends State<_GoTimeButton> {
                 color: !active
                     ? FfTokens.nocturneLn
                     : (_hover
-                        ? Colors.white.withValues(alpha: 0.92)
+                        ? ffAdapt(Colors.white).withValues(alpha: 0.92)
                         : FfTokens.nocturneAc.withValues(alpha: 0.95)),
               ),
               boxShadow: active
                   ? FfTokens.accentButtonGlow(
-                      _hover ? Colors.white : FfTokens.nocturneAc,
+                      _hover ? ffAdapt(Colors.white) : FfTokens.nocturneAc,
                     )
                   : null,
             ),
@@ -8957,10 +8958,10 @@ class _Pressable extends StatefulWidget {
     this.borderColor = Colors.transparent,
     this.borderWidth = 0,
     this.hoverForeground = false,
-    this.foreground = FfTokens.sessionTx,
+    Color? foreground,
     this.semanticLabel,
     this.semanticSelected,
-  });
+  }) : _foreground = foreground;
 
   final Widget child;
   final VoidCallback? onPressed;
@@ -8974,7 +8975,8 @@ class _Pressable extends StatefulWidget {
   final Color borderColor;
   final double borderWidth;
   final bool hoverForeground;
-  final Color foreground;
+  final Color? _foreground;
+  Color get foreground => _foreground ?? FfTokens.sessionTx;
   final String? semanticLabel;
   final bool? semanticSelected;
 
@@ -9059,7 +9061,7 @@ class _KbdHint extends StatelessWidget {
       decoration: BoxDecoration(
         color: onDark
             ? Colors.black.withValues(alpha: 0.28)
-            : const Color(0x14E8EEF4),
+            : ffAdapt(const Color(0x14E8EEF4)),
         borderRadius: BorderRadius.circular(4),
       ),
       child: Text(
@@ -9069,7 +9071,7 @@ class _KbdHint extends StatelessWidget {
           fontSize: 11,
           fontWeight: FontWeight.w600,
           height: 1.2,
-          color: onDark ? Colors.white : FfTokens.sessionT2,
+          color: onDark ? ffAdapt(Colors.white) : FfTokens.sessionT2,
         ),
       ),
     );
@@ -9108,7 +9110,7 @@ class _FooterStatus extends StatelessWidget {
                   text ?? '',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
                     fontSize: 13,
                     color: FfTokens.sessionT2,
@@ -9319,7 +9321,7 @@ class _SessionOptionTile extends StatelessWidget {
                   title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
                     fontSize: 13,
                     fontWeight: FontWeight.w600,

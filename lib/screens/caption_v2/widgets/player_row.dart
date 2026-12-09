@@ -35,12 +35,14 @@ class PlayerRow extends StatefulWidget {
 
   final String jersey;
   final String name;
+
   /// VoiceOver / test label, e.g. "Home 34 Auston Matthews".
   final String? semanticLabel;
   final bool selected;
   final double? height;
   final int? usageCount;
   final String? selectionRole;
+
   /// First selected player (caption subject) — shows a small red marker.
   final bool primarySelected;
   final bool focused;
@@ -69,25 +71,21 @@ class _PlayerRowState extends State<PlayerRow> {
     final isMobile = MediaQuery.sizeOf(context).width < 1100;
     final rowHeight = widget.height ?? (isMobile ? 44.0 : 28.0);
     final veryCompact = rowHeight < 24;
-    final nameFont = rowHeight >= 26
-        ? 15.0
-        : (rowHeight * 0.62).clamp(6.0, 14.0);
+    final nameFont =
+        rowHeight >= 26 ? 15.0 : (rowHeight * 0.62).clamp(6.0, 14.0);
     final jerseyFont = (nameFont * 0.9).clamp(6.0, 14.0);
     final iconSize = veryCompact ? 15.0 : 17.0;
-    final nameColor = widget.dimmed
-        ? t.text.withValues(alpha: 0.22)
-        : t.text;
+    final nameColor = widget.dimmed ? t.text.withValues(alpha: 0.22) : t.text;
     final showActions = _hovered &&
         (widget.onPinTap != null ||
             widget.onGoogleTap != null ||
             widget.onReportTap != null);
-    final showPin =
-        widget.pinned || (_hovered && widget.onPinTap != null);
+    final showPin = widget.pinned || (_hovered && widget.onPinTap != null);
 
     Color? fill;
     if (widget.firebarSelected) {
       // Top Firebar match — #262D35 (prototype `.it.top`).
-      fill = const Color(0xFF262D35);
+      fill = ffAdapt(const Color(0xFF222C39));
     } else if (widget.selected) {
       // Committed Firebar chip — prototype `.it.sel`.
       fill = FfTokens.firebar.withValues(alpha: 0.14);
@@ -97,9 +95,8 @@ class _PlayerRowState extends State<PlayerRow> {
 
     final jersey = widget.jersey.trim();
     final name = widget.name.trim();
-    final fallbackLabel = (jersey.isEmpty || jersey == '—')
-        ? name
-        : '$jersey $name';
+    final fallbackLabel =
+        (jersey.isEmpty || jersey == '—') ? name : '$jersey $name';
     return Semantics(
       button: enabled,
       enabled: enabled,
@@ -131,7 +128,7 @@ class _PlayerRowState extends State<PlayerRow> {
                 border: widget.firebarSelected
                     ? null
                     : widget.selected
-                        ? const Border(
+                        ? Border(
                             left: BorderSide(
                               color: FfTokens.nocturneAc,
                               width: 2,
@@ -153,7 +150,7 @@ class _PlayerRowState extends State<PlayerRow> {
                             child: Container(
                               width: veryCompact ? 5 : 6,
                               height: veryCompact ? 5 : 6,
-                              decoration: const BoxDecoration(
+                              decoration: BoxDecoration(
                                 color: FfTokens.danger,
                                 shape: BoxShape.circle,
                               ),
@@ -213,7 +210,8 @@ class _PlayerRowState extends State<PlayerRow> {
                   ],
                   if (showPin && !showActions) ...[
                     const SizedBox(width: 3),
-                    PhosphorIcon(PhosphorIconsFill.pushPin,
+                    PhosphorIcon(
+                      PhosphorIconsFill.pushPin,
                       size: veryCompact ? 15 : 17,
                       color: FfTokens.pinned,
                     ),

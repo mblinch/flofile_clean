@@ -478,7 +478,7 @@ class _ViewerBarActionButtonState extends State<_ViewerBarActionButton> {
                   Container(
                     width: 7,
                     height: 7,
-                    decoration: const BoxDecoration(
+                    decoration: BoxDecoration(
                       color: FfTokens.nocturneAc,
                       shape: BoxShape.circle,
                       boxShadow: [
@@ -1222,7 +1222,7 @@ class _EditStage extends StatelessWidget {
                                         : controller.currentFileName,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontFamily: FfTokens.fontFamily,
                                       fontSize: 13,
                                       fontWeight: FontWeight.w600,
@@ -1422,7 +1422,7 @@ class _BeforeBadge extends StatelessWidget {
         color: const Color(0xD1101418),
         borderRadius: BorderRadius.circular(6),
       ),
-      child: const Row(
+      child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           PhosphorIcon(
@@ -1451,7 +1451,7 @@ class _EditedMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Row(
+    return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         PhosphorIcon(
@@ -1532,7 +1532,7 @@ class _ZoomToggle extends StatelessWidget {
       shadowColor: Colors.black.withValues(alpha: 0.5),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(10),
-        side: const BorderSide(color: FfTokens.nocturneLn),
+        side: BorderSide(color: FfTokens.nocturneLn),
       ),
       constraints: const BoxConstraints(minWidth: 96),
       items: [
@@ -1586,7 +1586,7 @@ class _ZoomToggle extends StatelessWidget {
                 children: [
                   Text(
                     _buttonLabel,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontFamily: FfTokens.fontFamily,
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
@@ -1594,7 +1594,7 @@ class _ZoomToggle extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 4),
-                  const PhosphorIcon(
+                  PhosphorIcon(
                     PhosphorIconsRegular.caretDown,
                     size: 12,
                     color: FfTokens.nocturneT2,
@@ -1625,7 +1625,7 @@ class _ZoomMenuRow extends StatelessWidget {
         SizedBox(
           width: 16,
           child: selected
-              ? const PhosphorIcon(
+              ? PhosphorIcon(
                   PhosphorIconsRegular.check,
                   size: 14,
                   color: FfTokens.nocturneAc,
@@ -1770,7 +1770,7 @@ class _CropBarButton extends StatelessWidget {
                   color: active ? FfTokens.nocturneTx : FfTokens.nocturneT2,
                 ),
                 const SizedBox(width: 7),
-                const Text(
+                Text(
                   'Crop',
                   style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
@@ -1908,7 +1908,7 @@ class _CropRatioDropdown extends StatelessWidget {
       shadowColor: Colors.black.withValues(alpha: 0.5),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(10),
-        side: const BorderSide(color: FfTokens.nocturneLn),
+        side: BorderSide(color: FfTokens.nocturneLn),
       ),
       items: [
         for (final choice in _choices)
@@ -1924,7 +1924,7 @@ class _CropRatioDropdown extends StatelessWidget {
             ),
           ),
         const PopupMenuDivider(height: 8),
-        const PopupMenuItem<String>(
+        PopupMenuItem<String>(
           value: _swapToken,
           height: 30,
           padding: EdgeInsets.symmetric(horizontal: 10),
@@ -1979,7 +1979,7 @@ class _CropRatioDropdown extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const PhosphorIcon(
+                PhosphorIcon(
                   PhosphorIconsRegular.frameCorners,
                   size: 15,
                   color: FfTokens.nocturneT2,
@@ -1987,7 +1987,7 @@ class _CropRatioDropdown extends StatelessWidget {
                 const SizedBox(width: 8),
                 Text(
                   _label,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
@@ -1995,7 +1995,7 @@ class _CropRatioDropdown extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                const PhosphorIcon(
+                PhosphorIcon(
                   PhosphorIconsRegular.caretUpDown,
                   size: 13,
                   color: FfTokens.nocturneT2,
@@ -2041,7 +2041,7 @@ class _RatioMenuRow extends StatelessWidget {
           width: 18,
           child: Center(
             child: shape == null
-                ? const PhosphorIcon(
+                ? PhosphorIcon(
                     PhosphorIconsRegular.dotsNine,
                     size: 14,
                     color: FfTokens.nocturneT2,
@@ -2075,7 +2075,7 @@ class _RatioMenuRow extends StatelessWidget {
           const Spacer(),
           Text(
             descriptor,
-            style: const TextStyle(
+            style: TextStyle(
               fontFamily: FfTokens.fontFamily,
               fontSize: 12,
               color: FfTokens.nocturneT3,
@@ -2121,7 +2121,7 @@ class _EditFilmstripBar extends StatelessWidget {
                 child: Text(
                   '$index / $total',
                   softWrap: false,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -2254,7 +2254,7 @@ class _EditSidePanel extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
                 child: Row(
                   children: [
-                    const Expanded(
+                    Expanded(
                       child: Text(
                         'Edit photo',
                         style: TextStyle(
@@ -2291,7 +2291,7 @@ class _EditSidePanel extends StatelessWidget {
                         padding: const EdgeInsets.only(bottom: 8),
                         child: Text(
                           session.error!,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontFamily: FfTokens.fontFamily,
                             fontSize: 12,
                             color: FfTokens.danger,
@@ -2467,14 +2467,14 @@ class _EditSidePanel extends StatelessWidget {
               ),
               Container(
                 padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                   border: Border(
                     top: BorderSide(color: FfTokens.nocturneLn),
                   ),
                 ),
                 child: Row(
                   children: [
-                    const Expanded(
+                    Expanded(
                       child: Row(
                         children: [
                           Text(
@@ -2550,7 +2550,7 @@ class _SectionLabel extends StatelessWidget {
         children: [
           Text(
             label.toUpperCase(),
-            style: const TextStyle(
+            style: TextStyle(
               fontFamily: FfTokens.fontFamily,
               fontSize: 11,
               fontWeight: FontWeight.w600,
@@ -2559,7 +2559,7 @@ class _SectionLabel extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          const Expanded(
+          Expanded(
             child: ColoredBox(
               color: FfTokens.nocturneLn,
               child: SizedBox(height: 1),
@@ -2632,7 +2632,7 @@ class _KbdChip extends StatelessWidget {
       alignment: Alignment.center,
       child: Text(
         label,
-        style: const TextStyle(
+        style: TextStyle(
           fontFamily: FfTokens.fontFamily,
           fontSize: 11,
           fontWeight: FontWeight.w600,
@@ -2674,7 +2674,7 @@ class _GhostButton extends StatelessWidget {
                 const SizedBox(width: 7),
                 Text(
                   label,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
@@ -2960,7 +2960,7 @@ class _GradeSliderState extends State<_GradeSlider> {
                               ),
                             ),
                           ),
-                          const Positioned(
+                          Positioned(
                             child: SizedBox(
                               width: 1,
                               height: 9,
@@ -3040,7 +3040,7 @@ class _GradeSliderState extends State<_GradeSlider> {
                 ),
                 focusedBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(6),
-                  borderSide: const BorderSide(color: FfTokens.nocturneAc),
+                  borderSide: BorderSide(color: FfTokens.nocturneAc),
                 ),
               ),
               onSubmitted: (_) {

@@ -79,6 +79,56 @@ service cloud.firestore {
       allow update, delete: if isAdmin();
     }
 
+    // Anonymous usage analytics (lib/services/usage_analytics_service.dart).
+    // Docs are keyed by random per-day / per-week / per-month ids that only
+    // the writing device knows; they carry no uid, email or device id, and
+    // these rules reject any field outside the allow-list below. Admins can
+    // list (for totals); anyone signed in can get/delete a doc only if they
+    // already know its random id (that's how "Your usage data" works).
+    function isCounter(v) {
+      return v is int && v >= 0 && v < 1000000;
+    }
+
+    match /usage_days/{docId} {
+      allow create, update: if isSignedIn()
+        && request.resource.data.keys().hasOnly([
+          'date', 'platform', 'appVersion', 'newAccount', 'sessions',
+          'captions', 'captions_generated', 'captions_freeform',
+          'captions_manual', 'sports', 'ftpSends', 'ftpFailures'
+        ])
+        && request.resource.data.date is string
+        && docId.matches(request.resource.data.date + '_[0-9a-f]{32}')
+        && request.resource.data.platform is string
+        && request.resource.data.platform.size() <= 16
+        && request.resource.data.appVersion is string
+        && request.resource.data.appVersion.size() <= 24
+        && request.resource.data.get('sessions', 0) is int
+        && isCounter(request.resource.data.get('captions', 0))
+        && isCounter(request.resource.data.get('ftpSends', 0))
+        && (!('sports' in request.resource.data)
+            || request.resource.data.sports.size() <= 12);
+      allow get, delete: if isSignedIn();
+      allow list: if isAdmin();
+    }
+
+    match /usage_periods/{docId} {
+      allow create, update: if isSignedIn()
+        && request.resource.data.keys().hasOnly([
+          'kind', 'period', 'platform', 'appVersion', 'returning'
+        ])
+        && request.resource.data.kind in ['week', 'month']
+        && request.resource.data.period is string
+        && docId.matches(request.resource.data.kind + '_'
+             + request.resource.data.period + '_[0-9a-f]{32}')
+        && request.resource.data.platform is string
+        && request.resource.data.platform.size() <= 16
+        && request.resource.data.appVersion is string
+        && request.resource.data.appVersion.size() <= 24
+        && request.resource.data.returning is bool;
+      allow get, delete: if isSignedIn();
+      allow list: if isAdmin();
+    }
+
     // Per-user settings (captions, verbs, FTP profiles, etc.).
     match /users/{userId}/preferences/{docId} {
       allow read, write: if isSignedIn() && request.auth.uid == userId;

@@ -9,19 +9,19 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import 'space_token_text.dart';
 
 /// Matches the caption layout dialog's accent.
-const Color _editorBlue = FfTokens.nocturneAc;
+final Color _editorBlue = FfTokens.nocturneAc;
 
 /// Chip fill matches the structure-row field chips.
-const Color _chipSurface = FfTokens.nocturneSunken;
+final Color _chipSurface = FfTokens.nocturneSunken;
 const Color _chipBorder = Color(0x665A6570);
-const Color _fieldText = FfTokens.nocturneTx;
-const Color _mutedText = FfTokens.nocturneT3;
+final Color _fieldText = FfTokens.nocturneTx;
+final Color _mutedText = FfTokens.nocturneT3;
 
 /// Active state for the ALL CAPS (Aa) control only; chip fill stays neutral.
-const Color _capsButtonBg = FfTokens.nocturneAccentDeep;
+final Color _capsButtonBg = FfTokens.nocturneAccentDeep;
 
 /// Separator text boxes. Same fill as the field chips.
-const Color _textBoxFill = _chipSurface;
+final Color _textBoxFill = _chipSurface;
 
 /// All geo field kinds the editor exposes, in the canonical order they appear
 /// when an existing template hasn't placed them yet.
@@ -296,7 +296,7 @@ class _LocationFormulaEditorState extends State<LocationFormulaEditor> {
             padding: const EdgeInsets.fromLTRB(2, 0, 2, 8),
             child: Text(
               'United States games use City, State. Games everywhere else use City, Country. Both chips stay here; the caption picks one from the game’s country.',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 11,
                 height: 1.35,
                 fontWeight: FontWeight.w500,
@@ -387,11 +387,11 @@ class _LocationFormulaEditorState extends State<LocationFormulaEditor> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.add, size: 14, color: _mutedText),
+              Icon(Icons.add, size: 14, color: _mutedText),
               const SizedBox(width: 4),
               Text(
                 label,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w500,
                   color: _fieldText,
@@ -455,7 +455,7 @@ class _LocationFormulaEditorState extends State<LocationFormulaEditor> {
               const SizedBox(width: 6),
               Text(
                 _locationFieldLabel(f.kind),
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w500,
                   color: _fieldText,
@@ -465,7 +465,7 @@ class _LocationFormulaEditorState extends State<LocationFormulaEditor> {
               const SizedBox(width: 4),
               Text(
                 sample,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w400,
                   color: _mutedText,
@@ -492,7 +492,7 @@ class _LocationFormulaEditorState extends State<LocationFormulaEditor> {
                 tooltip: 'ALL CAPS',
                 onTap: () => _toggleCaps(index),
                 background: f.caps ? _capsButtonBg : _chipSurface,
-                child: const Text(
+                child: Text(
                   'Aa',
                   style: TextStyle(
                     fontSize: 10,
@@ -509,7 +509,7 @@ class _LocationFormulaEditorState extends State<LocationFormulaEditor> {
                   cursor: SystemMouseCursors.click,
                   child: GestureDetector(
                     onTap: () => _setEnabled(index, false),
-                    child: const Padding(
+                    child: Padding(
                       padding: EdgeInsets.all(2),
                       child: PhosphorIcon(
                         PhosphorIconsRegular.x,
@@ -634,7 +634,7 @@ class _LocationFormulaEditorState extends State<LocationFormulaEditor> {
           Flexible(
             child: Text(
               rendered,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w500,
                 color: _fieldText,
@@ -1270,7 +1270,7 @@ class _LocSeparatorInputState extends State<_LocSeparatorInput> {
     );
   }
 
-  static const TextStyle _idleStyle = TextStyle(
+  static final TextStyle _idleStyle = TextStyle(
     fontFamily: FfTokens.fontFamily,
     fontSize: 12,
     color: _mutedText,

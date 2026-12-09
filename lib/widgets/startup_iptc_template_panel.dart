@@ -1104,7 +1104,7 @@ class _EditableFieldRowState extends State<_EditableFieldRow> {
   TextStyle _valueStyleFor(BuildContext context) {
     final session = IptcPanelStyle.sessionOf(context);
     final base = session
-        ? const TextStyle(
+        ? TextStyle(
             fontFamily: 'Inter',
             fontSize: 13,
             height: 1.25,

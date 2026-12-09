@@ -31,11 +31,11 @@ class RosterCoachFooter extends StatelessWidget {
   static const _kChipPad = 6.0;
   static const _kWrapSpacing = _kGap - _kChipPad * 2; // 8
   static const _kSepDotLeft = _kChipPad - _kGap / 2 - _kSepDotSize / 2;
-  static const _kDot = Color(0xFF3A4148);
-  static const _kSelectedFill = Color(0xFF20313C);
-  static const _kSelectedEdge = Color(0xFF3A6076);
-  static const _kHoverWash = Color(0x0FE8EEF4);
-  static const _kPhraseInk = Color(0xFFD8DEE4);
+  static Color get _kDot => ffAdapt(const Color(0xFF3A4148));
+  static Color get _kSelectedFill => ffAdapt(const Color(0xFF20313C));
+  static Color get _kSelectedEdge => ffAdapt(const Color(0xFF3A6076));
+  static Color get _kHoverWash => ffAdapt(const Color(0x0FE8EEF4));
+  static Color get _kPhraseInk => ffAdapt(const Color(0xFFD8DEE4));
 
   @override
   Widget build(BuildContext context) {
@@ -55,7 +55,7 @@ class RosterCoachFooter extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          const Text(
+          Text(
             'Coaching',
             style: TextStyle(
               inherit: false,
@@ -111,11 +111,11 @@ class RosterCoachFooter extends StatelessWidget {
       ),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: const Color(0x144A7A96),
+          color: ffAdapt(const Color(0x144A7A96)),
           borderRadius: BorderRadius.circular(7),
-          boxShadow: const [
+          boxShadow: [
             BoxShadow(
-              color: Color(0x2E4A7A96),
+              color: ffAdapt(const Color(0x2E4A7A96)),
               blurRadius: 0,
               spreadRadius: 1,
             ),
@@ -152,7 +152,7 @@ class _CoachPhraseChipState extends State<_CoachPhraseChip> {
   @override
   Widget build(BuildContext context) {
     final ink = widget.selected || _hot
-        ? Colors.white
+        ? ffAdapt(Colors.white)
         : RosterCoachFooter._kPhraseInk;
     final fill = widget.selected
         ? RosterCoachFooter._kSelectedFill
@@ -172,7 +172,7 @@ class _CoachPhraseChipState extends State<_CoachPhraseChip> {
           clipBehavior: Clip.none,
           children: [
             if (widget.showSep)
-              const Positioned(
+              Positioned(
                 left: RosterCoachFooter._kSepDotLeft,
                 top: (18 / 2) - (RosterCoachFooter._kSepDotSize / 2) + 1,
                 child: SizedBox(

@@ -5,19 +5,19 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import 'space_token_text.dart';
 
 /// Matches the caption layout dialog's accent.
-const Color _editorBlue = FfTokens.nocturneAc;
+final Color _editorBlue = FfTokens.nocturneAc;
 
 /// Chip fill matches the structure-row field chips.
-const Color _chipSurface = FfTokens.nocturneSunken;
+final Color _chipSurface = FfTokens.nocturneSunken;
 const Color _chipBorder = Color(0x665A6570);
-const Color _fieldText = FfTokens.nocturneTx;
-const Color _mutedText = FfTokens.nocturneT3;
+final Color _fieldText = FfTokens.nocturneTx;
+final Color _mutedText = FfTokens.nocturneT3;
 
 /// Active state for the ALL CAPS (Aa) control only; chip fill stays neutral.
-const Color _capsButtonBg = FfTokens.nocturneAccentDeep;
+final Color _capsButtonBg = FfTokens.nocturneAccentDeep;
 
 /// Separator text boxes. Same fill as the field chips.
-const Color _textBoxFill = _chipSurface;
+final Color _textBoxFill = _chipSurface;
 
 /// All date kinds the editor exposes, in the canonical order they appear when
 /// an existing template hasn't placed them yet (mirrors the location editor's
@@ -298,11 +298,11 @@ class _DateFormulaEditorState extends State<DateFormulaEditor> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.add, size: 14, color: _mutedText),
+              Icon(Icons.add, size: 14, color: _mutedText),
               const SizedBox(width: 4),
               Text(
                 label,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w500,
                   color: _fieldText,
@@ -355,7 +355,7 @@ class _DateFormulaEditorState extends State<DateFormulaEditor> {
               const SizedBox(width: 6),
               Text(
                 _dateIptcChipLabel(f.kind),
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w500,
                   color: _fieldText,
@@ -365,7 +365,7 @@ class _DateFormulaEditorState extends State<DateFormulaEditor> {
               const SizedBox(width: 4),
               Text(
                 sample,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w400,
                   color: _mutedText,
@@ -393,7 +393,7 @@ class _DateFormulaEditorState extends State<DateFormulaEditor> {
                   tooltip: 'ALL CAPS',
                   onTap: () => _toggleCaps(index),
                   background: f.caps ? _capsButtonBg : _chipSurface,
-                  child: const Text(
+                  child: Text(
                     'Aa',
                     style: TextStyle(
                       fontSize: 10,
@@ -411,7 +411,7 @@ class _DateFormulaEditorState extends State<DateFormulaEditor> {
                   cursor: SystemMouseCursors.click,
                   child: GestureDetector(
                     onTap: () => _setEnabled(index, false),
-                    child: const Padding(
+                    child: Padding(
                       padding: EdgeInsets.all(2),
                       child: PhosphorIcon(
                         PhosphorIconsRegular.x,
@@ -528,7 +528,7 @@ class _DateFormulaEditorState extends State<DateFormulaEditor> {
           Flexible(
             child: Text(
               rendered,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w500,
                 color: _fieldText,
@@ -930,7 +930,7 @@ class _DateSeparatorInputState extends State<_DateSeparatorInput> {
     );
   }
 
-  static const TextStyle _idleStyle = TextStyle(
+  static final TextStyle _idleStyle = TextStyle(
     fontFamily: FfTokens.fontFamily,
     fontSize: 12,
     color: _mutedText,

@@ -180,7 +180,7 @@ class _MobilePastFoldersSheetState extends State<_MobilePastFoldersSheet> {
                   padding: const EdgeInsets.fromLTRB(16, 14, 8, 8),
                   child: Row(
                     children: [
-                      const Expanded(
+                      Expanded(
                         child: Text(
                           'Previous games',
                           style: TextStyle(
@@ -200,7 +200,7 @@ class _MobilePastFoldersSheetState extends State<_MobilePastFoldersSheet> {
                                 : MobilePastFoldersResult.deleted(deleted),
                           );
                         },
-                        child: const Text(
+                        child: Text(
                           'Close',
                           style: TextStyle(
                             fontFamily: FfTokens.fontFamily,
@@ -222,7 +222,7 @@ class _MobilePastFoldersSheetState extends State<_MobilePastFoldersSheet> {
                       onTap: () => Navigator.of(context).pop(
                         const MobilePastFoldersResult.browse(),
                       ),
-                      child: const SizedBox(
+                      child: SizedBox(
                         height: 48,
                         child: Padding(
                           padding: EdgeInsets.symmetric(horizontal: 12),
@@ -257,7 +257,7 @@ class _MobilePastFoldersSheetState extends State<_MobilePastFoldersSheet> {
                     ),
                   ),
                 ),
-                const Padding(
+                Padding(
                   padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
                   child: Text(
                     'FLOFILE GAMES',
@@ -296,7 +296,7 @@ class _MobilePastFoldersSheetState extends State<_MobilePastFoldersSheet> {
           child: Text(
             'Could not read FloFile folders.\n$_loadError',
             textAlign: TextAlign.center,
-            style: const TextStyle(
+            style: TextStyle(
               fontFamily: FfTokens.fontFamily,
               fontSize: 13,
               color: FfTokens.sessionT2,
@@ -307,7 +307,7 @@ class _MobilePastFoldersSheetState extends State<_MobilePastFoldersSheet> {
     }
     final folders = _folders ?? const [];
     if (folders.isEmpty) {
-      return const Center(
+      return Center(
         child: Padding(
           padding: EdgeInsets.all(24),
           child: Text(
@@ -394,7 +394,7 @@ class _FolderRow extends StatelessWidget {
                         formatPreviousGameLabel(folder.name),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontFamily: FfTokens.fontFamily,
                           fontSize: 14,
                           fontWeight: FontWeight.w600,
@@ -405,7 +405,7 @@ class _FolderRow extends StatelessWidget {
                       const SizedBox(height: 2),
                       Text(
                         photos,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontFamily: FfTokens.fontFamily,
                           fontSize: 12,
                           fontWeight: FontWeight.w500,
@@ -429,7 +429,7 @@ class _FolderRow extends StatelessWidget {
                   IconButton(
                     tooltip: 'Delete folder',
                     onPressed: onDelete,
-                    icon: const PhosphorIcon(
+                    icon: PhosphorIcon(
                       PhosphorIconsRegular.trash,
                       size: 18,
                       color: FfTokens.sessionT3,

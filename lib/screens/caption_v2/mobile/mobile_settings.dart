@@ -4,10 +4,13 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../../services/admin_service.dart';
 import '../../../services/auth_service.dart';
+import '../../../services/crash_reporting_service.dart';
 import '../../../services/demo_mode_service.dart';
 import '../../../services/preferences_service.dart';
+import '../../../services/usage_analytics_service.dart';
 import '../../../widgets/app_styled_dialogs.dart';
 import '../../../widgets/bug_report_dialog.dart';
+import '../../../widgets/my_usage_data_view.dart';
 import '../../../widgets/preferences_dialog.dart';
 import '../caption_v2_flag.dart';
 import '../data/caption_v2_controller.dart';
@@ -70,6 +73,7 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
   bool _serial = false;
   bool _hideFirebar = true;
   bool _crash = true;
+  bool _usageStats = true;
   int _lowRes = 3000;
   int _saveQuality = PreferencesService.saveJpegQualityDefault;
   late final TextEditingController _lowResCtrl;
@@ -100,6 +104,7 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
     final serial = await prefs.getSerialNumberBylines();
     final hide = await prefs.getHideFirebar();
     final crash = await prefs.getSendCrashReports();
+    final usageStats = await prefs.getShareUsageStats();
     final low = await prefs.getResolutionWarningThreshold();
     final saveQuality = await prefs.getSaveJpegQuality();
     if (!mounted) return;
@@ -111,6 +116,7 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
       _serial = serial;
       _hideFirebar = hide;
       _crash = crash;
+      _usageStats = usageStats;
       _lowRes = low;
       _lowResCtrl.text = '$low';
       _saveQuality = saveQuality;
@@ -370,6 +376,21 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
                   _toggle('Send crash reports', _crash, (v) async {
                     setState(() => _crash = v);
                     await _prefs?.saveSendCrashReports(v);
+                    await CrashReportingService.setEnabled(v);
+                  }),
+                  _toggle('Share usage stats (anonymous)', _usageStats,
+                      (v) async {
+                    setState(() => _usageStats = v);
+                    await _prefs?.saveShareUsageStats(v);
+                    final user = AuthService.instance.currentUser;
+                    if (v && user != null && AuthService.instance.isSignedIn) {
+                      await UsageAnalyticsService.instance.start(user);
+                    } else if (!v) {
+                      await UsageAnalyticsService.instance.stop();
+                    }
+                  }),
+                  _link('Your usage data', 'View', () {
+                    MyUsageDataView.showDialogFor(context);
                   }),
                   _link('Report a problem', 'Send', () {
                     showBugReportDialog(context, screen: 'mobile_settings');

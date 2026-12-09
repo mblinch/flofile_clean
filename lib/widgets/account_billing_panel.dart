@@ -169,32 +169,29 @@ class _AccountBillingPanelState extends State<AccountBillingPanel> {
     final signedIn = AuthService.instance.isSignedIn;
     final email = AuthService.instance.currentUser?.email?.trim() ?? '';
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        PreferencesSection(
-          label: 'Signed in',
-          child: PreferencesCard(
-            child: !AuthService.instance.isFirebaseReady
-                ? Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Text(
-                      'Sign-in is not available on this build.',
-                      style: TextStyle(
-                        fontFamily: FfTokens.fontFamily,
-                        fontSize: 12,
-                        color: _t.textSecondary,
-                      ),
-                    ),
-                  )
-                : signedIn
-                    ? _buildSignedInCard(email: email, isAdmin: isAdmin)
-                    : _buildSignedOutCard(),
-          ),
-        ),
-        if (!_hideExternalBilling) ...[
-          const SizedBox(height: 26),
-          PreferencesSection(
+    final signedInSection = PreferencesSection(
+      label: 'Signed in',
+      child: PreferencesCard(
+        child: !AuthService.instance.isFirebaseReady
+            ? Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(
+                  'Sign-in is not available on this build.',
+                  style: TextStyle(
+                    fontFamily: FfTokens.fontFamily,
+                    fontSize: 12,
+                    color: _t.textSecondary,
+                  ),
+                ),
+              )
+            : signedIn
+                ? _buildSignedInCard(email: email, isAdmin: isAdmin)
+                : _buildSignedOutCard(),
+      ),
+    );
+    final subscriptionSection = _hideExternalBilling
+        ? null
+        : PreferencesSection(
             label: 'Subscription',
             child: PreferencesCard(
               child: Column(
@@ -222,63 +219,92 @@ class _AccountBillingPanelState extends State<AccountBillingPanel> {
                 ],
               ),
             ),
-          ),
-        ],
-        const SizedBox(height: 26),
-        PreferencesSection(
-          label: 'Devices',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              PreferencesCard(
-                child: Column(
-                  children: [
-                    _buildSeatMeters(),
-                    const Divider(height: 1, color: Color(0x12E8EEF4)),
-                    ..._buildDeviceRows(),
-                  ],
-                ),
-              ),
-              if (_deviceMessage != null) ...[
-                const SizedBox(height: 8),
-                _buildInlineMessage(_deviceMessage!),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: 26),
-        PreferencesSection(
-          label: 'Danger zone',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              PreferencesRowsCard(
-                borderColor: const Color(0x2EF07167),
-                rows: [
-                  PreferencesRow(
-                    icon: PhosphorIconsRegular.trash,
-                    title: 'Delete account',
-                    description: _hideExternalBilling
-                        ? 'Permanently deletes your account, synced settings and devices.'
-                        : 'Permanently deletes your account, synced settings and devices. Cancel any Paddle subscription separately.',
-                    trailing: PreferencesButton(
-                      label: 'Delete account…',
-                      danger: true,
-                      onPressed: _busy ? null : _deleteAccount,
-                    ),
-                    iconColor: FfTokens.danger,
-                    iconBackgroundColor: FfTokens.dangerBg,
-                  ),
+          );
+    final management = <Widget>[
+      PreferencesSection(
+        label: 'Devices',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            PreferencesCard(
+              child: Column(
+                children: [
+                  _buildSeatMeters(),
+                  const Divider(height: 1, color: Color(0x12E8EEF4)),
+                  ..._buildDeviceRows(),
                 ],
               ),
-              if (_dangerMessage != null) ...[
-                const SizedBox(height: 8),
-                _buildInlineMessage(_dangerMessage!),
+            ),
+            if (_deviceMessage != null) ...[
+              const SizedBox(height: 8),
+              _buildInlineMessage(_deviceMessage!),
+            ],
+          ],
+        ),
+      ),
+      const SizedBox(height: 26),
+      PreferencesSection(
+        label: 'Danger zone',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            PreferencesRowsCard(
+              borderColor: const Color(0x2EF07167),
+              rows: [
+                PreferencesRow(
+                  icon: PhosphorIconsRegular.trash,
+                  title: 'Delete account',
+                  description: _hideExternalBilling
+                      ? 'Permanently deletes your account, synced settings and devices.'
+                      : 'Permanently deletes your account, synced settings and devices. Cancel any Paddle subscription separately.',
+                  trailing: PreferencesButton(
+                    label: 'Delete account…',
+                    danger: true,
+                    onPressed: _busy ? null : _deleteAccount,
+                  ),
+                  iconColor: FfTokens.danger,
+                  iconBackgroundColor: FfTokens.dangerBg,
+                ),
+              ],
+            ),
+            if (_dangerMessage != null) ...[
+              const SizedBox(height: 8),
+              _buildInlineMessage(_dangerMessage!),
+            ],
+          ],
+        ),
+      ),
+    ];
+
+    // Sign-in and subscription share a row when there is room, so the page
+    // fits without scrolling.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = constraints.maxWidth >= 820;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (wide && subscriptionSection != null)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: signedInSection),
+                  const SizedBox(width: 24),
+                  Expanded(child: subscriptionSection),
+                ],
+              )
+            else ...[
+              signedInSection,
+              if (subscriptionSection != null) ...[
+                const SizedBox(height: 26),
+                subscriptionSection,
               ],
             ],
-          ),
-        ),
-      ],
+            const SizedBox(height: 26),
+            ...management,
+          ],
+        );
+      },
     );
   }
 
@@ -550,7 +576,7 @@ class _AccountBillingPanelState extends State<AccountBillingPanel> {
                   fontSize: 12,
                   color: _t.textSecondary,
                 ),
-                children: const [
+                children: [
                   TextSpan(
                     text: 'Beta.',
                     style: TextStyle(
@@ -633,16 +659,20 @@ class _AccountBillingPanelState extends State<AccountBillingPanel> {
             children: [
               PhosphorIcon(icon, size: 15, color: _t.textSecondary),
               const SizedBox(width: 7),
-              Text(
-                label,
-                style: TextStyle(
-                  fontFamily: FfTokens.fontFamily,
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  color: _t.text,
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: FfTokens.fontFamily,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: _t.text,
+                  ),
                 ),
               ),
-              const Spacer(),
+              const SizedBox(width: 6),
               RichText(
                 text: TextSpan(
                   style: TextStyle(

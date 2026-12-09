@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../../services/flofile_storage_service.dart';
+import '../../../theme/ff_panel.dart';
 import '../../../widgets/flo_boot_splash.dart';
 import '../../../widgets/flo_loading_rocket.dart';
 import '../data/team_abbrev.dart';
@@ -87,7 +88,8 @@ class _MobileStartScreenState extends State<MobileStartScreen>
       _revealOverlay(immediate: true);
     } else {
       // Extra in-stars bobbing even if the hub mounts early after minSplash.
-      Future<void>.delayed(const Duration(milliseconds: 2000), () {
+      final cruise = FloLaunchRoot.hubCruiseDelay();
+      Future<void>.delayed(cruise, () {
         if (!mounted) return;
         FloLaunchRoot.playHubExit();
         // Reveal during fly-off so options are never stuck at opacity 0 behind
@@ -95,7 +97,7 @@ class _MobileStartScreenState extends State<MobileStartScreen>
         _revealOverlay();
       });
       // Hard fallback: never leave options at opacity 0 forever.
-      Future<void>.delayed(const Duration(milliseconds: 3200), () {
+      Future<void>.delayed(cruise + const Duration(milliseconds: 1200), () {
         if (mounted) _revealOverlay();
       });
     }
@@ -209,231 +211,235 @@ class _MobileStartScreenState extends State<MobileStartScreen>
                     ),
                   ),
                 SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'FloFile',
-                                style: TextStyle(
-                                  fontFamily: MobileDesign.font,
-                                  fontSize: 26,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: -0.52,
-                                  color: MobileDesign.text,
-                                  height: 1.1,
-                                  shadows: overStarfield
-                                      ? const [
-                                          Shadow(
-                                            color: Color(0x99000000),
-                                            blurRadius: 12,
-                                          ),
-                                        ]
-                                      : null,
-                                ),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'FloFile',
+                                    style: TextStyle(
+                                      fontFamily: MobileDesign.font,
+                                      fontSize: 26,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: -0.52,
+                                      color: MobileDesign.text,
+                                      height: 1.1,
+                                      shadows: overStarfield
+                                          ? const [
+                                              Shadow(
+                                                color: Color(0x99000000),
+                                                blurRadius: 12,
+                                              ),
+                                            ]
+                                          : null,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    dateLabel,
+                                    style: TextStyle(
+                                      fontFamily: MobileDesign.font,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w500,
+                                      color: MobileDesign.textSecondary,
+                                      shadows: overStarfield
+                                          ? const [
+                                              Shadow(
+                                                color: Color(0x99000000),
+                                                blurRadius: 10,
+                                              ),
+                                            ]
+                                          : null,
+                                    ),
+                                  ),
+                                ],
                               ),
-                              const SizedBox(height: 2),
-                              Text(
-                                dateLabel,
-                                style: TextStyle(
-                                  fontFamily: MobileDesign.font,
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w500,
-                                  color: MobileDesign.textSecondary,
-                                  shadows: overStarfield
-                                      ? const [
-                                          Shadow(
-                                            color: Color(0x99000000),
-                                            blurRadius: 10,
-                                          ),
-                                        ]
-                                      : null,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        // TEMP / DEV — replay boot rocket without app restart.
-                        TextButton(
-                          onPressed: _replayIntro,
-                          style: TextButton.styleFrom(
-                            foregroundColor: MobileDesign.accentBright,
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            minimumSize: const Size(0, 32),
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
-                          child: const Text(
-                            'Replay intro',
-                            style: TextStyle(
-                              fontFamily: MobileDesign.font,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
                             ),
-                          ),
-                        ),
-                        if (widget.onOpenSettings != null) ...[
-                          const SizedBox(width: 4),
-                          Material(
-                            color: overStarfield
-                                ? MobileDesign.chip.withValues(alpha: 0.92)
-                                : MobileDesign.chip,
-                            borderRadius: BorderRadius.circular(10),
-                            child: InkWell(
-                              onTap: widget.onOpenSettings,
-                              borderRadius: BorderRadius.circular(10),
-                              child: const SizedBox(
-                                width: 38,
-                                height: 38,
-                                child: Center(
-                                  child: Icon(
-                                    PhosphorIconsRegular.gearSix,
-                                    size: 19,
-                                    color: MobileDesign.textSecondary,
+                            // TEMP / DEV — replay boot rocket without app restart.
+                            TextButton(
+                              onPressed: _replayIntro,
+                              style: TextButton.styleFrom(
+                                foregroundColor: MobileDesign.accentBright,
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 8),
+                                minimumSize: const Size(0, 32),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              child: const Text(
+                                'Replay intro',
+                                style: TextStyle(
+                                  fontFamily: MobileDesign.font,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            if (widget.onOpenSettings != null) ...[
+                              const SizedBox(width: 4),
+                              Material(
+                                color: overStarfield
+                                    ? MobileDesign.chip.withValues(alpha: 0.92)
+                                    : MobileDesign.chip,
+                                borderRadius: BorderRadius.circular(10),
+                                child: InkWell(
+                                  onTap: widget.onOpenSettings,
+                                  borderRadius: BorderRadius.circular(10),
+                                  child: const SizedBox(
+                                    width: 38,
+                                    height: 38,
+                                    child: Center(
+                                      child: Icon(
+                                        PhosphorIconsRegular.gearSix,
+                                        size: 19,
+                                        color: MobileDesign.textSecondary,
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    Expanded(
-                      // Avoid PrimaryScrollController — FloScrollBehavior's
-                      // always-on thumb asserts when another route/scrollable
-                      // shares the same controller (blank/error noise at boot).
-                      // Center the hub block when it fits; still scroll when
-                      // recent games push past the viewport.
-                      child: LayoutBuilder(
-                        builder: (context, constraints) {
-                          return ListView(
-                            primary: false,
-                            padding: const EdgeInsets.only(bottom: 20),
-                            children: [
-                              ConstrainedBox(
-                                constraints: BoxConstraints(
-                                  minHeight: constraints.maxHeight - 20,
-                                ),
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: [
-                                    _HeroNewSession(
-                                      onTap: widget.onNewCaptionSession,
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+                        Expanded(
+                          // Avoid PrimaryScrollController — FloScrollBehavior's
+                          // always-on thumb asserts when another route/scrollable
+                          // shares the same controller (blank/error noise at boot).
+                          // Center the hub block when it fits; still scroll when
+                          // recent games push past the viewport.
+                          child: LayoutBuilder(
+                            builder: (context, constraints) {
+                              return ListView(
+                                primary: false,
+                                padding: const EdgeInsets.only(bottom: 20),
+                                children: [
+                                  ConstrainedBox(
+                                    constraints: BoxConstraints(
+                                      minHeight: constraints.maxHeight - 20,
                                     ),
-                                    const SizedBox(height: 18),
-                                    Row(
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
                                       crossAxisAlignment:
-                                          CrossAxisAlignment.baseline,
-                                      textBaseline: TextBaseline.alphabetic,
+                                          CrossAxisAlignment.stretch,
                                       children: [
-                                        Text(
-                                          'RECENT GAMES',
-                                          style: MobileDesign.textStyle(
-                                            size: 10,
-                                            weight: FontWeight.w600,
-                                            color: MobileDesign.textMuted,
-                                            letterSpacing: 1.2,
-                                          ),
+                                        _HeroNewSession(
+                                          onTap: widget.onNewCaptionSession,
                                         ),
-                                        const Spacer(),
-                                        if (!empty)
-                                          GestureDetector(
-                                            onTap: () =>
-                                                unawaited(_openAll()),
-                                            child: const Text(
-                                              'All',
-                                              style: TextStyle(
-                                                fontFamily: MobileDesign.font,
-                                                fontSize: 12,
-                                                fontWeight: FontWeight.w600,
-                                                color:
-                                                    MobileDesign.accentBright,
+                                        const SizedBox(height: 18),
+                                        Row(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.baseline,
+                                          textBaseline: TextBaseline.alphabetic,
+                                          children: [
+                                            Text(
+                                              'RECENT GAMES',
+                                              style: MobileDesign.textStyle(
+                                                size: 10,
+                                                weight: FontWeight.w600,
+                                                color: MobileDesign.textMuted,
+                                                letterSpacing: 1.2,
                                               ),
                                             ),
-                                          ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 8),
-                                    if (_loadingFolders)
-                                      const Padding(
-                                        padding:
-                                            EdgeInsets.symmetric(vertical: 28),
-                                        child: Center(
-                                          child: SizedBox(
-                                            width: 22,
-                                            height: 22,
-                                            child: CircularProgressIndicator(
-                                              strokeWidth: 2,
-                                              color: MobileDesign.accent,
+                                            const Spacer(),
+                                            if (!empty)
+                                              GestureDetector(
+                                                onTap: () =>
+                                                    unawaited(_openAll()),
+                                                child: const Text(
+                                                  'All',
+                                                  style: TextStyle(
+                                                    fontFamily:
+                                                        MobileDesign.font,
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: MobileDesign
+                                                        .accentBright,
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 8),
+                                        if (_loadingFolders)
+                                          const Padding(
+                                            padding: EdgeInsets.symmetric(
+                                                vertical: 28),
+                                            child: Center(
+                                              child: SizedBox(
+                                                width: 22,
+                                                height: 22,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                  strokeWidth: 2,
+                                                  color: MobileDesign.accent,
+                                                ),
+                                              ),
                                             ),
+                                          )
+                                        else if (empty)
+                                          const _EmptyGames()
+                                        else
+                                          _RecentGamesList(
+                                            folders: recent,
+                                            today: now,
+                                            onOpen: widget.onOpenGameFolder,
+                                          ),
+                                        const Padding(
+                                          padding: EdgeInsets.symmetric(
+                                              vertical: 16),
+                                          child: Divider(
+                                            height: 1,
+                                            thickness: 1,
+                                            color: MobileDesign.line2,
                                           ),
                                         ),
-                                      )
-                                    else if (empty)
-                                      const _EmptyGames()
-                                    else
-                                      _RecentGamesList(
-                                        folders: recent,
-                                        today: now,
-                                        onOpen: widget.onOpenGameFolder,
-                                      ),
-                                    const Padding(
-                                      padding:
-                                          EdgeInsets.symmetric(vertical: 16),
-                                      child: Divider(
-                                        height: 1,
-                                        thickness: 1,
-                                        color: MobileDesign.line2,
-                                      ),
-                                    ),
-                                    Row(
-                                      children: [
-                                        Expanded(
-                                          child: _SideTile(
-                                            icon: PhosphorIconsRegular
-                                                .bluetooth,
-                                            title: 'Remote',
-                                            subtitle: widget.remoteStatus,
-                                            live: widget.remoteLive,
-                                            pending: widget.remotePending,
-                                            onTap: widget.onRemoteControl,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 10),
-                                        Expanded(
-                                          child: _SideTile(
-                                            icon: PhosphorIconsRegular
-                                                .paperPlaneTilt,
-                                            title: 'Tag → FTP',
-                                            subtitle:
-                                                'Ingest and send locked photos',
-                                            onTap: widget.onTagToFtp,
-                                          ),
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: _SideTile(
+                                                icon: PhosphorIconsRegular
+                                                    .bluetooth,
+                                                title: 'Remote',
+                                                subtitle: widget.remoteStatus,
+                                                live: widget.remoteLive,
+                                                pending: widget.remotePending,
+                                                onTap: widget.onRemoteControl,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 10),
+                                            Expanded(
+                                              child: _SideTile(
+                                                icon: PhosphorIconsRegular
+                                                    .paperPlaneTilt,
+                                                title: 'Tag → FTP',
+                                                subtitle:
+                                                    'Ingest and send locked photos',
+                                                onTap: widget.onTagToFtp,
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                       ],
                                     ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          );
-                        },
-                      ),
+                                  ),
+                                ],
+                              );
+                            },
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
-              ),
-            ),
               ],
             ),
           ),
@@ -448,91 +454,78 @@ class _HeroNewSession extends StatelessWidget {
 
   final VoidCallback onTap;
 
-  static const _gradTop = Color(0xFF243848);
-  static const _gradMid = Color(0xFF15242E);
-  static const _gradBot = Color(0xFF0E181F);
+  static const _glassTint = Color(0xFF1C3242);
   static const _iconFg = Color(0xFF9FC3D8);
   static const _subFg = Color(0xFF9FB4C2);
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
-        child: Ink(
-          height: 96,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            gradient: const LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [_gradTop, _gradMid, _gradBot],
-              stops: [0.0, 0.6, 1.0],
-            ),
-            border: Border.all(color: const Color(0xF24A7A96)),
-            boxShadow: [
-              BoxShadow(
-                color: MobileDesign.accent.withValues(alpha: 0.22),
-                blurRadius: 24,
-              ),
-            ],
-          ),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 0, 16, 0),
-            child: Row(
-              children: [
-                Container(
-                  width: 52,
-                  height: 52,
-                  decoration: BoxDecoration(
-                    color: MobileDesign.accent.withValues(alpha: 0.22),
-                    borderRadius: BorderRadius.circular(13),
-                    border: Border.all(
-                      color: MobileDesign.accentBright.withValues(alpha: 0.45),
+    return FfPanel(
+      color: _glassTint,
+      radius: 16,
+      rimColor: const Color(0xB34A7A96),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            height: 96,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 16, 0),
+              child: Row(
+                children: [
+                  Container(
+                    width: 52,
+                    height: 52,
+                    decoration: BoxDecoration(
+                      color: MobileDesign.accent.withValues(alpha: 0.22),
+                      borderRadius: BorderRadius.circular(13),
+                      border: Border.all(
+                        color:
+                            MobileDesign.accentBright.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: const Icon(
+                      PhosphorIconsRegular.images,
+                      size: 26,
+                      color: _iconFg,
                     ),
                   ),
-                  child: const Icon(
-                    PhosphorIconsRegular.images,
-                    size: 26,
+                  const SizedBox(width: 14),
+                  const Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'New caption session',
+                          style: TextStyle(
+                            fontFamily: MobileDesign.font,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                        SizedBox(height: 3),
+                        Text(
+                          'Pick a game, folder and start captioning',
+                          style: TextStyle(
+                            fontFamily: MobileDesign.font,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: _subFg,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Icon(
+                    PhosphorIconsBold.caretRight,
+                    size: 18,
                     color: _iconFg,
                   ),
-                ),
-                const SizedBox(width: 14),
-                const Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'New caption session',
-                        style: TextStyle(
-                          fontFamily: MobileDesign.font,
-                          fontSize: 17,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
-                        ),
-                      ),
-                      SizedBox(height: 3),
-                      Text(
-                        'Pick a game, folder and start captioning',
-                        style: TextStyle(
-                          fontFamily: MobileDesign.font,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          color: _subFg,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const Icon(
-                  PhosphorIconsBold.caretRight,
-                  size: 18,
-                  color: _iconFg,
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -563,18 +556,13 @@ class _SideTile extends StatelessWidget {
     final showDot = live || pending;
     final dotColor = live ? MobileDesign.ok : MobileDesign.gold;
     // Square tile; lock text struts so Dynamic Type can't overflow.
-    return Material(
+    return FfPanel(
       color: MobileDesign.chip,
-      borderRadius: BorderRadius.circular(14),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Ink(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: const Color(0x14E8EEF4)),
-          ),
+      radius: 14,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
           child: AspectRatio(
             aspectRatio: 1,
             child: Padding(
@@ -758,29 +746,28 @@ class _RecentGamesList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: MobileDesign.chip,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0x0FE8EEF4)),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        children: [
-          for (var i = 0; i < folders.length; i++) ...[
-            if (i > 0)
-              const Divider(
-                height: 1,
-                thickness: 1,
-                color: Color(0x12E8EEF4),
+    return FfPanel(
+      color: MobileDesign.chip,
+      radius: 14,
+      child: Material(
+        color: Colors.transparent,
+        child: Column(
+          children: [
+            for (var i = 0; i < folders.length; i++) ...[
+              if (i > 0)
+                const Divider(
+                  height: 1,
+                  thickness: 1,
+                  color: Color(0x12E8EEF4),
+                ),
+              _GameRow(
+                folder: folders[i],
+                today: today,
+                onTap: () => onOpen(folders[i].path),
               ),
-            _GameRow(
-              folder: folders[i],
-              today: today,
-              onTap: () => onOpen(folders[i].path),
-            ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -897,8 +884,8 @@ class _GameRow extends StatelessWidget {
                                   const EdgeInsets.symmetric(horizontal: 7),
                               alignment: Alignment.center,
                               decoration: BoxDecoration(
-                                color: MobileDesign.accent
-                                    .withValues(alpha: 0.18),
+                                color:
+                                    MobileDesign.accent.withValues(alpha: 0.18),
                                 borderRadius: BorderRadius.circular(9),
                               ),
                               child: const Text(

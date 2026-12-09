@@ -8,6 +8,7 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../../services/flofile_storage_service.dart';
 import '../../../services/preferences_service.dart';
+import '../../../theme/ff_panel.dart';
 import '../../../theme/ff_tokens.dart';
 import '../../../widgets/flo_boot_splash.dart';
 import '../../../widgets/flo_loading_rocket.dart';
@@ -47,6 +48,7 @@ class _DesktopStartScreenState extends State<DesktopStartScreen>
   @override
   void initState() {
     super.initState();
+    FloLoadingRocket.hubMounted++;
     _overlayFade = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 650),
@@ -70,12 +72,13 @@ class _DesktopStartScreenState extends State<DesktopStartScreen>
       FloLaunchRoot.playHubExit();
       _revealOverlay(immediate: true);
     } else {
-      Future<void>.delayed(const Duration(milliseconds: 2000), () {
+      final cruise = FloLaunchRoot.hubCruiseDelay();
+      Future<void>.delayed(cruise, () {
         if (!mounted) return;
         FloLaunchRoot.playHubExit();
         _revealOverlay();
       });
-      Future<void>.delayed(const Duration(milliseconds: 3200), () {
+      Future<void>.delayed(cruise + const Duration(milliseconds: 1200), () {
         if (mounted) _revealOverlay();
       });
     }
@@ -106,6 +109,7 @@ class _DesktopStartScreenState extends State<DesktopStartScreen>
 
   @override
   void dispose() {
+    FloLoadingRocket.hubMounted--;
     FloLoadingRocket.departed.removeListener(_onDepartedChanged);
     FloLaunchRoot.replaying.removeListener(_onReplayingChanged);
     _overlayFade.dispose();
@@ -242,17 +246,17 @@ class _DesktopStartScreenState extends State<DesktopStartScreen>
             child: Stack(
               fit: StackFit.expand,
               children: [
-                if (overStarfield)
-                  const DecoratedBox(
+                if (overStarfield && !ffLightMode.value)
+                  DecoratedBox(
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
                         colors: [
-                          Color(0x990B1218),
-                          Color(0x330B1218),
-                          Color(0x660B1218),
-                          Color(0xCC0B1218),
+                          ffAdapt(const Color(0x990B1218)),
+                          ffAdapt(const Color(0x330B1218)),
+                          ffAdapt(const Color(0x660B1218)),
+                          ffAdapt(const Color(0xCC0B1218)),
                         ],
                         stops: [0.0, 0.28, 0.62, 1.0],
                       ),
@@ -274,10 +278,10 @@ class _DesktopStartScreenState extends State<DesktopStartScreen>
                               fontWeight: FontWeight.w700,
                               color: FfTokens.sessionTx,
                               letterSpacing: -0.4,
-                              shadows: overStarfield
-                                  ? const [
+                              shadows: overStarfield && !ffLightMode.value
+                                  ? [
                                       Shadow(
-                                        color: Color(0x99000000),
+                                        color: ffAdapt(const Color(0x99000000)),
                                         blurRadius: 14,
                                       ),
                                     ]
@@ -292,10 +296,10 @@ class _DesktopStartScreenState extends State<DesktopStartScreen>
                               fontSize: 14,
                               fontWeight: FontWeight.w500,
                               color: FfTokens.sessionT2,
-                              shadows: overStarfield
-                                  ? const [
+                              shadows: overStarfield && !ffLightMode.value
+                                  ? [
                                       Shadow(
-                                        color: Color(0x99000000),
+                                        color: ffAdapt(const Color(0x99000000)),
                                         blurRadius: 10,
                                       ),
                                     ]
@@ -311,7 +315,7 @@ class _DesktopStartScreenState extends State<DesktopStartScreen>
                           const SizedBox(height: 28),
                           Row(
                             children: [
-                              const Text(
+                              Text(
                                 'PAST GAMES',
                                 style: TextStyle(
                                   fontFamily: FfTokens.fontFamily,
@@ -348,7 +352,7 @@ class _DesktopStartScreenState extends State<DesktopStartScreen>
                           const SizedBox(height: 10),
                           Expanded(
                             child: _loading
-                                ? const Center(
+                                ? Center(
                                     child: SizedBox(
                                       width: 26,
                                       height: 26,
@@ -411,72 +415,56 @@ class _NewSessionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Ink(
-          height: 88,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            gradient: const LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                Color(0xFF243848),
-                Color(0xFF15242E),
-                Color(0xFF0E181F),
-              ],
-              stops: [0.0, 0.6, 1.0],
-            ),
-            border: Border.all(color: const Color(0xF24A7A96)),
-            boxShadow: [
-              BoxShadow(
-                color: FfTokens.sessionOn.withValues(alpha: 0.2),
-                blurRadius: 22,
-              ),
-            ],
-          ),
-          child: const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 18),
-            child: Row(
-              children: [
-                _NewSessionIcon(),
-                SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'New caption session',
-                        style: TextStyle(
-                          fontFamily: FfTokens.fontFamily,
-                          fontSize: 17,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
+    return FfPanel(
+      color: ffAdapt(const Color(0xFF1C3242)),
+      radius: 14,
+      rimColor: ffAdapt(const Color(0xB34A7A96)),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            height: 88,
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: 18),
+              child: Row(
+                children: [
+                  _NewSessionIcon(),
+                  SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'New caption session',
+                          style: TextStyle(
+                            fontFamily: FfTokens.fontFamily,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                            color: ffAdapt(Colors.white),
+                          ),
                         ),
-                      ),
-                      SizedBox(height: 4),
-                      Text(
-                        'Pick a game, folder, and start captioning',
-                        style: TextStyle(
-                          fontFamily: FfTokens.fontFamily,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
-                          color: Color(0xFF9FB4C2),
+                        SizedBox(height: 4),
+                        Text(
+                          'Pick a game, folder, and start captioning',
+                          style: TextStyle(
+                            fontFamily: FfTokens.fontFamily,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: ffAdapt(const Color(0xFF9FB4C2)),
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-                Icon(
-                  PhosphorIconsBold.caretRight,
-                  size: 18,
-                  color: Color(0xFF9FC3D8),
-                ),
-              ],
+                  Icon(
+                    PhosphorIconsBold.caretRight,
+                    size: 18,
+                    color: ffAdapt(const Color(0xFF9FC3D8)),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -492,69 +480,67 @@ class _TagToFtpCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Ink(
-          height: 64,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            color: const Color(0xCC15242E),
-            border: Border.all(color: const Color(0x664A7A96)),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 18),
-            child: Row(
-              children: [
-                Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: FfTokens.sessionOn.withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(10),
+    return FfPanel(
+      color: ffAdapt(const Color(0xFF15242E)),
+      radius: 14,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            height: 64,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              child: Row(
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: FfTokens.sessionOn.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(
+                      PhosphorIconsRegular.paperPlaneTilt,
+                      size: 19,
+                      color: ffAdapt(const Color(0xFF9FC3D8)),
+                    ),
                   ),
-                  child: const Icon(
-                    PhosphorIconsRegular.paperPlaneTilt,
-                    size: 19,
-                    color: Color(0xFF9FC3D8),
-                  ),
-                ),
-                const SizedBox(width: 14),
-                const Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Tag → FTP',
-                        style: TextStyle(
-                          fontFamily: FfTokens.fontFamily,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Tag → FTP',
+                          style: TextStyle(
+                            fontFamily: FfTokens.fontFamily,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: ffAdapt(Colors.white),
+                          ),
                         ),
-                      ),
-                      SizedBox(height: 2),
-                      Text(
-                        'Ingest locked photos from a card and FTP them',
-                        style: TextStyle(
-                          fontFamily: FfTokens.fontFamily,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w500,
-                          color: Color(0xFF9FB4C2),
+                        SizedBox(height: 2),
+                        Text(
+                          'Ingest locked photos from a card and FTP them',
+                          style: TextStyle(
+                            fontFamily: FfTokens.fontFamily,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                            color: ffAdapt(const Color(0xFF9FB4C2)),
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-                const Icon(
-                  PhosphorIconsBold.caretRight,
-                  size: 16,
-                  color: Color(0xFF9FC3D8),
-                ),
-              ],
+                  Icon(
+                    PhosphorIconsBold.caretRight,
+                    size: 16,
+                    color: ffAdapt(const Color(0xFF9FC3D8)),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -578,10 +564,10 @@ class _NewSessionIcon extends StatelessWidget {
           color: FfTokens.accentHover.withValues(alpha: 0.45),
         ),
       ),
-      child: const Icon(
+      child: Icon(
         PhosphorIconsRegular.images,
         size: 24,
-        color: Color(0xFF9FC3D8),
+        color: ffAdapt(const Color(0xFF9FC3D8)),
       ),
     );
   }
@@ -592,13 +578,10 @@ class _EmptyPastGames extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: FfTokens.sessionPanel,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: FfTokens.sessionLn),
-      ),
-      child: const Padding(
+    return FfPanel(
+      color: FfTokens.sessionPanel,
+      radius: 14,
+      child: Padding(
         padding: EdgeInsets.symmetric(horizontal: 28, vertical: 40),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -651,17 +634,14 @@ class _PastGamesList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: FfTokens.sessionPanel,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: FfTokens.sessionLn),
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(14),
+    return FfPanel(
+      color: FfTokens.sessionPanel,
+      radius: 14,
+      child: Material(
+        color: Colors.transparent,
         child: ListView.separated(
           itemCount: rows.length,
-          separatorBuilder: (_, __) => const Divider(
+          separatorBuilder: (_, __) => Divider(
             height: 1,
             thickness: 1,
             color: FfTokens.sessionLn,
@@ -694,7 +674,7 @@ class _GameRowTile extends StatelessWidget {
   final bool opening;
   final VoidCallback onTap;
 
-  static const _todayFg = Color(0xFF9FC3D8);
+  static Color get _todayFg => ffAdapt(const Color(0xFF9FC3D8));
 
   @override
   Widget build(BuildContext context) {
@@ -765,7 +745,7 @@ class _GameRowTile extends StatelessWidget {
                       ),
                       Text(
                         day,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontFamily: FfTokens.fontFamily,
                           fontSize: 16,
                           fontWeight: FontWeight.w700,
@@ -789,7 +769,7 @@ class _GameRowTile extends StatelessWidget {
                               matchup,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontFamily: FfTokens.fontFamily,
                                 fontSize: 15,
                                 fontWeight: FontWeight.w600,
@@ -809,7 +789,7 @@ class _GameRowTile extends StatelessWidget {
                                     FfTokens.sessionOn.withValues(alpha: 0.18),
                                 borderRadius: BorderRadius.circular(9),
                               ),
-                              child: const Text(
+                              child: Text(
                                 'TODAY',
                                 style: TextStyle(
                                   fontFamily: FfTokens.fontFamily,
@@ -828,7 +808,7 @@ class _GameRowTile extends StatelessWidget {
                         detail,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontFamily: FfTokens.fontFamily,
                           fontSize: 12,
                           fontWeight: FontWeight.w500,
@@ -839,7 +819,7 @@ class _GameRowTile extends StatelessWidget {
                   ),
                 ),
                 if (opening)
-                  const SizedBox(
+                  SizedBox(
                     width: 18,
                     height: 18,
                     child: CircularProgressIndicator(
@@ -848,7 +828,7 @@ class _GameRowTile extends StatelessWidget {
                     ),
                   )
                 else
-                  const Icon(
+                  Icon(
                     PhosphorIconsRegular.caretRight,
                     size: 16,
                     color: FfTokens.sessionT3,
