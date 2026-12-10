@@ -203,10 +203,12 @@ class AuthService {
 
   /// Sign in with Apple uses the native system sheet, so it is only offered on
   /// Apple platforms. Android/Windows would need the web flow (Services ID).
+  ///
+  /// Off on macOS for now: the Developer ID build has no provisioning profile
+  /// with the Sign in with Apple capability, so the entitlement can't ship.
+  /// Add macOS back here (and the entitlement) once that profile exists.
   bool get isAppleSignInAvailable =>
-      !kIsWeb &&
-      (defaultTargetPlatform == TargetPlatform.iOS ||
-          defaultTargetPlatform == TargetPlatform.macOS);
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
 
   /// True when the signed-in Firebase user has an Apple identity attached.
   bool get currentUserUsesApple =>
