@@ -5304,7 +5304,7 @@ class _TitleMatchup extends StatelessWidget {
       waitDuration: const Duration(milliseconds: 350),
       child: _TitleHoverChip(
         height: 28,
-        padding: const EdgeInsets.fromLTRB(4, 2, 6, 2),
+        padding: const EdgeInsets.fromLTRB(8, 2, 8, 2),
         onTap: enabled
             ? () => unawaited(_openGameGoogleSearch(controller))
             : () {},
@@ -5541,12 +5541,15 @@ class _TitleRemoteReadyButtonState extends State<_TitleRemoteReadyButton>
             ? (_hover
                 ? ffAdapt(const Color(0xFF332F1A))
                 : ffAdapt(const Color(0xFF2A2716)))
-            : (_hover ? FfTokens.nocturneHv : FfTokens.nocturneEl);
+            : (_hover ? FfTokens.flatHover : FfTokens.flatFill);
     final borderColor = connected
         ? FfTokens.nocturneAccentEdge
-        : (dropped ? FfTokens.sessionWarnRing : FfTokens.nocturneLn);
-    final pillRingColor =
-        connected ? _connectedBottom : (pillFill ?? FfTokens.nocturneEl);
+        : (dropped ? FfTokens.sessionWarnRing : FfTokens.flatEdge);
+    // The status dot's ring is opaque, so it takes the bar colour under the
+    // translucent wash rather than the wash itself.
+    final pillRingColor = connected
+        ? _connectedBottom
+        : (dropped ? pillFill! : FfTokens.nocturneBg);
 
     return Tooltip(
       message: tooltip,
@@ -5926,11 +5929,9 @@ class _TitleHoverChipState extends State<_TitleHoverChip> {
             height: widget.height,
             padding: widget.padding,
             decoration: BoxDecoration(
-              color: _hover ? FfTokens.nocturneHv : Colors.transparent,
+              color: _hover ? FfTokens.flatHover : FfTokens.flatFill,
               borderRadius: BorderRadius.circular(6),
-              border: Border.all(
-                color: _hover ? FfTokens.nocturneLn : Colors.transparent,
-              ),
+              border: Border.all(color: FfTokens.flatEdge),
             ),
             child: widget.child,
           ),
@@ -6275,19 +6276,8 @@ class _TitleLayoutToggleState extends State<_TitleLayoutToggle> {
       padding: const EdgeInsets.all(_pad),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(9),
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [ffAdapt(const Color(0xFF12161A)), FfTokens.nocturneEl],
-        ),
-        border: Border.all(color: FfTokens.nocturneLn),
-        boxShadow: [
-          BoxShadow(
-            color: ffAdapt(const Color(0x33000000)),
-            blurRadius: 1,
-            offset: Offset(0, 1),
-          ),
-        ],
+        color: FfTokens.flatFill,
+        border: Border.all(color: FfTokens.flatEdge),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -6315,25 +6305,8 @@ class _TitleLayoutToggleState extends State<_TitleLayoutToggle> {
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(7),
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          ffAdapt(const Color(0xFF3A4148)),
-                          ffAdapt(const Color(0xFF26313D)),
-                        ],
-                      ),
-                      border: Border.all(
-                        color: ffAdapt(const Color(0x38FFFFFF)),
-                        width: 0.8,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: ffAdapt(const Color(0x66000000)),
-                          blurRadius: 3,
-                          offset: Offset(0, 1),
-                        ),
-                      ],
+                      color: FfTokens.flatHover,
+                      border: Border.all(color: FfTokens.flatEdge),
                     ),
                   ),
                 ),
@@ -6704,12 +6677,9 @@ class _TitleAccountChipState extends State<_TitleAccountChip> {
                   height: 28,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color: active ? FfTokens.nocturneHv : FfTokens.nocturneEl,
+                    color: active ? FfTokens.flatHover : FfTokens.flatFill,
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color:
-                          active ? FfTokens.nocturneLn2 : FfTokens.nocturneLn,
-                    ),
+                    border: Border.all(color: FfTokens.flatEdge),
                   ),
                   child: Icon(
                     PhosphorIconsRegular.gearSix,

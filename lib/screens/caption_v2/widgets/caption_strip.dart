@@ -1017,7 +1017,7 @@ class _CaptionEditorState extends State<_CaptionEditor>
     if (_typing == null) return;
     range = _typing!;
     final chars = range.end - range.start;
-    _typeMs = (chars * 26).clamp(180, 1000);
+    _typeMs = (chars * 12).clamp(100, 450);
     _typeCtrl
       ..duration = Duration(milliseconds: _typeMs + _cursorTailMs)
       ..forward(from: 0);
@@ -1754,7 +1754,7 @@ typedef _TypingFx = ({
 });
 
 /// How long each new letter takes to fade up once it's typed.
-const _fadeMs = 120.0;
+const _fadeMs = 90.0;
 
 /// Newlines and blank lines in a caption become a single space on screen.
 String _captionWithoutDisplayGaps(String text) {

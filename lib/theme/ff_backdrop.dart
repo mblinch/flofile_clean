@@ -270,9 +270,9 @@ class _BackdropPainter extends CustomPainter {
       // roster panels frost to the same blue, and a deeper navy low right.
       // No warm colour.
       from = Alignment.topLeft;
-      tint = const Color(0xFF16345C);
+      tint = const Color(0xFF112A4B);
       counterFrom = Alignment.bottomRight;
-      counter = const Color(0xFF10284A);
+      counter = const Color(0xFF0C2140);
       counterReach = 0.4;
       mirror = true;
     }
