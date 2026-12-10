@@ -11,14 +11,10 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 ///
 /// Styled to match Caption V2 (dark FfTokens), not the classic light chrome.
 class SignInScreen extends StatefulWidget {
-  const SignInScreen({super.key, this.onSkipSignIn, this.onTryDemo});
+  const SignInScreen({super.key, this.onSkipSignIn});
 
   /// Temporary dev bypass — continues without Firebase auth.
   final Future<void> Function()? onSkipSignIn;
-
-  /// Continues without an account after loading sample photos and the
-  /// simulated FTP server (App Review / first look).
-  final Future<void> Function()? onTryDemo;
 
   @override
   State<SignInScreen> createState() => _SignInScreenState();
@@ -251,50 +247,6 @@ class _SignInScreenState extends State<SignInScreen> {
                                   strokeWidth: 2,
                                   color: t.accent,
                                 ),
-                              ),
-                            ),
-                          ],
-                          if (widget.onTryDemo != null) ...[
-                            const SizedBox(height: 14),
-                            OutlinedButton(
-                              onPressed: _busy
-                                  ? null
-                                  : () async {
-                                      setState(() => _busy = true);
-                                      try {
-                                        await widget.onTryDemo?.call();
-                                      } finally {
-                                        if (mounted) {
-                                          setState(() => _busy = false);
-                                        }
-                                      }
-                                    },
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: t.text,
-                                side: BorderSide(color: t.inputBorder),
-                                minimumSize: const Size.fromHeight(44),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                              ),
-                              child: Text(
-                                'Try the demo',
-                                style: TextStyle(
-                                  fontFamily: FfTokens.fontFamily,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  color: t.text,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              'Sample photos and a practice FTP server. No account needed.',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontFamily: FfTokens.fontFamily,
-                                fontSize: 11.5,
-                                color: t.textSecondary,
                               ),
                             ),
                           ],

@@ -5,7 +5,6 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import '../../../services/admin_service.dart';
 import '../../../services/auth_service.dart';
 import '../../../services/crash_reporting_service.dart';
-import '../../../services/demo_mode_service.dart';
 import '../../../services/preferences_service.dart';
 import '../../../services/usage_analytics_service.dart';
 import '../../../widgets/app_styled_dialogs.dart';
@@ -316,24 +315,6 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
                       );
                     },
                   ),
-                ]),
-                const SizedBox(height: 18),
-                _section('DEMO', [
-                  _link('Demo photos & FTP server', 'Load', () async {
-                    final messenger = ScaffoldMessenger.of(context);
-                    await DemoModeService.instance.enable();
-                    if (!mounted) return;
-                    setState(() => _ftp = true);
-                    await _reloadController();
-                    messenger.showSnackBar(
-                      const SnackBar(
-                        content: Text(
-                          'Demo game added to Recent games. FTP now sends to '
-                          'the FloFile Demo Server.',
-                        ),
-                      ),
-                    );
-                  }),
                 ]),
                 const SizedBox(height: 18),
                 _section('REMOTE', [

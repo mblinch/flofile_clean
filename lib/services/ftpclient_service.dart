@@ -7,12 +7,6 @@ import 'package:path/path.dart' as p;
 
 import 'ftp_rename_template.dart';
 
-/// Host of the built-in demo server (see `DemoModeService`). Logins and
-/// uploads to it are simulated on the phone; nothing goes over the network.
-const String kDemoFtpHost = 'demo.flofile';
-
-bool isDemoFtpHost(String host) => host.trim().toLowerCase() == kDemoFtpHost;
-
 class FtpUploadResult {
   final bool success;
   final String? error;
@@ -574,14 +568,6 @@ class FtpClientService {
     bool passiveMode = true,
     FtpTls tls = FtpTls.off,
   }) async {
-    if (isDemoFtpHost(host)) {
-      await Future<void>.delayed(const Duration(milliseconds: 500));
-      return FtpUploadResult(
-        success: true,
-        details: 'Connected to the FloFile demo server. Uploads are simulated '
-            'on this phone; no photos leave the device.',
-      );
-    }
     _FtpConnection? conn;
     try {
       conn = await _connect(
@@ -655,14 +641,6 @@ class FtpClientService {
           error: 'Cancelled',
           details: 'FTP cancelled',
         );
-    if (isDemoFtpHost(host)) {
-      return _simulateDemoUpload(
-        localFilePath: localFilePath,
-        remoteFilePath: remoteFilePath,
-        onProgress: onProgress,
-        cancelToken: cancelToken,
-      );
-    }
     final backoff = retryBackoff;
     FtpFailure? lastFailure;
     for (var attempt = 0; attempt <= backoff.length; attempt++) {
@@ -712,44 +690,6 @@ class FtpClientService {
       success: false,
       error: 'Upload failed',
       details: message,
-    );
-  }
-
-  /// Demo server: real progress callbacks and timing, no network.
-  static Future<FtpUploadResult> _simulateDemoUpload({
-    required String localFilePath,
-    required String remoteFilePath,
-    FtpProgressCallback? onProgress,
-    FtpCancelToken? cancelToken,
-  }) async {
-    final file = File(localFilePath);
-    if (!await file.exists()) {
-      const message = 'Photo file not found';
-      onProgress?.call('Upload failed', 0.0, message);
-      return FtpUploadResult(
-        success: false,
-        error: 'Upload failed',
-        details: message,
-      );
-    }
-    const steps = 12;
-    for (var i = 1; i <= steps; i++) {
-      if (cancelToken?.cancelled == true) {
-        return FtpUploadResult(
-          success: false,
-          error: 'Cancelled',
-          details: 'FTP cancelled',
-        );
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 90));
-      onProgress?.call('Uploading to demo server…', i / steps, null);
-    }
-    final name = p.basename(remoteFilePath);
-    onProgress?.call('Upload completed successfully!', 1.0, null);
-    return FtpUploadResult(
-      success: true,
-      details: 'File uploaded successfully: $name (demo server)',
-      remoteFileName: name,
     );
   }
 
