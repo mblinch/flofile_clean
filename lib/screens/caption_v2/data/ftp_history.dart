@@ -22,6 +22,28 @@ List<FtpHistoryEntry> ftpHistoryForSession(
   ];
 }
 
+/// Uploads of this folder's photos from before the current session, newest
+/// first as stored. They explain a "sent" count the session list alone
+/// would not.
+List<FtpHistoryEntry> ftpHistoryEarlier(
+  List<FtpHistoryEntry> entries, {
+  required String? sessionId,
+  required DateTime? sessionStartedAt,
+  required Set<String> imagePaths,
+}) {
+  return [
+    for (final entry in entries)
+      if (imagePaths.contains(entry.path) &&
+          !_entryInSession(
+            entry,
+            sessionId: sessionId,
+            sessionStartedAt: sessionStartedAt,
+            imagePaths: imagePaths,
+          ))
+        entry,
+  ];
+}
+
 bool _entryInSession(
   FtpHistoryEntry entry, {
   required String? sessionId,

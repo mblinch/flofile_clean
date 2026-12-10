@@ -766,7 +766,7 @@ class StructureFormulaFieldState extends State<StructureFormulaField> {
                   return item;
               }
             }).toList(growable: false);
-            return AdaptiveTextSelectionToolbar.buttonItems(
+            return FfTextContextMenu(
               anchors: editableTextState.contextMenuAnchors,
               buttonItems: items,
             );

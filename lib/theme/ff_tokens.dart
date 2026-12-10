@@ -46,6 +46,10 @@ enum FfLightLoader {
 final ValueNotifier<FfLightLoader> ffLightLoader =
     ValueNotifier<FfLightLoader>(FfLightLoader.caption);
 
+/// Appearance: new caption text types in letter by letter. Off shows it at
+/// once. Set by PreferencesService.
+final ValueNotifier<bool> ffCaptionTypewriter = ValueNotifier<bool>(true);
+
 final ValueNotifier<FfThemeMode> ffThemeMode =
     ValueNotifier<FfThemeMode>(FfThemeMode.dark);
 

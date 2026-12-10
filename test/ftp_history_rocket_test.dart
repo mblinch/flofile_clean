@@ -39,7 +39,10 @@ Future<void> _open(WidgetTester tester, CaptionV2Controller c, String name) asyn
     ),
   ));
   await tester.tap(find.text('open'));
-  await tester.pumpAndSettle();
+  // Thumbnails of files that don't exist keep loading, so don't wait to
+  // settle: let the open animation finish instead.
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 400));
   await tester.runAsync(() async {
     await precacheImage(
       const AssetImage('assets/images/loading_rocket.png'),
@@ -48,7 +51,8 @@ Future<void> _open(WidgetTester tester, CaptionV2Controller c, String name) asyn
           : find.byType(Dialog)),
     );
   });
-  await tester.pumpAndSettle();
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 400));
   final dir = Platform.environment['FTP_SNAP_DIR'];
   if (dir == null) return;
   await tester.runAsync(() async {
@@ -77,11 +81,14 @@ void main() {
     c.ftpHistory.addAll([
       for (var i = 0; i < 3; i++)
         FtpHistoryEntry(at: now.subtract(Duration(minutes: i)), fileName: 'MDB-20261203-77653608$i.jpg',
-            path: '', profile: 'Photoshelter', success: i != 1,
+            path: '/shoot/$i.jpg', profile: 'Photoshelter', success: i != 1,
             error: i == 1 ? 'Connection to ftp.photoshelter.com dropped.' : null, sessionId: 's1'),
     ]);
     await _open(tester, c, 'history');
-    expect(find.text('2 sent · 1 failed · Photoshelter'), findsOneWidget);
+    // The summary is three parts: a sent pill, a failed pill, the profile.
+    expect(find.text('2 sent'), findsOneWidget);
+    expect(find.text('1 failed'), findsOneWidget);
+    expect(find.text('to Photoshelter'), findsOneWidget);
   });
 
   testWidgets('empty history shows big rocket', (tester) async {

@@ -649,6 +649,16 @@ class FirebarShorthand {
       ...players.where((p) => p.isHome == false),
     ];
 
+    // Space / Return on a whole verb name takes that verb even when longer
+    // names also start with it ("double" → Double, not stuck on Double Play).
+    if (forceFinalize && players.isEmpty) {
+      final exactVerbs = [
+        for (final verb in verbHits)
+          if (normalize(verb.label) == q || normalize(verb.key) == q) verb,
+      ];
+      if (exactVerbs.length == 1) return _completeVerb(typed, exactVerbs.first);
+    }
+
     if (forceFinalize && matches.length != 1) {
       return FirebarShorthandToken(
         typed: typed,

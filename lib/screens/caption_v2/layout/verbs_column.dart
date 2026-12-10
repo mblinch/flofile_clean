@@ -101,35 +101,7 @@ class _VerbsColumnState extends State<VerbsColumn> {
       if (handled == KeyEventResult.handled) return handled;
     }
 
-    final digit = _digitForKey(event.logicalKey);
-    final keyboard = HardwareKeyboard.instance;
-    if (digit != null &&
-        !keyboard.isShiftPressed &&
-        !keyboard.isMetaPressed &&
-        !keyboard.isControlPressed &&
-        !keyboard.isAltPressed) {
-      final verbs = controller.verbsInCategory;
-      if (digit <= verbs.length) controller.selectVerb(verbs[digit - 1]);
-      return KeyEventResult.handled;
-    }
-
     return KeyEventResult.ignored;
-  }
-
-  int? _digitForKey(LogicalKeyboardKey key) {
-    const keys = [
-      LogicalKeyboardKey.digit1,
-      LogicalKeyboardKey.digit2,
-      LogicalKeyboardKey.digit3,
-      LogicalKeyboardKey.digit4,
-      LogicalKeyboardKey.digit5,
-      LogicalKeyboardKey.digit6,
-      LogicalKeyboardKey.digit7,
-      LogicalKeyboardKey.digit8,
-      LogicalKeyboardKey.digit9,
-    ];
-    final index = keys.indexOf(key);
-    return index < 0 ? null : index + 1;
   }
 
   @override

@@ -36,6 +36,17 @@ extension TopToastMessenger on ScaffoldMessengerState {
   }
 }
 
+/// Shows a short text toast without a [BuildContext] (e.g. from a
+/// controller). Does nothing when no [TopToastHost] is mounted.
+void showTopToastMessage(
+  String message, {
+  Duration duration = const Duration(seconds: 2),
+}) {
+  final host = _TopToastHostState._instance;
+  if (host == null || !host.mounted) return;
+  host._show(SnackBar(content: Text(message), duration: duration));
+}
+
 /// Hosts the top toast layer. Mount once, above the app's navigator
 /// (in `MaterialApp.builder`).
 class TopToastHost extends StatefulWidget {
@@ -59,6 +70,10 @@ class TopToastSlot extends StatefulWidget {
   /// True while a toast is showing in a header slot, so the header can hide
   /// its own tip underneath.
   static final ValueNotifier<bool> showing = ValueNotifier<bool>(false);
+
+  /// True while the header's own tip pill is showing in the title bar, so
+  /// anything else floating there (the update pill) can step aside.
+  static final ValueNotifier<bool> tipShowing = ValueNotifier<bool>(false);
 
   @override
   State<TopToastSlot> createState() => _TopToastSlotState();

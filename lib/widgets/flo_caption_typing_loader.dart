@@ -56,6 +56,9 @@ class _FloCaptionTypingLoaderState extends State<FloCaptionTypingLoader>
   Duration _elapsed = Duration.zero;
 
   static const double _cps = 26;
+
+  /// Typing speed for the caller's own caption (the matchup line).
+  static const double _ownCps = 60;
   static const double _hold = 2.2;
   static const double _erase = 0.5;
 
@@ -75,7 +78,7 @@ class _FloCaptionTypingLoaderState extends State<FloCaptionTypingLoader>
   (String, int, bool) _typed(double t) {
     final own = widget.caption;
     if (own != null) {
-      final n = (t * _cps).floor().clamp(0, own.length);
+      final n = (t * _ownCps).floor().clamp(0, own.length);
       return (own, n, n < own.length);
     }
     final lines = FloCaptionTypingLoader.captions;
@@ -100,12 +103,27 @@ class _FloCaptionTypingLoaderState extends State<FloCaptionTypingLoader>
     final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     final t = _elapsed.inMicroseconds / 1e6;
     final (line, shown, typing) = reduce
-        ? (widget.caption ?? FloCaptionTypingLoader.captions.first,
+        ? (
+            widget.caption ?? FloCaptionTypingLoader.captions.first,
             (widget.caption ?? FloCaptionTypingLoader.captions.first).length,
-            false)
+            false
+          )
         : _typed(t);
     final caretOn = typing || (t * 1.7) % 1.0 < 0.55;
-    final p = widget.progress;
+    // The text types out first; only then do the bar and status start.
+    // (The real loading runs underneath the whole time, so nothing waits.)
+    final own = widget.caption;
+    final ready = reduce || own == null || t >= own.length / _ownCps + 0.15;
+    final p = ready ? widget.progress : 0.0;
+    final caret = Opacity(
+      opacity: caretOn ? 1 : 0,
+      child: Container(
+        width: 2,
+        height: 22,
+        margin: const EdgeInsets.only(left: 1),
+        color: FfTokens.nocturneAc,
+      ),
+    );
 
     final captionStyle = TextStyle(
       fontFamily: FfTokens.fontFamily,
@@ -147,15 +165,7 @@ class _FloCaptionTypingLoaderState extends State<FloCaptionTypingLoader>
                   TextSpan(text: line.substring(0, shown)),
                   WidgetSpan(
                     alignment: PlaceholderAlignment.middle,
-                    child: Opacity(
-                      opacity: caretOn ? 1 : 0,
-                      child: Container(
-                        width: 2,
-                        height: 22,
-                        margin: const EdgeInsets.only(left: 1),
-                        color: FfTokens.nocturneAc,
-                      ),
-                    ),
+                    child: caret,
                   ),
                 ],
               ),
@@ -166,28 +176,36 @@ class _FloCaptionTypingLoaderState extends State<FloCaptionTypingLoader>
           const SizedBox(height: 20),
           _bar(p, t, reduce),
           const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  widget.status,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: metaStyle,
-                ),
-              ),
-              if (p != null)
-                Text(
-                  '${(p.clamp(0.0, 1.0) * 100).round()}%',
-                  style: metaStyle.copyWith(
-                    fontFeatures: const [FontFeature.tabularFigures()],
+          AnimatedOpacity(
+            opacity: ready ? 1 : 0,
+            duration: const Duration(milliseconds: 260),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    widget.status,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: metaStyle,
                   ),
                 ),
-            ],
+                if (p != null)
+                  Text(
+                    '${(p.clamp(0.0, 1.0) * 100).round()}%',
+                    style: metaStyle.copyWith(
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+              ],
+            ),
           ),
           if (widget.action != null) ...[
             const SizedBox(height: 8),
-            widget.action!,
+            AnimatedOpacity(
+              opacity: ready ? 1 : 0,
+              duration: const Duration(milliseconds: 260),
+              child: IgnorePointer(ignoring: !ready, child: widget.action!),
+            ),
           ],
         ],
       ),
@@ -224,8 +242,8 @@ class _FloCaptionTypingLoaderState extends State<FloCaptionTypingLoader>
                   : LayoutBuilder(
                       builder: (context, c) {
                         final w = c.maxWidth;
-                        final k = Curves.easeInOutSine
-                            .transform((t / 1.6) % 1.0);
+                        final k =
+                            Curves.easeInOutSine.transform((t / 1.6) % 1.0);
                         final segW = w * 0.3;
                         return Stack(
                           children: [

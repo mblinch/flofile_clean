@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 
 import '../../../theme/ff_panel.dart';
 import '../../../theme/ff_tokens.dart';
+import '../../../widgets/ff_menu.dart';
 import '../../../widgets/oriented_file_preview.dart';
 import '../data/burst_groups.dart';
 import '../data/caption_history.dart';
@@ -434,13 +435,17 @@ class CaptionV2ActionRow extends StatelessWidget {
             // Measured: the tools never clip at these widths.
             final labeledMin = _ToolGroup.naturalWidth(true, scaler);
             final iconsMin = _ToolGroup.naturalWidth(false, scaler);
+            // The info box hides when even its smallest size will not fit
+            // beside icon-only tools (a narrow bar while sending).
+            // (Save » is over-estimated by a few points, hence the 8.)
+            final showInfo = info != null && free - iconsMin >= infoMin - 8;
             final labels = free >=
-                labeledMin + (info != null ? infoMin : _kMinActionSpacer);
+                labeledMin + (showInfo ? infoMin : _kMinActionSpacer);
             final toolsMin = labels ? labeledMin : iconsMin;
             // The info box keeps its natural width (shrinking only when the
             // tools need the room); the tools fill whatever is left, so
             // Save » sits right up against the info box with no gap.
-            final infoWidth = info == null
+            final infoWidth = !showInfo
                 ? 0.0
                 : math.max(infoMin, math.min(infoNatural, free - toolsMin));
             return Row(
@@ -464,7 +469,7 @@ class CaptionV2ActionRow extends StatelessWidget {
                   const SizedBox(width: 8),
                   burst,
                 ],
-                if (info != null) ...[
+                if (showInfo) ...[
                   const SizedBox(width: 8),
                   SizedBox(width: infoWidth, child: infoSlot()),
                 ],
@@ -515,6 +520,292 @@ class CaptionV2ActionRow extends StatelessWidget {
         );
       },
     );
+  }
+}
+
+/// The Info layout's dock — Save ‹ · Copy · Paste · Paste last · History ·
+/// Save › · FTP box · FTP — for every other layout (Visual, the phone
+/// remote, mobile). Same buttons, same tray; only the rows change: one row
+/// when everything fits, otherwise FTP drops to a second row, and on the
+/// narrowest screens the tools take a row of their own.
+class CaptionDock extends StatelessWidget {
+  const CaptionDock({
+    super.key,
+    required this.onSavePrevious,
+    required this.onSaveNext,
+    required this.onCopy,
+    required this.onPaste,
+    required this.onPasteLast,
+    this.captionHistory = const [],
+    this.onCaptionHistorySelect,
+    this.showTransmit = false,
+    this.transmitLabel = 'FTP',
+    this.onTransmit,
+    this.onFtpHistory,
+    this.ftpInfo,
+    this.ftpActive = false,
+    this.ftpProgress,
+    this.ftpBatchIndex = 0,
+    this.ftpBatchTotal = 0,
+    this.ftpStopping = false,
+    this.ftpThumbPath,
+    this.onFtpCancel,
+    this.onFtpProgress,
+    this.leading,
+    this.oneRow = false,
+  });
+
+  final VoidCallback? onSavePrevious;
+  final VoidCallback? onSaveNext;
+  final VoidCallback? onCopy;
+  final VoidCallback? onPaste;
+  final VoidCallback? onPasteLast;
+  final List<CaptionHistoryEntry> captionHistory;
+  final ValueChanged<CaptionHistoryEntry>? onCaptionHistorySelect;
+
+  final bool showTransmit;
+  final String transmitLabel;
+  final VoidCallback? onTransmit;
+  final VoidCallback? onFtpHistory;
+
+  /// FTP destination and counts, shown left of the FTP button.
+  final FtpInfoSummary? ftpInfo;
+
+  /// While an upload runs the FTP button becomes its progress bar.
+  final bool ftpActive;
+  final double? ftpProgress;
+  final int ftpBatchIndex;
+  final int ftpBatchTotal;
+  final bool ftpStopping;
+  final String? ftpThumbPath;
+  final VoidCallback? onFtpCancel;
+  final VoidCallback? onFtpProgress;
+
+  /// Extra control at the start of the FTP row (e.g. the phone's
+  /// Wheel / List switch).
+  final Widget? leading;
+
+  /// Phone: always one row — ‹ · tools (icons) · Save › · FTP — with the
+  /// FTP status left to the screen's header.
+  final bool oneRow;
+
+  @override
+  Widget build(BuildContext context) {
+    final scaler = MediaQuery.textScalerOf(context);
+    return LayoutBuilder(builder: (context, box) {
+      final width = box.maxWidth - 10; // tray padding
+      final textScale = math.max(1.0, scaler.scale(10) / 10);
+      final saves =
+          (_kApproxSavePrevWidth + _kApproxSaveNextWidth) * textScale +
+              _kActionGap * 2;
+      final prev = _SavePrevButton(
+        tooltip: 'Save & previous',
+        onPressed: onSavePrevious,
+      );
+      final next = _SaveNextButton(
+        tooltip: 'Save & next',
+        onPressed: onSaveNext,
+      );
+      Widget tools(bool labels, double w) => _ToolGroup(
+            onCopy: onCopy,
+            onPaste: onPaste,
+            onPasteLast: onPasteLast,
+            pasteEnabled: true,
+            pasteLastShortcut: _pasteLastShortcut,
+            captionHistory: captionHistory,
+            onCaptionHistorySelect: onCaptionHistorySelect,
+            showLabels: labels,
+            width: math.max(_ToolGroup.naturalWidth(labels, scaler), w),
+          );
+      Widget toolsIn(double room) {
+        final labels = room >= _ToolGroup.naturalWidth(true, scaler);
+        return LayoutBuilder(
+          builder: (context, tb) => Align(child: tools(labels, tb.maxWidth)),
+        );
+      }
+
+      final sending = showTransmit && ftpActive;
+      final ftp = !showTransmit
+          ? null
+          : sending
+              ? _FtpSendingButton(
+                  progress: ftpProgress ?? 0,
+                  batchIndex: ftpBatchIndex,
+                  batchTotal: ftpBatchTotal,
+                  stopping: ftpStopping,
+                  compact: width < _kFtpSendingCompactBelow,
+                  thumbPath: ftpThumbPath,
+                  onOpen: onFtpProgress,
+                  onStop: onFtpCancel,
+                )
+              : _FtpGroup(
+                  narrow: false,
+                  label: transmitLabel,
+                  enabled: onTransmit != null,
+                  onTransmit: onTransmit,
+                  onHistory: onFtpHistory,
+                );
+      final info = showTransmit ? ftpInfo : null;
+      Widget infoBox() => info == null
+          ? const SizedBox.shrink()
+          : Align(
+              alignment: Alignment.centerRight,
+              child: _FtpInfoFit(info: info, radius: _kActionRowHeight / 2),
+            );
+      // Stacked rows: the info box fills its row up to the FTP button.
+      Widget infoFill() => info == null
+          ? const SizedBox.shrink()
+          : _FtpInfoFit(
+              info: info,
+              radius: _kActionRowHeight / 2,
+              fill: true,
+            );
+      // Stacked rows: both Saves and FTP share one width, so FTP lines up
+      // under Save ›.
+      final btnW = _kApproxSaveNextWidth * textScale;
+      Widget sized(Widget b) => SizedBox(width: btnW, child: b);
+      final ftpSized = ftp == null
+          ? null
+          : sending
+              ? ftp
+              : sized(_FtpGroup(
+                  narrow: true,
+                  label: transmitLabel,
+                  enabled: onTransmit != null,
+                  onTransmit: onTransmit,
+                  onHistory: onFtpHistory,
+                ));
+
+      final ftpW = ftp == null
+          ? 0.0
+          : _kActionGap +
+              (sending ? _kApproxFtpSendingWidth : _kApproxFtpWidth) +
+              (info == null
+                  ? 0
+                  : _kActionGap + _FtpInfoFit.minWidth(info, scaler));
+      final labeledTools = _ToolGroup.naturalWidth(true, scaler);
+      final iconTools = _ToolGroup.naturalWidth(false, scaler);
+
+      final rows = <Widget>[];
+      if (oneRow) {
+        final phoneFtp = ftp == null
+            ? null
+            : sending
+                ? ftp
+                : SizedBox(
+                    width: 76,
+                    child: _FtpGroup(
+                      narrow: true,
+                      label: transmitLabel,
+                      enabled: onTransmit != null,
+                      onTransmit: onTransmit,
+                      onHistory: onFtpHistory,
+                    ),
+                  );
+        rows.add(Row(children: [
+          _SavePrevButton(
+            tooltip: 'Save & previous',
+            onPressed: onSavePrevious,
+            iconOnly: true,
+          ),
+          const SizedBox(width: _kActionGap),
+          // Icons scale down to whatever room is left, never overflow.
+          Expanded(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: tools(false, _ToolGroup.naturalWidth(false, scaler)),
+            ),
+          ),
+          const SizedBox(width: _kActionGap),
+          next,
+          if (phoneFtp != null) ...[
+            const SizedBox(width: _kActionGap),
+            phoneFtp,
+          ],
+        ]));
+      } else if (leading == null && width >= saves + labeledTools + ftpW) {
+        // Everything on one row, as in the Info layout.
+        rows.add(Row(children: [
+          prev,
+          const SizedBox(width: _kActionGap),
+          Expanded(
+            child: Row(children: [
+              Expanded(child: toolsIn(width - saves - ftpW)),
+              const SizedBox(width: _kActionGap),
+              next,
+            ]),
+          ),
+          if (info != null) ...[
+            const SizedBox(width: _kActionGap),
+            Flexible(child: infoBox()),
+          ],
+          if (ftp != null) ...[
+            const SizedBox(width: _kActionGap),
+            ftp,
+          ],
+        ]));
+      } else if (width >= btnW * 2 + _kActionGap * 2 + iconTools) {
+        rows.add(Row(children: [
+          sized(prev),
+          const SizedBox(width: _kActionGap),
+          Expanded(child: toolsIn(width - btnW * 2 - _kActionGap * 2)),
+          const SizedBox(width: _kActionGap),
+          sized(next),
+        ]));
+        if (ftpSized != null || leading != null) {
+          rows.add(Row(children: [
+            if (leading != null) ...[
+              leading!,
+              const SizedBox(width: _kActionGap),
+            ],
+            Expanded(child: infoFill()),
+            if (ftpSized != null) ...[
+              const SizedBox(width: _kActionGap),
+              ftpSized,
+            ],
+          ]));
+        }
+      } else {
+        // Narrowest: the tools get their own row.
+        rows.add(toolsIn(width));
+        rows.add(Row(children: [
+          sized(prev),
+          if (leading != null) ...[
+            const SizedBox(width: _kActionGap),
+            leading!,
+          ],
+          const SizedBox(width: _kActionGap),
+          Expanded(child: infoFill()),
+          if (ftpSized != null) ...[
+            const SizedBox(width: _kActionGap),
+            ftpSized,
+          ],
+          const SizedBox(width: _kActionGap),
+          sized(next),
+        ]));
+      }
+
+      return SizedBox(
+        width: double.infinity,
+        child: FfPanel(
+          color: _kDockTrayBg,
+          radius: 16,
+          child: Padding(
+            padding: const EdgeInsets.all(5),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < rows.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 6),
+                  rows[i],
+                ],
+              ],
+            ),
+          ),
+        ),
+      );
+    });
   }
 }
 
@@ -1622,10 +1913,14 @@ class _SavePrevButton extends StatelessWidget {
   const _SavePrevButton({
     required this.tooltip,
     required this.onPressed,
+    this.iconOnly = false,
   });
 
   final String tooltip;
   final VoidCallback? onPressed;
+
+  /// Phone one-row dock: just the ‹.
+  final bool iconOnly;
 
   @override
   Widget build(BuildContext context) {
@@ -1638,7 +1933,9 @@ class _SavePrevButton extends StatelessWidget {
         final ink = hovered || pressed ? _kDockBtnInkHover : _kDockBtnInk;
         return _BarShell(
           height: _kActionRowHeight,
-          padding: const EdgeInsets.fromLTRB(14, 0, 16, 0),
+          padding: iconOnly
+              ? const EdgeInsets.symmetric(horizontal: 12)
+              : const EdgeInsets.fromLTRB(14, 0, 16, 0),
           background: bg,
           radius: 12,
           outline: FfTokens.nocturneLn2,
@@ -1647,12 +1944,18 @@ class _SavePrevButton extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.chevron_left_rounded, size: 16, color: ink),
-              const SizedBox(width: 5),
-              Text(
-                'Save',
-                style: _barLabel(ink, size: 13, weight: FontWeight.w600),
+              Icon(
+                Icons.chevron_left_rounded,
+                size: iconOnly ? 20 : 16,
+                color: ink,
               ),
+              if (!iconOnly) ...[
+                const SizedBox(width: 5),
+                Text(
+                  'Save',
+                  style: _barLabel(ink, size: 13, weight: FontWeight.w600),
+                ),
+              ],
             ],
           ),
         );
@@ -2994,10 +3297,14 @@ class _FtpInfoFit extends StatelessWidget {
     this.height,
     this.radius,
     this.plain = false,
+    this.fill = false,
   });
 
   final FtpInfoSummary info;
   final bool plain;
+
+  /// Stretch to the width given, History button at the far end.
+  final bool fill;
 
   /// Box height and corner radius; default to the dock's action row.
   final double? height;
@@ -3047,6 +3354,7 @@ class _FtpInfoFit extends StatelessWidget {
           height: height,
           radius: radius,
           plain: plain,
+          fill: fill,
         );
       },
     );
@@ -3087,7 +3395,11 @@ class _FtpInfoBox extends StatelessWidget {
     this.height,
     this.radius,
     this.plain = false,
+    this.fill = false,
   });
+
+  /// Stretch to the width given, History button at the far end.
+  final bool fill;
 
   final bool plain;
   final FtpInfoSummary info;
@@ -3243,24 +3555,35 @@ class _FtpInfoBox extends StatelessWidget {
           child: _JustSentSwap(
             info: info,
             normal: Row(
-              mainAxisSize: MainAxisSize.min,
+              mainAxisSize: fill ? MainAxisSize.max : MainAxisSize.min,
+              // Filling: status on the left, History at the far end.
+              mainAxisAlignment: fill
+                  ? MainAxisAlignment.spaceBetween
+                  : MainAxisAlignment.start,
               children: [
-                _statusDot(info),
-                // Profile gives way (ellipsis) before the counts do.
                 Flexible(
-                  child: Text.rich(
-                    _profileSpan(info),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _statusDot(info),
+                      // Profile gives way (ellipsis) before the counts do.
+                      Flexible(
+                        child: Text.rich(
+                          _profileSpan(info),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      Container(
+                        width: 1,
+                        height: 14,
+                        margin: const EdgeInsets.symmetric(horizontal: 10),
+                        color: _kActionHairline,
+                      ),
+                      Text.rich(counts, maxLines: 1, softWrap: false),
+                    ],
                   ),
                 ),
-                Container(
-                  width: 1,
-                  height: 14,
-                  margin: const EdgeInsets.symmetric(horizontal: 10),
-                  color: _kActionHairline,
-                ),
-                Text.rich(counts, maxLines: 1, softWrap: false),
                 if (history != _FtpHistoryButtonSize.none) ...[
                   const SizedBox(width: 10),
                   _FtpHistoryChip(lit: hovered),
@@ -3644,26 +3967,31 @@ class _FtpSendButton extends StatelessWidget {
     if (box == null || !box.hasSize) return;
     final origin = box.localToGlobal(Offset.zero);
     final size = box.size;
-    final action = await showMenu<String>(
+    final action = await showFfPopover<String>(
       context: context,
-      position: RelativeRect.fromLTRB(
-        origin.dx,
-        origin.dy + size.height + 4,
-        origin.dx + size.width,
-        origin.dy + size.height + 4,
+      globalPosition: Offset(origin.dx, origin.dy + size.height + 4),
+      width: 190,
+      builder: (context, close) => Padding(
+        padding: const EdgeInsets.all(5),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (onRefresh != null)
+              FfMenuActionRow(
+                icon: PhosphorIconsRegular.arrowsClockwise,
+                label: 'Refresh caption',
+                onTap: () => close('refresh'),
+              ),
+            if (onHistory != null)
+              FfMenuActionRow(
+                icon: PhosphorIconsRegular.clockCounterClockwise,
+                label: 'FTP history',
+                onTap: () => close('history'),
+              ),
+          ],
+        ),
       ),
-      items: [
-        if (onRefresh != null)
-          const PopupMenuItem(
-            value: 'refresh',
-            child: Text('Refresh caption'),
-          ),
-        if (onHistory != null)
-          const PopupMenuItem(
-            value: 'history',
-            child: Text('FTP history'),
-          ),
-      ],
     );
     if (action == 'refresh') {
       onRefresh?.call();

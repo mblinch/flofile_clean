@@ -65,6 +65,7 @@ import '../../../utils/image_file_ready.dart';
 import '../../../utils/native_file_picker.dart';
 import '../../../utils/oriented_image_bytes.dart';
 import '../widgets/frame_status_dot.dart';
+import '../../../widgets/top_toast.dart';
 import 'burst_groups.dart';
 import 'caption_file_class.dart';
 import 'caption_transfer_payload.dart';
@@ -989,6 +990,16 @@ class CaptionV2Controller extends ChangeNotifier {
   int inning = 2;
   bool preGame = false;
   bool postGame = false;
+
+  /// A period button has been picked this session. Until then no period is
+  /// lit and no time of game is written; picking the lit one again clears it.
+  bool timingPicked = false;
+
+  /// The period to light on the buttons (0 = none picked).
+  int get pickedInning => timingPicked ? inning : 0;
+
+  /// The half to light on the buttons (null = none picked).
+  String? get pickedTimingHalf => timingPicked ? timingHalf : null;
 
   /// True when this game offered a game-date roster that differs from today.
   bool rosterHistoryCanSwitch = false;
@@ -2191,7 +2202,17 @@ class CaptionV2Controller extends ChangeNotifier {
   /// Call after navigating to another frame so burst memory can pre-highlight.
   void syncBurstMemoryForCurrentFrame() {
     if (burstMemoryVerb == null) return;
-    if (!burstDetectionEnabled) return;
+    // No bursts: the last-used verb belongs to the frame it was picked on.
+    // Only a pin carries a verb to the next photo.
+    if (!burstDetectionEnabled) {
+      burstMemoryVerb = null;
+      _burstMemoryBurstId = null;
+      if (verbGhostPreview != null) {
+        verbGhostPreview = null;
+        notifyListeners();
+      }
+      return;
+    }
     // A pinned verb owns the next frame. Last-used / burst memory must not
     // ghost over it in the caption or Actions panel.
     if (pinnedVerb != null && selectedVerb == pinnedVerb) {
@@ -3638,7 +3659,8 @@ class CaptionV2Controller extends ChangeNotifier {
       }
     }
     if (phrase.isEmpty) return phrase;
-    if (!captionTemplate.includeTimingPhrase) return '';
+    // No period picked: no time of game in the caption.
+    if (!preGame && !postGame && !timingPicked) return '';
     return captionTemplate.timingPhraseCaps ? phrase.toUpperCase() : phrase;
   }
 
@@ -3896,6 +3918,7 @@ class CaptionV2Controller extends ChangeNotifier {
       setPost(false);
       inning = timingRegulationCount + 1;
       timingHalf = null;
+      timingPicked = true;
       notifyListeners();
       return;
     }
@@ -4264,7 +4287,8 @@ class CaptionV2Controller extends ChangeNotifier {
         isTeammateTargetVerb && !hasTeammateRecipient && hasOpponentTeam;
     // Only Passes-style recipient verbs drop the opposing-club clause.
     // Celebrates a Goal keeps "with teammates" AND "against the other team".
-    final includeOpponent = hasOpponentTeam &&
+    // A picked opposing player is named even when no opposing club is set.
+    final includeOpponent = (hasOpponentTeam || hasNamedOpposingPlayers) &&
         !(isTeammateTargetVerb && hasTeammateRecipient) &&
         (wantsOpponent || hasNamedOpposingPlayers || forceAgainstFallback);
     final opponentName = hasOpponentTeam ? opponentTeam.trim() : '';
@@ -4746,15 +4770,6 @@ class CaptionV2Controller extends ChangeNotifier {
 
   /// When false, captions omit the inning/period/quarter clause and the timing
   /// bar is greyed out. Persists on the working caption template.
-  bool get includeTimingPhrase => captionTemplate.includeTimingPhrase;
-
-  Future<void> setIncludeTimingPhrase(bool include) async {
-    if (captionTemplate.includeTimingPhrase == include) return;
-    captionTemplate = captionTemplate.copyWith(includeTimingPhrase: include);
-    notifyListeners();
-    await _prefs?.saveCaptionTemplate(captionTemplate);
-  }
-
   Future<void> setFtpModeEnabled(bool enabled) async {
     if (enabled == ftpModeEnabled) return;
     ftpModeEnabled = enabled;
@@ -4888,6 +4903,7 @@ class CaptionV2Controller extends ChangeNotifier {
     rbi = 0;
     selectedBase = null;
     inning = 1;
+    timingPicked = false;
     timingByQuarter = false;
     timingHalf = supportsTimingHalves ? '1H' : null;
     preGame = false;
@@ -8509,7 +8525,6 @@ class CaptionV2Controller extends ChangeNotifier {
     required String? half,
     required int? inning,
   }) {
-    if (!captionTemplate.includeTimingPhrase) return null;
     if (preGame) return 'PRE';
     if (postGame) return 'POST';
     if (half == '1H' || half == '2H') return half;
@@ -8665,7 +8680,6 @@ class CaptionV2Controller extends ChangeNotifier {
   /// they were shot (a 3rd-period caption between 2nd-period ones), mapped
   /// to the timing the photos around them agree on.
   Map<String, String> timingOrderConflicts() {
-    if (!captionTemplate.includeTimingPhrase) return const {};
     final timed = [
       for (final path in imagePaths)
         if (captureByPath[path] != null) path,
@@ -8790,6 +8804,7 @@ class CaptionV2Controller extends ChangeNotifier {
       postGame: postGame,
       inning: inning,
       timingHalf: timingHalf,
+      timingPicked: timingPicked,
       manualCaptionOverride: manualCaptionOverride,
       captionSelectionStarted: captionSelectionStarted,
     );
@@ -8826,6 +8841,7 @@ class CaptionV2Controller extends ChangeNotifier {
     postGame = before.postGame;
     inning = before.inning;
     timingHalf = before.timingHalf;
+    timingPicked = before.timingPicked;
     manualCaptionOverride = before.manualCaptionOverride;
     captionSelectionStarted = before.captionSelectionStarted;
     _syncPrimaryPlayer();
@@ -8903,8 +8919,8 @@ class CaptionV2Controller extends ChangeNotifier {
       },
       preGame: preGame,
       postGame: postGame,
-      inning: inning,
-      timingHalf: timingHalf,
+      inning: timingPicked ? inning : null,
+      timingHalf: pickedTimingHalf,
       teamPlayersIsHome: teamPlayersIsHome,
       teamSubjectKind: teamPlayersIsHome == null ? null : teamSubjectKind.name,
       opposingTeamPlayersIsHome: opposingTeamPlayersIsHome,
@@ -9050,7 +9066,11 @@ class CaptionV2Controller extends ChangeNotifier {
         timingHalf = null;
       } else {
         final nextInning = clicks.inning;
-        if (nextInning != null && nextInning > 0) inning = nextInning;
+        if (nextInning != null && nextInning > 0) {
+          inning = nextInning;
+          timingPicked = true;
+        }
+        if (clicks.timingHalf != null) timingPicked = true;
         timingHalf = clicks.timingHalf;
       }
     }
@@ -9533,8 +9553,8 @@ class CaptionV2Controller extends ChangeNotifier {
   }
 
   /// [fromMenu]: pinned via the header 📌, a context menu or a pin button —
-  /// show the ⌘-Click / long-press hint. Otherwise it was ⌘-Click or a long
-  /// press, so the user knows the shortcut: stop hinting it.
+  /// show the long-press hint. Otherwise it was a long press, so the user
+  /// knows the shortcut: stop hinting it.
   void toggleVerbPin(String verb, {bool fromMenu = false}) {
     if (pinnedVerb == verb) {
       pinnedVerb = null;
@@ -9635,7 +9655,7 @@ class CaptionV2Controller extends ChangeNotifier {
       ShortcutTip.cropSwap => 'X',
       ShortcutTip.iptc => 'I',
       ShortcutTip.verbFaves => 'F',
-      ShortcutTip.pin => '$m-Click]] or [[Long press',
+      ShortcutTip.pin => 'Long press',
     };
     return 'Shortcut hint: [[$keys]]';
   }
@@ -9655,12 +9675,12 @@ class CaptionV2Controller extends ChangeNotifier {
   /// regardless, so nothing is recorded.
   void noteShortcutUsed(ShortcutTip tip) {}
 
-  /// "Shortcut hint: To pin a player, ⌘-Click or Long press".
+  /// "Shortcut hint: To pin a player, Long press".
   void _notePinByMouse({required bool verb}) {
     noteMouseAction(
       ShortcutTip.pin,
       text: 'Shortcut hint: To pin a ${verb ? 'verb' : 'player'}, '
-          '[[$_mod-Click]] or [[Long press]]',
+          '[[Long press]]',
     );
   }
 
@@ -9871,10 +9891,17 @@ class CaptionV2Controller extends ChangeNotifier {
     final prefs = _prefs;
     if (prefs == null) return;
     final favorites = await prefs.getFavoriteVerbs(sport: sport);
-    if (!favorites.remove(verb)) favorites.add(verb);
+    final added = !favorites.remove(verb);
+    if (added) favorites.add(verb);
     await prefs.saveFavoriteVerbs(favorites, sport: sport);
     await _loadVerbCatalog();
     notifyListeners();
+    final label = verbDefinition(verb)?.label ?? verb;
+    showTopToastMessage(
+      added
+          ? 'Added “$label” to Favorites'
+          : 'Removed “$label” from Favorites',
+    );
   }
 
   bool isQuickVerb(String key) => quickVerbKeys.contains(key);
@@ -9953,10 +9980,16 @@ class CaptionV2Controller extends ChangeNotifier {
     if (prefs == null) return;
     final key = playerFavoriteKey(player, isHome: isHome);
     final favorites = await prefs.getFavoritePlayers(sport: sport);
-    if (!favorites.remove(key)) favorites.add(key);
+    final added = !favorites.remove(key);
+    if (added) favorites.add(key);
     await prefs.saveFavoritePlayers(favorites, sport: sport);
     _favoritePlayerKeys = favorites;
     notifyListeners();
+    showTopToastMessage(
+      added
+          ? 'Added ${player.fullName} to Favorites'
+          : 'Removed ${player.fullName} from Favorites',
+    );
   }
 
   Future<void> _loadFavoritePlayers() async {
@@ -10440,6 +10473,7 @@ class CaptionV2Controller extends ChangeNotifier {
     final max = timingMaxInning;
     inning = (inning + delta).clamp(1, max);
     if (delta != 0) {
+      timingPicked = true;
       timingHalf = null;
       _clearManualCaptionUnlessFreeformFrozen();
       preGame = false;
@@ -10449,11 +10483,53 @@ class CaptionV2Controller extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// A period button was tapped: picks it, or clears it when it is the one
+  /// already lit (no time of game in the caption).
+  void pickInning(int value) {
+    final lit = timingPicked &&
+        !preGame &&
+        !postGame &&
+        timingHalf == null &&
+        inning == value.clamp(1, timingMaxInning);
+    if (lit) {
+      _clearPickedTiming();
+    } else {
+      setInning(value);
+    }
+  }
+
+  /// See [pickInning].
+  void pickTimingHalf(String half) {
+    final lit = timingPicked &&
+        !preGame &&
+        !postGame &&
+        timingHalf == half.trim().toUpperCase();
+    if (lit) {
+      _clearPickedTiming();
+    } else {
+      setTimingHalf(half);
+    }
+  }
+
+  void _clearPickedTiming() {
+    _cancelPendingMlbTimestamp();
+    timingPicked = false;
+    _clearManualCaptionUnlessFreeformFrozen();
+    mlbTimestampMatchedPath = null;
+    notifyListeners();
+  }
+
   void setInning(int value) {
     _cancelPendingMlbTimestamp();
     final max = timingMaxInning;
     final next = value.clamp(1, max);
-    if (next == inning && timingHalf == null && !preGame && !postGame) {
+    final wasPicked = timingPicked;
+    timingPicked = true;
+    if (wasPicked &&
+        next == inning &&
+        timingHalf == null &&
+        !preGame &&
+        !postGame) {
       notifyListeners();
       return;
     }
@@ -10472,7 +10548,9 @@ class CaptionV2Controller extends ChangeNotifier {
     final normalized = half.trim().toUpperCase();
     if (normalized != '1H' && normalized != '2H') return;
     timingByQuarter = false;
-    if (timingHalf == normalized && !preGame && !postGame) {
+    final wasPicked = timingPicked;
+    timingPicked = true;
+    if (wasPicked && timingHalf == normalized && !preGame && !postGame) {
       notifyListeners();
       return;
     }
@@ -10690,6 +10768,7 @@ class CaptionV2Controller extends ChangeNotifier {
             return;
           }
           inning = matchedInning;
+          timingPicked = true;
           timingHalf = null;
           preGame = false;
           postGame = false;
@@ -10739,6 +10818,7 @@ class CaptionV2Controller extends ChangeNotifier {
         inningValue >= 1 &&
         inningValue <= timingMaxInning) {
       inning = inningValue;
+      timingPicked = true;
       preGame = false;
       postGame = false;
       manualCaptionOverride = null;
@@ -10759,10 +10839,39 @@ class CaptionV2Controller extends ChangeNotifier {
         // Waiting on H/V — ignore every other edit so the typed # stays put.
         return;
       }
-      searchQuery = q;
-      firebarOptionIndex = 0;
-      notifyListeners();
-      return;
+      if (_firebarOptionKind == FirebarOptionKind.destination) {
+        searchQuery = q;
+        firebarOptionIndex = 0;
+        notifyListeners();
+        return;
+      }
+      // Verb follow-up (home run type, RBI, base, reaction). One key that
+      // names a single choice picks it; Space skips the question; anything
+      // that names no choice closes it and is typed as the next word.
+      if (q.isNotEmpty && q.trim().isEmpty) {
+        searchQuery = '';
+        _clearFirebarOptions();
+        notifyListeners();
+        return;
+      }
+      final typed = _normalizeFirebarText(q);
+      final hits = typed.isEmpty
+          ? firebarOptions
+          : firebarOptions
+              .where((option) =>
+                  _normalizeFirebarText(option.label).startsWith(typed))
+              .toList(growable: false);
+      if (typed.isNotEmpty && hits.length == 1) {
+        chooseFirebarOption(hits.single);
+        return;
+      }
+      if (typed.isEmpty || hits.isNotEmpty) {
+        searchQuery = q;
+        firebarOptionIndex = 0;
+        notifyListeners();
+        return;
+      }
+      _clearFirebarOptions();
     }
 
     if (q.trim().isEmpty) {
@@ -10868,11 +10977,13 @@ class CaptionV2Controller extends ChangeNotifier {
     _adoptFirebarCaptionPlayers();
 
     var added = false;
+    String? addedVerb;
     for (final token in completed) {
       final result = _firebarResultFromMatch(token.resolved!);
       if (_firebarCommitted.any((chip) => chip.key == result.key)) continue;
       _firebarCommitted.add(result);
       added = true;
+      if (token.isVerb) addedVerb = token.resolved!.verbKey;
     }
 
     // Peel completed tokens out of the typing field.
@@ -10895,6 +11006,13 @@ class CaptionV2Controller extends ChangeNotifier {
       }
       firebarMenuIndex = 0;
       _syncCaptionFromFirebarChips();
+      // A verb just became a chip with nothing left to type: ask its
+      // follow-up (home run type, RBI, base, reaction), as a click would.
+      if (addedVerb != null &&
+          nextQuery.isEmpty &&
+          verbDefinition(addedVerb) != null) {
+        _prepareFirebarOptions(addedVerb);
+      }
     }
   }
 
@@ -12256,7 +12374,8 @@ class CaptionV2Controller extends ChangeNotifier {
         FirebarOption('1R', rbi: 1),
         FirebarOption('2R', rbi: 2),
         FirebarOption('3R', rbi: 3),
-        FirebarOption('GS', rbi: 4, verbOverride: 'Grand Slam'),
+        // Four runs on Home Run is worded as a grand slam.
+        FirebarOption('GS', rbi: 4),
       ];
     } else if (_verbNeedsRbi(verb)) {
       firebarOptionPrompt = 'How many RBI?';
@@ -16403,8 +16522,8 @@ class CaptionV2Controller extends ChangeNotifier {
                 modifiers: clicks.modifiers,
                 preGame: preGame,
                 postGame: postGame,
-                inning: inning,
-                timingHalf: timingHalf,
+                inning: timingPicked ? inning : null,
+                timingHalf: pickedTimingHalf,
                 teamPlayersIsHome: clicks.teamPlayersIsHome,
                 teamSubjectKind: clicks.teamSubjectKind,
                 opposingTeamPlayersIsHome: clicks.opposingTeamPlayersIsHome,
@@ -16994,9 +17113,11 @@ class CaptionV2Controller extends ChangeNotifier {
     if (half != null) {
       timingHalf = half;
       inning = half == '1H' ? 1 : 2;
+      timingPicked = true;
     } else if (inningValue != null) {
       inning = inningValue;
       timingHalf = null;
+      timingPicked = true;
     }
     preGame = pre;
     postGame = post;

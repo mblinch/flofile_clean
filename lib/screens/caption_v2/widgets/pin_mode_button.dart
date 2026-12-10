@@ -87,7 +87,7 @@ class _PinModeButtonState extends State<PinModeButton> {
       message: active
           ? 'Cancel pinning'
           : 'Pin a ${widget.noun}: it stays selected on every photo\n'
-              'Shortcut: ⌘-Click or long press a ${widget.noun}',
+              'Shortcut: long press a ${widget.noun}',
       waitDuration: const Duration(milliseconds: 400),
       child: MouseRegion(
         cursor: SystemMouseCursors.click,

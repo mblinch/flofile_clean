@@ -10,6 +10,7 @@ import '../services/billing_models.dart';
 import '../services/billing_service.dart';
 import '../services/device_license_service.dart';
 import '../theme/ff_tokens.dart';
+import '../utils/account_initials.dart';
 import '../utils/open_external_url.dart';
 import 'preferences_shared.dart';
 
@@ -136,6 +137,22 @@ class _AccountBillingPanelState extends State<AccountBillingPanel> {
       _dangerMessage = null;
     });
     try {
+      // Apple accounts: revoke the Sign in with Apple token first (App Store
+      // requirement). Shows the Apple sheet once; cancelling aborts deletion.
+      try {
+        await AuthService.instance.revokeAppleSignInForDeletion();
+      } catch (e) {
+        debugPrint('[AccountBilling] Apple revoke: $e');
+        if (!mounted) return;
+        setState(() {
+          _busy = false;
+          _dangerMessage = AuthService.isUserCanceled(e)
+              ? null
+              : 'Could not confirm your Apple ID, so the account was not '
+                  'deleted. Please try again.';
+        });
+        return;
+      }
       final callable =
           FirebaseFunctions.instance.httpsCallable('deleteMyAccount');
       await callable.call();
@@ -435,6 +452,18 @@ class _AccountBillingPanelState extends State<AccountBillingPanel> {
             ),
           ),
           const SizedBox(width: 12),
+          if (AuthService.instance.isAppleSignInAvailable) ...[
+            PreferencesButton(
+              label: 'Sign in with Apple',
+              onPressed: () async {
+                try {
+                  await AuthService.instance.signInWithApple();
+                } catch (_) {}
+                if (mounted) setState(() {});
+              },
+            ),
+            const SizedBox(width: 8),
+          ],
           PreferencesButton(
             label: 'Sign in with Google',
             onPressed: () async {
@@ -787,19 +816,11 @@ class _AccountBillingPanelState extends State<AccountBillingPanel> {
     return parts.join(' ');
   }
 
-  String _initialsFor(String email) {
-    final source = email.trim();
-    if (source.isEmpty) return 'FF';
-    final local = source.split('@').first.trim();
-    final words = local
-        .split(RegExp(r'[^A-Za-z0-9]+'))
-        .where((part) => part.isNotEmpty)
-        .toList();
-    if (words.length >= 2) {
-      return (words.first[0] + words[1][0]).toUpperCase();
-    }
-    return local.substring(0, local.length >= 2 ? 2 : 1).toUpperCase();
-  }
+  String _initialsFor(String email) => accountInitials(
+        displayName: AuthService.instance.currentUser?.displayName,
+        email: email,
+        fallback: 'FF',
+      );
 
   IconData _platformIcon(DevicePlatformKind kind) {
     switch (kind) {

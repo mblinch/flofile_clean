@@ -7,7 +7,7 @@ import '../theme/ff_tokens.dart';
 import 'flo_boot_splash.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
-/// Full-screen sign-in gate: Google → Firebase Auth.
+/// Full-screen sign-in gate: Apple / Google → Firebase Auth.
 ///
 /// Styled to match Caption V2 (dark FfTokens), not the classic light chrome.
 class SignInScreen extends StatefulWidget {
@@ -23,7 +23,6 @@ class SignInScreen extends StatefulWidget {
 class _SignInScreenState extends State<SignInScreen> {
   bool _busy = false;
   String? _error;
-  bool _googleHovered = false;
 
   @override
   void initState() {
@@ -43,16 +42,26 @@ class _SignInScreenState extends State<SignInScreen> {
     try {
       await action();
     } on GoogleSignInException catch (e) {
-      if (e.code == GoogleSignInExceptionCode.canceled) return;
+      if (AuthService.isUserCanceled(e)) return;
       setState(
           () => _error = _friendlyAuthError(e.description ?? e.toString()));
     } on FirebaseAuthException catch (e) {
-      setState(() => _error = e.message ?? e.code);
+      if (AuthService.isUserCanceled(e)) return;
+      setState(() => _error = _friendlyFirebaseError(e));
     } catch (e) {
+      if (AuthService.isUserCanceled(e)) return;
       setState(() => _error = _friendlyAuthError(e.toString()));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  static String _friendlyFirebaseError(FirebaseAuthException e) {
+    if (e.code == 'account-exists-with-different-credential') {
+      return 'An account with this email already exists. Sign in with the '
+          'method you used before.';
+    }
+    return e.message ?? e.code;
   }
 
   static String _friendlyAuthError(String message) {
@@ -62,7 +71,7 @@ class _SignInScreenState extends State<SignInScreen> {
         lower.contains('errsec')) {
       // FloFile clears stale Keychain items and retries automatically.
       // Never tell users to open Keychain Access.
-      return 'Couldn’t finish Google sign-in. Please try again.';
+      return 'Couldn’t finish sign-in. Please try again.';
     }
     return message;
   }
@@ -72,6 +81,7 @@ class _SignInScreenState extends State<SignInScreen> {
     final t = FfTokens.dark;
     final googleReady = AuthService.instance.isGoogleSignInConfigured;
     final canGoogle = googleReady && !_busy;
+    final appleReady = AuthService.instance.isAppleSignInAvailable;
 
     return Scaffold(
       backgroundColor: t.bg,
@@ -139,7 +149,9 @@ class _SignInScreenState extends State<SignInScreen> {
                           ),
                           const SizedBox(height: 8),
                           Text(
-                            'Use your Google account to continue.',
+                            appleReady
+                                ? 'Use your Apple or Google account to continue.'
+                                : 'Use your Google account to continue.',
                             style: TextStyle(
                               fontFamily: FfTokens.fontFamily,
                               fontSize: 13,
@@ -172,58 +184,28 @@ class _SignInScreenState extends State<SignInScreen> {
                             ),
                             const SizedBox(height: 16),
                           ],
-                          MouseRegion(
-                            cursor: canGoogle
-                                ? SystemMouseCursors.click
-                                : SystemMouseCursors.basic,
-                            onEnter: canGoogle
-                                ? (_) => setState(() => _googleHovered = true)
-                                : null,
-                            onExit: canGoogle
-                                ? (_) => setState(() => _googleHovered = false)
-                                : null,
-                            child: GestureDetector(
-                              onTap: canGoogle
-                                  ? () => _run(
-                                        AuthService.instance.signInWithGoogle,
-                                      )
-                                  : null,
-                              child: AnimatedContainer(
-                                duration: const Duration(milliseconds: 120),
-                                height: 46,
-                                decoration: BoxDecoration(
-                                  color: !canGoogle
-                                      ? t.badgeFill
-                                      : (_googleHovered
-                                          ? t.text.withValues(alpha: 0.92)
-                                          : t.text),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    PhosphorIcon(
-                                      PhosphorIconsRegular.googleLogo,
-                                      size: 26,
-                                      color:
-                                          !canGoogle ? t.textSecondary : t.bg,
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      'Continue with Google',
-                                      style: TextStyle(
-                                        fontFamily: FfTokens.labelFamily,
-                                        fontSize: 14.5,
-                                        fontWeight: FontWeight.w600,
-                                        letterSpacing: -0.2,
-                                        color:
-                                            !canGoogle ? t.textSecondary : t.bg,
+                          if (appleReady) ...[
+                            _ProviderButton(
+                              tokens: t,
+                              icon: PhosphorIconsFill.appleLogo,
+                              label: 'Continue with Apple',
+                              onTap: _busy
+                                  ? null
+                                  : () => _run(
+                                        AuthService.instance.signInWithApple,
                                       ),
-                                    ),
-                                  ],
-                                ),
-                              ),
                             ),
+                            const SizedBox(height: 10),
+                          ],
+                          _ProviderButton(
+                            tokens: t,
+                            icon: PhosphorIconsRegular.googleLogo,
+                            label: 'Continue with Google',
+                            onTap: canGoogle
+                                ? () => _run(
+                                      AuthService.instance.signInWithGoogle,
+                                    )
+                                : null,
                           ),
                           if (!googleReady) ...[
                             const SizedBox(height: 12),
@@ -283,6 +265,73 @@ class _SignInScreenState extends State<SignInScreen> {
                 ),
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Light pill button shared by the sign-in providers so they carry equal
+/// visual weight.
+class _ProviderButton extends StatefulWidget {
+  const _ProviderButton({
+    required this.tokens,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final FfTokens tokens;
+  final IconData icon;
+  final String label;
+
+  /// Null renders the button disabled.
+  final VoidCallback? onTap;
+
+  @override
+  State<_ProviderButton> createState() => _ProviderButtonState();
+}
+
+class _ProviderButtonState extends State<_ProviderButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.tokens;
+    final enabled = widget.onTap != null;
+    final fg = enabled ? t.bg : t.textSecondary;
+    return MouseRegion(
+      cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          height: 46,
+          decoration: BoxDecoration(
+            color: !enabled
+                ? t.badgeFill
+                : (_hovered ? t.text.withValues(alpha: 0.92) : t.text),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              PhosphorIcon(widget.icon, size: 26, color: fg),
+              const SizedBox(width: 4),
+              Text(
+                widget.label,
+                style: TextStyle(
+                  fontFamily: FfTokens.labelFamily,
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -0.2,
+                  color: fg,
+                ),
+              ),
+            ],
           ),
         ),
       ),

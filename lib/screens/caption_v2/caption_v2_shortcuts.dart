@@ -25,10 +25,6 @@ class TransmitIntent extends Intent {
   const TransmitIntent();
 }
 
-class ApplyLastComboIntent extends Intent {
-  const ApplyLastComboIntent();
-}
-
 class SearchHitIntent extends Intent {
   const SearchHitIntent(this.digit);
 
@@ -51,19 +47,6 @@ class FocusVerbsIntent extends Intent {
   const FocusVerbsIntent();
 }
 
-class ShiftNumberIntent extends Intent {
-  const ShiftNumberIntent(this.number);
-
-  final int number;
-}
-
-class JerseyDigitIntent extends Intent {
-  const JerseyDigitIntent(this.digit, {required this.isHome});
-
-  final int digit;
-  final bool isHome;
-}
-
 /// What [CaptionV2Screen]'s hardware save handler should do for one key-down.
 enum CaptionV2SaveChord { none, save, savePrevious, transmit, burst }
 
@@ -72,9 +55,8 @@ enum CaptionV2SaveChord { none, save, savePrevious, transmit, burst }
 /// ⌘Enter / Ctrl+Enter is the primary save (& next). ⌘S / Ctrl+S and
 /// Shift+Enter stay as aliases (Shift may still be down on ⌘S after a
 /// range select). FTP is ⌘⇧Enter / Ctrl⇧Enter for keyboard work, and
-/// ⌘E / Ctrl+E (left hand, so the right can stay on the mouse); ⌘U /
-/// Ctrl+U stays as an alias. Save & previous has no chord (buttons and
-/// the File menu). ⌘B / Ctrl+B saves the current caption to the forward
+/// ⌘E / Ctrl+E (left hand, so the right can stay on the mouse). Save &
+/// previous has no chord (buttons and the File menu). ⌘B / Ctrl+B saves the current caption to the forward
 /// burst. Plain Enter is not a save chord, so Firebar can apply the
 /// shorthand line.
 CaptionV2SaveChord captionV2SaveChord({
@@ -89,7 +71,6 @@ CaptionV2SaveChord captionV2SaveChord({
       key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter;
   final isS = key == LogicalKeyboardKey.keyS;
   final isB = key == LogicalKeyboardKey.keyB;
-  final isU = key == LogicalKeyboardKey.keyU;
   final isE = key == LogicalKeyboardKey.keyE;
   final metaOrControl = meta || control;
 
@@ -110,8 +91,8 @@ CaptionV2SaveChord captionV2SaveChord({
   if (isS && metaOrControl && !alt) {
     return CaptionV2SaveChord.save;
   }
-  // ⌘E / ⌘U (Ctrl) → FTP / upload (or save when FTP mode is off).
-  if ((isE || isU) && metaOrControl && !alt && !shift) {
+  // ⌘E / Ctrl+E → FTP / upload (or save when FTP mode is off).
+  if (isE && metaOrControl && !alt && !shift) {
     return ftpMode ? CaptionV2SaveChord.transmit : CaptionV2SaveChord.save;
   }
   // ⌘B / Ctrl+B → Save to Burst (when a multi-frame burst is available).
@@ -166,7 +147,7 @@ Map<ShortcutActivator, Intent> buildCaptionV2Shortcuts() {
         const OpenSearchIntent(),
     const SingleActivator(LogicalKeyboardKey.keyK, control: true):
         const OpenSearchIntent(),
-    // ⌘↵ / ⌘S / Shift+Enter (save), ⌘⇧↵ / ⌘E / ⌘U (FTP) are
+    // ⌘↵ / ⌘S / Shift+Enter (save), ⌘⇧↵ / ⌘E (FTP) are
     // handled by CaptionV2Screen's hardware key handler so they still work
     // when focus is outside the Shortcuts tree.
     const SingleActivator(
@@ -181,8 +162,6 @@ Map<ShortcutActivator, Intent> buildCaptionV2Shortcuts() {
     ): const PastePreviousIntent(),
     const SingleActivator(LogicalKeyboardKey.keyF, shift: true):
         const TransmitIntent(),
-    const SingleActivator(LogicalKeyboardKey.enter):
-        const ApplyLastComboIntent(),
     const SingleActivator(LogicalKeyboardKey.arrowLeft):
         const NavigateFrameIntent(-1),
     const SingleActivator(LogicalKeyboardKey.arrowUp):
@@ -198,27 +177,10 @@ Map<ShortcutActivator, Intent> buildCaptionV2Shortcuts() {
     const SingleActivator(LogicalKeyboardKey.escape): const CloseSearchIntent(),
   };
 
-  for (var digit = 0; digit <= 9; digit++) {
-    final key = _digitKeys[digit];
-    final numpadKey = _numpadDigitKeys[digit];
-    if (digit > 0) {
-      shortcuts[SingleActivator(key)] = SearchHitIntent(digit);
-      shortcuts[SingleActivator(numpadKey)] = SearchHitIntent(digit);
-    }
-    final assignedNumber = digit == 0 ? 10 : digit;
-    shortcuts[SingleActivator(key, shift: true)] =
-        ShiftNumberIntent(assignedNumber);
-    shortcuts[SingleActivator(numpadKey, shift: true)] =
-        ShiftNumberIntent(assignedNumber);
-
-    for (final digitKey in [key, numpadKey]) {
-      shortcuts[SingleActivator(digitKey, control: true)] =
-          JerseyDigitIntent(digit, isHome: true);
-      shortcuts[SingleActivator(digitKey, meta: true)] =
-          JerseyDigitIntent(digit, isHome: false);
-      shortcuts[SingleActivator(digitKey, alt: true)] =
-          JerseyDigitIntent(digit, isHome: false);
-    }
+  for (var digit = 1; digit <= 9; digit++) {
+    shortcuts[SingleActivator(_digitKeys[digit])] = SearchHitIntent(digit);
+    shortcuts[SingleActivator(_numpadDigitKeys[digit])] =
+        SearchHitIntent(digit);
   }
   return shortcuts;
 }

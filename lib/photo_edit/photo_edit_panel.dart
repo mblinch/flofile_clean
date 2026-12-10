@@ -9,6 +9,7 @@ import '../screens/caption_v2/data/caption_v2_controller.dart';
 import '../screens/caption_v2/widgets/mobile_photo_filmstrip.dart';
 import '../screens/caption_v2/widgets/photo_preview_bar.dart';
 import '../theme/ff_tokens.dart';
+import '../widgets/ff_menu.dart';
 import '../widgets/oriented_file_preview.dart';
 import 'photo_adjust_config.dart';
 import 'photo_crop.dart';
@@ -1324,44 +1325,25 @@ Future<void> _showBackdropMenu(
   PhotoEditSession session,
   Offset globalPosition,
 ) async {
-  final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
-  final overlaySize = overlay?.size ?? MediaQuery.sizeOf(context);
-  final selected = await showMenu<PhotoEditBackdrop>(
+  final selected = await showFfPopover<PhotoEditBackdrop>(
     context: context,
-    position: RelativeRect.fromLTRB(
-      globalPosition.dx,
-      globalPosition.dy,
-      overlaySize.width - globalPosition.dx,
-      overlaySize.height - globalPosition.dy,
-    ),
-    color: const Color(0xFF1A1E24),
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-    // Drop the default ~112px menu min width — just the swatch row.
-    constraints: const BoxConstraints(),
-    items: [
-      PopupMenuItem<PhotoEditBackdrop>(
-        enabled: false,
-        height: 0,
-        padding: EdgeInsets.zero,
-        child: Padding(
-          padding: const EdgeInsets.all(8),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (var i = 0; i < PhotoEditBackdrop.values.length; i++) ...[
-                if (i > 0) const SizedBox(width: 6),
-                _BackdropSwatch(
-                  option: PhotoEditBackdrop.values[i],
-                  selected: session.backdrop == PhotoEditBackdrop.values[i],
-                  onTap: () =>
-                      Navigator.of(context).pop(PhotoEditBackdrop.values[i]),
-                ),
-              ],
-            ],
-          ),
-        ),
+    globalPosition: globalPosition,
+    builder: (context, close) => Padding(
+      padding: const EdgeInsets.all(8),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < PhotoEditBackdrop.values.length; i++) ...[
+            if (i > 0) const SizedBox(width: 6),
+            _BackdropSwatch(
+              option: PhotoEditBackdrop.values[i],
+              selected: session.backdrop == PhotoEditBackdrop.values[i],
+              onTap: () => close(PhotoEditBackdrop.values[i]),
+            ),
+          ],
+        ],
       ),
-    ],
+    ),
   );
   if (selected == null) return;
   session.setBackdrop(selected);

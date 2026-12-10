@@ -342,6 +342,11 @@ class PreferencesService {
   static const String _keyDesktopCaptionLayoutMode =
       'desktop_caption_layout_mode';
 
+  /// Mode the user pinned with "Use as Default" — wins over the last-used
+  /// mode at launch.
+  static const String _keyDesktopDefaultLayoutMode =
+      'desktop_default_layout_mode';
+
   /// Auto-switch the desktop session into Big Picture while the phone remote is connected.
   static const String _keyBigPictureOnRemoteConnect =
       'big_picture_on_remote_connect';
@@ -361,6 +366,7 @@ class PreferencesService {
   static const String _keyBackgroundStyle = 'background_style';
   static const String _keyThemeMode = 'theme_mode';
   static const String _keyLightLoader = 'light_loader';
+  static const String _keyCaptionTypewriter = 'caption_typewriter';
 
   /// Beta default on: send crash / error reports (Sentry). Never includes captions or paths.
   static const String _keySendCrashReports = 'send_crash_reports';
@@ -531,6 +537,8 @@ class PreferencesService {
         FfThemeMode.fromName(_prefs!.getString(_keyThemeMode));
     ffLightLoader.value =
         FfLightLoader.fromName(_prefs!.getString(_keyLightLoader));
+    ffCaptionTypewriter.value =
+        _prefs!.getBool(_keyCaptionTypewriter) ?? true;
     return _instance!;
   }
 
@@ -711,6 +719,23 @@ class PreferencesService {
     await prefs.setString(_keyDesktopCaptionLayoutMode, mode.trim());
     // Not an application mode: only read at launch. Bumping the revision
     // here made every Mode switch reload all modes and rebuild the screen.
+    _afterLocalPreferencesChanged();
+  }
+
+  /// Pinned default mode, or null when none is set.
+  Future<String?> getDesktopDefaultLayoutMode() async {
+    final prefs = await _getPrefs();
+    final v = prefs.getString(_keyDesktopDefaultLayoutMode)?.trim();
+    return v == null || v.isEmpty ? null : v;
+  }
+
+  Future<void> saveDesktopDefaultLayoutMode(String? mode) async {
+    final prefs = await _getPrefs();
+    if (mode == null || mode.trim().isEmpty) {
+      await prefs.remove(_keyDesktopDefaultLayoutMode);
+    } else {
+      await prefs.setString(_keyDesktopDefaultLayoutMode, mode.trim());
+    }
     _afterLocalPreferencesChanged();
   }
 
@@ -1027,6 +1052,17 @@ class PreferencesService {
     final prefs = await _getPrefs();
     await prefs.setString(_keyLightLoader, loader.name);
     ffLightLoader.value = loader;
+    _afterLocalPreferencesChanged();
+  }
+
+  /// Appearance: new caption text types in letter by letter.
+  Future<bool> getCaptionTypewriter() async =>
+      (await _getPrefs()).getBool(_keyCaptionTypewriter) ?? true;
+
+  Future<void> saveCaptionTypewriter(bool on) async {
+    final prefs = await _getPrefs();
+    await prefs.setBool(_keyCaptionTypewriter, on);
+    ffCaptionTypewriter.value = on;
     _afterLocalPreferencesChanged();
   }
 
@@ -3593,6 +3629,7 @@ class PreferencesService {
       'hideFirebar': await getHideFirebar(),
       'backgroundStyle': (await getBackgroundStyle()).name,
       'themeMode': (await getThemeMode()).name,
+      'captionTypewriter': await getCaptionTypewriter(),
       'sendCrashReports': await getSendCrashReports(),
       'shareUsageStats': await getShareUsageStats(),
       'jerseyOcrEnabled': await getJerseyOcrEnabled(),

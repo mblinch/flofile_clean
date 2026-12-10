@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:async';
 
 import 'package:flutter/gestures.dart';
@@ -14,7 +15,9 @@ import '../../../services/admin_service.dart';
 import '../../../services/mlb_api_service.dart';
 import '../../../services/preferences_service.dart';
 import '../../../services/share_session_photos.dart';
+import '../../../theme/ff_backdrop.dart';
 import '../../../theme/ff_glass_sheen.dart';
+import '../../../theme/ff_panel.dart';
 import '../../../theme/ff_tokens.dart';
 import '../../../utils/camera_ingest_bridge.dart';
 import '../../../utils/oriented_image_bytes.dart';
@@ -26,7 +29,10 @@ import '../data/caption_history.dart';
 import '../data/caption_v2_controller.dart';
 import '../data/effective_verb_catalog.dart';
 import '../data/staff_line.dart';
+import '../widgets/caption_strip.dart'
+    show GameTimePicker, TimingCheck, captionTypedRange;
 import '../widgets/frame_status_dot.dart';
+import '../widgets/transmit_dock.dart' show CaptionDock, FtpInfoSummary;
 import '../widgets/ftp_history_dialog.dart';
 import 'mobile_bluetooth_remote.dart';
 import 'mobile_card_ingest_page.dart';
@@ -44,11 +50,11 @@ const _rosterChip = Color(0xFF242B32);
 
 /// Coaching-staff chips: player chip, a tad lighter.
 const _coachChip = Color(0xFF2A3139);
-const _rosterCardBg = Color(0xFF0C0F12);
+const _rosterCardBg = Color(0x990B1420);
 const _cardRadius = 14.0;
 
 /// Slate for the bars above and below the photo (header + tool bar).
-const _photoBarBg = Color(0xFF181E24);
+const _photoBarBg = Color(0x99121C2A);
 
 class MobileCaptionWorkspace extends StatelessWidget {
   const MobileCaptionWorkspace({
@@ -107,32 +113,37 @@ class MobileCaptionWorkspace extends StatelessWidget {
     return AnimatedBuilder(
       animation: Listenable.merge([controller, editSession]),
       builder: (context, _) {
-        return ColoredBox(
-          color: FfTokens.nocturneDeep,
-          child: _MobileLayoutBody(
-            controller: controller,
-            editSession: editSession,
-            pageController: pageController,
-            onPageChanged: onPageChanged,
-            onSettings: onSettings,
-            onEditPhoto: onEditPhoto,
-            onViewIptc: onViewIptc,
-            onOpenPhoto: onOpenPhoto,
-            onSavePrevious: onSavePrevious,
-            onCopy: onCopy,
-            onPaste: onPaste,
-            onPasteLast: onPasteLast,
-            onSaveNext: onSaveNext,
-            onFtp: showFtp ? onFtp : null,
-            captionHistory: captionHistory,
-            onCaptionHistorySelect: onCaptionHistorySelect,
-            onEditRosters: onEditRosters,
-            onEditVerbs: onEditVerbs,
-            onOpenPhotos: onOpenPhotos,
-            onNewSession: onNewSession,
-            onGameInfo: onGameInfo,
-            ftpLabel: ftpLabel,
-          ),
+        // The app's backdrop: near black with colour washing in from the
+        // corners; the glass cards blur it.
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            const Positioned.fill(child: FfBackdrop()),
+            _MobileLayoutBody(
+              controller: controller,
+              editSession: editSession,
+              pageController: pageController,
+              onPageChanged: onPageChanged,
+              onSettings: onSettings,
+              onEditPhoto: onEditPhoto,
+              onViewIptc: onViewIptc,
+              onOpenPhoto: onOpenPhoto,
+              onSavePrevious: onSavePrevious,
+              onCopy: onCopy,
+              onPaste: onPaste,
+              onPasteLast: onPasteLast,
+              onSaveNext: onSaveNext,
+              onFtp: showFtp ? onFtp : null,
+              captionHistory: captionHistory,
+              onCaptionHistorySelect: onCaptionHistorySelect,
+              onEditRosters: onEditRosters,
+              onEditVerbs: onEditVerbs,
+              onOpenPhotos: onOpenPhotos,
+              onNewSession: onNewSession,
+              onGameInfo: onGameInfo,
+              ftpLabel: ftpLabel,
+            ),
+          ],
         );
       },
     );
@@ -291,18 +302,54 @@ class _MobileLayoutBodyState extends State<_MobileLayoutBody> {
             onNeedsMoreRoom: _requestMoreRoom,
           ),
         ),
-        SafeArea(
-          top: false,
-          child: MobileDockBar(
-            onSavePrevious: widget.onSavePrevious,
-            onCopy: widget.onCopy,
-            onPaste: widget.onPaste,
-            onPasteLast: widget.onPasteLast,
-            captionHistory: widget.captionHistory,
-            onCaptionHistorySelect: widget.onCaptionHistorySelect,
-            onSaveNext: widget.onSaveNext,
-            onFtp: widget.onFtp,
-            ftpLabel: widget.ftpLabel,
+        // Same dock as the desktop Info layout, sitting just above the home
+        // bar rather than a full safe-area inset away from it.
+        Padding(
+          padding: EdgeInsets.only(
+            bottom: math.max(
+              6.0,
+              MediaQuery.viewPaddingOf(context).bottom - 16,
+            ),
+          ),
+          child: ListenableBuilder(
+            listenable: c,
+            builder: (context, _) => Padding(
+              padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
+              child: CaptionDock(
+                oneRow: true,
+                onSavePrevious: widget.onSavePrevious,
+                onSaveNext: widget.onSaveNext,
+                onCopy: widget.onCopy,
+                onPaste: widget.onPaste,
+                onPasteLast: widget.onPasteLast,
+                captionHistory: widget.captionHistory,
+                onCaptionHistorySelect: widget.onCaptionHistorySelect,
+                showTransmit: widget.onFtp != null,
+                transmitLabel: widget.ftpLabel,
+                onTransmit: widget.onFtp,
+                onFtpHistory: () => showFtpHistoryDialog(context, c),
+                ftpInfo: widget.onFtp == null
+                    ? null
+                    : FtpInfoSummary(
+                        profile: c.ftpProfileName ?? '',
+                        sent: c.sentCount,
+                        toSend: c.savedNotSentCount,
+                        failed: c.ftpUnresolvedFailedPaths.length,
+                        onTap: () => showFtpHistoryDialog(context, c),
+                        justSentCount: c.ftpJustSentCount,
+                        justSentAt: c.ftpJustSentAt,
+                        justSentPath: c.ftpJustSentPath,
+                        justSentElapsed: c.ftpJustSentElapsed,
+                      ),
+                ftpActive: c.transmitting,
+                ftpProgress: c.transmitProgress,
+                ftpBatchIndex: c.ftpBatchIndex,
+                ftpBatchTotal: c.ftpBatchTotal,
+                ftpStopping: c.ftpStopping,
+                ftpThumbPath: c.ftpPreviewPath,
+                onFtpCancel: c.transmitting ? c.cancelFtp : null,
+              ),
+            ),
           ),
         ),
       ],
@@ -335,19 +382,19 @@ class MobileCaptionHeader extends StatelessWidget {
     // the photo card below supplies the bottom corners.
     return MobileSafeHeader(
       height: MobileDesign.dockH + 12,
-      background: FfTokens.nocturneDeep,
-      statusBarBackground: FfTokens.nocturneDeep,
-      topInsetSlack: 4,
+      // Tuck the top bar right up under the Dynamic Island.
+      topInsetSlack: 12,
       child: Container(
-        margin: const EdgeInsets.fromLTRB(4, 6, 4, 0),
+        margin: const EdgeInsets.fromLTRB(4, 2, 4, 0),
         padding: const EdgeInsets.fromLTRB(4, 0, 2, 0),
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
-          color: _photoBarBg,
+          // Navy glass with Info's blue bar wash on top.
+          color: Color.alphaBlend(FfTokens.glassBar, _photoBarBg),
           borderRadius: const BorderRadius.vertical(
             top: Radius.circular(_cardRadius),
           ),
-          border: Border.all(color: _hairline),
+          border: Border.all(color: FfTokens.glassLine),
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
@@ -1269,7 +1316,7 @@ class _MobilePhotoCaptionSectionState extends State<MobilePhotoCaptionSection> {
             borderRadius: const BorderRadius.vertical(
               bottom: Radius.circular(_cardRadius),
             ),
-            border: Border.all(color: _hairline),
+            border: Border.all(color: FfTokens.glassLine),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1289,13 +1336,20 @@ class _MobilePhotoCaptionSectionState extends State<MobilePhotoCaptionSection> {
                 onViewThumbs: widget.onViewThumbs,
                 onViewNew: widget.onViewNew,
               ),
-              _PhotoToolBar(
-                info: timeLabel,
-                current: current,
-                total: total,
-                enabled: c.currentPath != null,
-                onIptc: widget.onViewIptc,
-                onEdit: widget.onEdit,
+              // Same glass bar as the caption panel's header (Info).
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: FfTokens.glassBar,
+                  border: Border(top: BorderSide(color: FfTokens.glassLine)),
+                ),
+                child: _PhotoToolBar(
+                  info: timeLabel,
+                  current: current,
+                  total: total,
+                  enabled: c.currentPath != null,
+                  onIptc: widget.onViewIptc,
+                  onEdit: widget.onEdit,
+                ),
               ),
             ],
           ),
@@ -1313,7 +1367,6 @@ class _MobilePhotoCaptionSectionState extends State<MobilePhotoCaptionSection> {
                 expanded: widget.captionExpanded,
                 onToggleExpand: widget.onToggleCaptionExpand,
                 onFreeformSnack: _showFreeformSnack,
-                footer: MobilePeriodRow(controller: c),
               ),
             ),
           ],
@@ -1862,14 +1915,10 @@ class MobileCaptionContent extends StatelessWidget {
     final ff = controller.freeformMode;
 
     // Headerless card: caption text with a Freeform pencil in the corner,
-    // period strip as the footer.
-    return Container(
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: MobileDesign.panel,
-        borderRadius: BorderRadius.circular(_cardRadius),
-        border: Border.all(color: _hairline),
-      ),
+    // period strip as the footer. Frosted glass, as in the app.
+    return FfPanel(
+      color: ffAdapt(const Color(0xFF13171A)),
+      radius: _cardRadius,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
@@ -1895,11 +1944,15 @@ class MobileCaptionContent extends StatelessWidget {
                       ),
                       const SizedBox(height: 3),
                     ],
-                    _MobileCaptionText(
+                    _TypingCaption(
                       controller: controller,
-                      maxLines: maxLines,
-                      expanded: expanded,
-                      onToggleExpand: onToggleExpand,
+                      builder: (typing) => _MobileCaptionText(
+                        controller: controller,
+                        maxLines: maxLines,
+                        expanded: expanded,
+                        onToggleExpand: onToggleExpand,
+                        typing: typing,
+                      ),
                     ),
                     if (edited) ...[
                       const SizedBox(height: 4),
@@ -1964,13 +2017,136 @@ class MobileCaptionContent extends StatelessWidget {
   }
 }
 
+typedef _CaptionTyping = ({int start, int end, double at});
+
+/// Letters in [t.start, t.end) appear one by one: those before [t.at] are
+/// shown, the newest few fade in, the rest are still hidden.
+TextSpan _typeIn(TextSpan root, _CaptionTyping t) {
+  const fade = 3.0;
+  var offset = 0;
+  InlineSpan walk(InlineSpan span, TextStyle? inherited) {
+    if (span is! TextSpan) return span;
+    final style = inherited?.merge(span.style) ?? span.style;
+    final out = <InlineSpan>[];
+    final text = span.text ?? '';
+    if (text.isNotEmpty) {
+      final from = offset;
+      offset += text.length;
+      final lo = (t.start - from).clamp(0, text.length);
+      final hi = (t.end - from).clamp(0, text.length);
+      if (lo >= hi) {
+        out.add(TextSpan(text: text, style: style));
+      } else {
+        if (lo > 0)
+          out.add(TextSpan(text: text.substring(0, lo), style: style));
+        final base = style?.color ?? MobileDesign.text;
+        for (var i = lo; i < hi; i++) {
+          final a = ((t.at - (from + i)) / fade).clamp(0.0, 1.0);
+          out.add(TextSpan(
+            text: text[i],
+            style: (style ?? const TextStyle()).copyWith(
+              color: base.withValues(alpha: base.a * a),
+            ),
+          ));
+        }
+        if (hi < text.length) {
+          out.add(TextSpan(text: text.substring(hi), style: style));
+        }
+      }
+    }
+    for (final child in span.children ?? const <InlineSpan>[]) {
+      out.add(walk(child, style));
+    }
+    return TextSpan(children: out);
+  }
+
+  return walk(root, null) as TextSpan;
+}
+
+/// Phone typewriter, as in the app: when a pick adds words to the same
+/// photo's caption, they type in letter by letter (~26 ms each).
+class _TypingCaption extends StatefulWidget {
+  const _TypingCaption({required this.controller, required this.builder});
+
+  final CaptionV2Controller controller;
+  final Widget Function(_CaptionTyping? typing) builder;
+
+  @override
+  State<_TypingCaption> createState() => _TypingCaptionState();
+}
+
+class _TypingCaptionState extends State<_TypingCaption>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _anim = AnimationController(vsync: this)
+    ..addStatusListener((s) {
+      if (s == AnimationStatus.completed && mounted) {
+        setState(() => _range = null);
+      }
+    });
+  String? _last;
+  String? _lastPath;
+  ({int start, int end})? _range;
+
+  void _track() {
+    final text = widget.controller.displayedCaption.trim();
+    final path = widget.controller.currentPath;
+    if (_last != null && text != _last) {
+      // A caption already in the photo just appears; only picks type in.
+      final range =
+          path == _lastPath && !widget.controller.showsFileCaption
+              ? captionTypedRange(_last!, text)
+              : null;
+      _range = range;
+      if (range != null) {
+        final ms = ((range.end - range.start) * 26).clamp(180, 1000);
+        _anim
+          ..duration = Duration(milliseconds: ms)
+          ..forward(from: 0);
+      } else {
+        _anim.stop();
+      }
+    }
+    _last = text;
+    _lastPath = path;
+  }
+
+  @override
+  void dispose() {
+    _anim.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _track();
+    if (_range == null) return widget.builder(null);
+    return AnimatedBuilder(
+      animation: _anim,
+      builder: (context, _) {
+        final r = _range;
+        if (r == null) return widget.builder(null);
+        final p = Curves.easeInOutSine.transform(_anim.value);
+        return widget.builder((
+          start: r.start,
+          end: r.end,
+          at: r.start + (r.end - r.start + 3) * p,
+        ));
+      },
+    );
+  }
+}
+
 class _MobileCaptionText extends StatelessWidget {
   const _MobileCaptionText({
     required this.controller,
     required this.maxLines,
     required this.expanded,
     this.onToggleExpand,
+    this.typing,
   });
+
+  /// Typewriter state for words a pick just added (see [_TypingCaption]).
+  final _CaptionTyping? typing;
 
   final CaptionV2Controller controller;
   final int maxLines;
@@ -2088,13 +2264,11 @@ class _MobileCaptionText extends StatelessWidget {
       return Text.rich(
         TextSpan(
           style: muted,
+          // No player yet: the slot is simply left out.
           children: [
-            if (parts.isNotEmpty) TextSpan(text: parts.first),
-            const WidgetSpan(
-              alignment: PlaceholderAlignment.middle,
-              child: _PlayerPlaceholderChip(),
+            TextSpan(
+              text: parts.join(' ').replaceAll(RegExp(r' {2,}'), ' ').trim(),
             ),
-            if (parts.length > 1) TextSpan(text: parts.sublist(1).join()),
           ],
         ),
       );
@@ -2137,7 +2311,10 @@ class _MobileCaptionText extends StatelessWidget {
     }
 
     final body = controller.buildCaptionBody().trim();
-    final span = _buildCaptionSpan(controller, caption);
+    final typed = typing;
+    final span = typed == null
+        ? _buildCaptionSpan(controller, caption)
+        : _typeIn(_buildCaptionSpan(controller, caption), typed);
     final baseStyle = MobileDesign.textStyle(
       size: _styleSize,
       height: _styleHeight,
@@ -2224,33 +2401,6 @@ class _MobileCaptionText extends StatelessWidget {
           ],
         );
       },
-    );
-  }
-}
-
-class _PlayerPlaceholderChip extends StatelessWidget {
-  const _PlayerPlaceholderChip();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 16,
-      padding: const EdgeInsets.symmetric(horizontal: 6),
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: MobileDesign.accentSoft,
-        borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: MobileDesign.accentEdge),
-      ),
-      child: Text(
-        'Player',
-        style: MobileDesign.textStyle(
-          size: 11,
-          weight: FontWeight.w600,
-          color: const Color(0xFF9FC3D8),
-          height: 1,
-        ),
-      ),
     );
   }
 }
@@ -2367,6 +2517,47 @@ String _personalityLabel(CaptionV2Controller c) {
   return '';
 }
 
+/// The Info layout's game-time picker for the phone: Pre-game / Game /
+/// Post-game tabs, the periods under Game, and the timing check.
+Widget mobileGameTimePicker(CaptionV2Controller c) {
+  TimingCheck? check;
+  final path = c.currentPath;
+  if (path != null) {
+    final expected = c.timingOrderConflicts()[path];
+    final said = c.photoTimingTag(path);
+    if (expected != null && said != null) {
+      check = TimingCheck(
+        said: said,
+        expected: expected,
+        saidWords: c.timingTagWords(said),
+        expectedWords: c.timingTagWords(expected),
+        onFix: () => c.applyTimingTag(expected),
+      );
+    }
+  }
+  final halves = c.supportsTimingHalves;
+  return GameTimePicker(
+    inning: c.pickedInning,
+    regulationCount: c.timingRegulationCount,
+    maxInning: c.timingMaxInning,
+    extraLabel: c.timingExtraLabel,
+    segmentPrefix: halves ? 'Q' : null,
+    selectedHalf: c.pickedTimingHalf,
+    quarterMode: c.timingByQuarter,
+    onQuarterModeChanged: halves ? c.setTimingByQuarter : null,
+    onHalfSelected: halves ? c.pickTimingHalf : null,
+    onInningSelected: c.pickInning,
+    preSelected: c.preGame,
+    postSelected: c.postGame,
+    onPreTap: () => c.setPre(!c.preGame),
+    onPostTap: () => c.setPost(!c.postGame),
+    timingCheck: check,
+    // Phone: one compact row, so the roster keeps its room.
+    compactRow: true,
+    unitLabel: c.timingTrackLabel == 'HALF' ? 'Half' : c.timingUnitTitle,
+  );
+}
+
 class MobilePeriodRow extends StatelessWidget {
   const MobilePeriodRow({super.key, required this.controller});
 
@@ -2389,15 +2580,15 @@ class MobilePeriodRow extends StatelessWidget {
           label: '1H',
           selected: !controller.preGame &&
               !controller.postGame &&
-              controller.timingHalf == '1H',
-          onTap: () => controller.setTimingHalf('1H'),
+              controller.pickedTimingHalf == '1H',
+          onTap: () => controller.pickTimingHalf('1H'),
         ),
         _PeriodChip(
           label: '2H',
           selected: !controller.preGame &&
               !controller.postGame &&
-              controller.timingHalf == '2H',
-          onTap: () => controller.setTimingHalf('2H'),
+              controller.pickedTimingHalf == '2H',
+          onTap: () => controller.pickTimingHalf('2H'),
         ),
       ] else ...[
         for (var i = 1; i <= reg; i++)
@@ -2406,10 +2597,10 @@ class MobilePeriodRow extends StatelessWidget {
             selected: !controller.preGame &&
                 !controller.postGame &&
                 controller.timingHalf == null &&
-                controller.inning == i,
+                controller.pickedInning == i,
             onTap: () {
               controller.activateInning();
-              controller.setInning(i);
+              controller.pickInning(i);
             },
           ),
       ],
@@ -2418,10 +2609,10 @@ class MobilePeriodRow extends StatelessWidget {
         selected: !controller.preGame &&
             !controller.postGame &&
             controller.timingHalf == null &&
-            controller.inning > reg,
+            controller.pickedInning > reg,
         onTap: () {
           controller.activateInning();
-          controller.setInning(reg + 1);
+          controller.pickInning(reg + 1);
         },
       ),
       _PeriodChip(
@@ -2681,96 +2872,105 @@ class _MobileSwipeBodyState extends State<MobileSwipeBody> {
     ];
 
     // Near-black roster card like the remote: tab bar on top, pages below.
-    return Container(
-      margin: const EdgeInsets.fromLTRB(4, 6, 4, 4),
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: _rosterCardBg,
-        borderRadius: BorderRadius.circular(_cardRadius),
-        border: Border.all(color: _hairline),
-      ),
-      child: Column(
-        children: [
-          Container(
-            height: 38,
-            padding: const EdgeInsets.symmetric(horizontal: 1),
-            decoration: const BoxDecoration(
-              color: _barWash,
-              border: Border(bottom: BorderSide(color: _hairline)),
-            ),
-            child: Row(
-              children: [
-                for (var i = 0; i < tabs.length; i++) ...[
-                  if (i > 0) const SizedBox(width: 2),
-                  Expanded(
-                    child: _SegmentTab(
-                      label: tabs[i].label,
-                      icon: tabs[i].icon,
-                      badge: tabs[i].badge,
-                      dot: tabs[i].dot,
-                      selected: focus == i,
-                      onTap: () => _go(i),
-                      favesOn: _favesOnly.contains(i),
-                      onToggleFaves: () => setState(() {
-                        if (!_favesOnly.remove(i)) _favesOnly.add(i);
-                      }),
-                      // Away (right) tab mirrors: ★ after the name.
-                      starOnRight: i == 2,
-                      editTooltip: i == 1 ? 'Edit verbs' : 'Edit roster',
-                      onEdit:
-                          i == 1 ? widget.onEditVerbs : widget.onEditRosters,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          Expanded(
-            child: MediaQuery(
-              data: MediaQuery.of(context).copyWith(
-                gestureSettings: DeviceGestureSettings(
-                  touchSlop:
-                      (MediaQuery.maybeGestureSettingsOf(context)?.touchSlop ??
-                              kTouchSlop) +
-                          8,
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 6, 4, 4),
+      child: FfPanel(
+        color: ffAdapt(const Color(0xFF13171A)),
+        radius: _cardRadius,
+        child: Column(
+          children: [
+            Container(
+              height: 38,
+              padding: const EdgeInsets.symmetric(horizontal: 1),
+              // Info's glass bar: a cool blue-white wash over the panel.
+              decoration: BoxDecoration(
+                color: FfTokens.glassBar,
+                border: Border(
+                  bottom: BorderSide(color: FfTokens.glassLine),
                 ),
               ),
-              child: ScrollConfiguration(
-                behavior: const MobileDragScrollBehavior(),
-                child: PageView(
-                  controller: widget.pageController,
-                  onPageChanged: (i) {
-                    if (_scrollLock < 0) {
-                      setState(() => _tabProgress = i.toDouble());
-                    }
-                    widget.onPageChanged(i);
-                  },
-                  children: [
-                    MobilePlayerPane(
-                      controller: c,
-                      isHome: true,
-                      favouritesOnly: _favesOnly.contains(0),
-                      onNeedsMoreRoom: widget.onNeedsMoreRoom,
+              child: Row(
+                children: [
+                  for (var i = 0; i < tabs.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 2),
+                    Expanded(
+                      child: _SegmentTab(
+                        label: tabs[i].label,
+                        icon: tabs[i].icon,
+                        badge: tabs[i].badge,
+                        dot: tabs[i].dot,
+                        selected: focus == i,
+                        onTap: () => _go(i),
+                        favesOn: _favesOnly.contains(i),
+                        onToggleFaves: () => setState(() {
+                          if (!_favesOnly.remove(i)) _favesOnly.add(i);
+                        }),
+                        // Away (right) tab mirrors: ★ after the name.
+                        starOnRight: i == 2,
+                        editTooltip: i == 1 ? 'Edit verbs' : 'Edit roster',
+                        onEdit:
+                            i == 1 ? widget.onEditVerbs : widget.onEditRosters,
+                      ),
                     ),
-                    MobileActionsPane(
-                      controller: c,
-                      onNeedsMoreRoom: widget.onNeedsMoreRoom,
-                      remoteStyle: true,
-                      favouritesOnly: _favesOnly.contains(1),
-                    ),
-                    if (!single)
+                  ],
+                ],
+              ),
+            ),
+            // Info layout's game-time picker, under the tabs.
+            Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: ListenableBuilder(
+                listenable: c,
+                builder: (context, _) => mobileGameTimePicker(c),
+              ),
+            ),
+            Expanded(
+              child: MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  gestureSettings: DeviceGestureSettings(
+                    touchSlop: (MediaQuery.maybeGestureSettingsOf(context)
+                                ?.touchSlop ??
+                            kTouchSlop) +
+                        8,
+                  ),
+                ),
+                child: ScrollConfiguration(
+                  behavior: const MobileDragScrollBehavior(),
+                  child: PageView(
+                    controller: widget.pageController,
+                    onPageChanged: (i) {
+                      if (_scrollLock < 0) {
+                        setState(() => _tabProgress = i.toDouble());
+                      }
+                      widget.onPageChanged(i);
+                    },
+                    children: [
                       MobilePlayerPane(
                         controller: c,
-                        isHome: false,
-                        favouritesOnly: _favesOnly.contains(2),
+                        isHome: true,
+                        favouritesOnly: _favesOnly.contains(0),
                         onNeedsMoreRoom: widget.onNeedsMoreRoom,
                       ),
-                  ],
+                      MobileActionsPane(
+                        controller: c,
+                        onNeedsMoreRoom: widget.onNeedsMoreRoom,
+                        remoteStyle: true,
+                        favouritesOnly: _favesOnly.contains(1),
+                      ),
+                      if (!single)
+                        MobilePlayerPane(
+                          controller: c,
+                          isHome: false,
+                          favouritesOnly: _favesOnly.contains(2),
+                          onNeedsMoreRoom: widget.onNeedsMoreRoom,
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -2983,7 +3183,6 @@ class MobilePlayerPane extends StatefulWidget {
 }
 
 class _MobilePlayerPaneState extends State<MobilePlayerPane> {
-  static const _minTile = 36.0;
   static const _offPos = {
     'QB',
     'RB',
@@ -3071,27 +3270,23 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
     setState(() => _footballUnitByTeamKey[_teamKey] = unit);
   }
 
-  ({int cols, double tileH}) _fitGrid({
+  /// Square tiles: the fewest columns (biggest squares) whose rows fit
+  /// [height]; past 10 columns the grid scrolls instead.
+  ({int cols, double tile, bool scroll}) _fitSquare({
     required int count,
+    required double width,
     required double height,
-    required int maxCols,
   }) {
-    var cols = 5;
-    double tileH = _minTile;
-    while (true) {
-      final rows = (count / cols).ceil().clamp(1, 999);
-      final gaps = MobileDesign.playerGap * (rows - 1);
-      tileH = rows <= 0 ? height : (height - gaps) / rows;
-      if (tileH >= _minTile || cols >= maxCols) {
-        // Do not force height up to 36 when space is short — that overflows.
-        // Parent make-room steps raise available height until tiles hit 36.
-        return (
-          cols: cols,
-          tileH: tileH.clamp(1.0, MobileDesign.playerHMax),
-        );
+    const gap = MobileDesign.playerGap;
+    var w = 0.0;
+    for (var c = 5; c <= 10; c++) {
+      w = (width - gap * (c - 1)) / c;
+      final rows = (count / c).ceil().clamp(1, 999);
+      if (rows * w + gap * (rows - 1) <= height + 0.5) {
+        return (cols: c, tile: w, scroll: false);
       }
-      cols++;
     }
+    return (cols: 10, tile: w, scroll: true);
   }
 
   Widget _chipButton({
@@ -3106,37 +3301,45 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
     // Remote proportions: big jersey, small surname.
     final numberSize = (tileH * 0.42).clamp(14.0, 30.0);
     final nameSize = (tileH * 0.16).clamp(8.0, 11.0);
+    // The app's roster tile: one even cool-blue wash and a hairline,
+    // surname in spaced capitals over a glowing Inter Tight number.
+    final wash = ffAdapt(const Color(0xFF94B3DA));
     final numberColor = favourite
-        ? MobileDesign.gold
-        : (selected ? const Color(0xFFCFE7F3) : MobileDesign.text);
-    final nameColor =
-        selected ? const Color(0xFF9FC7DB) : MobileDesign.textSecondary;
+        ? FfTokens.gold
+        : (selected ? ffAdapt(const Color(0xFFEAF5FB)) : ffAdapt(Colors.white));
+    final nameColor = selected
+        ? ffAdapt(const Color(0xFFB4D4E6))
+        : ffAdapt(Colors.white).withValues(alpha: 0.55);
     return _MobileQuickTap(
       onTap: onTap,
       color: selected
-          ? MobileDesign.accentSoft
-          : (coach ? _coachChip : _rosterChip),
-      pressedColor: selected ? MobileDesign.accentSoft : MobileDesign.hover,
-      borderRadius: BorderRadius.circular(11),
-      border: selected ? Border.all(color: MobileDesign.accentBright) : null,
-      glass: true,
-      glassStrength: selected ? 0.7 : 1.0,
+          ? FfTokens.accentHover.withValues(alpha: 0.18)
+          : wash.withValues(alpha: coach ? 0.10 : 0.06),
+      pressedColor: wash.withValues(alpha: 0.14),
+      borderRadius: BorderRadius.circular(10),
+      border: Border.all(
+        color: selected
+            ? FfTokens.accentHover.withValues(alpha: 0.9)
+            : wash.withValues(alpha: 0.08),
+      ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Text(
-              top.toUpperCase(),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: MobileDesign.textStyle(
-                size: nameSize,
-                weight: FontWeight.w600,
-                letterSpacing: 0.04 * nameSize,
-                height: 1,
-                color: nameColor,
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                top.toUpperCase(),
+                maxLines: 1,
+                textAlign: TextAlign.center,
+                style: MobileDesign.textStyle(
+                  size: nameSize * 0.92,
+                  weight: FontWeight.w600,
+                  letterSpacing: 0.6,
+                  height: 1,
+                  color: nameColor,
+                ),
               ),
             ),
             const SizedBox(height: 1),
@@ -3149,11 +3352,13 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
                 child: Text(
                   bottom,
                   maxLines: 1,
-                  style: MobileDesign.textStyle(
-                    size: numberSize,
-                    weight: FontWeight.w800,
-                    height: 1.05,
-                    letterSpacing: -0.02 * numberSize,
+                  style: TextStyle(
+                    fontFamily: 'InterTight',
+                    fontSize: numberSize * 1.06,
+                    fontWeight: FontWeight.w800,
+                    fontVariations: const [FontVariation('wght', 800)],
+                    height: 1.04,
+                    letterSpacing: -0.035 * numberSize,
                     color: numberColor,
                   ).copyWith(
                     fontFeatures: MobileDesign.tabular,
@@ -3252,6 +3457,7 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
     required List<StaffLine> staff,
     required double tileH,
     required int cols,
+    bool scroll = false,
   }) {
     if (players.isEmpty && staff.isEmpty) {
       return Center(
@@ -3267,7 +3473,9 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
 
     return GridView.builder(
       padding: EdgeInsets.zero,
-      physics: const NeverScrollableScrollPhysics(),
+      physics: scroll
+          ? const BouncingScrollPhysics()
+          : const NeverScrollableScrollPhysics(),
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: cols,
         mainAxisSpacing: MobileDesign.playerGap,
@@ -3323,54 +3531,27 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
     required bool teamOn,
     required bool teamsOn,
   }) {
-    return Row(
-      children: [
-        Text(
-          'ALSO',
-          style: MobileDesign.textStyle(
-            size: 10,
-            weight: FontWeight.w700,
-            color: MobileDesign.textMuted,
-            letterSpacing: 0.08 * 10,
+    // Compact: three equal chips, as in the app.
+    Widget chip(String label, bool on, TeamSubjectKind kind) => Expanded(
+          child: _AlsoPill(
+            label: label,
+            selected: on,
+            onTap: () =>
+                controller.toggleTeamSubject(isHome: isHome, kind: kind),
           ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                _AlsoPill(
-                  label: 'Players',
-                  selected: playersOn,
-                  onTap: () => controller.toggleTeamSubject(
-                    isHome: isHome,
-                    kind: TeamSubjectKind.players,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                _AlsoPill(
-                  label: 'Team',
-                  selected: teamOn,
-                  onTap: () => controller.toggleTeamSubject(
-                    isHome: isHome,
-                    kind: TeamSubjectKind.name,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                _AlsoPill(
-                  label: 'Teams',
-                  selected: teamsOn,
-                  onTap: () => controller.toggleTeamSubject(
-                    isHome: isHome,
-                    kind: TeamSubjectKind.teammates,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
+        );
+    return SizedBox(
+      height: 26,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          chip('Players', playersOn, TeamSubjectKind.players),
+          const SizedBox(width: 5),
+          chip('Team', teamOn, TeamSubjectKind.name),
+          const SizedBox(width: 5),
+          chip('Teammates', teamsOn, TeamSubjectKind.teammates),
+        ],
+      ),
     );
   }
 
@@ -3445,11 +3626,10 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
     final visible = !split
         ? allPlayers
         : allPlayers.where((p) => _unitFor(p) == unit).toList(growable: false);
-    final maxCols = split ? 6 : (_isFootball ? 7 : 6);
 
     // Also-row estimate so leftover space falls below it, not between grid & chips.
     const alsoGap = 6.0;
-    const alsoRowH = 41.0;
+    const alsoRowH = 26.0;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
@@ -3471,31 +3651,43 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
             );
           }
 
-          final fit = _fitGrid(
+          // Square tiles, as wide as they are tall.
+          final square = _fitSquare(
             count: visible.length + staff.length,
+            width: constraints.maxWidth - (split ? 44 : 0),
             height: availForGrid,
-            maxCols: maxCols,
           );
-          final rows =
-              ((visible.length + staff.length) / fit.cols).ceil().clamp(1, 999);
-          final gaps = MobileDesign.playerGap * (rows - 1);
-          final rawH = rows <= 0 ? availForGrid : (availForGrid - gaps) / rows;
-          if (rawH < _minTile - 0.5 && widget.onNeedsMoreRoom != null) {
+          // Start square, then stretch the rows to fill every bit of the
+          // height that is left (never shorter than square).
+          final count = visible.length + staff.length;
+          final rowCount = (count / square.cols).ceil().clamp(1, 999);
+          final fillH =
+              (availForGrid - MobileDesign.playerGap * (rowCount - 1)) /
+                  rowCount;
+          final fit = (
+            cols: square.cols,
+            tileH: square.scroll ? square.tile : math.max(square.tile, fillH),
+          );
+          if (square.scroll && widget.onNeedsMoreRoom != null) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (mounted) widget.onNeedsMoreRoom!();
             });
           }
 
-          final gridH = _gridHeight(
-            count: visible.length + staff.length,
-            tileH: fit.tileH,
-            cols: fit.cols,
+          final gridH = math.min(
+            availForGrid,
+            _gridHeight(
+              count: visible.length + staff.length,
+              tileH: fit.tileH,
+              cols: fit.cols,
+            ),
           );
           final grid = _playerGrid(
             players: visible,
             staff: staff,
             tileH: fit.tileH,
             cols: fit.cols,
+            scroll: square.scroll,
           );
 
           return Column(
@@ -3544,24 +3736,36 @@ class _AlsoPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Flat, like the app's Players / Team / Teammates chips.
+    final wash = ffAdapt(const Color(0xFF94B3DA));
     return _MobileQuickTap(
       onTap: onTap,
-      color: selected ? MobileDesign.accentSoft : MobileDesign.chip,
-      pressedColor: selected ? MobileDesign.accentSoft : MobileDesign.hover,
-      borderRadius: BorderRadius.circular(9),
+      color: selected
+          ? FfTokens.accentHover.withValues(alpha: 0.18)
+          : wash.withValues(alpha: 0.06),
+      pressedColor: wash.withValues(alpha: 0.14),
+      borderRadius: BorderRadius.circular(8),
       border: Border.all(
-        color: selected ? MobileDesign.accent : MobileDesign.line2,
+        color: selected
+            ? FfTokens.accentHover.withValues(alpha: 0.9)
+            : wash.withValues(alpha: 0.08),
       ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-        child: child ??
-            Text(
-              label!,
-              style: MobileDesign.textStyle(
-                size: 12,
-                weight: FontWeight.w600,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: child ??
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  label!,
+                  maxLines: 1,
+                  style: MobileDesign.textStyle(
+                    size: 11.5,
+                    weight: FontWeight.w600,
+                  ),
+                ),
               ),
-            ),
+        ),
       ),
     );
   }

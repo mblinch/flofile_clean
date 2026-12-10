@@ -915,6 +915,8 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
         _currentPreferences?['backgroundStyle'] as String?);
     final themeMode =
         FfThemeMode.fromName(_currentPreferences?['themeMode'] as String?);
+    final typewriter =
+        _currentPreferences?['captionTypewriter'] as bool? ?? true;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -959,6 +961,35 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
                       'Light mode only. Rocket launch types a caption while photos load.',
                   trailing: _buildLightLoaderDropdown(),
                 ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 22),
+        _buildPrefSection(
+          label: 'Caption',
+          child: _buildPrefCard(
+            rows: [
+              _buildPrefRow(
+                icon: PhosphorIconsRegular.textT,
+                title: 'Typewriter effect',
+                description: typewriter
+                    ? 'New caption text types in letter by letter.'
+                    : 'New caption text appears all at once.',
+                isOn: typewriter,
+                onTap: () => unawaited(_setApplicationPref(
+                  'captionTypewriter',
+                  !typewriter,
+                  _preferencesService.saveCaptionTypewriter,
+                )),
+                trailing: _PrefsToggle(
+                  value: typewriter,
+                  onChanged: (_) => unawaited(_setApplicationPref(
+                    'captionTypewriter',
+                    !typewriter,
+                    _preferencesService.saveCaptionTypewriter,
+                  )),
+                ),
+              ),
             ],
           ),
         ),

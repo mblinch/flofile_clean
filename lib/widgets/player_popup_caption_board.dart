@@ -2614,14 +2614,14 @@ class _PlayerPopupCaptionBoardState extends State<PlayerPopupCaptionBoard> {
               Icon(
                 isFavorite ? PhosphorIconsFill.star : PhosphorIconsRegular.star,
                 size: 16,
-                color: isFavorite ? Colors.amber : Colors.grey.shade600,
+                color: isFavorite ? Colors.amber : appContextMenuIconInk,
               ),
               const SizedBox(width: 8),
               Text(
                 isFavorite ? 'Remove from Favorites' : 'Add to Favorites',
                 style: TextStyle(
                   fontSize: 12,
-                  color: Colors.grey.shade800,
+                  color: appContextMenuInk,
                 ),
               ),
             ],
@@ -2634,14 +2634,14 @@ class _PlayerPopupCaptionBoardState extends State<PlayerPopupCaptionBoard> {
             children: [
               PhosphorIcon(PhosphorIconsRegular.pencilSimple,
                 size: 16,
-                color: Colors.grey.shade600,
+                color: appContextMenuIconInk,
               ),
               const SizedBox(width: 8),
               Text(
                 'Edit Verb',
                 style: TextStyle(
                   fontSize: 12,
-                  color: Colors.grey.shade800,
+                  color: appContextMenuInk,
                 ),
               ),
             ],

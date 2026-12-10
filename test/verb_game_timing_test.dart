@@ -20,6 +20,14 @@ void main() {
     // Custom verbs: any time until narrowed.
     expect(VerbGameTiming.defaults('Fist Bump', isCustom: true),
         VerbGameTiming.all);
+    // Named ceremonies keep their timing even as published custom verbs.
+    expect(VerbGameTiming.defaults('Player Intros', isCustom: true),
+        {GamePhase.pre});
+    expect(VerbGameTiming.defaults('Player Introductions'), {GamePhase.pre});
+    expect(VerbGameTiming.defaults('Three Stars', isCustom: true),
+        {GamePhase.post});
+    expect(VerbGameTiming.defaults('Tunnel Walk', category: 'Pre-Game'),
+        {GamePhase.pre});
   });
 
   test('stored gameTiming wins over defaults', () {

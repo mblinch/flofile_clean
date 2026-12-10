@@ -19,9 +19,11 @@ import '../../../widgets/flo_loading_rocket.dart';
 import '../data/caption_history.dart';
 import '../data/caption_v2_controller.dart';
 import '../widgets/aa_text_size_control.dart';
+import '../widgets/verb_extras_card.dart';
 import '../widgets/freeform_pill.dart';
 import '../widgets/ftp_history_dialog.dart';
-import '../widgets/transmit_dock.dart' show FtpInfoBar, FtpInfoSummary;
+import '../widgets/caption_strip.dart' show GameTimePicker, TimingCheck;
+import '../widgets/transmit_dock.dart' show CaptionDock, FtpInfoSummary;
 import 'mobile_design.dart';
 import 'mobile_phone_frame.dart';
 import '../../../widgets/top_toast.dart';
@@ -571,8 +573,9 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
       child: !show
           ? const SizedBox(width: double.infinity, height: 0)
           : Container(
-              height: 24,
-              alignment: Alignment.center,
+              height: 34,
+              // No alignment here: the Stack must fill the strip so "Hide"
+              // pins to its right edge, not on top of the last hint.
               decoration: const BoxDecoration(
                 border: Border(bottom: BorderSide(color: _hairline)),
               ),
@@ -1432,6 +1435,11 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
         children: [
           if (_isLocal) _keyHintStrip(s),
           _mainSwitch(s),
+          // Info layout's game-time picker, under the Home · ⚡ · Away header.
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: _gameTimePicker(s),
+          ),
           Expanded(
             child: Stack(
               fit: StackFit.expand,
@@ -2169,13 +2177,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (_localFtpInfo() case final info?) ...[
-            info,
-            const SizedBox(height: 5),
-          ],
-          _toolsRow(s),
           if (saveError != null && saveError.isNotEmpty) ...[
-            const SizedBox(height: 4),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 6),
               child: Text(
@@ -2192,51 +2194,178 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
               ),
             ),
           ],
-          const SizedBox(height: 4),
-          _dock(s),
+          if (saveError != null && saveError.isNotEmpty)
+            const SizedBox(height: 4),
+          _captionDock(s),
         ],
       ),
     );
   }
 
-  /// Desktop visual layout (local session, FTP on): the same FTP info as
-  /// the Firebar dock — profile, sent · to send · failed, History — in a
-  /// quiet tray above the Copy · Paste tool row.
-  Widget? _localFtpInfo() {
+  /// Same dock as the Info layout: Save ‹ · Copy · Paste · Paste last ·
+  /// History · Save › · FTP box · FTP (rows wrap on narrow screens).
+  Widget _captionDock(RemoteSessionState s) {
     final c = widget.localController;
-    if (c == null) return null;
-    return ListenableBuilder(
-      listenable: c,
-      builder: (context, _) {
-        if (!c.ftpModeEnabled) return const SizedBox.shrink();
-        return Container(
-          width: double.infinity,
-          alignment: Alignment.center,
-          padding: const EdgeInsets.all(4),
-          decoration: BoxDecoration(
-            color: _glass(const Color(0xFF0F1215)),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: FfTokens.nocturneLn),
-          ),
-          child: FtpInfoBar(
-            plain: true,
-            height: 36,
-            radius: 10,
-            info: FtpInfoSummary(
-              profile: c.ftpProfileName ?? '',
-              sent: c.sentCount,
-              toSend: c.savedNotSentCount,
-              failed: c.ftpUnresolvedFailedPaths.length,
-              onTap: () => showFtpHistoryDialog(context, c),
-              justSentCount: c.ftpJustSentCount,
-              justSentAt: c.ftpJustSentAt,
-              justSentPath: c.ftpJustSentPath,
-              justSentElapsed: c.ftpJustSentElapsed,
-            ),
-          ),
+    final localHistory = widget.onCaptionHistorySelect != null;
+    final history = localHistory
+        ? widget.captionHistory
+        : [
+            for (final e in s.captionHistory)
+              CaptionHistoryEntry(body: e.body, savedAt: e.savedAt),
+          ];
+    final ftpLabel = s.ftpLabel.trim().isEmpty ? 'FTP' : s.ftpLabel.trim();
+    final listMode = _holdVerbUi == 'list';
+    Widget dock() => CaptionDock(
+          onSavePrevious: _saveAndGoPrevious,
+          onSaveNext: _saveAndGoNext,
+          onCopy:
+              widget.onCopy ?? () => unawaited(_tapAsync(_client.copyCaption)),
+          onPaste: widget.onPaste ??
+              () => unawaited(_tapAsync(_client.pasteCaption)),
+          onPasteLast: widget.onPasteLast ??
+              () => unawaited(_tapAsync(_client.pasteLastCaption)),
+          captionHistory: history,
+          onCaptionHistorySelect: (entry) {
+            if (localHistory) {
+              widget.onCaptionHistorySelect!(entry);
+              return;
+            }
+            final i = history.indexOf(entry);
+            if (i < 0) return;
+            unawaited(_tapAsync(() => _client.selectCaptionHistory(i)));
+          },
+          showTransmit: s.ftpModeEnabled,
+          transmitLabel: ftpLabel,
+          onTransmit: () {
+            HapticFeedback.selectionClick();
+            // Optimistic clear + step; host saveAndFtp does real work.
+            unawaited(_client.saveAndFtp());
+            _optimisticAdvanceLocal();
+          },
+          onFtpHistory:
+              c == null ? null : () => showFtpHistoryDialog(context, c),
+          ftpInfo: c == null || !c.ftpModeEnabled
+              ? null
+              : FtpInfoSummary(
+                  profile: c.ftpProfileName ?? '',
+                  sent: c.sentCount,
+                  toSend: c.savedNotSentCount,
+                  failed: c.ftpUnresolvedFailedPaths.length,
+                  onTap: () => showFtpHistoryDialog(context, c),
+                  justSentCount: c.ftpJustSentCount,
+                  justSentAt: c.ftpJustSentAt,
+                  justSentPath: c.ftpJustSentPath,
+                  justSentElapsed: c.ftpJustSentElapsed,
+                ),
+          ftpActive: c?.transmitting ?? false,
+          ftpProgress: c?.transmitProgress,
+          ftpBatchIndex: c?.ftpBatchIndex ?? 0,
+          ftpBatchTotal: c?.ftpBatchTotal ?? 0,
+          ftpStopping: c?.ftpStopping ?? false,
+          ftpThumbPath: c?.ftpPreviewPath,
+          onFtpCancel: c != null && c.transmitting ? c.cancelFtp : null,
+          leading: !_holdVerbPickerEnabled
+              ? null
+              : DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF161C21),
+                    borderRadius: BorderRadius.circular(7),
+                  ),
+                  child: SizedBox(
+                    height: 28,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _HoldVerbUiSeg(
+                          label: 'Wheel',
+                          selected: !listMode,
+                          onTap: () => unawaited(_setHoldVerbUi('wheel')),
+                        ),
+                        _HoldVerbUiSeg(
+                          label: 'List',
+                          selected: listMode,
+                          onTap: () => unawaited(_setHoldVerbUi('list')),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
         );
-      },
-    );
+    // Desktop Visual: follow the local session's FTP counts live.
+    return c == null
+        ? dock()
+        : ListenableBuilder(listenable: c, builder: (context, _) => dock());
+  }
+
+  /// The Info layout's game-time picker: Pre-game / Game / Post-game tabs,
+  /// period buttons under Game (desktop Visual: one timeline row), and the
+  /// timing check.
+  Widget _gameTimePicker(RemoteSessionState s) {
+    final reg = s.resolvedRegulationCount.clamp(1, 27);
+    final halves = s.supportsHalves;
+    final c = widget.localController;
+    Widget picker() {
+      TimingCheck? check;
+      final path = c?.currentPath;
+      if (c != null && path != null) {
+        final expected = c.timingOrderConflicts()[path];
+        final said = c.photoTimingTag(path);
+        if (expected != null && said != null) {
+          check = TimingCheck(
+            said: said,
+            expected: expected,
+            saidWords: c.timingTagWords(said),
+            expectedWords: c.timingTagWords(expected),
+            onFix: () => c.applyTimingTag(expected),
+          );
+        }
+      }
+      return GameTimePicker(
+        inning: s.inning,
+        regulationCount: reg,
+        extraLabel: s.resolvedExtraLabel,
+        segmentPrefix: halves ? 'Q' : null,
+        selectedHalf: s.timingHalf,
+        quarterMode: s.quarterMode,
+        onQuarterModeChanged: halves
+            ? (quarters) => _tapAsync(() => _client.setQuarterMode(quarters))
+            : null,
+        onHalfSelected:
+            halves ? (h) => _tapAsync(() => _client.setHalf(h)) : null,
+        onInningSelected: (i) => _tapAsync(() => _client.setInning(i)),
+        preSelected: s.preGame,
+        postSelected: s.postGame,
+        onPreTap: () => _tapAsync(() => _client.setPre(!s.preGame)),
+        onPostTap: () => _tapAsync(() => _client.setPost(!s.postGame)),
+        timingCheck: check,
+        // Desktop Visual: one Pre-game · periods · Post-game timeline row.
+        spreadPeriods: _isLocal,
+        unitLabel: s.periodLabel,
+      );
+    }
+
+    return c == null
+        ? picker()
+        : ListenableBuilder(listenable: c, builder: (context, _) => picker());
+  }
+
+  static const _staffCodePrefix = 'staff:';
+
+  /// Desktop Visual: coaches join the roster grid as player tiles (surname
+  /// over role), as in the Info layout. Not on the phone remote.
+  List<RemotePlayerInfo> _staffTiles(
+    RemoteSessionState s, {
+    required bool isHome,
+  }) {
+    if (!_isLocal || _favesOnly.contains(isHome ? 0 : 2)) return const [];
+    return [
+      for (final line in isHome ? s.homeStaff : s.awayStaff)
+        RemotePlayerInfo(
+          jersey: line.abbrev,
+          name: line.name,
+          code: '$_staffCodePrefix${line.code}',
+        ),
+    ];
   }
 
   Widget _rosterScreen(RemoteSessionState s, {required bool isHome}) {
@@ -2248,7 +2377,10 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
           final unit = isHome ? _homeUnit : _awayUnit;
           final filtered = _filterPlayersForUnit(teamPlayers, unit);
           final rosterPlayers = filtered.isEmpty ? teamPlayers : filtered;
-          final count = math.max(1, rosterPlayers.length);
+          final count = math.max(
+            1,
+            rosterPlayers.length + _staffTiles(s, isHome: isHome).length,
+          );
           final showRail = _isFootball(s) && _teamHasUnits(teamPlayers);
           const railReserve = 42.0;
           const alsoGap = 6.0;
@@ -2322,7 +2454,10 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     RemoteSessionState s, {
     required bool isHome,
   }) {
-    final staff = isHome ? s.homeStaff : s.awayStaff;
+    // Desktop Visual shows coaches as roster tiles instead.
+    final staff = _isLocal
+        ? const <RemoteStaffInfo>[]
+        : (isHome ? s.homeStaff : s.awayStaff);
     final also = isHome ? s.alsoHome : s.alsoAway;
     final prefix = isHome ? 'h' : 'v';
     final playersOn = also.contains('players');
@@ -2365,6 +2500,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
           ),
         ),
       _AlsoChip(
+        flat: _isLocal,
         label: 'Players',
         selected: playersOn,
         onTap: () => unawaited(
@@ -2372,6 +2508,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
         ),
       ),
       _AlsoChip(
+        flat: _isLocal,
         label: 'Team',
         selected: teamOn,
         onTap: () => unawaited(
@@ -2379,7 +2516,8 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
         ),
       ),
       _AlsoChip(
-        label: 'Teams',
+        flat: _isLocal,
+        label: _isLocal ? 'Teammates' : 'Teams',
         selected: teamsOn,
         onTap: () => unawaited(
           _tapAsync(() => _client.toggleAlso('$prefix:teammates')),
@@ -2595,7 +2733,8 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
             const SizedBox(width: 2),
             Expanded(
               child: _mainSwitchHalf(
-                title: '',
+                // Named, not a bare ⚡; a pin chip takes the label's room.
+                title: pins.verb == null ? 'VERBS' : '',
                 titleIcon: PhosphorIconsRegular.lightning,
                 selected: _mainPage == 1,
                 badgeCount: 0,
@@ -2760,7 +2899,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
                                 color:
                                     selected ? MobileDesign.accentBright : ink,
                               ),
-                              if (title.isNotEmpty) const SizedBox(width: 4),
+                              if (title.isNotEmpty) const SizedBox(width: 5),
                             ],
                             if (title.isNotEmpty)
                               Flexible(
@@ -2821,8 +2960,9 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
                     ),
                   ),
                 ),
-                // ★ favourites-only toggle (gold when on), left edge.
-                if (onToggleFaves != null)
+                // ★ favourites-only toggle (gold when on), left edge. Like
+                // the pencil, only on the active or hovered tab — or when on.
+                if (onToggleFaves != null && (selected || hovered || favesOn))
                   Positioned(
                     left: 4,
                     top: 0,
@@ -2896,7 +3036,10 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     final unit = isHome ? _homeUnit : _awayUnit;
     final filtered = _filterPlayersForUnit(teamPlayers, unit);
     final showRail = _isFootball(s) && _teamHasUnits(teamPlayers);
-    final rosterPlayers = filtered.isEmpty ? teamPlayers : filtered;
+    final rosterPlayers = [
+      ...(filtered.isEmpty ? teamPlayers : filtered),
+      ..._staffTiles(s, isHome: isHome),
+    ];
     final nameSize = (tileHeight * 0.16).clamp(8.5, 12.0);
     final numberSize = (tileHeight * 0.42).clamp(14.0, 36.0);
 
@@ -2937,6 +3080,11 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     final verbs = List<RemoteVerbInfo>.from(
       _favesOnly.contains(1) ? s.verbs.where((v) => v.favorite) : s.verbs,
     )..sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()));
+    // Mac Visual: verbs that don't fit the game timing are left out rather
+    // than dimmed (the phone still shows them dimmed). The picked verb stays.
+    if (_isLocal) {
+      verbs.removeWhere((v) => v.blocked && v.key != s.selectedVerb);
+    }
     if (verbs.isEmpty && _favesOnly.contains(1)) {
       return _noFavesHint('No favourite verbs — star them on the Mac');
     }
@@ -2958,6 +3106,9 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
             // Phone: custom verb is the last tile (third column); it opens
             // the custom-verb sheet. Mac Visual keeps the inline field.
             trailing: _isLocal ? null : _phoneCustomVerbButton(s, tile: true),
+            // Mac Visual: the picked verb's baseball follow-ups float just
+            // under its button (runs / RBI, base, reaction).
+            extrasController: widget.localController,
           ),
         ),
         if (_isLocal) ...[
@@ -3480,312 +3631,6 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
               ),
             ),
           ),
-          // Period footer — fixed; resize grip only changes bodyH above.
-          _periodRow(s),
-        ],
-      ),
-    );
-  }
-
-  Widget _toolsRow(RemoteSessionState s) {
-    // Phone remote: bigger hit targets + labels (shrink-to-fit per slot).
-    const toolH = 36.0;
-    final toolIcon = _isLocal ? 14.0 : 17.0;
-    final toolFs = _isLocal ? 11.5 : 14.0;
-    Widget tool({
-      required IconData icon,
-      required String label,
-      required VoidCallback? onTap,
-    }) {
-      return Expanded(
-        child: Tooltip(
-          message: label,
-          waitDuration: const Duration(milliseconds: 280),
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: onTap,
-              borderRadius: BorderRadius.circular(6),
-              child: SizedBox(
-                height: toolH,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      icon,
-                      size: toolIcon,
-                      color: onTap == null
-                          ? MobileDesign.textSecondary.withValues(alpha: 0.45)
-                          : const Color(0xFF959AA0),
-                    ),
-                    const SizedBox(width: 5),
-                    Flexible(
-                      child: _RemoteFitText(
-                        label,
-                        minFontSize: 10,
-                        style: TextStyle(
-                          fontFamily: MobileDesign.font,
-                          fontSize: toolFs,
-                          fontWeight: FontWeight.w600,
-                          color: onTap == null
-                              ? MobileDesign.textSecondary
-                                  .withValues(alpha: 0.45)
-                              : const Color(0xFFC9D0D6),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
-    final history = s.captionHistory;
-    final historyEnabled = history.isNotEmpty;
-
-    final listMode = _holdVerbUi == 'list';
-
-    return Container(
-      height: toolH,
-      decoration: BoxDecoration(
-        color: _glass(MobileDesign.panel),
-        borderRadius: BorderRadius.circular(9),
-        border: Border.all(color: _hairline),
-      ),
-      child: Row(
-        children: [
-          if (_holdVerbPickerEnabled)
-            Padding(
-              padding: const EdgeInsets.only(left: 4, right: 2),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: const Color(0xFF161C21),
-                  borderRadius: BorderRadius.circular(7),
-                ),
-                child: SizedBox(
-                  height: 28,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _HoldVerbUiSeg(
-                        label: 'Wheel',
-                        selected: !listMode,
-                        onTap: () => unawaited(_setHoldVerbUi('wheel')),
-                      ),
-                      _HoldVerbUiSeg(
-                        label: 'List',
-                        selected: listMode,
-                        onTap: () => unawaited(_setHoldVerbUi('list')),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          tool(
-            icon: PhosphorIconsRegular.copy,
-            label: 'Copy',
-            onTap: widget.onCopy ??
-                () => unawaited(_tapAsync(_client.copyCaption)),
-          ),
-          tool(
-            icon: PhosphorIconsRegular.clipboardText,
-            label: 'Paste',
-            onTap: widget.onPaste ??
-                () => unawaited(_tapAsync(_client.pasteCaption)),
-          ),
-          tool(
-            icon: PhosphorIconsRegular.arrowBendDownLeft,
-            label: 'Paste last',
-            onTap: widget.onPasteLast ??
-                () => unawaited(_tapAsync(_client.pasteLastCaption)),
-          ),
-          Expanded(
-            child: PopupMenuButton<int>(
-              tooltip: 'History',
-              enabled: historyEnabled,
-              padding: EdgeInsets.zero,
-              offset: const Offset(0, -8),
-              position: PopupMenuPosition.over,
-              color: MobileDesign.panel,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8),
-                side: const BorderSide(color: Color(0x14E8EEF4)),
-              ),
-              onSelected: (index) {
-                final localSelect = widget.onCaptionHistorySelect;
-                final localList = widget.captionHistory;
-                if (_isLocal &&
-                    localSelect != null &&
-                    index >= 0 &&
-                    index < localList.length) {
-                  localSelect(localList[index]);
-                  return;
-                }
-                unawaited(_tapAsync(() => _client.selectCaptionHistory(index)));
-              },
-              itemBuilder: (context) => [
-                for (var i = 0; i < history.length; i++)
-                  PopupMenuItem<int>(
-                    value: i,
-                    child: Text(
-                      history[i].body.trim().isEmpty
-                          ? '(empty caption)'
-                          : history[i].body,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontFamily: MobileDesign.font,
-                        fontSize: 12.5,
-                        color: MobileDesign.text,
-                      ),
-                    ),
-                  ),
-              ],
-              child: SizedBox(
-                height: toolH,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      PhosphorIconsRegular.clockCounterClockwise,
-                      size: toolIcon - 1,
-                      color: historyEnabled
-                          ? const Color(0xFF959AA0)
-                          : MobileDesign.textSecondary.withValues(alpha: 0.45),
-                    ),
-                    const SizedBox(width: 4),
-                    Flexible(
-                      child: _RemoteFitText(
-                        'History',
-                        minFontSize: 10,
-                        style: TextStyle(
-                          fontFamily: MobileDesign.font,
-                          fontSize: toolFs,
-                          fontWeight: FontWeight.w600,
-                          color: historyEnabled
-                              ? const Color(0xFFC9D0D6)
-                              : MobileDesign.textSecondary
-                                  .withValues(alpha: 0.45),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          tool(
-            icon: PhosphorIconsRegular.arrowClockwise,
-            label: 'Refresh',
-            onTap: () {
-              if (widget.onRefresh != null) {
-                widget.onRefresh!();
-                return;
-              }
-              unawaited(_tapAsync(_client.refreshCaption));
-            },
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _periodRow(RemoteSessionState s) {
-    final reg = s.resolvedRegulationCount.clamp(1, 27);
-    final extra = s.resolvedExtraLabel;
-    final showHalves = s.supportsHalves && !s.quarterMode;
-    final chips =
-        <({String label, bool selected, Future<void> Function() onTap})>[
-      (
-        label: 'Pre',
-        selected: s.preGame,
-        onTap: () => _client.setPre(!s.preGame),
-      ),
-      if (showHalves) ...[
-        (
-          label: '1H',
-          selected: !s.preGame && !s.postGame && s.timingHalf == '1H',
-          onTap: () => _client.setHalf('1H'),
-        ),
-        (
-          label: '2H',
-          selected: !s.preGame && !s.postGame && s.timingHalf == '2H',
-          onTap: () => _client.setHalf('2H'),
-        ),
-      ] else ...[
-        for (var i = 1; i <= reg; i++)
-          (
-            label: '$i',
-            selected: !s.preGame &&
-                !s.postGame &&
-                s.timingHalf == null &&
-                s.inning == i,
-            onTap: () => _client.setInning(i),
-          ),
-      ],
-      (
-        label: extra,
-        selected:
-            !s.preGame && !s.postGame && s.timingHalf == null && s.inning > reg,
-        onTap: () => _client.setInning(reg + 1),
-      ),
-      (
-        label: 'Post',
-        selected: s.postGame,
-        onTap: () => _client.setPost(!s.postGame),
-      ),
-    ];
-
-    // Footer strip of the caption card — kept slim (header is 26px) so the
-    // verb/roster buttons below get the height.
-    return Container(
-      height: _isLocal ? 28 : 30,
-      padding: const EdgeInsets.fromLTRB(14, 0, 6, 0),
-      decoration: const BoxDecoration(
-        color: _barWash,
-        border: Border(top: BorderSide(color: _hairline)),
-      ),
-      child: Row(
-        children: [
-          Text(
-            s.resolvedPeriodTitle.toUpperCase(),
-            style: TextStyle(
-              fontFamily: MobileDesign.font,
-              fontSize: _isLocal ? 10 : 11.5,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 1.4,
-              height: 1,
-              color: const Color(0xFF6A6E73),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Row(
-              children: [
-                for (final chip in chips)
-                  Expanded(
-                    child: _PeriodButton(
-                      large: !_isLocal,
-                      label: chip.label,
-                      selected: chip.selected,
-                      onTap: () => _tapAsync(chip.onTap),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          if (s.supportsHalves) ...[
-            const SizedBox(width: 6),
-            _HalfQuarterToggle(
-              quarterMode: s.quarterMode,
-              onChanged: (quarters) =>
-                  _tapAsync(() => _client.setQuarterMode(quarters)),
-            ),
-          ],
         ],
       ),
     );
@@ -3807,172 +3652,6 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
       _customVerbCtrl.clear();
       _lastSyncedCustomVerb = '';
     }
-  }
-
-  // Phone dock trimmed so the verb grid gets the height.
-  double get _dockBtnH => _isLocal ? 44.0 : 40.0;
-  static const _dockBtnRadius = 10.0;
-
-  Widget _dock(RemoteSessionState s) {
-    final showFtp = s.ftpModeEnabled;
-    final ftpLabel = s.ftpLabel.trim().isEmpty ? 'FTP' : s.ftpLabel.trim();
-    // Looks unchanged — parent _actionDock owns padding / top hairline.
-    return Row(
-      children: [
-        if (showFtp) ...[
-          Expanded(
-            child: _dockSaveChip(
-              label: '\u2039 Save',
-              onTap: _saveAndGoPrevious,
-            ),
-          ),
-          const SizedBox(width: 5),
-          Expanded(
-            child: _dockPrimary(
-              label: ftpLabel,
-              onTap: () {
-                HapticFeedback.selectionClick();
-                // Optimistic clear + step; host saveAndFtp does real work.
-                unawaited(_client.saveAndFtp());
-                _optimisticAdvanceLocal();
-              },
-            ),
-          ),
-          const SizedBox(width: 5),
-          Expanded(
-            child: _dockSaveChip(
-              label: 'Save \u203a',
-              onTap: _saveAndGoNext,
-            ),
-          ),
-        ] else ...[
-          _dockButton(
-            width: 48,
-            onTap: () {
-              HapticFeedback.selectionClick();
-              unawaited(_client.prevFrame());
-            },
-            child: const Icon(
-              PhosphorIconsRegular.caretLeft,
-              size: 18,
-              color: MobileDesign.textSecondary,
-            ),
-          ),
-          const SizedBox(width: 5),
-          Expanded(
-            child: _dockPrimary(
-              label: 'Save \u203a',
-              onTap: _saveAndGoNext,
-            ),
-          ),
-          const SizedBox(width: 5),
-          _dockButton(
-            width: 48,
-            onTap: () {
-              HapticFeedback.selectionClick();
-              unawaited(_client.nextFrame());
-            },
-            child: const Icon(
-              PhosphorIconsRegular.caretRight,
-              size: 18,
-              color: MobileDesign.textSecondary,
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-
-  Widget _dockButton({
-    required double width,
-    required VoidCallback onTap,
-    required Widget child,
-  }) {
-    return Material(
-      color: MobileDesign.chip,
-      borderRadius: BorderRadius.circular(_dockBtnRadius),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(_dockBtnRadius),
-        child: SizedBox(
-          width: width,
-          height: _dockBtnH,
-          child: Center(child: child),
-        ),
-      ),
-    );
-  }
-
-  Widget _dockSaveChip({
-    required String label,
-    required VoidCallback onTap,
-  }) {
-    return Material(
-      color: MobileDesign.chip,
-      borderRadius: BorderRadius.circular(_dockBtnRadius),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(_dockBtnRadius),
-        child: SizedBox(
-          width: double.infinity,
-          height: _dockBtnH,
-          child: Center(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontFamily: MobileDesign.font,
-                fontSize: _isLocal ? 14 : 17,
-                fontWeight: FontWeight.w600,
-                color: MobileDesign.text,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _dockPrimary({
-    required String label,
-    required VoidCallback onTap,
-  }) {
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(_dockBtnRadius),
-        gradient: const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Color(0xFF243848),
-            Color(0xFF15242E),
-            Color(0xFF0E181F),
-          ],
-          stops: [0.0, 0.6, 1.0],
-        ),
-        border: Border.all(color: const Color(0xF24A7A96)),
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(_dockBtnRadius),
-          child: SizedBox(
-            height: _dockBtnH,
-            child: Center(
-              child: Text(
-                label,
-                style: TextStyle(
-                  fontFamily: MobileDesign.font,
-                  fontSize: _isLocal ? 15 : 18,
-                  fontWeight: FontWeight.w700,
-                  color: Colors.white,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
   }
 
   /// Number-sorted chunks for range labels (e.g. "3–20") above each row.
@@ -4095,29 +3774,41 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     required double numberSize,
     required double radius,
   }) {
-    final on = selected.contains(p.code);
+    // Coach tile (desktop Visual): picks the staff line, never pins.
+    final staffCode = p.code.startsWith(_staffCodePrefix)
+        ? p.code.substring(_staffCodePrefix.length)
+        : null;
+    final on = staffCode != null
+        ? _client.session.selectedStaffCodes.contains(staffCode)
+        : selected.contains(p.code);
     final pinned = pinnedCode == p.code;
     final goalie = p.isGoalie;
     final short = _playerSurname(p.name);
     final held = _holdVerbPickerEnabled && _verbList?.player.code == p.code;
     final numberColor =
         held ? Colors.white : (on ? _selectedLabel : MobileDesign.text);
-    // Desktop (Visual mode) matches the Info roster: flat navy tiles with a
-    // navy hairline, surname in spaced capitals, glowing jersey number.
-    Color borderColor = _isLocal ? const Color(0x14FFFFFF) : Colors.transparent;
+    // Desktop (Visual mode) matches the Info roster tile: an even cool-blue
+    // wash and hairline, surname in spaced capitals, glowing jersey number.
+    final wash = ffAdapt(const Color(0xFF94B3DA));
+    Color borderColor =
+        _isLocal ? wash.withValues(alpha: 0.08) : Colors.transparent;
     if (held) {
       borderColor = const Color(0xFF8FD3F5);
     } else if (on) {
-      borderColor = MobileDesign.accentBright;
+      borderColor = _isLocal
+          ? FfTokens.accentHover.withValues(alpha: 0.9)
+          : MobileDesign.accentBright;
     } else if (pinned) {
       borderColor = MobileDesign.accentEdge;
     }
-    final fill = held
+
+    Color fillFor(bool hovered) => held
         ? const Color(0xFF16232C)
         : _isLocal
             ? (on
                 ? FfTokens.accentHover.withValues(alpha: 0.18)
-                : const Color(0x0FFFFFFF))
+                : wash.withValues(
+                    alpha: staffCode != null || hovered ? 0.10 : 0.06))
             : (on ? MobileDesign.accentSoft : _rosterChip);
 
     Widget tileFace() {
@@ -4160,11 +3851,16 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
                       fontFamily: MobileDesign.font,
                       fontSize: _isLocal ? nameSize * 0.85 : nameSize,
                       fontWeight: FontWeight.w600,
-                      letterSpacing: _isLocal ? 1.2 : 0.45,
+                      letterSpacing: _isLocal ? 0.6 : 0.45,
                       height: 1.05,
                       color: held
                           ? const Color(0xFF9FC7DB)
-                          : (on ? _selectedName : const Color(0xFF959AA0)),
+                          : _isLocal
+                              ? (on
+                                  ? ffAdapt(const Color(0xFFB4D4E6))
+                                  : ffAdapt(Colors.white)
+                                      .withValues(alpha: 0.55))
+                              : (on ? _selectedName : const Color(0xFF959AA0)),
                     ),
                   ),
                   const SizedBox(height: 1),
@@ -4199,6 +3895,15 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     // Manual double-tap window (600 ms) — Flutter's built-in ~300 ms is too
     // tight on desktop and the 2nd click was toggling the player off.
     Widget gestures() {
+      if (staffCode != null) {
+        return GestureDetector(
+          onTap: () {
+            HapticFeedback.selectionClick();
+            unawaited(_tapAsync(() => _client.toggleStaff(staffCode)));
+          },
+          child: tileFace(),
+        );
+      }
       if (!_holdVerbPickerEnabled) {
         return GestureDetector(
           onSecondaryTap: () {
@@ -4348,31 +4053,21 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     Widget surface(bool hovered) {
       if (!_isLocal || held) {
         return Material(
-          color: fill,
+          color: fillFor(false),
           borderRadius: BorderRadius.circular(radius),
           elevation: held ? 8 : 0,
           shadowColor: held ? const Color(0x595AC8FA) : Colors.transparent,
           child: gestures(),
         );
       }
-      final base = FfGlassSheen.tint(
-        on
-            ? MobileDesign.accentSoft
-            : (hovered ? const Color(0xFF283039) : const Color(0xFF1F262D)),
-        selected: on,
-      );
+      // Flat, as in Info: one even see-through wash (the hairline is
+      // drawn by the face).
       return AnimatedContainer(
         duration: const Duration(milliseconds: 140),
         curve: Curves.easeOut,
         decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Color.lerp(base, Colors.white, 0.06)!, base],
-            stops: const [0, 0.6],
-          ),
+          color: fillFor(hovered),
           borderRadius: BorderRadius.circular(radius),
-          boxShadow: [FfGlassSheen.chipShadow(hovered: hovered, selected: on)],
         ),
         child: Material(
           type: MaterialType.transparency,
@@ -4816,6 +4511,7 @@ class _AlsoChip extends StatelessWidget {
     required this.onTap,
     this.label,
     this.child,
+    this.flat = false,
   }) : assert(label != null || child != null);
 
   final bool selected;
@@ -4823,8 +4519,54 @@ class _AlsoChip extends StatelessWidget {
   final String? label;
   final Widget? child;
 
+  /// Desktop Visual: the Info layout's flat chip (cool-blue wash, hairline).
+  final bool flat;
+
   @override
   Widget build(BuildContext context) {
+    if (flat) {
+      final wash = ffAdapt(const Color(0xFF94B3DA));
+      return Material(
+        color: selected
+            ? FfTokens.accentHover.withValues(alpha: 0.18)
+            : wash.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(8),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(8),
+          hoverColor: wash.withValues(alpha: 0.05),
+          child: Container(
+            height: 30,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: selected
+                    ? FfTokens.accentHover.withValues(alpha: 0.9)
+                    : wash.withValues(alpha: 0.08),
+              ),
+            ),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: child ??
+                  Text(
+                    label!,
+                    maxLines: 1,
+                    softWrap: false,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontFamily: FfTokens.fontFamily,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: FfTokens.nocturneTx,
+                    ),
+                  ),
+            ),
+          ),
+        ),
+      );
+    }
     return Material(
       color: selected ? MobileDesign.accentSoft : const Color(0xFF242B32),
       borderRadius: BorderRadius.circular(9),
@@ -5266,8 +5008,8 @@ class _VerbTileState extends State<_VerbTile> {
   static const _verbInk = Color(0xFFDDE3E8);
   static const _selectedLabel = Color(0xFFCFE7F3);
 
-  /// Same fill as roster number tiles.
-  static const _fill = Color(0xFF242B32);
+  /// Same flat cool-blue wash as the roster number tiles.
+  static Color get _wash => ffAdapt(const Color(0xFF94B3DA));
 
   /// Cmd/Ctrl is often released before [onTap]; capture it on pointer-down.
   bool _cmdPin = false;
@@ -5292,10 +5034,14 @@ class _VerbTileState extends State<_VerbTile> {
     final selected = widget.selected;
     final fs = widget.fontSize;
     final radius = BorderRadius.circular(math.min(10.0, fs * 0.55));
-    final Color fill = selected ? MobileDesign.accentSoft : _fill;
+    final Color fill = selected
+        ? FfTokens.accentHover.withValues(alpha: 0.18)
+        : _wash.withValues(alpha: 0.06);
     final Color edge = selected
-        ? MobileDesign.accentBright
-        : (widget.pinned ? MobileDesign.accentEdge : Colors.transparent);
+        ? FfTokens.accentHover.withValues(alpha: 0.9)
+        : (widget.pinned
+            ? MobileDesign.accentEdge
+            : _wash.withValues(alpha: 0.08));
     return Material(
       color: fill,
       borderRadius: radius,
@@ -5306,33 +5052,21 @@ class _VerbTileState extends State<_VerbTile> {
         child: InkWell(
           onTap: _onTap,
           onTapCancel: () => _cmdPin = false,
-          // Cmd-click / long-press → pin. Right-click → quick verb (desktop).
+          // Long-press → pin. Right-click → quick verb (desktop).
           onLongPress: widget.onLongPress,
           onSecondaryTap: widget.onSecondaryTap ?? widget.onLongPress,
           borderRadius: radius,
-          hoverColor: Colors.white.withValues(alpha: 0.06),
-          highlightColor: Colors.white.withValues(alpha: 0.08),
-          splashColor: Colors.white.withValues(alpha: 0.06),
+          hoverColor: _wash.withValues(alpha: 0.05),
+          highlightColor: _wash.withValues(alpha: 0.08),
+          splashColor: _wash.withValues(alpha: 0.06),
           child: Container(
             // Foreground border so selection never shifts the layout.
             foregroundDecoration: BoxDecoration(
               borderRadius: radius,
-              border: Border.all(
-                color: edge,
-                width: selected ? 1.5 : 1,
-              ),
+              border: Border.all(color: edge),
             ),
             child: Stack(
               children: [
-                // Glass face under the label, same as the roster tiles.
-                Positioned.fill(
-                  child: CustomPaint(
-                    painter: FfGlassSheen(
-                      radius: radius.topLeft.x,
-                      selected: selected,
-                    ),
-                  ),
-                ),
                 Positioned.fill(
                   child: Padding(
                     padding: EdgeInsets.symmetric(
@@ -5517,7 +5251,12 @@ class _VerbIndexList extends StatelessWidget {
     this.trailing,
     this.columns = 3,
     this.wrapLongLabels = false,
+    this.extrasController,
   });
+
+  /// Mac Visual: floats the picked verb's follow-up choices under its tile.
+  final CaptionV2Controller? extrasController;
+
 
   /// Grid: long labels may break onto two lines when that allows a
   /// bigger font than keeping every label on one line.
@@ -5555,6 +5294,9 @@ class _VerbIndexList extends StatelessWidget {
   /// Grid mode always fits the panel; it scrolls only below this (never in
   /// practice — a last resort for a tiny window).
   static const _minGridTileH = 12.0;
+
+  /// Grid rows never grow taller than this, however few verbs there are.
+  static const _maxGridTileH = 60.0;
   static const _railGap = 4.0;
 
   /// Tile height must be at least font × this so rows stay easy to hit.
@@ -6037,7 +5779,15 @@ class _VerbIndexList extends StatelessWidget {
             if (header != null) ...[header, const SizedBox(height: _gap)],
             for (var i = 0; i < fit.lines.length; i++) ...[
               if (i > 0) const SizedBox(height: _gap),
-              Expanded(child: labeled(i, line(fit.lines[i], i))),
+              // Rows share the height but stop growing at [_maxGridTileH],
+              // so a short list (pre-game) sits at the top at a normal
+              // size instead of stretching into huge buttons.
+              Flexible(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: _maxGridTileH),
+                  child: labeled(i, line(fit.lines[i], i)),
+                ),
+              ),
             ],
             if (trailingBelow) ...[
               const SizedBox(height: _gap),
@@ -6153,6 +5903,13 @@ class _VerbIndexList extends StatelessWidget {
       onLongPress: () => onLongPress(key),
       onSecondaryTap: () => onSecondaryTap(key),
     );
+    if (selectedKey == key && extrasController != null) {
+      return VerbExtrasAnchor(
+        controller: extrasController!,
+        matchWidth: true,
+        child: tile,
+      );
+    }
     // Wrong game timing: dimmed (the host refuses the pick).
     if (!item.verb.blocked || selectedKey == key) return tile;
     return Opacity(opacity: 0.3, child: tile);
@@ -6311,113 +6068,6 @@ class _VerbTileFit {
 
   /// Grid: first item index of each column, plus the item count at the end.
   final List<int> colStarts;
-}
-
-class _PeriodButton extends StatelessWidget {
-  const _PeriodButton({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-    this.large = false,
-  });
-
-  final bool large;
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 1),
-      child: Material(
-        color: selected ? MobileDesign.accentSoft : Colors.transparent,
-        borderRadius: BorderRadius.circular(6),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(6),
-          child: Container(
-            height: large ? 26 : 22,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(6),
-              border:
-                  selected ? Border.all(color: MobileDesign.accentEdge) : null,
-            ),
-            child: Text(
-              label,
-              style: TextStyle(
-                fontFamily: MobileDesign.font,
-                fontSize: large ? 15 : 12.5,
-                fontWeight: FontWeight.w600,
-                height: 1,
-                color: selected
-                    ? const Color(0xFFE8EEF4)
-                    : const Color(0xFF959AA0),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _HalfQuarterToggle extends StatelessWidget {
-  const _HalfQuarterToggle({
-    required this.quarterMode,
-    required this.onChanged,
-  });
-
-  final bool quarterMode;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    // Compact so it sits in the 32px period footer without overflowing.
-    return Container(
-      height: 24,
-      padding: const EdgeInsets.all(2),
-      decoration: BoxDecoration(
-        color: const Color(0xFF242B32),
-        borderRadius: BorderRadius.circular(7),
-        border: Border.all(color: MobileDesign.line2),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _segment('Half', !quarterMode, () => onChanged(false)),
-          _segment('Quarter', quarterMode, () => onChanged(true)),
-        ],
-      ),
-    );
-  }
-
-  Widget _segment(String label, bool selected, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 120),
-        height: 20,
-        alignment: Alignment.center,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        decoration: BoxDecoration(
-          color: selected ? MobileDesign.hover : Colors.transparent,
-          borderRadius: BorderRadius.circular(5),
-          border: selected ? Border.all(color: MobileDesign.line2) : null,
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontFamily: MobileDesign.font,
-            fontSize: 11,
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-            color: selected ? MobileDesign.text : MobileDesign.textSecondary,
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 /// Modal custom-verb editor — own [FocusNode] so iOS always attaches the IME.
@@ -8216,6 +7866,7 @@ class _HudVerbWheelPainter extends CustomPainter {
       'Stands in Net': ['Stands', 'in Net'],
       'Takes the Ice': ['Takes', 'the Ice'],
       'Player Introductions': ['Player', 'Intros'],
+      'Player Intros': ['Player', 'Intros'],
       'National Anthem': ['National', 'Anthem'],
       'Locker Room': ['Locker', 'Room'],
       'Post Game Win': ['Post Game', 'Win'],

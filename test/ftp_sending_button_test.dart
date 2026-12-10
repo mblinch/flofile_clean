@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:quick_cap/screens/caption_v2/widgets/transmit_dock.dart';
 import 'package:quick_cap/theme/ff_tokens.dart';
 
@@ -234,9 +235,11 @@ void main() {
     await tester
         .tap(find.textContaining('FTP: Photoshelter', findRichText: true));
     expect(opened, 1);
-    // Caption-history tool + the info box's History chip (last in the row).
-    expect(find.text('History'), findsNWidgets(2));
-    await tester.tap(find.text('History').last);
+    // The info box's history chip is an icon now (the word "History" is the
+    // caption-history tool); tapping it opens FTP history too.
+    expect(find.text('History'), findsOneWidget);
+    await tester
+        .tap(find.byIcon(PhosphorIconsRegular.clockCounterClockwise).last);
     expect(opened, 2);
 
     await tester.pumpWidget(_row(
@@ -246,7 +249,8 @@ void main() {
         info: const FtpInfoSummary(
             profile: 'Photoshelter', sent: 12, toSend: 3, failed: 0)));
     await tester.pumpAndSettle();
-    expect(find.textContaining('failed', findRichText: true), findsNothing);
+    // The failed count is always shown now, as a quiet "0 failed".
+    expect(find.textContaining('0 failed', findRichText: true), findsOneWidget);
     await _snap(tester, key, 'info_sending');
   });
 }
@@ -271,7 +275,8 @@ void _toolLabelsProbe() {
             onTap: () {}),
       ));
       await tester.pumpAndSettle();
-      expect(find.text('Paste last'), findsOneWidget);
+      // At 880 the tools drop to their short labels so the info box fits.
+      expect(find.text(w < 1000 ? 'Last' : 'Paste last'), findsOneWidget);
       expect(find.textContaining('FTP: Photoshelter', findRichText: true),
           findsOneWidget);
       await _snap(tester, key, 'tools_${w.toInt()}');
@@ -300,7 +305,8 @@ void _overflowProbe() {
       ));
       // Thumb never loads (missing file), so its spinner keeps animating.
       await tester.pump(const Duration(seconds: 1));
-      if (w >= 820)
+      // Below ~860 the info box gives way to the sending button.
+      if (w >= 870)
         expect(find.textContaining('FTP: Photoshelter', findRichText: true),
             findsOneWidget);
       if (w == 870) {

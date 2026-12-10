@@ -857,7 +857,7 @@ class BluetoothRemoteHost extends ChangeNotifier {
           if (value == null) {
             return const RemoteAck(ok: false, error: 'Missing inning');
           }
-          c.setInning(value);
+          c.pickInning(value);
           c.noteRemoteCaptionChange();
           break;
         case RemoteCommandOp.half:
@@ -868,7 +868,7 @@ class BluetoothRemoteHost extends ChangeNotifier {
           if (!c.supportsTimingHalves) {
             return const RemoteAck(ok: false, error: 'Halves unsupported');
           }
-          c.setTimingHalf(half);
+          c.pickTimingHalf(half);
           c.noteRemoteCaptionChange();
           break;
         case RemoteCommandOp.quarterMode:
@@ -1165,7 +1165,7 @@ class BluetoothRemoteHost extends ChangeNotifier {
       customVerbPinned: c.customVerbPinned,
       lastCustomVerb: c.lastCustomVerbPhrase,
       verbHistory: verbHistory,
-      inning: c.inning,
+      inning: c.pickedInning,
       maxInning: c.timingMaxInning,
       periodLabel: c.timingUnitNoun,
       periodTitle: c.timingTrackLabel,
@@ -1173,7 +1173,7 @@ class BluetoothRemoteHost extends ChangeNotifier {
       extraLabel: c.timingExtraLabel,
       supportsHalves: c.supportsTimingHalves,
       quarterMode: c.timingByQuarter,
-      timingHalf: c.timingHalf,
+      timingHalf: c.pickedTimingHalf,
       preGame: c.preGame,
       postGame: c.postGame,
       frameIndex: frameIndex,

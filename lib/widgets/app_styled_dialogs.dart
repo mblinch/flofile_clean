@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -47,9 +48,7 @@ TextStyle appDialogFieldTextStyleOf(
     );
   }
   return kAppDialogFieldTextStyle.copyWith(
-    color: enabled
-        ? kAppDialogFieldTextStyle.color
-        : const Color(0xFFB0B0B0),
+    color: enabled ? kAppDialogFieldTextStyle.color : const Color(0xFFB0B0B0),
   );
 }
 
@@ -346,8 +345,10 @@ class AppDialogLabeledField extends StatelessWidget {
 
   final String label;
   final Widget child;
+
   /// Optional control before the label (e.g. plural checkbox).
   final Widget? labelLeading;
+
   /// Optional control beside the label (e.g. actions on the right).
   final Widget? labelTrailing;
   final bool required;
@@ -389,7 +390,9 @@ class AppDialogLabeledField extends StatelessWidget {
                             TextSpan(
                               text: ' *',
                               style: labelStyle.copyWith(
-                                color: t != null ? FfTokens.danger : const Color(0xFFF07167),
+                                color: t != null
+                                    ? FfTokens.danger
+                                    : const Color(0xFFF07167),
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
@@ -605,7 +608,8 @@ class AppDialogLabeledDropdown<T> extends StatelessWidget {
                     child: _selectedChild(),
                   ),
                 ),
-                PhosphorIcon(PhosphorIconsRegular.caretDown,
+                PhosphorIcon(
+                  PhosphorIconsRegular.caretDown,
                   size: 18,
                   color: enabled
                       ? (t?.textSecondary ?? const Color(0xFF666666))
@@ -641,7 +645,8 @@ class AppDialogExamplePreview extends StatelessWidget {
   Widget build(BuildContext context) {
     final titleStyle = kAppDialogFieldLabelStyle.copyWith(
       fontSize: compact ? 9 : kAppDialogFieldLabelStyle.fontSize,
-      color: enabled ? kAppDialogFieldLabelStyle.color : const Color(0xFFB0B0B0),
+      color:
+          enabled ? kAppDialogFieldLabelStyle.color : const Color(0xFFB0B0B0),
     );
     final textStyle = TextStyle(
       fontFamily: 'Inter',
@@ -652,9 +657,7 @@ class AppDialogExamplePreview extends StatelessWidget {
     return Container(
       width: double.infinity,
       constraints: BoxConstraints(
-        minHeight: compact
-            ? 0
-            : (enabled ? 130 : 88),
+        minHeight: compact ? 0 : (enabled ? 130 : 88),
       ),
       padding: EdgeInsets.all(compact ? 8 : 12),
       decoration: BoxDecoration(
@@ -696,7 +699,7 @@ Future<bool?> showAppConfirmDialog({
   return showDialog<bool>(
     context: context,
     barrierDismissible: barrierDismissible,
-    barrierColor: Colors.black.withValues(alpha: 0.55),
+    barrierColor: Colors.black.withValues(alpha: 0.35),
     builder: (ctx) {
       final screenW = MediaQuery.sizeOf(ctx).width;
       final dialogW = math.min(420.0, screenW * 0.92);
@@ -707,11 +710,10 @@ Future<bool?> showAppConfirmDialog({
             color: Colors.transparent,
             child: ConstrainedBox(
               constraints: BoxConstraints(minWidth: 280, maxWidth: dialogW),
+              // Frosted glass — same recipe as the account menu.
               child: DecoratedBox(
                 decoration: BoxDecoration(
-                  color: tokens.surface,
-                  borderRadius: BorderRadius.circular(FfTokens.radiusWindow),
-                  border: Border.all(color: tokens.divider),
+                  borderRadius: BorderRadius.circular(16),
                   boxShadow: [
                     BoxShadow(
                       color: Colors.black.withValues(alpha: 0.35),
@@ -721,82 +723,98 @@ Future<bool?> showAppConfirmDialog({
                   ],
                 ),
                 child: ClipRRect(
-                  borderRadius: BorderRadius.circular(FfTokens.radiusWindow),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.fromLTRB(16, 14, 12, 10),
-                        decoration: BoxDecoration(
-                          color: tokens.bg,
-                          border: Border(
-                            bottom: BorderSide(color: tokens.divider),
-                          ),
+                  borderRadius: BorderRadius.circular(16),
+                  child: BackdropFilter(
+                    filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: ffAdapt(const Color(0xFF161C25))
+                            .withValues(alpha: 0.62),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: ffAdapt(Colors.white).withValues(alpha: 0.08),
                         ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                title,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: tokens.labelStyle.copyWith(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  letterSpacing: -0.2,
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.fromLTRB(16, 14, 12, 10),
+                            decoration: BoxDecoration(
+                              border: Border(
+                                bottom: BorderSide(
+                                  color: ffAdapt(Colors.white)
+                                      .withValues(alpha: 0.08),
                                 ),
                               ),
                             ),
-                            Material(
-                              color: Colors.transparent,
-                              child: InkWell(
-                                onTap: () => Navigator.pop(ctx, false),
-                                borderRadius: BorderRadius.circular(6),
-                                child: Padding(
-                                  padding: const EdgeInsets.all(4),
-                                  child: PhosphorIcon(PhosphorIconsRegular.x,
-                                    size: 16,
-                                    color: tokens.textSecondary,
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    title,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: tokens.labelStyle.copyWith(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                      letterSpacing: -0.2,
+                                    ),
                                   ),
                                 ),
+                                Material(
+                                  color: Colors.transparent,
+                                  child: InkWell(
+                                    onTap: () => Navigator.pop(ctx, false),
+                                    borderRadius: BorderRadius.circular(6),
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(4),
+                                      child: PhosphorIcon(
+                                        PhosphorIconsRegular.x,
+                                        size: 16,
+                                        color: tokens.textSecondary,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+                            child: Text(
+                              message,
+                              style: tokens.bodyStyle.copyWith(
+                                fontSize: 13,
+                                height: 1.4,
+                                color: tokens.text.withValues(alpha: 0.88),
                               ),
                             ),
-                          ],
-                        ),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
-                        child: Text(
-                          message,
-                          style: tokens.bodyStyle.copyWith(
-                            fontSize: 13,
-                            height: 1.4,
-                            color: tokens.text.withValues(alpha: 0.88),
                           ),
-                        ),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            ElevatedGreyButton(
-                              label: cancelLabel,
-                              fontSize: 11,
-                              onPressed: () => Navigator.pop(ctx, false),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                ElevatedGreyButton(
+                                  label: cancelLabel,
+                                  fontSize: 11,
+                                  onPressed: () => Navigator.pop(ctx, false),
+                                ),
+                                const SizedBox(width: 8),
+                                ElevatedGreyButton(
+                                  label: confirmLabel,
+                                  fontSize: 11,
+                                  isPrimary: true,
+                                  onPressed: () => Navigator.pop(ctx, true),
+                                ),
+                              ],
                             ),
-                            const SizedBox(width: 8),
-                            ElevatedGreyButton(
-                              label: confirmLabel,
-                              fontSize: 11,
-                              isPrimary: true,
-                              onPressed: () => Navigator.pop(ctx, true),
-                            ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ),
@@ -808,24 +826,21 @@ Future<bool?> showAppConfirmDialog({
   );
 }
 
-/// App-wide right-click context menu (square corners, grey→white gradient).
+/// App-wide right-click context menu on the shared frosted-glass surface.
 /// Default row height for [AppPopupMenu.tile] in context menus.
-const double kAppContextMenuItemHeight = 26;
+const double kAppContextMenuItemHeight = 28;
 
-/// Matches thumbnail toolbar / startup panel surfaces.
-const LinearGradient kAppContextMenuGradient = LinearGradient(
-  begin: Alignment.centerLeft,
-  end: Alignment.centerRight,
-  colors: [Color(0xFFF8F8F8), Color(0xFFFEFEFE)],
-);
+/// Text / icon ink for rows on the glass menu (follows light and dark mode).
+Color get appContextMenuInk => FfTokens.nocturneTx;
+Color get appContextMenuIconInk => FfTokens.nocturneT2;
 
-const TextStyle kAppContextMenuTextStyle = TextStyle(
-  fontFamily: 'Inter',
-  fontSize: 11,
-  fontWeight: FontWeight.w500,
-  height: 1.1,
-  color: Colors.black87,
-);
+TextStyle get kAppContextMenuTextStyle => TextStyle(
+      fontFamily: FfTokens.fontFamily,
+      fontSize: 12.5,
+      fontWeight: FontWeight.w500,
+      height: 1.1,
+      color: appContextMenuInk,
+    );
 
 /// Builds a [RelativeRect] so [showAppContextMenu] anchors near [globalPosition].
 ///
@@ -835,8 +850,7 @@ RelativeRect appContextMenuPosition(
   BuildContext context,
   Offset globalPosition,
 ) {
-  final overlay =
-      Overlay.of(context).context.findRenderObject() as RenderBox;
+  final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
   final size = overlay.size;
   return RelativeRect.fromLTRB(
     globalPosition.dx,
@@ -865,6 +879,7 @@ Future<T?> showAppContextMenu<T>({
     ),
   );
 }
+
 class _AppContextMenuRoute<T> extends PopupRoute<T> {
   _AppContextMenuRoute({
     required this.position,
@@ -951,7 +966,10 @@ class _AppContextMenuLayoutDelegate extends SingleChildLayoutDelegate {
 class _AppContextMenuPanel<T> extends StatelessWidget {
   const _AppContextMenuPanel({
     required this.items,
+    // Kept for callers; every menu uses the same glass tint.
+    // ignore: unused_element_parameter
     this.panelColor,
+    // ignore: unused_element_parameter
     this.elevation = 0,
   });
 
@@ -961,25 +979,24 @@ class _AppContextMenuPanel<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      elevation: elevation,
-      shadowColor: Colors.black.withValues(alpha: 0.12),
-      child: Container(
-        constraints: const BoxConstraints(minWidth: 148),
-        decoration: BoxDecoration(
-          color: panelColor,
-          gradient: panelColor == null ? kAppContextMenuGradient : null,
-          border: Border.all(color: const Color(0xFFD0D0D0)),
-        ),
-        child: DefaultTextStyle(
-          style: kAppContextMenuTextStyle,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (final item in items) _buildEntry(context, item),
-            ],
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minWidth: 168),
+      child: FfMenuSurface(
+        maxHeight: double.infinity,
+        child: Padding(
+          padding: const EdgeInsets.all(5),
+          child: DefaultTextStyle(
+            style: kAppContextMenuTextStyle,
+            child: IconTheme(
+              data: IconThemeData(size: 14, color: appContextMenuIconInk),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final item in items) _buildEntry(context, item),
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -988,12 +1005,13 @@ class _AppContextMenuPanel<T> extends StatelessWidget {
 
   Widget _buildEntry(BuildContext context, PopupMenuEntry<T> item) {
     if (item is PopupMenuDivider) {
-      return Divider(
-        height: item.height,
-        thickness: item.thickness ?? 1,
-        indent: item.indent ?? 0,
-        endIndent: item.endIndent ?? 0,
-        color: item.color ?? const Color(0xFFE8E8E8),
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Divider(
+          height: 1,
+          thickness: 1,
+          color: FfMenuSurface.glassDivider,
+        ),
       );
     }
     if (item is PopupMenuItem<T>) {
@@ -1032,13 +1050,17 @@ class _AppContextMenuItemRowState<T> extends State<_AppContextMenuItemRow<T>> {
                 Navigator.pop<T>(context, item.value);
               }
             : null,
-        child: Container(
-          height: item.height,
-          color: _hovered ? const Color(0x0A000000) : null,
-          padding: item.padding ??
-              const EdgeInsets.symmetric(horizontal: 6, vertical: 0),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 80),
+          // Legacy callers pass rows as short as 26; keep a comfortable floor.
+          height: math.max(item.height, kAppContextMenuItemHeight),
+          decoration: BoxDecoration(
+            color: _hovered ? FfMenuSurface.glassHover : Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
           alignment: Alignment.centerLeft,
-          child: item.child,
+          child: Opacity(opacity: enabled ? 1 : 0.4, child: item.child),
         ),
       ),
     );
@@ -1111,6 +1133,7 @@ class ElevatedGreyButton extends StatefulWidget {
   final VoidCallback? onPressed;
   final bool isPrimary;
   final bool isTealGradient;
+
   /// Gold chrome for admin-only actions.
   final bool isAdmin;
   final bool isDanger;
@@ -1360,8 +1383,8 @@ class _ElevatedGreyButtonState extends State<ElevatedGreyButton> {
                                   : ((teal || admin) ? 0.14 : 0.13)),
                           blurRadius:
                               _hovered ? 4.5 : ((teal || admin) ? 3.5 : 2.5),
-                          offset: Offset(
-                              0, _hovered ? 1.5 : ((teal || admin) ? 1.5 : 1.25)),
+                          offset: Offset(0,
+                              _hovered ? 1.5 : ((teal || admin) ? 1.5 : 1.25)),
                         ),
                       ],
           ),
@@ -1436,17 +1459,21 @@ class AppPopupMenu {
     bool destructive = false,
     double height = kAppContextMenuItemHeight,
   }) {
-    final Color c = destructive ? FfTokens.danger : Colors.black87;
+    final Color c = destructive ? FfTokens.danger : appContextMenuInk;
     return PopupMenuItem<T>(
       value: value,
       height: height,
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 0),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (icon != null) ...[
-            PhosphorIcon(icon!, size: 13, color: c),
-            const SizedBox(width: 6),
+            PhosphorIcon(
+              icon!,
+              size: 14,
+              color: destructive ? c : appContextMenuIconInk,
+            ),
+            const SizedBox(width: 8),
           ],
           Text(
             label,

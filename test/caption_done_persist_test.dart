@@ -20,7 +20,6 @@ void main() {
     await prefs.saveCurrentSport('baseball');
 
     final edited = CaptionTemplate.getty().copyWith(
-      includeTimingPhrase: false,
       showPersonalityField: false,
       showKeywordsField: true,
       gameIdentifierText: 'during spring training',
@@ -48,7 +47,6 @@ void main() {
 
     final raw = await prefs.getCaptionTemplateRaw();
     expect(raw.wireStyle, WireStyle.custom);
-    expect(raw.includeTimingPhrase, isFalse);
     expect(raw.showPersonalityField, isFalse);
     expect(raw.showKeywordsField, isTrue);
     expect(raw.gameIdentifierText, 'during spring training');
@@ -65,7 +63,6 @@ void main() {
     final loaded = await prefs.getCaptionTemplate();
     expect(loaded.wireStyle, WireStyle.custom);
     expect(loaded.gameIdentifierText, 'during spring training');
-    expect(loaded.includeTimingPhrase, isFalse);
   });
 
   test('controller reloads custom template from prefs on catalog load', () async {
@@ -76,7 +73,6 @@ void main() {
       wireStyle: WireStyle.custom,
       id: 'custom',
       name: 'Custom',
-      includeTimingPhrase: false,
       gameIdentifierText: 'during training camp',
     );
     await prefs.saveCaptionTemplate(custom);
@@ -89,7 +85,6 @@ void main() {
     await controller.reloadCaptionStyle();
 
     expect(controller.captionTemplate.wireStyle, WireStyle.custom);
-    expect(controller.captionTemplate.includeTimingPhrase, isFalse);
     expect(
       controller.captionTemplate.gameIdentifierText,
       'during training camp',

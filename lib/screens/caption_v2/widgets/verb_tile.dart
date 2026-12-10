@@ -5,11 +5,7 @@ import '../../../caption_style/caption_text_normalize.dart';
 import '../../../theme/ff_tokens.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
-/// Tap target that runs [onCmdTap] for Cmd-click or a long press, and
-/// [onTap] otherwise.
-///
-/// Cmd is read on pointer-down. By the time [onTap] fires the key is often
-/// already up, so that later tap is skipped when the down event pinned.
+/// Tap target that runs [onCmdTap] for a long press, and [onTap] otherwise.
 class CmdClick extends StatefulWidget {
   const CmdClick({
     super.key,
@@ -31,34 +27,12 @@ class CmdClick extends StatefulWidget {
 }
 
 class _CmdClickState extends State<CmdClick> {
-  bool _handledByCmd = false;
-
-  void _onTapDown(TapDownDetails _) {
-    final kb = HardwareKeyboard.instance;
-    _handledByCmd =
-        widget.onCmdTap != null && (kb.isMetaPressed || kb.isControlPressed);
-  }
-
-  void _onTapCancel() {
-    _handledByCmd = false;
-  }
-
-  void _onTap() {
-    if (_handledByCmd) {
-      _handledByCmd = false;
-      widget.onCmdTap!();
-      return;
-    }
-    widget.onTap?.call();
-  }
 
   @override
   Widget build(BuildContext context) {
     if (widget.useInkWell) {
       return InkWell(
-        onTapDown: _onTapDown,
-        onTap: _onTap,
-        onTapCancel: _onTapCancel,
+        onTap: widget.onTap,
         onSecondaryTapDown: widget.onSecondaryTapDown,
         onLongPress: widget.onCmdTap,
         mouseCursor: SystemMouseCursors.click,
@@ -68,9 +42,7 @@ class _CmdClickState extends State<CmdClick> {
     }
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTapDown: _onTapDown,
-      onTap: _onTap,
-      onTapCancel: _onTapCancel,
+      onTap: widget.onTap,
       onSecondaryTapDown: widget.onSecondaryTapDown,
       onLongPress: widget.onCmdTap,
       child: widget.child,

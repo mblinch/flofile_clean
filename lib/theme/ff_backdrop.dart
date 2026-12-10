@@ -71,7 +71,7 @@ class FfBackdrop extends StatelessWidget {
 }
 
 /// Loading screens: drifts through the three layout palettes in turn —
-/// Info (navy / burnt orange), Firebar (ember) and Visual (teal) — with a
+/// Info (navy), Firebar (ember) and Visual (teal) — with a
 /// slow cross-fade, so the wait previews the app's colours. Holds still
 /// when [animate] is false or the system asks for reduced motion.
 class FfBackdropCycle extends StatefulWidget {
@@ -247,6 +247,10 @@ class _BackdropPainter extends CustomPainter {
     final Color tint;
     final Alignment counterFrom;
     final Color counter;
+    // How far the counter-tint reaches along its diagonal.
+    var counterReach = 0.52;
+    // A second wash of the main tint from the other top corner.
+    var mirror = false;
     if (ember) {
       // Firebar: smouldering amber top right, a dying red ember low left.
       from = Alignment.topRight;
@@ -254,17 +258,23 @@ class _BackdropPainter extends CustomPainter {
       counterFrom = Alignment.bottomLeft;
       counter = const Color(0xFF42140C);
     } else if (teal) {
-      // Visual: dark slate from the top left, Info's midnight navy low right.
+      // Visual: steel blue (a touch of teal) from both top corners, so the
+      // roster panel on the right frosts blue too; Info's navy low right.
       from = Alignment.topLeft;
-      tint = const Color(0xFF2E4656);
+      tint = const Color(0xFF1F4263);
       counterFrom = Alignment.bottomRight;
       counter = const Color(0xFF16345C);
+      mirror = true;
     } else {
-      // Info: midnight navy from the top left, a whisper of rust low right.
+      // Info: midnight navy from both top corners, so the home and away
+      // roster panels frost to the same blue, and a deeper navy low right.
+      // No warm colour.
       from = Alignment.topLeft;
       tint = const Color(0xFF16345C);
       counterFrom = Alignment.bottomRight;
-      counter = const Color(0xFF3E1E0C);
+      counter = const Color(0xFF10284A);
+      counterReach = 0.4;
+      mirror = true;
     }
 
     canvas.drawRect(
@@ -277,6 +287,19 @@ class _BackdropPainter extends CustomPainter {
           stops: const [0, 0.72],
         ).createShader(rect),
     );
+    if (mirror) {
+      final other = Alignment(-from.x, from.y);
+      canvas.drawRect(
+        rect,
+        Paint()
+          ..shader = LinearGradient(
+            begin: other,
+            end: -other,
+            colors: [tint.withValues(alpha: 0.85), tint.withValues(alpha: 0)],
+            stops: const [0, 0.72],
+          ).createShader(rect),
+      );
+    }
     canvas.drawRect(
       rect,
       Paint()
@@ -284,7 +307,7 @@ class _BackdropPainter extends CustomPainter {
           begin: counterFrom,
           end: -counterFrom,
           colors: [counter, counter.withValues(alpha: 0)],
-          stops: const [0, 0.52],
+          stops: [0, counterReach],
         ).createShader(rect),
     );
 

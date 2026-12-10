@@ -11,7 +11,9 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
   private var windowControlChannel: FlutterMethodChannel?
   private var filePickerChannel: FlutterMethodChannel?
   private var updaterChannel: FlutterMethodChannel?
-  static var jerseyShortcutsEnabled = true
+  // Off by default: the caption screen no longer has modifier+digit jersey
+  // or verb-number shortcuts. Only the legacy keyboard-fire dialog turns it on.
+  static var jerseyShortcutsEnabled = false
   static var skipQuitConfirm = false
 
   static func requestQuitConfirmation(completion: @escaping (Bool) -> Void) {

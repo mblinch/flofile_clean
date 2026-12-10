@@ -61,4 +61,21 @@ void main() {
     );
     expect(legacy.sessionId, isNull);
   });
+
+  test('earlier lists older uploads of this folder only', () {
+    final started = DateTime(2026, 10, 18, 12);
+    final entries = [
+      _entry(path: current, at: now, sessionId: 'new'),
+      _entry(path: current, at: earlier, sessionId: 'old'),
+      _entry(path: previous, at: earlier, sessionId: 'old'),
+    ];
+    final older = ftpHistoryEarlier(
+      entries,
+      sessionId: 'new',
+      sessionStartedAt: started,
+      imagePaths: {current},
+    );
+    expect(older.map((entry) => entry.sessionId), ['old']);
+    expect(older.single.path, current);
+  });
 }

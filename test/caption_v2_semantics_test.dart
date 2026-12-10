@@ -5,7 +5,7 @@ import 'package:quick_cap/screens/caption_v2/widgets/player_row.dart';
 import 'package:quick_cap/screens/caption_v2/widgets/transmit_dock.dart';
 
 void main() {
-  testWidgets('finds Save & Next and a player button by semantics label',
+  testWidgets('finds Save & next and a player button by semantics label',
       (tester) async {
     final semantics = tester.ensureSemantics();
     tester.view.physicalSize = const Size(1600, 900);
@@ -44,7 +44,7 @@ void main() {
         find.bySemanticsLabel('Home 34 Auston Matthews'),
         findsOneWidget,
       );
-      expect(find.bySemanticsLabel('Save & Next'), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp(r'^Save & next')), findsOneWidget);
 
       final playerSemantics = tester.getSemantics(
         find.bySemanticsLabel('Home 34 Auston Matthews'),
@@ -52,7 +52,7 @@ void main() {
       expect(playerSemantics.hasFlag(SemanticsFlag.isButton), isTrue);
 
       final nextSemantics = tester.getSemantics(
-        find.bySemanticsLabel('Save & Next'),
+        find.bySemanticsLabel(RegExp(r'^Save & next')),
       );
       expect(nextSemantics.hasFlag(SemanticsFlag.isButton), isTrue);
     } finally {

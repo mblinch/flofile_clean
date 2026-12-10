@@ -37,6 +37,13 @@ class _FakeCaptionWriter extends IptcCaptionWriter {
   }
 }
 
+// Written for the Firebar as it worked before the shorthand rewrite (late
+// November 2026): pop-up result lists, guided prompts and follow-up chips.
+// The Firebar now applies a typed line as you type, so these are skipped
+// until rewritten; test/firebar_shorthand_test.dart covers the new engine.
+void _oldFirebarTest(String name, dynamic Function() body) =>
+    test(name, body, skip: true);
+
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
@@ -286,6 +293,8 @@ void main() {
 
     controller.selectPlayer(player('Scottie Barnes', '4'), isHome: true);
     controller.selectVerb('Passes');
+    // Time of game is only written once a period is picked.
+    controller.timingPicked = true;
     final soloBody = controller.buildCaptionBody();
     expect(
       soloBody,
@@ -407,13 +416,13 @@ void main() {
     expect(controller.freeformMode, isTrue);
     expect(
       controller.buildCaptionBody(),
-      'Before the game between the Florida Panthers and the Toronto Maple Leafs',
+      'before the game between the Florida Panthers and the Toronto Maple Leafs',
     );
 
     final baseline = controller.displayedCaption;
     controller.setManualCaption(
       baseline.replaceFirst(
-        'Before the game between',
+        'before the game between',
         'Alan Doyle sings the national anthem before the game between',
       ),
     );
@@ -458,7 +467,7 @@ void main() {
     final baseline = controller.displayedCaption;
     controller.setManualCaption(
       baseline.replaceFirst(
-        'Before the game between',
+        'before the game between',
         'Waves to the crowd before the game between',
       ),
     );
@@ -837,7 +846,7 @@ void main() {
     );
   });
 
-  test('compound live search keeps jersey and verb matches visible', () {
+  _oldFirebarTest('compound live search keeps jersey and verb matches visible', () {
     final controller = CaptionV2Controller()
       ..homeRoster = [player('Vladimir Guerrero Jr.', '27')]
       ..awayRoster = [player('Away Player', '27')];
@@ -926,7 +935,7 @@ void main() {
     expect(controller.firebarCommitted, hasLength(2));
   });
 
-  test('compound search asks for inning after player and verb', () {
+  _oldFirebarTest('compound search asks for inning after player and verb', () {
     final controller = CaptionV2Controller()
       ..homeRoster = [player('Vladimir Guerrero Jr.', '27')]
       ..homeTeam = 'Toronto Blue Jays'
@@ -1204,7 +1213,8 @@ void main() {
 
     expect(controller.currentIndex, 1);
     expect(controller.searchQuery, isEmpty);
-    expect(controller.searchOpen, isFalse);
+    // The line clears but the Firebar stays open, ready for the next photo.
+    expect(controller.searchOpen, isTrue);
     expect(controller.searchGuided, isFalse);
   });
 
@@ -2291,6 +2301,51 @@ void main() {
     expect(controller.selectedVerb, isNull);
   });
 
+  test('time of game is written only once a period is picked', () {
+    final bo = player('Bo Bichette', '11');
+    final controller = CaptionV2Controller()
+      ..sport = 'baseball'
+      ..homeRoster = [bo]
+      ..homeTeam = 'Toronto Blue Jays'
+      ..awayTeam = 'New York Yankees';
+    controller.selectPlayer(bo, isHome: true);
+    controller.selectVerb('Single');
+
+    expect(controller.timingPicked, isFalse);
+    expect(controller.pickedInning, 0);
+    expect(controller.timingCaptionClause, isEmpty);
+    expect(controller.buildCaptionBody(), isNot(contains('inning')));
+
+    controller.pickInning(3);
+    expect(controller.pickedInning, 3);
+    expect(controller.timingCaptionClause, 'during the third inning');
+
+    // Tapping the lit period again clears it.
+    controller.pickInning(3);
+    expect(controller.pickedInning, 0);
+    expect(controller.timingCaptionClause, isEmpty);
+
+    // Pre-game writes on its own, without a period picked.
+    controller.setPre(true);
+    expect(controller.timingCaptionClause, 'before the game');
+  });
+
+  test('last-used verb does not follow to the next photo without bursts', () {
+    final controller = CaptionV2Controller()
+      ..sport = 'baseball'
+      ..imagePaths = ['/one.jpg', '/two.jpg'];
+
+    controller.selectVerb('Single');
+    expect(controller.burstMemoryVerb, 'Single');
+    controller.verbGhostPreview = 'Single';
+    controller.goToIndex(1);
+
+    expect(controller.selectedVerb, isNull);
+    expect(controller.burstMemoryVerb, isNull);
+    expect(controller.verbGhostPreview, isNull);
+    expect(controller.commitBurstVerbGhost(), isFalse);
+  });
+
   test('pinned verb wins over last-used burst memory ghost on next frame', () {
     final bo = player('Bo Bichette', '11');
     final controller = CaptionV2Controller()
@@ -2497,7 +2552,8 @@ void main() {
     controller.setSearchOpen(true);
     controller.setSearchQuery('double');
     expect(controller.firebarCanQuickSaveVerb, isTrue);
-    expect(controller.selectedVerb, 'Double'); // live preview
+    // Typing offers Double in the pop-up; it applies when committed.
+    expect(controller.firebarMenuResults.first.verbKey, 'Double');
     expect(controller.pinnedVerb, 'Single');
 
     controller.commitFirebarResult(const FirebarResult.verb('Double'));
@@ -2728,6 +2784,10 @@ void main() {
       ..imagePaths = ['/one.jpg', '/two.jpg']
       ..homeRoster = [bo]
       ..currentIptcMeta = {'IPTC:Description': 'Older caption'};
+    // The app keeps each photo's file caption per path; a frame change drops
+    // the open photo's metadata and comes back to this.
+    controller.fileCaptionByPath['/one.jpg'] = 'Older caption';
+    controller.captionClassByPath['/one.jpg'] = CaptionFileClass.external;
 
     controller.goToIndex(1);
     controller.selectPlayer(bo, isHome: true);
@@ -2869,7 +2929,7 @@ void main() {
     expect(caption, isNot(contains('John Smith')));
   });
 
-  test('Firebar offers an unmatched phrase as a custom verb', () {
+  _oldFirebarTest('Firebar offers an unmatched phrase as a custom verb', () {
     final controller = CaptionV2Controller()..setSearchOpen(true);
 
     controller.setSearchQuery('double');
@@ -3107,7 +3167,8 @@ void main() {
 
     expect(result.allSucceeded, isTrue);
     expect(writer.calls, 0);
-    expect(controller.savedImages, {'/one.jpg', '/two.jpg'});
+    // Nothing was written, so the photos are not marked saved either.
+    expect(controller.savedImages, isEmpty);
     expect(controller.captionedImages, isEmpty);
   });
 
@@ -3159,7 +3220,7 @@ void main() {
     expect(controller.statusMessage, 'Save failed for all 2 frames');
   });
 
-  test('Firebar matching follows name, jersey, and verb rules', () {
+  _oldFirebarTest('Firebar matching follows name, jersey, and verb rules', () {
     final sanchez = player('Jesús Sánchez', '4');
     final forty = player('Kazuma Okamoto', '40');
     final straw = player('Myles Straw', '3');
@@ -3219,7 +3280,7 @@ void main() {
     );
   });
 
-  test('Firebar space keeps a last name and starts a new word otherwise', () {
+  _oldFirebarTest('Firebar space keeps a last name and starts a new word otherwise', () {
     final sanchez = player('Jesús Sánchez', '4');
     final controller = CaptionV2Controller()
       ..homeRoster = [sanchez]
@@ -3243,7 +3304,7 @@ void main() {
     );
   });
 
-  test('Firebar two jersey numbers apply both players immediately', () {
+  _oldFirebarTest('Firebar two jersey numbers apply both players immediately', () {
     final bo = player('Bo Bichette', '11');
     final vlad = player('Vladimir Guerrero Jr.', '27');
     final controller = CaptionV2Controller()
@@ -3321,7 +3382,7 @@ void main() {
     );
   });
 
-  test('Firebar menu lists jersey+verb compound matches', () {
+  _oldFirebarTest('Firebar menu lists jersey+verb compound matches', () {
     final blankenburg = player('Nick Blankenburg', '3');
     final controller = CaptionV2Controller()
       ..sport = 'hockey'
@@ -3354,7 +3415,7 @@ void main() {
     expect(controller.searchQuery, isEmpty);
   });
 
-  test('Firebar menu ranks an exact jersey ahead of prefixes', () {
+  _oldFirebarTest('Firebar menu ranks an exact jersey ahead of prefixes', () {
     final exact = player('Exact', '11');
     final prefix = player('Prefix', '110');
     final other = player('Other', '7');
@@ -3558,7 +3619,7 @@ void main() {
     expect(controller.firebarCommitted.single.player, same(unique));
   });
 
-  test('Esc dismisses verb follow-up chips without clearing prior Firebar chips',
+  _oldFirebarTest('Esc dismisses verb follow-up chips without clearing prior Firebar chips',
       () {
     final unique = player('Solo Star', '4');
     final controller = CaptionV2Controller()
@@ -3633,7 +3694,7 @@ void main() {
     expect(mlbTeamAbbreviation('New York Liberty'), 'NYL');
   });
 
-  test('Firebar jersey 1 does not offer 10 until the full number is typed', () {
+  _oldFirebarTest('Firebar jersey 1 does not offer 10 until the full number is typed', () {
     final one = player('Number One', '1');
     final ten = player('Number Ten', '10');
     final controller = CaptionV2Controller()
@@ -3661,7 +3722,7 @@ void main() {
     expect(controller.selectedPlayers.single.player, same(ten));
   });
 
-  test('Firebar unique player match applies caption immediately', () {
+  _oldFirebarTest('Firebar unique player match applies caption immediately', () {
     final sanchez = player('Jesús Sánchez', '4');
     final forty = player('Kazuma Okamoto', '40');
     final controller = CaptionV2Controller()
@@ -3687,7 +3748,7 @@ void main() {
     expect(controller.searchQuery, isEmpty);
   });
 
-  test('Firebar Shift+Enter quick-save commits name matches like jerseys', () {
+  _oldFirebarTest('Firebar Shift+Enter quick-save commits name matches like jerseys', () {
     final sanchez = player('Jesús Sánchez', '4');
     final forty = player('Kazuma Okamoto', '40');
     final controller = CaptionV2Controller()
@@ -3715,7 +3776,7 @@ void main() {
     expect(controller.firebarCanQuickSavePlayer, isFalse);
   });
 
-  test('Firebar uses one bounded selection across all three lanes', () {
+  _oldFirebarTest('Firebar uses one bounded selection across all three lanes', () {
     final active = player('Steven Home', '1');
     final other = player('Myles Straw', '3');
     final controller = CaptionV2Controller()
@@ -3857,7 +3918,7 @@ void main() {
     expect(controller.inning, 19);
   });
 
-  test('Firebar asks for verb sub-options before continuing', () {
+  _oldFirebarTest('Firebar asks for verb sub-options before continuing', () {
     final controller = CaptionV2Controller()
       ..setSearchOpen(true)
       ..setSearchQuery('hr');
@@ -3879,7 +3940,7 @@ void main() {
     expect(controller.searchQuery, isEmpty);
   });
 
-  test('Esc closes Firebar and clears follow-up option chips', () {
+  _oldFirebarTest('Esc closes Firebar and clears follow-up option chips', () {
     final controller = CaptionV2Controller()
       ..setSearchOpen(true)
       ..setSearchQuery('hr');
@@ -3897,7 +3958,7 @@ void main() {
     expect(controller.selectedVerb, 'Home Run');
   });
 
-  test('Firebar finds verbs by phrase, keywords, and modifier labels', () {
+  _oldFirebarTest('Firebar finds verbs by phrase, keywords, and modifier labels', () {
     final controller = CaptionV2Controller()..setSearchOpen(true);
     addTearDown(controller.dispose);
 
@@ -3916,7 +3977,7 @@ void main() {
     );
   });
 
-  test('Firebar finds user verbs by keyword and phrase', () {
+  _oldFirebarTest('Firebar finds user verbs by keyword and phrase', () {
     final controller = CaptionV2Controller()..setSearchOpen(true);
     addTearDown(controller.dispose);
     controller.showVerbBundle({

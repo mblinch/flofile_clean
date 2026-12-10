@@ -182,7 +182,9 @@ class _FloOrbitBreachState extends State<FloOrbitBreach>
         }
         final intro = Curves.easeOut.transform((_t / 0.7).clamp(0.0, 1.0));
         final fade = intro *
-            (1 - Curves.easeIn.transform(((d - 0.45) / 0.55).clamp(0.0, 1.0)));
+            (1 -
+                Curves.easeInOutSine
+                    .transform(((d - 0.3) / 0.7).clamp(0.0, 1.0)));
         final lit = Curves.easeInOut.transform(
           ((limbAtShip + h * 0.05 - y) / (h * 0.13)).clamp(0.0, 1.0),
         );
@@ -194,6 +196,16 @@ class _FloOrbitBreachState extends State<FloOrbitBreach>
               CustomPaint(
                 painter: _OrbitPainter(
                   t: _t,
+                  // The horizon clears as soon as loading ends, without
+                  // waiting for the ship's take-off.
+                  earth: 1 -
+                      Curves.easeInOutSine
+                          .transform((_departWait / 1.1).clamp(0.0, 1.0)),
+                  // Stars are gone by the first half of the ship's exit, so
+                  // the frame is clean black well before the app fades up.
+                  stars: 1 -
+                      Curves.easeInOutSine
+                          .transform((d / 0.5).clamp(0.0, 1.0)),
                   limbY: limbY,
                   ship: Offset(x, y),
                   shipH: shipH,
@@ -365,6 +377,8 @@ class _ShipWithRider extends StatelessWidget {
 class _OrbitPainter extends CustomPainter {
   _OrbitPainter({
     required this.t,
+    required this.earth,
+    required this.stars,
     required this.limbY,
     required this.ship,
     required this.shipH,
@@ -376,6 +390,12 @@ class _OrbitPainter extends CustomPainter {
   });
 
   final double t;
+
+  /// 1 = Earth, sun and atmosphere fully shown; 0 = only stars and ship.
+  final double earth;
+
+  /// Star brightness, 1 → 0 as the ship leaves.
+  final double stars;
   final double limbY;
   final Offset ship;
   final double shipH;
@@ -422,10 +442,17 @@ class _OrbitPainter extends CustomPainter {
       final x = (bx - t * z * 2.4) % w;
       final tw = 0.55 + 0.45 * math.sin(t * (0.5 + rnd.nextDouble()) + i * 1.7);
       final near = (Offset(x, by) - sun).distance / wash;
-      final a = (0.10 + 0.42 * z * z) * tw * _smooth(near - 0.35);
+      final a = (0.10 + 0.42 * z * z) * tw * _smooth(near - 0.35) * stars;
       if (a < 0.01) continue;
       star.color = Color.fromRGBO(214, 226, 255, a);
       canvas.drawCircle(Offset(x, by), 0.45 + 0.75 * z, star);
+    }
+
+    // Everything of the Earth (sun, glow, surface) fades as one layer.
+    final earthLayer = earth < 0.999;
+    if (earthLayer) {
+      canvas.saveLayer(Offset.zero & size,
+          Paint()..color = Color.fromRGBO(255, 255, 255, earth));
     }
 
     // Sun bloom behind the Earth: grows as day breaks.
@@ -649,6 +676,8 @@ class _OrbitPainter extends CustomPainter {
         );
       }
     }
+
+    if (earthLayer) canvas.restore();
 
     // Exhaust, down-left along the heading: long tapering contrail, hot
     // flame, drifting sparks, and the engine's own glow.

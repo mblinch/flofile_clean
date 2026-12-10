@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../theme/ff_panel.dart';
 import '../../../theme/ff_tokens.dart';
 import '../../../widgets/oriented_file_preview.dart';
 import '../data/caption_v2_controller.dart';
@@ -7,11 +8,46 @@ import '../data/ftp_history.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import '../../../widgets/top_toast.dart';
 
+/// The floating history window, while it is open (desktop only).
+OverlayEntry? _ftpHistoryWindow;
+
+/// Where the user last left the window, kept while the app runs.
+Offset? _ftpHistoryWindowOrigin;
+Size _ftpHistoryWindowSize = const Size(520, 640);
+
+void _closeFtpHistoryWindow() {
+  _ftpHistoryWindow?.remove();
+  _ftpHistoryWindow = null;
+}
+
 Future<void> showFtpHistoryDialog(
   BuildContext context,
   CaptionV2Controller controller,
 ) {
   final tokens = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
+  final platform = Theme.of(context).platform;
+  final desktop = platform == TargetPlatform.macOS ||
+      platform == TargetPlatform.windows ||
+      platform == TargetPlatform.linux;
+  final overlay = Overlay.maybeOf(context, rootOverlay: true);
+  if (desktop && overlay != null && MediaQuery.sizeOf(context).width >= 700) {
+    // Desktop: a window that floats over the app. It can be dragged by its
+    // title bar and resized, and the app behind stays usable. Pressing the
+    // history button again closes it.
+    if (_ftpHistoryWindow != null) {
+      _closeFtpHistoryWindow();
+      return Future<void>.value();
+    }
+    final entry = OverlayEntry(
+      builder: (context) => _FtpHistoryWindow(
+        controller: controller,
+        tokens: tokens,
+      ),
+    );
+    _ftpHistoryWindow = entry;
+    overlay.insert(entry);
+    return Future<void>.value();
+  }
   return showDialog<void>(
     context: context,
     barrierColor: Colors.black.withValues(alpha: 0.55),
@@ -22,20 +58,25 @@ Future<void> showFtpHistoryDialog(
         sessionStartedAt: controller.ftpSessionStartedAt,
         imagePaths: controller.imagePaths.toSet(),
       );
+      final earlier = ftpHistoryEarlier(
+        controller.ftpHistory,
+        sessionId: controller.ftpSessionId,
+        sessionStartedAt: controller.ftpSessionStartedAt,
+        imagePaths: controller.imagePaths.toSet(),
+      );
       return Center(
         child: Material(
           color: Colors.transparent,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 520, maxHeight: 640),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: tokens.surface,
-                borderRadius: BorderRadius.circular(FfTokens.radiusWindow),
-                border: Border.all(color: tokens.divider),
-              ),
+            // Frosted glass, same recipe as the app's other glass windows.
+            child: FfPanel(
+              color: tokens.bg,
+              radius: FfTokens.radiusCard,
               child: _FtpHistorySheet(
                 controller: controller,
                 entries: entries,
+                earlier: earlier,
                 tokens: tokens,
               ),
             ),
@@ -46,15 +87,205 @@ Future<void> showFtpHistoryDialog(
   );
 }
 
+/// Movable, resizable FTP history window (desktop).
+class _FtpHistoryWindow extends StatefulWidget {
+  const _FtpHistoryWindow({required this.controller, required this.tokens});
+
+  final CaptionV2Controller controller;
+  final FfTokens tokens;
+
+  @override
+  State<_FtpHistoryWindow> createState() => _FtpHistoryWindowState();
+}
+
+class _FtpHistoryWindowState extends State<_FtpHistoryWindow> {
+  static const _minSize = Size(340, 260);
+  static const _grip = 10.0;
+
+  Offset? _origin = _ftpHistoryWindowOrigin;
+  Size _size = _ftpHistoryWindowSize;
+
+  void _move(Offset delta) {
+    setState(() => _origin = (_origin ?? Offset.zero) + delta);
+    _ftpHistoryWindowOrigin = _origin;
+  }
+
+  void _resize(Offset delta, Size screen) {
+    final origin = _origin ?? Offset.zero;
+    setState(() {
+      _size = Size(
+        (_size.width + delta.dx)
+            .clamp(_minSize.width, screen.width - origin.dx)
+            .toDouble(),
+        (_size.height + delta.dy)
+            .clamp(_minSize.height, screen.height - origin.dy)
+            .toDouble(),
+      );
+    });
+    _ftpHistoryWindowSize = _size;
+  }
+
+  Widget _edge({
+    required MouseCursor cursor,
+    required Offset Function(Offset) pick,
+    required Size screen,
+    double? left,
+    double? top,
+    double? right,
+    double? bottom,
+    double? width,
+    double? height,
+  }) {
+    return Positioned(
+      left: left,
+      top: top,
+      right: right,
+      bottom: bottom,
+      width: width,
+      height: height,
+      child: MouseRegion(
+        cursor: cursor,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onPanUpdate: (d) => _resize(pick(d.delta), screen),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final screen = MediaQuery.sizeOf(context);
+    // Fit the window to the screen, and keep its title bar reachable.
+    final size = Size(
+      _size.width.clamp(_minSize.width, screen.width).toDouble(),
+      _size.height.clamp(_minSize.height, screen.height).toDouble(),
+    );
+    final wanted = _origin ??
+        Offset(
+          (screen.width - size.width) / 2,
+          (screen.height - size.height) / 2,
+        );
+    final origin = Offset(
+      wanted.dx.clamp(80 - size.width, screen.width - 80).toDouble(),
+      wanted.dy.clamp(0, screen.height - 48).toDouble(),
+    );
+    _origin = origin;
+    final controller = widget.controller;
+    return Stack(
+      children: [
+        Positioned(
+          left: origin.dx,
+          top: origin.dy,
+          width: size.width,
+          height: size.height,
+          child: Material(
+            color: Colors.transparent,
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: FfPanel(
+                    color: widget.tokens.bg,
+                    radius: FfTokens.radiusCard,
+                    // Rebuilds as uploads finish, so the list stays live.
+                    child: ListenableBuilder(
+                      listenable: controller,
+                      builder: (context, _) {
+                        final paths = controller.imagePaths.toSet();
+                        return _FtpHistorySheet(
+                          controller: controller,
+                          entries: ftpHistoryForSession(
+                            controller.ftpHistory,
+                            sessionId: controller.ftpSessionId,
+                            sessionStartedAt: controller.ftpSessionStartedAt,
+                            imagePaths: paths,
+                          ),
+                          earlier: ftpHistoryEarlier(
+                            controller.ftpHistory,
+                            sessionId: controller.ftpSessionId,
+                            sessionStartedAt: controller.ftpSessionStartedAt,
+                            imagePaths: paths,
+                          ),
+                          tokens: widget.tokens,
+                          onClose: _closeFtpHistoryWindow,
+                          onDrag: _move,
+                        );
+                      },
+                    ),
+                  ),
+                ),
+                _edge(
+                  cursor: SystemMouseCursors.resizeLeftRight,
+                  pick: (d) => Offset(d.dx, 0),
+                  screen: screen,
+                  top: 48,
+                  right: 0,
+                  bottom: _grip * 2,
+                  width: _grip * 0.6,
+                ),
+                _edge(
+                  cursor: SystemMouseCursors.resizeUpDown,
+                  pick: (d) => Offset(0, d.dy),
+                  screen: screen,
+                  left: 0,
+                  right: _grip * 2,
+                  bottom: 0,
+                  height: _grip * 0.6,
+                ),
+                _edge(
+                  cursor: SystemMouseCursors.resizeUpLeftDownRight,
+                  pick: (d) => d,
+                  screen: screen,
+                  right: 0,
+                  bottom: 0,
+                  width: _grip * 2,
+                  height: _grip * 2,
+                ),
+                // Corner grip marks.
+                Positioned(
+                  right: 4,
+                  bottom: 4,
+                  child: IgnorePointer(
+                    child: PhosphorIcon(
+                      PhosphorIconsRegular.arrowsOutSimple,
+                      size: 11,
+                      color: widget.tokens.textTertiary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _FtpHistorySheet extends StatefulWidget {
   const _FtpHistorySheet({
     required this.controller,
     required this.entries,
+    this.earlier = const [],
     required this.tokens,
+    this.onClose,
+    this.onDrag,
   });
 
+  /// Set when shown as a floating window: closes it (the dialog pops its
+  /// route instead).
+  final VoidCallback? onClose;
+
+  /// Set when shown as a floating window: dragging the title bar moves it.
+  final ValueChanged<Offset>? onDrag;
+
   final CaptionV2Controller controller;
+
+  /// This session's uploads.
   final List<FtpHistoryEntry> entries;
+
+  /// Uploads of this folder's photos from earlier sessions.
+  final List<FtpHistoryEntry> earlier;
   final FfTokens tokens;
 
   @override
@@ -73,22 +304,49 @@ class _FtpHistorySheetState extends State<_FtpHistorySheet> {
       return;
     }
     widget.controller.goToIndex(index);
-    Navigator.of(context).pop();
+    // The floating window stays open; the dialog closes.
+    if (widget.onClose == null) Navigator.of(context).pop();
   }
 
   @override
   Widget build(BuildContext context) {
     final tokens = widget.tokens;
-    final rows = _collapse(widget.entries);
-    final profiles = _profiles(widget.entries);
-    final sent = widget.entries.where((e) => e.success).length;
-    final failed = widget.entries.length - sent;
+    final sessionRows = _collapse(widget.entries);
+    final earlierRows = _collapse(widget.earlier);
+    // This session first, then an "Earlier" heading and older uploads.
+    final rows = <_Row?>[
+      ...sessionRows,
+      if (earlierRows.isNotEmpty) null,
+      ...earlierRows,
+    ];
+    final all = [...widget.entries, ...widget.earlier];
+    final profiles = _profiles(all);
+    // Photos sent, not uploads: a re-send is still one photo, so this
+    // matches the dock's "sent" count.
+    final sent = {
+      for (final e in all)
+        if (e.success) e.path,
+    }.length;
+    final failed = all.where((e) => !e.success).length;
+    final windowed = widget.onDrag != null;
     return Column(
-      mainAxisSize: MainAxisSize.min,
+      mainAxisSize: windowed ? MainAxisSize.max : MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
+        // Glass title bar: a faint white wash over the panel. In the
+        // floating window it is also the handle to drag the window by.
+        _DragHandle(
+          onDrag: widget.onDrag,
+          child: Container(
           padding: const EdgeInsets.fromLTRB(18, 14, 8, 14),
+          decoration: BoxDecoration(
+            color: ffAdapt(Colors.white).withValues(alpha: 0.035),
+            border: Border(
+              bottom: BorderSide(
+                color: ffAdapt(Colors.white).withValues(alpha: 0.07),
+              ),
+            ),
+          ),
           child: Row(
             children: [
               const _FtpRocket(size: 26),
@@ -129,7 +387,8 @@ class _FtpHistorySheetState extends State<_FtpHistorySheet> {
               ),
               IconButton(
                 tooltip: 'Close',
-                onPressed: () => Navigator.of(context).pop(),
+                onPressed:
+                    widget.onClose ?? () => Navigator.of(context).pop(),
                 icon: PhosphorIcon(
                   PhosphorIconsRegular.x,
                   size: 18,
@@ -139,8 +398,9 @@ class _FtpHistorySheetState extends State<_FtpHistorySheet> {
             ],
           ),
         ),
-        Divider(height: 1, color: tokens.divider),
+        ),
         Flexible(
+          fit: windowed ? FlexFit.tight : FlexFit.loose,
           child: rows.isEmpty
               ? Padding(
                   padding: const EdgeInsets.fromLTRB(24, 28, 24, 32),
@@ -167,21 +427,43 @@ class _FtpHistorySheetState extends State<_FtpHistorySheet> {
                   ),
                   itemCount: rows.length,
                   itemBuilder: (context, index) {
+                    final row = rows[index];
+                    if (row == null) {
+                      return Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          10,
+                          sessionRows.isEmpty ? 6 : 14,
+                          10,
+                          6,
+                        ),
+                        child: Text(
+                          'EARLIER SESSIONS',
+                          style: tokens.microStyle.copyWith(
+                            color: tokens.textTertiary,
+                            letterSpacing: 0.8,
+                          ),
+                        ),
+                      );
+                    }
                     return _HistoryRow(
-                      row: rows[index],
+                      row: row,
+                      showDate: index > sessionRows.length,
                       tokens: tokens,
                       showProfile: profiles.length > 1,
                       enlarged: _openIndex == index,
                       onThumbTap: () => setState(() {
                         _openIndex = _openIndex == index ? null : index;
                       }),
-                      onOpen: () => _focusEntry(rows[index].entry),
+                      onOpen: () => _focusEntry(row.entry),
                     );
                   },
                 ),
         ),
         if (rows.isNotEmpty) ...[
-          Divider(height: 1, color: tokens.divider),
+          Divider(
+            height: 1,
+            color: ffAdapt(Colors.white).withValues(alpha: 0.07),
+          ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
             child: Text(
@@ -191,6 +473,28 @@ class _FtpHistorySheetState extends State<_FtpHistorySheet> {
           ),
         ],
       ],
+    );
+  }
+}
+
+/// The title bar as a drag handle. With no [onDrag] it is just [child].
+class _DragHandle extends StatelessWidget {
+  const _DragHandle({required this.onDrag, required this.child});
+
+  final ValueChanged<Offset>? onDrag;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final onDrag = this.onDrag;
+    if (onDrag == null) return child;
+    return MouseRegion(
+      cursor: SystemMouseCursors.move,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onPanUpdate: (d) => onDrag(d.delta),
+        child: child,
+      ),
     );
   }
 }
@@ -273,6 +577,7 @@ class _FtpRocket extends StatelessWidget {
 class _HistoryRow extends StatefulWidget {
   const _HistoryRow({
     required this.row,
+    this.showDate = false,
     required this.tokens,
     required this.showProfile,
     required this.enlarged,
@@ -281,6 +586,9 @@ class _HistoryRow extends StatefulWidget {
   });
 
   final _Row row;
+
+  /// Earlier-session rows show the day as well as the time.
+  final bool showDate;
   final FfTokens tokens;
   final bool showProfile;
   final bool enlarged;
@@ -301,7 +609,10 @@ class _HistoryRowState extends State<_HistoryRow> {
     final enlarged = widget.enlarged;
     final ok = entry.success;
     final statusColor = ok ? FfTokens.sessionOk : FfTokens.danger;
-    final clock = TimeOfDay.fromDateTime(entry.at).format(context);
+    final time = TimeOfDay.fromDateTime(entry.at).format(context);
+    final clock = widget.showDate
+        ? '${MaterialLocalizations.of(context).formatShortMonthDay(entry.at)} · $time'
+        : time;
     final error = (entry.error ?? '').trim();
     final subtitle = [
       if (!ok) error.isNotEmpty ? error : 'Upload failed',
@@ -432,7 +743,7 @@ class _HistoryRowState extends State<_HistoryRow> {
               ),
               const SizedBox(width: 8),
               SizedBox(
-                width: 64,
+                width: widget.showDate ? 122 : 64,
                 child: AnimatedSwitcher(
                   duration: const Duration(milliseconds: 120),
                   child: _hover

@@ -29,6 +29,7 @@ import '../../widgets/admin_screen.dart';
 import '../../widgets/app_styled_dialogs.dart';
 import '../../widgets/caption_layout_builder_dialog.dart';
 import '../../widgets/oriented_file_preview.dart';
+import '../../utils/account_initials.dart';
 import '../../utils/oriented_image_bytes.dart';
 import '../../services/camera_serial_service.dart';
 import '../../services/crash_reporting_service.dart';
@@ -57,7 +58,6 @@ import 'layout/photo_column.dart';
 import 'layout/roster_column.dart';
 import 'layout/roster_import_dialog.dart';
 import 'layout/verbs_column.dart';
-import 'player_code_key_handler.dart';
 import '../../services/mac_menu_bridge.dart';
 import '../../services/mac_spell_check_service.dart';
 import '../../services/preferences_service.dart';
@@ -85,6 +85,7 @@ import 'widgets/mobile_photo_filmstrip.dart';
 import 'widgets/shortcuts_menu.dart';
 import 'widgets/transmit_dock.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
+import '../../widgets/ff_menu.dart';
 import '../../widgets/top_toast.dart';
 
 /// Caption V2 screen — full layout + behaviour behind `CAPTION_V2`.
@@ -119,8 +120,6 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
   final _searchText = TextEditingController();
   final _firebarShellKey = GlobalKey();
   final _rootFocus = FocusNode();
-  static const _jerseyShortcutChannel =
-      MethodChannel('caption_writer/jersey_shortcuts');
   PageController? _pageController;
   String? _lastObservedStatus;
   int _lastShownTipId = 0;
@@ -137,19 +136,6 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
   LayerLink get _minimalBarLink => _minimalBarLinkStore ??= LayerLink();
   double? _captionBoxHeight;
   final _captionMeasureKey = GlobalKey();
-  Timer? _jerseyBufferTimer;
-  String _jerseyBuffer = '';
-  bool? _jerseyBufferIsHome;
-  late final PlayerCodeKeyHandler _playerCodes = PlayerCodeKeyHandler(
-    controller: _controller,
-    onSelected: ({required bool isHome}) => _setColumnFocus(isHome ? 0 : 2),
-    onBufferChanged: (_) {
-      if (mounted) setState(() {});
-    },
-    onErrorChanged: (_) {
-      if (mounted) setState(() {});
-    },
-  );
   bool _burstSaveDialogOpen = false;
   StreamSubscription<List<String>>? _incomingFilesSub;
   StreamSubscription<ConnectedCamera>? _cameraAttachedSub;
@@ -212,6 +198,16 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
   /// mode switch, so the old layout slides out over the new background.
   final ValueNotifier<DesktopLayoutMode> _backdropMode =
       ValueNotifier(DesktopLayoutMode.captioning);
+
+  /// Mode pinned with right-click → "Use as Default"; opens at launch.
+  final ValueNotifier<DesktopLayoutMode?> _defaultLayoutMode =
+      ValueNotifier(null);
+
+  Future<void> _setDefaultLayoutMode(DesktopLayoutMode? mode) async {
+    _defaultLayoutMode.value = mode;
+    final prefs = await PreferencesService.getInstance();
+    await prefs.saveDesktopDefaultLayoutMode(mode?.name);
+  }
 
   /// Every mode change goes through here so the ground follows it.
   void _applyDesktopLayoutMode(DesktopLayoutMode mode) {
@@ -306,9 +302,6 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     // App-wide: mouse back / forward → save & previous / save & next.
     // A widget Listener often misses these side buttons on macOS.
     GestureBinding.instance.pointerRouter.addGlobalRoute(_onGlobalPointerEvent);
-    FocusManager.instance.addListener(_syncNativeJerseyShortcuts);
-    _jerseyShortcutChannel.setMethodCallHandler(_handleNativeShortcut);
-    _syncNativeJerseyShortcuts();
     _installMacMenuHandlers();
     _installIncomingFilesListener();
     if (CameraIngestBridge.supported) {
@@ -977,8 +970,6 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     if (_remoteVisualNotice?.mounted ?? false) _remoteVisualNotice!.remove();
-    _jerseyBufferTimer?.cancel();
-    _playerCodes.dispose();
     unawaited(_incomingFilesSub?.cancel());
     _incomingFilesSub = null;
     unawaited(_cameraAttachedSub?.cancel());
@@ -986,10 +977,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     HardwareKeyboard.instance.removeHandler(_handleHardwareKey);
     GestureBinding.instance.pointerRouter
         .removeGlobalRoute(_onGlobalPointerEvent);
-    FocusManager.instance.removeListener(_syncNativeJerseyShortcuts);
-    _jerseyShortcutChannel.setMethodCallHandler(null);
     MacMenuBridge.clearSessionHandlers();
-    unawaited(_setNativeJerseyShortcutsEnabled(true));
     unawaited(PreferencesService.getInstance().then((prefs) {
       prefs.applicationModesRevision.removeListener(_syncBluetoothRemoteHost);
     }));
@@ -999,6 +987,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     unawaited(BluetoothRemoteClient.instance.shutdown());
     _desktopLayoutMode.dispose();
     _backdropMode.dispose();
+    _defaultLayoutMode.dispose();
     unawaited(BluetoothRemoteHost.instance.stopListening());
     unawaited(BluetoothRemoteHost.instance.detachController());
     _controller.onSaveTransmit = null;
@@ -1183,12 +1172,13 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
   Future<void> _loadDesktopLayoutPreference() async {
     if (_phoneUi) return;
     final prefs = await PreferencesService.getInstance();
-    final saved = await prefs.getDesktopCaptionLayoutMode();
+    final pinned = await prefs.getDesktopDefaultLayoutMode();
+    final saved = pinned ?? await prefs.getDesktopCaptionLayoutMode();
     if (!mounted) return;
-    _applyDesktopLayoutMode(DesktopLayoutMode.values.firstWhere(
-      (m) => m.name == saved,
-      orElse: () => DesktopLayoutMode.captioning,
-    ));
+    DesktopLayoutMode? byName(String? n) =>
+        DesktopLayoutMode.values.where((m) => m.name == n).firstOrNull;
+    _defaultLayoutMode.value = byName(pinned);
+    _applyDesktopLayoutMode(byName(saved) ?? DesktopLayoutMode.captioning);
   }
 
   Future<void> _setDesktopLayoutMode(
@@ -1356,36 +1346,6 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     unawaited(_enterBigPictureForRemote());
   }
 
-  Future<void> _setNativeJerseyShortcutsEnabled(bool enabled) async {
-    if (defaultTargetPlatform != TargetPlatform.macOS) return;
-    try {
-      await _jerseyShortcutChannel.invokeMethod<void>('setEnabled', enabled);
-    } on MissingPluginException {
-      // Widget tests and non-native embedders do not install this channel.
-    } on PlatformException {
-      // Keyboard shortcuts continue through Flutter's shortcut manager.
-    }
-  }
-
-  void _syncNativeJerseyShortcuts() {
-    unawaited(
-      _setNativeJerseyShortcutsEnabled(!captionV2FocusIsEditable()),
-    );
-  }
-
-  Future<void> _handleNativeShortcut(MethodCall call) async {
-    if (!mounted || captionV2FocusIsEditable()) return;
-    final args = call.arguments;
-    if (args is! Map) return;
-    final digit = int.tryParse(args['digit']?.toString() ?? '');
-    if (digit == null || digit < 0 || digit > 9) return;
-    if (call.method == 'verbDigit') {
-      _applyShiftNumber(digit == 0 ? 10 : digit);
-    } else if (call.method == 'jerseyDigit') {
-      _queueJerseyDigit(digit, isHome: args['isHome'] == true);
-    }
-  }
-
   bool _handleHardwareKey(KeyEvent event) {
     // Esc leaves header 📌 pin mode before anything else claims it.
     if (event is KeyDownEvent &&
@@ -1407,21 +1367,8 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     if (_handleFirebarEscape(event)) return true;
     if (_searchFocus.hasFocus && _handleFirebarMenuKey(event)) return true;
     if (_handleJerseySideChoiceKey(event)) return true;
-    if (_handlePlayerCodeKey(event)) return true;
     // Tab / Space outside the Shortcuts focus tree (same pattern as save).
     if (_handleTeamColumnHardwareKey(event)) return true;
-
-    if (_controller.searchOpen) return false;
-    if (event is! KeyUpEvent || _jerseyBuffer.isEmpty) return false;
-    final key = event.logicalKey;
-    final modifierReleased = key == LogicalKeyboardKey.controlLeft ||
-        key == LogicalKeyboardKey.controlRight ||
-        key == LogicalKeyboardKey.metaLeft ||
-        key == LogicalKeyboardKey.metaRight ||
-        key == LogicalKeyboardKey.altLeft ||
-        key == LogicalKeyboardKey.altRight ||
-        key == LogicalKeyboardKey.altGraph;
-    if (modifierReleased) _flushJerseyBuffer();
     return false;
   }
 
@@ -1700,10 +1647,10 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     });
   }
 
-  /// Global ⌘↵ / ⌘S / Shift+Enter / ⌘⇧Enter / ⌘E / ⌘U / ⌘B.
+  /// Global ⌘↵ / ⌘S / Shift+Enter / ⌘⇧Enter / ⌘E / ⌘B.
   ///
-  /// ⌘Enter, ⌘S, and Shift+Enter save & next. ⌘⇧Enter saves & previous.
-  /// With FTP on, ⌘E (or ⌘U) saves and FTPs. Plain Enter applies the Firebar line.
+  /// ⌘Enter, ⌘S, and Shift+Enter save & next. With FTP on, ⌘⇧Enter or ⌘E
+  /// saves and FTPs. Plain Enter applies the Firebar line.
   /// Flutter [Shortcuts] only fire when focus is inside that subtree; this
   /// handler still works when focus is in a text field, drum lane, or lost.
   /// Save buttons / photo arrows: same as the shortcut, plus a title-bar
@@ -1785,7 +1732,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       _ => ShortcutTip.saveNext,
     });
 
-    // ⌘↵ / ⌘S / ⇧↵ → save; ⌘⇧↵ / ⌘E / ⌘U → FTP; ⌘B → burst.
+    // ⌘↵ / ⌘S / ⇧↵ → save; ⌘⇧↵ / ⌘E → FTP; ⌘B → burst.
     // Dismiss an open burst popover first so Save & next never confirms it.
     if (chord == CaptionV2SaveChord.transmit) {
       _dismissBurstPopover();
@@ -1828,85 +1775,6 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       ),
     );
     return true;
-  }
-
-  void _queueJerseyDigit(int digit, {required bool isHome}) {
-    _playerCodes.clear();
-    if (_jerseyBufferIsHome != null && _jerseyBufferIsHome != isHome) {
-      _flushJerseyBuffer();
-    }
-    _jerseyBufferIsHome = isHome;
-    _jerseyBuffer += '$digit';
-    _jerseyBufferTimer?.cancel();
-    _jerseyBufferTimer = Timer(
-      const Duration(milliseconds: 650),
-      _flushJerseyBuffer,
-    );
-  }
-
-  void _flushJerseyBuffer() {
-    _jerseyBufferTimer?.cancel();
-    final jersey = _jerseyBuffer;
-    final isHome = _jerseyBufferIsHome;
-    _jerseyBuffer = '';
-    _jerseyBufferIsHome = null;
-    if (!mounted || jersey.isEmpty || isHome == null) return;
-    final prefix = isHome ? 'h' : 'v';
-    if (_controller.selectPlayerByCode('$prefix$jersey')) {
-      _setColumnFocus(isHome ? 0 : 2);
-    }
-  }
-
-  /// Type `h`/`v` then digits (e.g. h34) anywhere on the caption screen.
-  /// Works with Firebar focused when its query is empty.
-  bool _handlePlayerCodeKey(KeyEvent event) {
-    final handled = _playerCodes.handle(
-      event,
-      sessionReady: _controller.sessionReady,
-      sessionLoading: _controller.sessionLoading,
-      searchFocused: _searchFocus.hasFocus,
-      searchQuery: _controller.searchQuery,
-      editableFocused: captionV2FocusIsEditable(),
-      photoEditing: _photoEdit.editing || _photoEdit.cropping,
-    );
-    if (handled) {
-      _jerseyBufferTimer?.cancel();
-      _jerseyBuffer = '';
-      _jerseyBufferIsHome = null;
-    }
-    return handled;
-  }
-
-  void _applyShiftNumber(int number) {
-    final selected = _controller.selectedVerb;
-    if (selected == 'Home Run' && number >= 1 && number <= 4) {
-      if (number == 4 && _controller.verbDefinition('Grand Slam') != null) {
-        _controller.selectVerb('Grand Slam');
-      } else {
-        _controller.setRbi(number);
-      }
-      return;
-    }
-    if (selected != null &&
-        _controller.verbNeedsRbi(selected) &&
-        number >= 1 &&
-        number <= 3) {
-      _controller.setRbi(number);
-      return;
-    }
-    if (selected != null &&
-        _controller.verbNeedsBase(selected) &&
-        number >= 1 &&
-        number <= 4) {
-      _controller.setSelectedBase(
-        const {1: '1B', 2: '2B', 3: '3B', 4: 'Home'}[number],
-      );
-      return;
-    }
-    final verbs = _controller.verbsInCategory;
-    if (number >= 1 && number <= verbs.length) {
-      _controller.selectVerb(verbs[number - 1]);
-    }
   }
 
   void _setColumnFocus(int col) {
@@ -3011,6 +2879,9 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
             desktopLayoutMode: _desktopLayoutMode,
             onDesktopLayoutModeChanged: (mode) =>
                 unawaited(_switchDesktopLayoutModeWithLoader(mode)),
+            defaultLayoutMode: _defaultLayoutMode,
+            onSetDefaultLayoutMode: (mode) =>
+                unawaited(_setDefaultLayoutMode(mode)),
           )
         else if (!mobile && !sessionActive)
           _TopChrome(
@@ -3421,13 +3292,6 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
               return null;
             },
           ),
-          ApplyLastComboIntent: CaptionV2GuardedAction<ApplyLastComboIntent>(
-            onInvoke: (_) {
-              c.applyLastUsed();
-              unawaited(_saveAndNext());
-              return null;
-            },
-          ),
           NavigateFrameIntent: CaptionV2GuardedAction<NavigateFrameIntent>(
             onInvoke: (intent) {
               c.clearSelectedImagePaths();
@@ -3459,19 +3323,6 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
               if (captionV2FocusIsEditable()) return null;
               if (_phoneUi || _desktopBigPicture) return null;
               _focusVerbsColumn();
-              return null;
-            },
-          ),
-          ShiftNumberIntent: CaptionV2GuardedAction<ShiftNumberIntent>(
-            onInvoke: (intent) {
-              _applyShiftNumber(intent.number);
-              return null;
-            },
-          ),
-          JerseyDigitIntent: CaptionV2GuardedAction<JerseyDigitIntent>(
-            onInvoke: (intent) {
-              if (c.singleTeamMode && !intent.isHome) return null;
-              _queueJerseyDigit(intent.digit, isHome: intent.isHome);
               return null;
             },
           ),
@@ -3703,22 +3554,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        _resizableCaption(c, periodElsewhere: true),
-                        if (_playerCodes.buffer.isNotEmpty ||
-                            _playerCodes.errorMessage != null)
-                          Positioned(
-                            right: 8,
-                            bottom: 18,
-                            child: _PlayerCodeBox(
-                              code: _playerCodes.buffer,
-                              error: _playerCodes.errorMessage,
-                            ),
-                          ),
-                      ],
-                    ),
+                    _resizableCaption(c, periodElsewhere: true),
                     if (c.hasInlineSaveWarning)
                       _IncompleteCaptionWarning(
                         tokens: t,
@@ -3828,159 +3664,6 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       g,
       listToggle('Teams', Icons.groups_rounded, 'teams', 'Show both rosters'),
     ];
-    // Bottom dock: one rounded tray, centred. Solid Save at each end of the
-    // quiet caption tools (Info layout order), then the FTP box and FTP.
-    const dockH = 42.0;
-    Widget tool(String label, IconData icon, String tip, VoidCallback onTap) =>
-        _MinimalBarButton(
-          label: label,
-          icon: icon,
-          tooltip: tip,
-          onTap: onTap,
-          small: true,
-          ghost: true,
-          height: dockH,
-        );
-    Widget save(IconData icon, String tip, VoidCallback onTap,
-            {bool iconAfter = false}) =>
-        SizedBox(
-          width: 92,
-          child: _MinimalBarButton(
-            label: 'Save',
-            icon: icon,
-            tooltip: tip,
-            onTap: onTap,
-            iconAfter: iconAfter,
-            height: dockH,
-          ),
-        );
-    // Each cluster is its own tray; a gap (no line) between them.
-    Widget tray(List<Widget> children, {bool expand = false}) => Container(
-          padding: const EdgeInsets.all(4),
-          decoration: BoxDecoration(
-            color: ffAdapt(const Color(0xFF0F1215)),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: FfTokens.nocturneLn),
-            boxShadow: [
-              BoxShadow(
-                color: ffAdapt(const Color(0x66000000)),
-                blurRadius: 16,
-                offset: Offset(0, 6),
-              ),
-            ],
-          ),
-          child: Row(
-            mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
-            children: children,
-          ),
-        );
-    // The two trays span the window up to [_kMinimalBandMax]; the Save
-    // tray stretches and its tools share the extra width. With [rightW]
-    // (thumbs showing) the FTP tray is exactly the right column's width and
-    // the Save tray the photo's.
-    // FTP box: fills the tray when it matches the right column, else
-    // capped at its natural size.
-    Widget ftpBox(bool fill, Widget child) => fill
-        ? Expanded(child: child)
-        : ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 380),
-            child: child,
-          );
-    Widget buttons(double? rightW) => LayoutBuilder(
-          builder: (context, b) => Center(
-            child: SizedBox(
-              width: rightW != null
-                  ? b.maxWidth
-                  : math.min(b.maxWidth, _kMinimalBandMax),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: tray(expand: true, [
-                      save(Icons.chevron_left_rounded, 'Save and go back',
-                          () => unawaited(_mouseSavePrevious())),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: tool('Copy', Icons.copy_rounded, 'Copy caption',
-                            () => unawaited(_copySelection())),
-                      ),
-                      Expanded(
-                        child: tool(
-                            'Paste',
-                            Icons.content_paste_rounded,
-                            'Paste caption',
-                            () => unawaited(_pasteSelection())),
-                      ),
-                      Expanded(
-                        child: tool(
-                            'Paste last',
-                            Icons.subdirectory_arrow_left_rounded,
-                            'Paste the last caption',
-                            () => unawaited(_pastePreviousSelection())),
-                      ),
-                      Expanded(
-                        child:
-                            _minimalHistoryMenu(c, ghost: true, height: dockH),
-                      ),
-                      const SizedBox(width: 4),
-                      save(
-                          Icons.chevron_right_rounded,
-                          'Save and go to the next photo',
-                          () => unawaited(_mouseSaveNext()),
-                          iconAfter: true),
-                    ]),
-                  ),
-                  if (c.ftpModeEnabled) ...[
-                    SizedBox(width: rightW != null ? 10 : 28),
-                    SizedBox(
-                      width: rightW,
-                      child: tray(expand: rightW != null, [
-                        // Same FTP box as the Info layout; click it for FTP history.
-                        ftpBox(
-                          rightW != null,
-                          SizedBox(
-                            height: dockH,
-                            child: Align(
-                              widthFactor: 1,
-                              child: FtpInfoBar(
-                                plain: true,
-                                height: dockH,
-                                radius: 12,
-                                info: FtpInfoSummary(
-                                  profile: c.ftpProfileName ?? '',
-                                  sent: c.sentCount,
-                                  toSend: c.savedNotSentCount,
-                                  failed: c.ftpUnresolvedFailedPaths.length,
-                                  onTap: () => showFtpHistoryDialog(context, c),
-                                  justSentCount: c.ftpJustSentCount,
-                                  justSentAt: c.ftpJustSentAt,
-                                  justSentPath: c.ftpJustSentPath,
-                                  justSentElapsed: c.ftpJustSentElapsed,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        SizedBox(
-                          width: rightW != null
-                              ? 74
-                              : 92, // narrower so FTP History fits
-                          child: _MinimalBarButton(
-                            label: 'FTP',
-                            icon: Icons.rocket_launch_rounded,
-                            tooltip: 'Save and send by FTP',
-                            onTap: () => unawaited(_saveAndFtpCurrent()),
-                            height: dockH,
-                          ),
-                        ),
-                      ]),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-        );
     return ColoredBox(
       color: Colors.transparent,
       child: Padding(
@@ -4166,13 +3849,31 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
                       ),
                       showThumbs
                           // Game timing beside the Firebar, its height.
-                          ? _MinimalPeriodCard(controller: c, inline: true)
+                          // Info's game-time picker (Pre-game / Game /
+                          // Post-game tabs, periods, timing check).
+                          ? _firebarPeriodPanel(c)
                           : Row(
                               mainAxisSize: MainAxisSize.min,
                               children: listToggles,
                             )),
                   const SizedBox(height: 12),
-                  buttons(showThumbs ? thumbsW : null),
+                  // Same Save / Copy / Paste / FTP dock as the Info layout,
+                  // exactly as wide as the Firebar above it.
+                  split(
+                    _buildSearchBlock(c),
+                    showThumbs
+                        ? const SizedBox.shrink()
+                        // Invisible copy of the toggles keeps the widths equal.
+                        : IgnorePointer(
+                            child: Opacity(
+                              opacity: 0,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: listToggles,
+                              ),
+                            ),
+                          ),
+                  ),
                 ],
               ),
             ),
@@ -4182,42 +3883,20 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     );
   }
 
-  Widget _minimalHistoryMenu(
-    CaptionV2Controller c, {
-    bool ghost = false,
-    double height = 44,
-  }) {
-    final history = c.captionHistory.take(10).toList();
-    final style = TextStyle(fontSize: 13, color: ffAdapt(const Color(0xFFA9B1B9)));
-    return MenuAnchor(
-      style: const MenuStyle(
-        backgroundColor: WidgetStatePropertyAll(Color(0xF0181C20)),
-      ),
-      menuChildren: [
-        if (history.isEmpty)
-          MenuItemButton(child: Text('No captions yet', style: style)),
-        for (final entry in history)
-          MenuItemButton(
-            onPressed: () => unawaited(_applyCaptionHistoryEntry(entry)),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 460),
-              child: Text(
-                entry.body,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: style,
-              ),
-            ),
-          ),
-      ],
-      builder: (context, menu, _) => _MinimalBarButton(
-        small: true,
-        ghost: ghost,
-        height: height,
-        label: 'History',
-        icon: Icons.schedule_rounded,
-        tooltip: 'Recent captions',
-        onTap: () => menu.isOpen ? menu.close() : menu.open(),
+  /// Info's game-time row (from the caption card) in its own glass card,
+  /// beside the Firebar.
+  Widget _firebarPeriodPanel(CaptionV2Controller c) {
+    final row = (_buildCaptionStrip(c) as CaptionStrip).periodRow(context);
+    if (row == null) return const SizedBox.shrink();
+    return FfPanel(
+      color: ffAdapt(const Color(0xFF13171A)),
+      radius: 14,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(14),
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: row,
+        ),
       ),
     );
   }
@@ -4526,6 +4205,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       onCaptionEditingComplete: c.commitManualCaptionEdits,
       captionFocusRequest: _captionFocusRequest,
       captionIdentity: c.currentPath,
+      captionFromFile: c.showsFileCaption,
       personality: c.personality,
       onPersonalityChanged: c.showPersonalityField ? c.setPersonality : null,
       headline: compact ? null : c.headline,
@@ -4553,29 +4233,27 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
             ),
       inningLabel: c.inningLabel,
       timingUnitLabel: c.timingUnitTitle,
-      inning: c.inning,
+      inning: c.pickedInning,
       regulationCount: c.timingRegulationCount,
       maxInning: c.timingMaxInning,
       segmentPrefix: c.supportsTimingHalves ? 'Q' : null,
-      selectedHalf: c.timingHalf,
+      selectedHalf: c.pickedTimingHalf,
       quarterMode: c.timingByQuarter,
       onQuarterModeChanged: inningStepperOnly || !c.supportsTimingHalves
           ? null
           : c.setTimingByQuarter,
       onHalfSelected:
-          inningStepperOnly || !c.supportsTimingHalves ? null : c.setTimingHalf,
+          inningStepperOnly || !c.supportsTimingHalves ? null : c.pickTimingHalf,
       extraLabel: c.sport.toLowerCase() == 'soccer'
           ? 'ET'
           : (c.sport.toLowerCase() == 'baseball' ? 'X' : 'OT'),
-      onInningSelected: inningStepperOnly ? null : c.setInning,
+      onInningSelected: inningStepperOnly ? null : c.pickInning,
       preSelected: c.preGame,
       postSelected: c.postGame,
       onInningDecrement: () => c.bumpInning(-1),
       onInningIncrement: () => c.bumpInning(1),
       inningDisabled: c.preGame || c.postGame,
       onInningActivate: c.activateInning,
-      timingPhraseEnabled: c.includeTimingPhrase,
-      onTimingPhraseEnabledChanged: c.setIncludeTimingPhrase,
       onPreTap: inningStepperOnly ? null : () => c.setPre(!c.preGame),
       onPostTap: inningStepperOnly ? null : () => c.setPost(!c.postGame),
       inningStepperOnly: inningStepperOnly,
@@ -4691,38 +4369,6 @@ class _PhotoEditShellState extends State<_PhotoEditShell> {
     return MobilePhoneFrame(
       background: widget.tokens.bg,
       child: mobile,
-    );
-  }
-}
-
-/// Floating buffer while typing `h34` / `v88`, or a brief unknown-code error.
-class _PlayerCodeBox extends StatelessWidget {
-  const _PlayerCodeBox({required this.code, this.error});
-
-  final String code;
-  final String? error;
-
-  @override
-  Widget build(BuildContext context) {
-    final isError = error != null && error!.isNotEmpty;
-    final label = isError ? error! : code;
-    return Material(
-      elevation: 4,
-      color: isError ? FfTokens.danger : FfTokens.firebar,
-      borderRadius: BorderRadius.circular(8),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontFamily: FfTokens.fontFamily,
-            fontSize: 16,
-            fontWeight: FontWeight.w700,
-            color: ffAdapt(Colors.white),
-            letterSpacing: 0.5,
-          ),
-        ),
-      ),
     );
   }
 }
@@ -4904,6 +4550,8 @@ class _UnifiedTitleBar extends StatelessWidget {
     required this.onResetSession,
     required this.desktopLayoutMode,
     required this.onDesktopLayoutModeChanged,
+    required this.defaultLayoutMode,
+    required this.onSetDefaultLayoutMode,
     this.onToggleMobileLayout,
   });
 
@@ -4911,6 +4559,8 @@ class _UnifiedTitleBar extends StatelessWidget {
   final VoidCallback onResetSession;
   final ValueNotifier<DesktopLayoutMode> desktopLayoutMode;
   final ValueChanged<DesktopLayoutMode> onDesktopLayoutModeChanged;
+  final ValueListenable<DesktopLayoutMode?> defaultLayoutMode;
+  final ValueChanged<DesktopLayoutMode?> onSetDefaultLayoutMode;
   final VoidCallback? onToggleMobileLayout;
 
   static const _windowChannel = MethodChannel('window_control');
@@ -5002,6 +4652,8 @@ class _UnifiedTitleBar extends StatelessWidget {
                 _TitleLayoutToggle(
                   mode: desktopLayoutMode,
                   onChanged: onDesktopLayoutModeChanged,
+                  defaultMode: defaultLayoutMode,
+                  onSetDefault: onSetDefaultLayoutMode,
                 ),
                 const SizedBox(width: 8),
                 _TitleAccountChip(
@@ -5095,6 +4747,10 @@ class _TitleTipState extends State<_TitleTip> {
     _hide?.cancel();
     widget.controller.removeListener(_onController);
     TopToastSlot.showing.removeListener(_onToast);
+    final tipShowing = TopToastSlot.tipShowing;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      tipShowing.value = false;
+    });
     super.dispose();
   }
 
@@ -5147,13 +4803,18 @@ class _TitleTipState extends State<_TitleTip> {
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: [ffAdapt(const Color(0xFF323A43)), ffAdapt(const Color(0xFF222C39))],
+              colors: [
+                ffAdapt(const Color(0xFF323A43)),
+                ffAdapt(const Color(0xFF222C39))
+              ],
             ),
             borderRadius: BorderRadius.circular(5),
             border: Border.all(color: FfTokens.nocturneLn2),
             // Raised keycap: a hard 2px "key side" under the cap.
             boxShadow: [
-              BoxShadow(color: ffAdapt(const Color(0xFF0B0E10)), offset: Offset(0, 2)),
+              BoxShadow(
+                  color: ffAdapt(const Color(0xFF0B0E10)),
+                  offset: Offset(0, 2)),
             ],
           ),
           child: Text(
@@ -5189,12 +4850,16 @@ class _TitleTipState extends State<_TitleTip> {
       decoration: BoxDecoration(
         color: !phone
             ? FfTokens.nocturneAccentSoft
-            : (warn ? ffAdapt(const Color(0xFF2A2716)) : ffAdapt(const Color(0xFF17271F))),
+            : (warn
+                ? ffAdapt(const Color(0xFF2A2716))
+                : ffAdapt(const Color(0xFF17271F))),
         borderRadius: BorderRadius.circular(999),
         border: Border.all(
           color: !phone
               ? FfTokens.nocturneAccentEdge
-              : (warn ? FfTokens.sessionWarnRing : ffAdapt(const Color(0x4D7FD6A0))),
+              : (warn
+                  ? FfTokens.sessionWarnRing
+                  : ffAdapt(const Color(0x4D7FD6A0))),
         ),
         boxShadow: [
           BoxShadow(
@@ -5266,6 +4931,12 @@ class _TitleTipState extends State<_TitleTip> {
     // Tip and toast side by side: tip ends just left of centre, toast starts
     // just right of it. Alone, either one is centred.
     final sideBySide = _visible && _toastShowing;
+    if (TopToastSlot.tipShowing.value != _visible) {
+      final visible = _visible;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) TopToastSlot.tipShowing.value = visible;
+      });
+    }
     return LayoutBuilder(
       builder: (context, constraints) {
         final half = constraints.maxWidth / 2;
@@ -5867,7 +5538,9 @@ class _TitleRemoteReadyButtonState extends State<_TitleRemoteReadyButton>
     final pillFill = connected
         ? null
         : dropped
-            ? (_hover ? ffAdapt(const Color(0xFF332F1A)) : ffAdapt(const Color(0xFF2A2716)))
+            ? (_hover
+                ? ffAdapt(const Color(0xFF332F1A))
+                : ffAdapt(const Color(0xFF2A2716)))
             : (_hover ? FfTokens.nocturneHv : FfTokens.nocturneEl);
     final borderColor = connected
         ? FfTokens.nocturneAccentEdge
@@ -6114,7 +5787,9 @@ class _AccountMenuSegSwitch extends StatelessWidget {
       width: width,
       padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
-        color: denseWell ? ffAdapt(const Color(0xFF0F1316)) : ffAdapt(const Color(0xFF13171B)),
+        color: denseWell
+            ? ffAdapt(const Color(0xFF0F1316))
+            : ffAdapt(const Color(0xFF13171B)),
         borderRadius: BorderRadius.circular(8),
         border: Border.all(color: FfTokens.nocturneLn),
       ),
@@ -6211,43 +5886,6 @@ class _AccountMenuSegChipState extends State<_AccountMenuSegChip> {
           ),
         ),
       ),
-    );
-  }
-}
-
-/// Small glassy accent tile that marks the menu's primary action without
-/// turning it into a full-width button.
-class _AccountMenuAccentTile extends StatelessWidget {
-  const _AccountMenuAccentTile(this.icon);
-
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) {
-    // Fills the 16px icon slot + 6px of the gap (22px) so the label still
-    // lines up with the rows below — no overflow, so the button's clip
-    // can't shave the tile's edge.
-    return _tile();
-  }
-
-  Widget _tile() {
-    return Container(
-      width: 22,
-      height: 22,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            FfTokens.nocturneAc.withValues(alpha: 0.55),
-            FfTokens.nocturneAc.withValues(alpha: 0.22),
-          ],
-        ),
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: ffAdapt(Colors.white).withValues(alpha: 0.10)),
-      ),
-      child: Icon(icon, size: 12, color: ffAdapt(const Color(0xFFDDEEF7))),
     );
   }
 }
@@ -6469,39 +6107,53 @@ class _LayoutSlideState extends State<_LayoutSlide>
 
 /// Title-bar view switch beside the gear: Info / Visual / Firebar.
 /// A frosted track with a lit pill that glides to the active view.
+/// Right-click a mode to make it the one the app opens in.
 class _TitleLayoutToggle extends StatefulWidget {
-  const _TitleLayoutToggle({required this.mode, required this.onChanged});
+  const _TitleLayoutToggle({
+    required this.mode,
+    required this.onChanged,
+    required this.defaultMode,
+    required this.onSetDefault,
+  });
 
   final ValueListenable<DesktopLayoutMode> mode;
   final ValueChanged<DesktopLayoutMode> onChanged;
+  final ValueListenable<DesktopLayoutMode?> defaultMode;
+  final ValueChanged<DesktopLayoutMode?> onSetDefault;
 
   @override
   State<_TitleLayoutToggle> createState() => _TitleLayoutToggleState();
 }
 
 class _TitleLayoutToggleState extends State<_TitleLayoutToggle> {
-  static const _segW = 30.0;
   static const _h = 28.0;
   static const _pad = 2.0;
+  static const _segPadX = 10.0;
+  static const _iconSize = 14.0;
+  static const _iconGap = 6.0;
 
-  static const _items = <(DesktopLayoutMode, IconData, IconData, String)>[
+  static const _items =
+      <(DesktopLayoutMode, IconData, IconData, String, String)>[
     (
       DesktopLayoutMode.captioning,
       PhosphorIconsRegular.squaresFour,
       PhosphorIconsFill.squaresFour,
-      'Info view — roster & caption details',
+      'Info',
+      'Roster & caption details',
     ),
     (
       DesktopLayoutMode.bigPicture,
       PhosphorIconsRegular.image,
       PhosphorIconsFill.image,
-      'Visual view — big picture',
+      'Visual',
+      'Big picture',
     ),
     (
       DesktopLayoutMode.firebar,
       PhosphorIconsRegular.lightning,
       PhosphorIconsFill.lightning,
-      'Firebar view  ⌘K',
+      'Firebar',
+      'Firebar  ⌘K',
     ),
   ];
 
@@ -6515,36 +6167,109 @@ class _TitleLayoutToggleState extends State<_TitleLayoutToggle> {
     widget.onChanged(value);
   }
 
+  TextStyle _labelStyle(bool selected) => TextStyle(
+        fontFamily: FfTokens.fontFamily,
+        fontSize: 12,
+        height: 1,
+        fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+        letterSpacing: 0.15,
+      );
+
+  /// Widths sized to the semibold label so the pill never jumps when a
+  /// segment's weight changes.
+  List<double> _widths(BuildContext context) => [
+        for (final item in _items)
+          (TextPainter(
+                text: TextSpan(text: item.$4, style: _labelStyle(true)),
+                textDirection: TextDirection.ltr,
+                textScaler: MediaQuery.textScalerOf(context),
+                maxLines: 1,
+              )..layout())
+                  .width
+                  .ceilToDouble() +
+              _segPadX * 2 +
+              _iconSize +
+              _iconGap,
+      ];
+
+  Future<void> _showMenu(int i, Offset globalPosition) async {
+    final value = _items[i].$1;
+    final label = _items[i].$4;
+    final isDefault = widget.defaultMode.value == value;
+    final picked = await showFfMenu<String>(
+      context: context,
+      anchorGlobal: Rect.fromLTWH(globalPosition.dx, globalPosition.dy, 0, 0),
+      width: 230,
+      scrollable: false,
+      choices: [
+        FfMenuChoice<String>(
+          value: 'default',
+          enabled: !isDefault,
+          child: Row(
+            children: [
+              PhosphorIcon(
+                isDefault
+                    ? PhosphorIconsFill.pushPin
+                    : PhosphorIconsRegular.pushPin,
+                color: isDefault ? FfTokens.gold : null,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  isDefault ? '$label is the Default' : 'Use $label as Default',
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (widget.defaultMode.value != null) ...[
+          const FfMenuChoice<String>.divider(),
+          const FfMenuChoice<String>(
+            value: 'clear',
+            child: Row(
+              children: [
+                PhosphorIcon(PhosphorIconsRegular.arrowCounterClockwise),
+                SizedBox(width: 10),
+                Text('Open in Last-Used Mode'),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+    if (!mounted || picked == null) return;
+    switch (picked.value) {
+      case 'default':
+        widget.onSetDefault(value);
+      case 'clear':
+        widget.onSetDefault(null);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<DesktopLayoutMode>(
-      valueListenable: widget.mode,
-      builder: (context, applied, _) {
-        if (_pending == applied) _pending = null;
-        final mode = _pending ?? applied;
-        final index = _items.indexWhere((e) => e.$1 == mode).clamp(0, 2);
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'Mode:',
-              style: TextStyle(
-                fontFamily: FfTokens.fontFamily,
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                letterSpacing: 0.2,
-                color: FfTokens.nocturneT2,
-              ),
-            ),
-            const SizedBox(width: 8),
-            _track(index),
-          ],
-        );
-      },
+    final widths = _widths(context);
+    return ValueListenableBuilder<DesktopLayoutMode?>(
+      valueListenable: widget.defaultMode,
+      builder: (context, defaultMode, _) =>
+          ValueListenableBuilder<DesktopLayoutMode>(
+        valueListenable: widget.mode,
+        builder: (context, applied, _) {
+          if (_pending == applied) _pending = null;
+          final mode = _pending ?? applied;
+          final index = _items.indexWhere((e) => e.$1 == mode).clamp(0, 2);
+          return _track(index, widths, defaultMode);
+        },
+      ),
     );
   }
 
-  Widget _track(int index) {
+  Widget _track(int index, List<double> widths, DesktopLayoutMode? def) {
+    var left = 0.0;
+    for (var i = 0; i < index; i++) {
+      left += widths[i];
+    }
+    final total = widths.fold<double>(0, (a, b) => a + b);
     return Container(
       height: _h,
       padding: const EdgeInsets.all(_pad),
@@ -6564,56 +6289,91 @@ class _TitleLayoutToggleState extends State<_TitleLayoutToggle> {
           ),
         ],
       ),
-      child: SizedBox(
-        width: _segW * _items.length,
-        child: Stack(
-          children: [
-            // Gliding lit pill under the active view.
-            Positioned(
-              left: _segW * index,
-              top: 0,
-              bottom: 0,
-              width: _segW,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(7),
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [ffAdapt(const Color(0xFF3A4148)), ffAdapt(const Color(0xFF26313D))],
-                  ),
-                  border: Border.all(
-                    color: ffAdapt(const Color(0x38FFFFFF)),
-                    width: 0.8,
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: ffAdapt(const Color(0x66000000)),
-                      blurRadius: 3,
-                      offset: Offset(0, 1),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 8, right: 6),
+            child: Text(
+              'Mode:',
+              maxLines: 1,
+              style: _labelStyle(false).copyWith(color: FfTokens.nocturneT2),
+            ),
+          ),
+          SizedBox(
+            width: total,
+            child: Stack(
+              children: [
+                // Gliding lit pill under the active view.
+                AnimatedPositioned(
+                  duration: const Duration(milliseconds: 240),
+                  curve: Curves.easeOutCubic,
+                  left: left,
+                  top: 0,
+                  bottom: 0,
+                  width: widths[index],
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(7),
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          ffAdapt(const Color(0xFF3A4148)),
+                          ffAdapt(const Color(0xFF26313D)),
+                        ],
+                      ),
+                      border: Border.all(
+                        color: ffAdapt(const Color(0x38FFFFFF)),
+                        width: 0.8,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: ffAdapt(const Color(0x66000000)),
+                          blurRadius: 3,
+                          offset: Offset(0, 1),
+                        ),
+                      ],
                     ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    for (var i = 0; i < _items.length; i++)
+                      _segment(
+                        i,
+                        width: widths[i],
+                        selected: i == index,
+                        isDefault: _items[i].$1 == def,
+                      ),
                   ],
                 ),
-              ),
-            ),
-            Row(
-              children: [
-                for (var i = 0; i < _items.length; i++)
-                  _segment(i, selected: i == index),
               ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 
-  Widget _segment(int i, {required bool selected}) {
-    final (value, icon, iconOn, tip) = _items[i];
+  Widget _segment(
+    int i, {
+    required double width,
+    required bool selected,
+    required bool isDefault,
+  }) {
+    final (value, icon, iconOn, label, tip) = _items[i];
     final hovered = _hover == i && !selected;
+    final color = selected
+        ? FfTokens.nocturneTx
+        : hovered
+            ? FfTokens.nocturneTx.withValues(alpha: 0.85)
+            : FfTokens.nocturneT2;
     return Tooltip(
-      message: tip,
-      waitDuration: const Duration(milliseconds: 350),
+      message: isDefault
+          ? '$tip · Default\nRight-click for options'
+          : '$tip\nRight-click to use as default',
+      waitDuration: const Duration(milliseconds: 450),
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hover = i),
@@ -6621,22 +6381,59 @@ class _TitleLayoutToggleState extends State<_TitleLayoutToggle> {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: selected ? null : () => _pick(value),
+          onSecondaryTapUp: (d) => unawaited(_showMenu(i, d.globalPosition)),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 140),
-            width: _segW,
-            alignment: Alignment.center,
+            width: width,
             decoration: BoxDecoration(
               color: hovered ? FfTokens.nocturneHairline : Colors.transparent,
               borderRadius: BorderRadius.circular(7),
             ),
-            child: Icon(
-              selected ? iconOn : icon,
-              size: 15,
-              color: selected
-                  ? FfTokens.nocturneTx
-                  : hovered
-                      ? FfTokens.nocturneTx.withValues(alpha: 0.85)
-                      : FfTokens.nocturneT2,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Center(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        selected ? iconOn : icon,
+                        size: _iconSize,
+                        color: color,
+                      ),
+                      const SizedBox(width: _iconGap),
+                      AnimatedDefaultTextStyle(
+                        duration: const Duration(milliseconds: 140),
+                        style: _labelStyle(selected).copyWith(color: color),
+                        child: Text(label, maxLines: 1),
+                      ),
+                    ],
+                  ),
+                ),
+                // Default marker: a small gold jewel in the corner.
+                Positioned(
+                  top: 3,
+                  right: 4,
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 200),
+                    opacity: isDefault ? 1 : 0,
+                    child: Container(
+                      width: 4,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: FfTokens.gold,
+                        boxShadow: [
+                          BoxShadow(
+                            color: FfTokens.gold.withValues(alpha: 0.55),
+                            blurRadius: 4,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
@@ -6704,18 +6501,10 @@ class _TitleAccountChipState extends State<_TitleAccountChip> {
     if (mounted) setState(() {});
   }
 
-  String _initials(User? user) {
-    final name = user?.displayName?.trim() ?? '';
-    if (name.isNotEmpty) {
-      final parts = name.split(RegExp(r'\s+')).where((p) => p.isNotEmpty);
-      final letters = parts.map((p) => p[0]).take(2).join();
-      if (letters.isNotEmpty) return letters.toUpperCase();
-    }
-    final local = (user?.email ?? '').split('@').first.trim();
-    if (local.length >= 2) return local.substring(0, 2).toUpperCase();
-    if (local.isNotEmpty) return local.toUpperCase();
-    return '?';
-  }
+  String _initials(User? user) => accountInitials(
+        displayName: user?.displayName,
+        email: user?.email,
+      );
 
   String _displayName(User? user) {
     final name = user?.displayName?.trim() ?? '';
@@ -6805,7 +6594,7 @@ class _TitleAccountChipState extends State<_TitleAccountChip> {
 
     Widget menuItem({
       required String label,
-      required IconData icon,
+      IconData? icon,
       String? shortcut,
       Color? color,
       Color? iconColor,
@@ -6843,9 +6632,11 @@ class _TitleAccountChipState extends State<_TitleAccountChip> {
           height: height,
           child: Row(
             children: [
-              leading ?? Icon(icon, size: 16, color: ic),
-              // Leading tiles are 22px wide (16px slot + 6px of the gap).
-              SizedBox(width: leading != null ? 4 : 10),
+              if (leading != null || icon != null) ...[
+                leading ?? Icon(icon, size: 16, color: ic),
+                // Leading tiles are 22px wide (16px slot + 6px of the gap).
+                SizedBox(width: leading != null ? 4 : 10),
+              ],
               Expanded(
                 child: Text(
                   label,
@@ -7119,8 +6910,6 @@ class _TitleAccountChipState extends State<_TitleAccountChip> {
               ),
               menuItem(
                 label: 'New session…',
-                icon: PhosphorIconsBold.plus,
-                leading: const _AccountMenuAccentTile(PhosphorIconsBold.plus),
                 fontWeight: FontWeight.w600,
                 shortcut: '${mod}N',
                 height: 36,
@@ -7155,7 +6944,8 @@ class _AccountMenuGlass extends StatelessWidget {
             decoration: BoxDecoration(
               color: ffAdapt(const Color(0xFF161C25)).withValues(alpha: 0.62),
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: ffAdapt(Colors.white).withValues(alpha: 0.08)),
+              border: Border.all(
+                  color: ffAdapt(Colors.white).withValues(alpha: 0.08)),
             ),
             child: Padding(
               padding: const EdgeInsets.all(8),
@@ -8199,8 +7989,10 @@ class _BigPictureWorkspaceState extends State<_BigPictureWorkspace> {
                                                               .centerRight,
                                                           colors: [
                                                             Colors.transparent,
-                                                            ffAdapt(Colors.white),
-                                                            ffAdapt(Colors.white),
+                                                            ffAdapt(
+                                                                Colors.white),
+                                                            ffAdapt(
+                                                                Colors.white),
                                                             Colors.transparent,
                                                           ],
                                                           stops: [
@@ -8665,7 +8457,11 @@ class _BigPictureDockRow extends StatelessWidget {
   static final _primary = LinearGradient(
     begin: Alignment.topCenter,
     end: Alignment.bottomCenter,
-    colors: [ffAdapt(const Color(0xFF243848)), ffAdapt(const Color(0xFF15242E)), ffAdapt(const Color(0xFF0E181F))],
+    colors: [
+      ffAdapt(const Color(0xFF243848)),
+      ffAdapt(const Color(0xFF15242E)),
+      ffAdapt(const Color(0xFF0E181F))
+    ],
     stops: [0.0, 0.6, 1.0],
   );
 
@@ -8691,8 +8487,9 @@ class _BigPictureDockRow extends StatelessWidget {
                 color: primary ? null : FfTokens.nocturneSf,
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
-                  color:
-                      primary ? ffAdapt(const Color(0xFF4A7A96)) : FfTokens.nocturneLn,
+                  color: primary
+                      ? ffAdapt(const Color(0xFF4A7A96))
+                      : FfTokens.nocturneLn,
                 ),
               ),
               child: Center(
@@ -8787,15 +8584,15 @@ class _BigPicturePeriodRow extends StatelessWidget {
           label: '1',
           selected: !controller.preGame &&
               !controller.postGame &&
-              controller.inning == 1,
-          onTap: () => controller.setInning(1),
+              controller.pickedInning == 1,
+          onTap: () => controller.pickInning(1),
         ),
         _periodChip(
           label: '2',
           selected: !controller.preGame &&
               !controller.postGame &&
-              controller.inning == 2,
-          onTap: () => controller.setInning(2),
+              controller.pickedInning == 2,
+          onTap: () => controller.pickInning(2),
         ),
       ]);
     } else {
@@ -8805,8 +8602,8 @@ class _BigPicturePeriodRow extends StatelessWidget {
             label: '$i',
             selected: !controller.preGame &&
                 !controller.postGame &&
-                controller.inning == i,
-            onTap: () => controller.setInning(i),
+                controller.pickedInning == i,
+            onTap: () => controller.pickInning(i),
           ),
         );
       }
@@ -8815,9 +8612,9 @@ class _BigPicturePeriodRow extends StatelessWidget {
           label: controller.sport.toLowerCase() == 'soccer' ? 'ET' : 'OT',
           selected: !controller.preGame &&
               !controller.postGame &&
-              controller.inning > controller.timingRegulationCount,
+              controller.pickedInning > controller.timingRegulationCount,
           onTap: () =>
-              controller.setInning(controller.timingRegulationCount + 1),
+              controller.pickInning(controller.timingRegulationCount + 1),
         ),
       );
     }
@@ -10338,14 +10135,14 @@ List<Widget> _minimalPeriodChips(CaptionV2Controller c, {bool fill = false}) {
       _MinimalPeriodChip(
         fill: fill,
         label: '$p',
-        on: between && c.inning == p,
-        onTap: () => c.setInning(p),
+        on: between && c.pickedInning == p,
+        onTap: () => c.pickInning(p),
       ),
     _MinimalPeriodChip(
       fill: fill,
       label: c.timingExtraLabel,
-      on: between && c.inning > reg,
-      onTap: () => c.setInning(reg + 1),
+      on: between && c.pickedInning > reg,
+      onTap: () => c.pickInning(reg + 1),
     ),
     _MinimalPeriodChip(
       fill: fill,
@@ -10354,79 +10151,6 @@ List<Widget> _minimalPeriodChips(CaptionV2Controller c, {bool fill = false}) {
       onTap: () => c.setPost(!c.postGame),
     ),
   ];
-}
-
-/// Firebar layout: the period picker as its own card beside the caption,
-/// the width of the thumbs column above it.
-class _MinimalPeriodCard extends StatelessWidget {
-  const _MinimalPeriodCard({required this.controller, this.inline = false});
-
-  final CaptionV2Controller controller;
-
-  /// One slim row the Firebar's height (no PERIOD title).
-  final bool inline;
-
-  @override
-  Widget build(BuildContext context) {
-    if (inline) {
-      final chips = _minimalPeriodChips(controller, fill: true);
-      return SizedBox(
-        height: 54,
-        child: FfPanel(
-          color: ffAdapt(const Color(0xFF13171A)),
-          radius: 14,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: Row(
-              children: [for (final chip in chips) Expanded(child: chip)],
-            ),
-          ),
-        ),
-      );
-    }
-    return FfPanel(
-      color: ffAdapt(const Color(0xFF13171A)),
-      radius: 16,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'PERIOD',
-              style: TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 1.1,
-                color: ffAdapt(const Color(0xFF4A5057)),
-              ),
-            ),
-            const SizedBox(height: 10),
-            Expanded(
-              child: Center(
-                child: Builder(builder: (context) {
-                  final chips = _minimalPeriodChips(controller, fill: true);
-                  // Hockey / football fit one spread row; baseball wraps.
-                  if (chips.length <= 7) {
-                    return Row(
-                      children: [
-                        for (final chip in chips) Expanded(child: chip)
-                      ],
-                    );
-                  }
-                  return Wrap(
-                    alignment: WrapAlignment.center,
-                    runSpacing: 6,
-                    children: chips,
-                  );
-                }),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 class _MinimalPeriodChip extends StatefulWidget {
@@ -10473,7 +10197,9 @@ class _MinimalPeriodChipState extends State<_MinimalPeriodChip> {
           decoration: BoxDecoration(
             color: on
                 ? ffAdapt(const Color(0x26E8EEF4))
-                : (_hover ? ffAdapt(const Color(0x14E8EEF4)) : Colors.transparent),
+                : (_hover
+                    ? ffAdapt(const Color(0x14E8EEF4))
+                    : Colors.transparent),
             borderRadius: BorderRadius.circular(6),
           ),
           child: Text(
@@ -10507,10 +10233,8 @@ class _MinimalBarButton extends StatefulWidget {
     this.primary = false,
     this.small = false,
     this.on = false,
-    this.iconAfter = false,
     this.accent = false,
     this.height = 44,
-    this.ghost = false,
   });
 
   final String? label;
@@ -10525,17 +10249,11 @@ class _MinimalBarButton extends StatefulWidget {
   /// Toggle that is on (its list is showing): Firebar orange.
   final bool on;
 
-  /// Icon after the label (Save ›), not before.
-  final bool iconAfter;
-
   /// Firebar-orange toggle (Verbs, Teams); brighter while [on].
   final bool accent;
 
   /// Null: fill the height the parent gives (tall tiles beside the caption).
   final double? height;
-
-  /// No fill or border until hovered (tools inside the dock).
-  final bool ghost;
 
   @override
   State<_MinimalBarButton> createState() => _MinimalBarButtonState();
@@ -10568,7 +10286,9 @@ class _MinimalBarButtonState extends State<_MinimalBarButton> {
             ? FfTokens.firebar
             : (_hover
                 ? ffAdapt(const Color(0xFFE8EEF4))
-                : (small ? ffAdapt(const Color(0xFF858D95)) : ffAdapt(const Color(0xFFA9B1B9))));
+                : (small
+                    ? ffAdapt(const Color(0xFF858D95))
+                    : ffAdapt(const Color(0xFFA9B1B9))));
     return LayoutBuilder(builder: (context, box) {
       // Unbounded (hugging its word): the label can't flex, so it's plain.
       return _buildButton(primary, small, on, fg, !box.maxWidth.isFinite);
@@ -10585,7 +10305,9 @@ class _MinimalBarButtonState extends State<_MinimalBarButton> {
     // Accent (Verbs / Teams): only the word is orange; the icon stays quiet
     // unless the list is open.
     final iconFg = widget.accent && !on
-        ? (_hover ? ffAdapt(const Color(0xFFE8EEF4)) : ffAdapt(const Color(0xFF858D95)))
+        ? (_hover
+            ? ffAdapt(const Color(0xFFE8EEF4))
+            : ffAdapt(const Color(0xFF858D95)))
         : fg;
     return Tooltip(
       message: widget.tooltip,
@@ -10596,9 +10318,9 @@ class _MinimalBarButtonState extends State<_MinimalBarButton> {
         onExit: (_) => setState(() => _hover = false),
         child: GestureDetector(
           onTap: widget.onTap,
-          // Frosted glass behind the tile (skipped for ghost / primary).
+          // Frosted glass behind the tile (skipped for primary).
           child: _GlassClip(
-            enabled: !widget.ghost && !primary,
+            enabled: !primary,
             radius: (widget.height ?? 54) < 44 ? 12 : 14,
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 140),
@@ -10617,14 +10339,13 @@ class _MinimalBarButtonState extends State<_MinimalBarButton> {
                         ? FfTokens.firebar
                             .withValues(alpha: widget.accent ? 0.2 : 0.12)
                         : (_hover
-                            ? ffAdapt(const Color(0xFF1E2429)).withValues(alpha: 0.7)
-                            : widget.ghost
-                                ? Colors.transparent
-                                : (small
-                                    ? ffAdapt(const Color(0xFF121619))
-                                        .withValues(alpha: 0.5)
-                                    : ffAdapt(const Color(0xFF171E27))
-                                        .withValues(alpha: 0.55))),
+                            ? ffAdapt(const Color(0xFF1E2429))
+                                .withValues(alpha: 0.7)
+                            : (small
+                                ? ffAdapt(const Color(0xFF121619))
+                                    .withValues(alpha: 0.5)
+                                : ffAdapt(const Color(0xFF171E27))
+                                    .withValues(alpha: 0.55))),
                 borderRadius:
                     BorderRadius.circular((widget.height ?? 54) < 44 ? 12 : 14),
                 border: Border.all(
@@ -10633,16 +10354,14 @@ class _MinimalBarButtonState extends State<_MinimalBarButton> {
                       : on
                           ? FfTokens.firebar
                               .withValues(alpha: widget.accent ? 0.7 : 0.45)
-                          : widget.ghost
-                              ? Colors.transparent
-                              : FfTokens.nocturneLn2,
+                          : FfTokens.nocturneLn2,
                 ),
               ),
               child: widget.label != null
                   ? Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (widget.icon != null && !widget.iconAfter) ...[
+                        if (widget.icon != null) ...[
                           Icon(widget.icon,
                               size: small ? 13 : 15, color: iconFg),
                           SizedBox(width: small ? 4 : 5),
@@ -10651,11 +10370,6 @@ class _MinimalBarButtonState extends State<_MinimalBarButton> {
                           _label(fg, small)
                         else
                           Flexible(child: _label(fg, small)),
-                        if (widget.icon != null && widget.iconAfter) ...[
-                          SizedBox(width: small ? 4 : 5),
-                          Icon(widget.icon,
-                              size: small ? 13 : 15, color: iconFg),
-                        ],
                       ],
                     )
                   : Icon(widget.icon, size: small ? 15 : 18, color: fg),
@@ -10955,7 +10669,8 @@ class _MinimalPersonality extends StatelessWidget {
         .split(RegExp(r'[;,]'))
         .map((n) => n.trim())
         .where((n) => n.isNotEmpty)
-        .join('  ·  ');
+        // Semicolons, as Getty's Personality field stores them.
+        .join(';');
     return Row(
       crossAxisAlignment: CrossAxisAlignment.baseline,
       textBaseline: TextBaseline.alphabetic,

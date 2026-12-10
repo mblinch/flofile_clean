@@ -130,10 +130,6 @@ List<({String keys, String label})> captionV2ShortcutRows({
     (keys: 'Tab / ⇧Tab', label: 'Home ↔ Away'),
     (keys: 'Space', label: 'Verbs'),
     (keys: 'Double-click', label: 'Open photo'),
-    (
-      keys: Platform.isMacOS ? '⌘-click' : 'Ctrl-click',
-      label: 'Pin player or verb',
-    ),
     (keys: 'Tab', label: 'Pick Firebar dropdown row'),
     (keys: '↵', label: 'Apply Firebar line'),
     (keys: '← →', label: 'Previous / next frame'),
@@ -146,12 +142,6 @@ List<({String keys, String label})> captionV2ShortcutRows({
     if (ftpMode) (keys: '⇧ F', label: 'Transmit current'),
     (keys: '$mod ⇧ V', label: 'Paste previous caption'),
     (keys: '$mod Z', label: 'Undo Firebar change'),
-    (keys: 'Ctrl + #', label: 'Home jersey number'),
-    (
-      keys: Platform.isMacOS ? '⌘ / ⌥ + #' : 'Alt + #',
-      label: 'Away jersey number',
-    ),
-    (keys: '⇧ + #', label: 'Select verb by number'),
   ];
 }
 

@@ -14,6 +14,7 @@ import '../theme/ff_tokens.dart';
 import '../utils/open_external_url.dart';
 import 'app_styled_dialogs.dart';
 import 'flo_boot_splash.dart';
+import 'top_toast.dart';
 
 /// Preview the nag without publishing a release:
 /// `flutter run -d macos --dart-define=FLO_FAKE_UPDATE=true`
@@ -606,19 +607,34 @@ class UpdateNagBanner extends StatelessWidget {
     return Stack(
       children: [
         child,
-        ValueListenableBuilder<AppcastRelease?>(
-          valueListenable: AppUpdateCoordinator.available,
-          builder: (context, release, _) {
+        ListenableBuilder(
+          listenable: Listenable.merge([
+            AppUpdateCoordinator.available,
+            TopToastSlot.showing,
+            TopToastSlot.tipShowing,
+          ]),
+          builder: (context, _) {
+            final release = AppUpdateCoordinator.available.value;
+            // A toast or tip uses the same spot: step aside until it's gone.
+            final covered =
+                TopToastSlot.showing.value || TopToastSlot.tipShowing.value;
             return Positioned(
               top: 6,
               left: 0,
               right: 0,
               child: Center(
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 300),
-                  child: release == null
-                      ? const SizedBox.shrink()
-                      : _UpdatePill(release: release),
+                child: IgnorePointer(
+                  ignoring: covered,
+                  child: AnimatedOpacity(
+                    opacity: covered ? 0 : 1,
+                    duration: const Duration(milliseconds: 180),
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 300),
+                      child: release == null
+                          ? const SizedBox.shrink()
+                          : _UpdatePill(release: release),
+                    ),
+                  ),
                 ),
               ),
             );

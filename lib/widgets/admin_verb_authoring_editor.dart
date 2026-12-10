@@ -2360,15 +2360,21 @@ class _AdminVerbAuthoringEditorState extends State<AdminVerbAuthoringEditor> {
     final list = _visibleVerbs;
     String? currentLetter;
     return Container(
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: t.surface,
-        border: Border(right: BorderSide(color: t.divider)),
+        color: FfTokens.nocturneSf,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0x0FE8EEF4)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
+            padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
+            child: _buildPersonalSearch(t),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
             child: Row(
               children: [
                 Expanded(
@@ -2429,7 +2435,7 @@ class _AdminVerbAuthoringEditorState extends State<AdminVerbAuthoringEditor> {
                     width: 30,
                     height: 30,
                     decoration: BoxDecoration(
-                      color: t.bg,
+                      color: t.sunken,
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Center(
@@ -2492,9 +2498,9 @@ class _AdminVerbAuthoringEditorState extends State<AdminVerbAuthoringEditor> {
                   ),
           ),
           Container(
-            padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
-            decoration: BoxDecoration(
-              border: Border(top: BorderSide(color: t.divider)),
+            padding: const EdgeInsets.fromLTRB(12, 9, 12, 11),
+            decoration: const BoxDecoration(
+              border: Border(top: BorderSide(color: Color(0x12E8EEF4))),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -2505,11 +2511,12 @@ class _AdminVerbAuthoringEditorState extends State<AdminVerbAuthoringEditor> {
                   enabled: !widget.busy,
                   onPressed: widget.busy ? null : _newVerb,
                 ),
-                const SizedBox(height: 7),
-                Row(
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 4,
                   children: [
                     _verbKindKey(t, _appDefaultVerbLabel, 'App default'),
-                    const SizedBox(width: 12),
                     _verbKindKey(t, t.accent, 'Made by you'),
                   ],
                 ),
@@ -2524,6 +2531,10 @@ class _AdminVerbAuthoringEditorState extends State<AdminVerbAuthoringEditor> {
   Widget _personalVerbRow(FfTokens t, _VerbDraft item,
       {required bool selected}) {
     final favorite = _favorites.contains(item.key);
+    // The category column only helps when the list mixes categories.
+    final showCategory = _searching ||
+        _selectedCategory == null ||
+        _selectedCategory == _kAllVerbsCategory;
     return Padding(
       padding: const EdgeInsets.only(bottom: 2),
       child: Material(
@@ -2537,56 +2548,72 @@ class _AdminVerbAuthoringEditorState extends State<AdminVerbAuthoringEditor> {
             children: [
               Container(
                 key: selected ? _selectedRowKey : null,
-                height: 30,
-                padding: const EdgeInsets.fromLTRB(10, 0, 10, 0),
+                height: 32,
+                padding: const EdgeInsets.fromLTRB(11, 0, 10, 0),
                 child: Row(
                   children: [
                     _verbKindDot(t, _dotIsUserMade(item)),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 9),
                     Expanded(
-                      child: Text(
-                        item.label.trim().isEmpty ? 'Untitled' : item.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: t.metaStyle.copyWith(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
-                          color: (selected ? t.text : t.textSecondary)
-                              .withValues(alpha: item.isHidden ? 0.55 : 1),
-                          decoration:
-                              item.isHidden ? TextDecoration.lineThrough : null,
-                          decorationColor: t.textTertiary,
-                        ),
+                      child: Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              item.label.trim().isEmpty
+                                  ? 'Untitled'
+                                  : item.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.metaStyle.copyWith(
+                                fontSize: 13,
+                                fontWeight: selected
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                                color: (selected ? t.text : t.textSecondary)
+                                    .withValues(
+                                        alpha: item.isHidden ? 0.55 : 1),
+                                decoration: item.isHidden
+                                    ? TextDecoration.lineThrough
+                                    : null,
+                                decorationColor: t.textTertiary,
+                              ),
+                            ),
+                          ),
+                          if (favorite) ...[
+                            const SizedBox(width: 6),
+                            PhosphorIcon(
+                              PhosphorIconsFill.star,
+                              size: 11,
+                              color: FfTokens.favorites,
+                            ),
+                          ],
+                          if (item.isHidden) ...[
+                            const SizedBox(width: 6),
+                            PhosphorIcon(
+                              PhosphorIconsRegular.eyeSlash,
+                              size: 12,
+                              color: t.textTertiary,
+                            ),
+                          ],
+                        ],
                       ),
                     ),
-                    if (favorite) ...[
-                      PhosphorIcon(
-                        PhosphorIconsFill.star,
-                        size: 12,
-                        color: FfTokens.favorites,
-                      ),
-                      const SizedBox(width: 6),
-                    ],
-                    if (item.isHidden) ...[
-                      PhosphorIcon(
-                        PhosphorIconsRegular.eyeSlash,
-                        size: 12,
-                        color: t.textTertiary,
-                      ),
-                      const SizedBox(width: 6),
-                    ],
-                    Flexible(
-                      child: Text(
-                        item.category,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.right,
-                        style: t.metaStyle.copyWith(
-                          fontSize: 11,
-                          color: t.textTertiary,
+                    if (showCategory) ...[
+                      const SizedBox(width: 8),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 104),
+                        child: Text(
+                          item.category,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.right,
+                          style: t.metaStyle.copyWith(
+                            fontSize: 11,
+                            color: t.textTertiary,
+                          ),
                         ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ),
@@ -2763,11 +2790,11 @@ class _AdminVerbAuthoringEditorState extends State<AdminVerbAuthoringEditor> {
     FfTokens t,
     _VerbDraft? verb,
     String? category,
-    Color canvas,
-  ) {
+    Color canvas, {
+    bool compact = false,
+  }) {
     if (verb == null) {
       return Container(
-        color: t.surface,
         padding: const EdgeInsets.fromLTRB(20, 28, 20, 28),
         child: Center(
           child: Text(
@@ -2786,143 +2813,167 @@ class _AdminVerbAuthoringEditorState extends State<AdminVerbAuthoringEditor> {
     final countText = selectedIndex >= 0
         ? '${selectedIndex + 1} of ${_visibleVerbs.length}'
         : '0 of ${_visibleVerbs.length}';
-    return Container(
-      color: t.surface,
+    final Widget title = Flexible(
+      child: _renaming
+          ? CategoryRenameField(
+              tokens: t,
+              controller: _verbRenameController,
+              focusNode: _verbRenameFocus,
+              onSubmit: _commitVerbRename,
+              onCancel: _cancelVerbRename,
+            )
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    verb.label.trim().isEmpty ? 'Untitled' : verb.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: FfTokens.fontFamily,
+                      fontSize: 18,
+                      letterSpacing: -0.2,
+                      fontWeight: FontWeight.w700,
+                      color: t.text,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                _VerbToolButton(
+                  tokens: t,
+                  icon: PhosphorIconsRegular.pencilSimple,
+                  tooltip: 'Rename verb',
+                  onPressed: widget.busy ? null : _beginVerbRename,
+                ),
+              ],
+            ),
+    );
+    final Widget categoryPill = InkWell(
+      key: _moveButtonKey,
+      onTap: widget.busy || _categories.length < 2
+          ? null
+          : () => unawaited(_moveCategoryMenu()),
+      borderRadius: BorderRadius.circular(999),
+      child: Ink(
+        height: 28,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: FfTokens.nocturneSf,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: const Color(0x1AE8EEF4)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'in ${verb.category}',
+              style: t.metaStyle.copyWith(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: t.text,
+              ),
+            ),
+            const SizedBox(width: 6),
+            PhosphorIcon(
+              PhosphorIconsBold.caretDown,
+              size: 10,
+              color: t.textSecondary,
+            ),
+          ],
+        ),
+      ),
+    );
+    final actions = <Widget>[
+      _VerbToolButton(
+        tokens: t,
+        icon: favorite ? PhosphorIconsFill.star : PhosphorIconsRegular.star,
+        tooltip: favorite ? 'Remove favorite' : 'Favorite',
+        color: favorite ? FfTokens.favorites : null,
+        onPressed: () => _toggleFavorite(verb),
+      ),
+      const SizedBox(width: 6),
+      _VerbToolButton(
+        tokens: t,
+        icon: PhosphorIconsRegular.caretUp,
+        tooltip: 'Previous verb',
+        onPressed: hasVerbs ? () => _stepVerb(-1) : null,
+      ),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        child: Text(
+          countText,
+          style: t.metaStyle.copyWith(
+            fontSize: 11,
+            color: t.textTertiary,
+          ),
+        ),
+      ),
+      _VerbToolButton(
+        tokens: t,
+        icon: PhosphorIconsRegular.caretDown,
+        tooltip: 'Next verb',
+        onPressed: hasVerbs ? () => _stepVerb(1) : null,
+      ),
+      const SizedBox(width: 10),
+      if (unhide)
+        PreferencesButton(
+          label: 'Unhide',
+          onPressed: widget.busy ? null : () => _unhideVerb(verb),
+          outline: true,
+          height: 30,
+        )
+      else
+        _VerbToolButton(
+          tokens: t,
+          icon: PhosphorIconsRegular.trash,
+          tooltip: 'Delete verb',
+          danger: true,
+          onPressed: widget.busy ? null : () => unawaited(_deleteVerb(verb)),
+        ),
+    ];
+    return SizedBox(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 14),
-            child: Row(
-              children: [
-                Flexible(
-                  child: _renaming
-                      ? CategoryRenameField(
-                          tokens: t,
-                          controller: _verbRenameController,
-                          focusNode: _verbRenameFocus,
-                          onSubmit: _commitVerbRename,
-                          onCancel: _cancelVerbRename,
-                        )
-                      : Row(
-                          mainAxisSize: MainAxisSize.min,
+            padding: const EdgeInsets.fromLTRB(2, 2, 0, 12),
+            child: compact
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(children: [title]),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Flexible(child: categoryPill),
+                          const Spacer(),
+                          ...actions,
+                        ],
+                      ),
+                    ],
+                  )
+                : Row(
+                    children: [
+                      Expanded(
+                        child: Row(
                           children: [
-                            Flexible(
-                              child: Text(
-                                verb.label.trim().isEmpty
-                                    ? 'Untitled'
-                                    : verb.label,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontFamily: FfTokens.fontFamily,
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w700,
-                                  color: t.text,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            _VerbToolButton(
-                              tokens: t,
-                              icon: PhosphorIconsRegular.pencilSimple,
-                              tooltip: 'Rename verb',
-                              onPressed: widget.busy ? null : _beginVerbRename,
-                            ),
+                            title,
+                            const SizedBox(width: 10),
+                            categoryPill,
                           ],
                         ),
-                ),
-                const SizedBox(width: 10),
-                InkWell(
-                  key: _moveButtonKey,
-                  onTap: widget.busy || _categories.length < 2
-                      ? null
-                      : () => unawaited(_moveCategoryMenu()),
-                  borderRadius: BorderRadius.circular(999),
-                  child: Ink(
-                    height: 28,
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    decoration: BoxDecoration(
-                      color: t.bg,
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: const Color(0x1AE8EEF4)),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          'in ${verb.category}',
-                          style: t.metaStyle.copyWith(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: t.text,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        PhosphorIcon(
-                          PhosphorIconsBold.caretDown,
-                          size: 10,
-                          color: t.textSecondary,
-                        ),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(width: 12),
+                      ...actions,
+                    ],
                   ),
-                ),
-                const Spacer(),
-                _VerbToolButton(
-                  tokens: t,
-                  icon: favorite
-                      ? PhosphorIconsFill.star
-                      : PhosphorIconsRegular.star,
-                  tooltip: favorite ? 'Remove favorite' : 'Favorite',
-                  color: favorite ? FfTokens.favorites : null,
-                  onPressed: () => _toggleFavorite(verb),
-                ),
-                const SizedBox(width: 6),
-                _VerbToolButton(
-                  tokens: t,
-                  icon: PhosphorIconsRegular.caretUp,
-                  tooltip: 'Previous verb',
-                  onPressed: hasVerbs ? () => _stepVerb(-1) : null,
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  child: Text(
-                    countText,
-                    style: t.metaStyle.copyWith(
-                      fontSize: 11,
-                      color: t.textTertiary,
-                    ),
-                  ),
-                ),
-                _VerbToolButton(
-                  tokens: t,
-                  icon: PhosphorIconsRegular.caretDown,
-                  tooltip: 'Next verb',
-                  onPressed: hasVerbs ? () => _stepVerb(1) : null,
-                ),
-                const SizedBox(width: 6),
-                if (unhide)
-                  PreferencesButton(
-                    label: 'Unhide',
-                    onPressed: widget.busy ? null : () => _unhideVerb(verb),
-                    outline: true,
-                    height: 30,
-                  )
-                else
-                  PreferencesButton(
-                    label: 'Delete',
-                    onPressed:
-                        widget.busy ? null : () => unawaited(_deleteVerb(verb)),
-                    danger: true,
-                    height: 30,
-                  ),
-              ],
-            ),
           ),
+          _buildPersonalPreview(t, verb),
+          const SizedBox(height: 18),
           Expanded(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+              padding: EdgeInsets.zero,
               child: _VerbEditorPane(
                 key: _editorPaneKey,
                 tokens: t,
@@ -2988,6 +3039,67 @@ class _AdminVerbAuthoringEditorState extends State<AdminVerbAuthoringEditor> {
           subOptions: l.subOptions,
         );
       },
+    );
+  }
+
+  /// Save state for the page header: a quiet tick when clean, the unsaved
+  /// count with Discard / Save when there are edits.
+  Widget _buildPersonalSaveStatus(FfTokens t) {
+    final dirty = _pendingChanges > 0;
+    return SizedBox(
+      height: 32,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (dirty)
+            Container(
+              width: 7,
+              height: 7,
+              decoration: BoxDecoration(
+                color: FfTokens.accent2,
+                shape: BoxShape.circle,
+              ),
+            )
+          else
+            PhosphorIcon(
+              PhosphorIconsFill.checkCircle,
+              size: 14,
+              color: FfTokens.sessionOk,
+            ),
+          const SizedBox(width: 7),
+          Flexible(
+            child: Text(
+              widget.busy
+                  ? 'Saving…'
+                  : dirty
+                      ? '$_pendingChanges unsaved change${_pendingChanges == 1 ? '' : 's'}'
+                      : 'Saved to your account',
+              softWrap: false,
+              overflow: TextOverflow.ellipsis,
+              style: t.metaStyle.copyWith(
+                fontSize: 12,
+                color: dirty ? t.text : t.textTertiary,
+              ),
+            ),
+          ),
+          if (dirty) ...[
+            const SizedBox(width: 12),
+            PreferencesButton(
+              label: 'Discard',
+              outline: true,
+              height: 30,
+              onPressed: widget.busy ? null : _discardDrafts,
+            ),
+            const SizedBox(width: 6),
+            PreferencesButton(
+              label: 'Save verbs',
+              primary: true,
+              height: 30,
+              onPressed: widget.busy ? null : _publishDrafts,
+            ),
+          ],
+        ],
+      ),
     );
   }
 
@@ -3066,7 +3178,6 @@ class _AdminVerbAuthoringEditorState extends State<AdminVerbAuthoringEditor> {
   Widget _buildPersonalSearch(FfTokens t) {
     final hasQuery = _searchController.text.trim().isNotEmpty;
     return SizedBox(
-      width: 260,
       height: 32,
       child: DecoratedBox(
         decoration: BoxDecoration(
@@ -3159,7 +3270,6 @@ class _AdminVerbAuthoringEditorState extends State<AdminVerbAuthoringEditor> {
     final canvas = widget.personalMode ? Colors.transparent : t.bg;
 
     if (widget.personalMode) {
-      final count = _visibleVerbs.length;
       return ClipRect(
         child: ColoredBox(
           color: canvas,
@@ -3167,140 +3277,89 @@ class _AdminVerbAuthoringEditorState extends State<AdminVerbAuthoringEditor> {
             canRequestFocus: false,
             skipTraversal: true,
             onKeyEvent: _onEditorKey,
-            child: Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      const Expanded(
-                        child: PreferencesPageHeader(
-                          title: 'Verbs',
-                          description: 'How each action reads in a caption.',
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      _buildPersonalSportPicker(t),
-                      const SizedBox(width: 8),
-                      _buildPersonalSearch(t),
-                    ],
-                  ),
-                ),
-                if (verb != null) ...[
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 14, 12, 0),
-                    child: _buildPersonalPreview(t, verb),
-                  ),
-                ],
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 14, 12, 0),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: t.surface,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0x0FE8EEF4)),
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final narrow = constraints.maxWidth < 620;
+                      final top = Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
-                          SizedBox(
-                              width: 270, child: _buildPersonalLeftPanel(t)),
-                          Expanded(
-                            child: _buildPersonalRightPanel(
-                              t,
-                              verb,
-                              category,
-                              canvas,
+                          const Expanded(
+                            child: PreferencesPageHeader(
+                              title: 'Verbs',
+                              description:
+                                  'How each action reads in a caption.',
                             ),
                           ),
+                          if (!narrow) ...[
+                            const SizedBox(width: 12),
+                            _buildPersonalSaveStatus(t),
+                          ],
+                          const SizedBox(width: 12),
+                          _buildPersonalSportPicker(t),
                         ],
-                      ),
+                      );
+                      if (!narrow) return top;
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          top,
+                          const SizedBox(height: 6),
+                          _buildPersonalSaveStatus(t),
+                        ],
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 14),
+                  Expanded(
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final narrow = constraints.maxWidth < 620;
+                        final left = _buildPersonalLeftPanel(t);
+                        final right = _buildPersonalRightPanel(
+                          t,
+                          verb,
+                          category,
+                          canvas,
+                          compact: narrow,
+                        );
+                        // Narrow (phone): list above, editor below.
+                        if (narrow) {
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Expanded(flex: 5, child: left),
+                              const SizedBox(height: 12),
+                              Expanded(flex: 8, child: right),
+                            ],
+                          );
+                        }
+                        return Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            SizedBox(width: 280, child: left),
+                            const SizedBox(width: 20),
+                            Expanded(
+                              child: Align(
+                                alignment: Alignment.topLeft,
+                                child: ConstrainedBox(
+                                  constraints:
+                                      const BoxConstraints(maxWidth: 820),
+                                  child: right,
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
                     ),
                   ),
-                ),
-                Container(
-                  height: 52,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  decoration: BoxDecoration(
-                    color: t.surface,
-                    border: Border(top: BorderSide(color: t.divider)),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Row(
-                          children: [
-                            if (_pendingChanges > 0)
-                              Container(
-                                width: 7,
-                                height: 7,
-                                decoration: BoxDecoration(
-                                  color: FfTokens.accent2,
-                                  shape: BoxShape.circle,
-                                ),
-                              )
-                            else
-                              PhosphorIcon(
-                                PhosphorIconsFill.checkCircle,
-                                size: 14,
-                                color: FfTokens.sessionOk,
-                              ),
-                            const SizedBox(width: 8),
-                            Flexible(
-                              child: Text(
-                                _pendingChanges > 0
-                                    ? '$_pendingChanges unsaved change${_pendingChanges == 1 ? '' : 's'}'
-                                    : 'Saved to your account',
-                                overflow: TextOverflow.ellipsis,
-                                style: t.metaStyle.copyWith(
-                                  fontSize: 12,
-                                  color: t.textSecondary,
-                                ),
-                              ),
-                            ),
-                            if (count > 0 &&
-                                _selectedCategory == _kAllVerbsCategory)
-                              Padding(
-                                padding: const EdgeInsets.only(left: 12),
-                                child: Text(
-                                  '$count listed',
-                                  style: t.metaStyle.copyWith(
-                                    fontSize: 11,
-                                    color: t.textTertiary,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                      if (_pendingChanges > 0) ...[
-                        TextButton(
-                          onPressed: widget.busy ? null : _discardDrafts,
-                          child: Text(
-                            'Discard',
-                            style: t.metaStyle.copyWith(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: t.textSecondary,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                      ],
-                      PreferencesButton(
-                        label: widget.busy ? 'Saving…' : 'Save',
-                        primary: true,
-                        height: 34,
-                        onPressed: _pendingChanges > 0 && !widget.busy
-                            ? _publishDrafts
-                            : null,
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -5719,8 +5778,28 @@ class _VerbEditorPaneState extends State<_VerbEditorPane> {
     Widget? toggle,
     bool enabled = true,
     String? hintText,
+    String? caption,
   }) {
     final preferencesStyle = widget.preferencesStyle;
+    if (preferencesStyle) {
+      return _preferencesRow(
+        t: t,
+        labelWidth: labelWidth,
+        label: label,
+        caption: caption,
+        trailing: toggle,
+        child: _VerbFieldBox(
+          tokens: t,
+          controller: controller,
+          enabled: enabled,
+          height: 32,
+          borderRadius: 8,
+          hintText: hintText,
+          outlinedWhenDisabled: true,
+          onChanged: onChanged,
+        ),
+      );
+    }
     return SizedBox(
       height: preferencesStyle ? 48 : 32,
       child: Padding(
@@ -5759,6 +5838,68 @@ class _VerbEditorPaneState extends State<_VerbEditorPane> {
                 outlinedWhenDisabled: preferencesStyle,
                 onChanged: onChanged,
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Preferences row: label with a one-line explanation, the control, and
+  /// the on/off switch (when the row has one) at the trailing edge.
+  Widget _preferencesRow({
+    required FfTokens t,
+    required double labelWidth,
+    required String label,
+    required Widget child,
+    String? caption,
+    String? labelTooltip,
+    Widget? trailing,
+  }) {
+    final showCaption = caption != null && labelWidth >= 180;
+    Widget labelBlock = Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          softWrap: false,
+          overflow: TextOverflow.ellipsis,
+          style: verbEditorFieldLabel(t).copyWith(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        if (showCaption) ...[
+          const SizedBox(height: 2),
+          Text(
+            caption,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+            style: t.metaStyle.copyWith(
+              fontSize: 11.5,
+              color: t.textTertiary,
+            ),
+          ),
+        ],
+      ],
+    );
+    if (labelTooltip != null) {
+      labelBlock = Tooltip(message: labelTooltip, child: labelBlock);
+    }
+    return SizedBox(
+      height: showCaption ? 50 : 48,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 12, 0),
+        child: Row(
+          children: [
+            SizedBox(width: labelWidth, child: labelBlock),
+            const SizedBox(width: 12),
+            Expanded(child: child),
+            const SizedBox(width: 12),
+            SizedBox(
+              width: 30,
+              child: trailing == null ? null : Center(child: trailing),
             ),
           ],
         ),
@@ -5811,6 +5952,46 @@ class _VerbEditorPaneState extends State<_VerbEditorPane> {
       );
     }
 
+    if (preferencesStyle) {
+      return _preferencesRow(
+        t: t,
+        labelWidth: labelWidth,
+        label: 'When',
+        caption: 'Game phases it can be picked in',
+        labelTooltip: 'When in a game this verb can be used. Outside '
+            'these it shows dimmed and can\'t be picked.',
+        child: Row(
+          children: [
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final phase in GamePhase.values) chip(phase),
+                  ],
+                ),
+              ),
+            ),
+            if (labelWidth >= 180) ...[
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  VerbGameTiming.describe(_gameTiming),
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.metaStyle.copyWith(
+                    fontSize: 11.5,
+                    color: t.textTertiary,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
     return SizedBox(
       height: preferencesStyle ? 48 : 32,
       child: Padding(
@@ -5906,7 +6087,7 @@ class _VerbEditorPaneState extends State<_VerbEditorPane> {
         ),
         padding: EdgeInsets.all(widget.preferencesStyle ? 10 : 4),
         decoration: BoxDecoration(
-          color: FfTokens.card,
+          color: widget.preferencesStyle ? Colors.transparent : FfTokens.card,
           borderRadius: BorderRadius.circular(8),
           border: Border.all(
             color: focused ? t.accent : Colors.transparent,
@@ -5922,8 +6103,8 @@ class _VerbEditorPaneState extends State<_VerbEditorPane> {
               : null,
         ),
         child: Wrap(
-          spacing: 4,
-          runSpacing: 4,
+          spacing: widget.preferencesStyle ? 6 : 4,
+          runSpacing: widget.preferencesStyle ? 6 : 4,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             for (var i = 0; i < _keywordList.length; i++)
@@ -5946,9 +6127,13 @@ class _VerbEditorPaneState extends State<_VerbEditorPane> {
                   onEditingComplete: _commitKeywordInput,
                   decoration: _kBareFieldDecoration.copyWith(
                     hintText: widget.preferencesStyle ? '+ Add keyword' : null,
-                    contentPadding: const EdgeInsets.symmetric(
+                    hintStyle: t.metaStyle.copyWith(
+                      fontSize: 12,
+                      color: t.textTertiary,
+                    ),
+                    contentPadding: EdgeInsets.symmetric(
                       horizontal: 4,
-                      vertical: 3,
+                      vertical: widget.preferencesStyle ? 6.5 : 3,
                     ),
                   ),
                 ),
@@ -5967,16 +6152,20 @@ class _VerbEditorPaneState extends State<_VerbEditorPane> {
       builder: (context, constraints) {
         final preferencesStyle = widget.preferencesStyle;
         final labelWidth = preferencesStyle
-            ? 130.0
+            ? (constraints.maxWidth < 560 ? 130.0 : 210.0)
             : (constraints.maxWidth < 440 ? 90.0 : 110.0);
-        return ClipRect(
+        // Scrolls: in a short window the forms are taller than the pane.
+        return SingleChildScrollView(
           child: Align(
             alignment: Alignment.topCenter,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _SectionHeading(tokens: t, label: 'FORMS'),
+                _SectionHeading(
+                  tokens: t,
+                  label: preferencesStyle ? 'WORDING' : 'FORMS',
+                ),
                 const SizedBox(height: 8),
                 PreferencesCard(
                   child: Column(
@@ -5985,6 +6174,7 @@ class _VerbEditorPaneState extends State<_VerbEditorPane> {
                         t: t,
                         labelWidth: labelWidth,
                         label: 'Single player',
+                        caption: 'When one player is tagged',
                         controller: _singular,
                         onChanged: _onWordingChanged,
                       ),
@@ -5993,6 +6183,7 @@ class _VerbEditorPaneState extends State<_VerbEditorPane> {
                         t: t,
                         labelWidth: labelWidth,
                         label: 'Two or more',
+                        caption: 'When several players are tagged',
                         controller: _plural,
                         enabled: _usePluralPhrase,
                         toggle: _VerbSwitch(
@@ -6016,6 +6207,7 @@ class _VerbEditorPaneState extends State<_VerbEditorPane> {
                         t: t,
                         labelWidth: labelWidth,
                         label: 'Reaction',
+                        caption: 'The “-ing” form, for reactions',
                         controller: _ing,
                         enabled: _subOptions.celebrationEnabled,
                         toggle: _VerbSwitch(
@@ -6043,6 +6235,7 @@ class _VerbEditorPaneState extends State<_VerbEditorPane> {
                         t: t,
                         labelWidth: labelWidth,
                         label: 'Joiner',
+                        caption: 'Word before the opposing team',
                         controller: _opponentJoiner,
                         onChanged: (_) {
                           setState(() {});
@@ -6054,6 +6247,7 @@ class _VerbEditorPaneState extends State<_VerbEditorPane> {
                         t: t,
                         labelWidth: labelWidth,
                         label: 'Teammate recipient',
+                        caption: 'Word before a tagged teammate',
                         controller: _teammateJoiner,
                         enabled: _withTeammates,
                         hintText: 'Turn on to add a teammate joiner',

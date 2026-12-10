@@ -37,25 +37,20 @@ void main() {
       shortcuts.values.whereType<SearchHitIntent>().map((i) => i.digit).toSet(),
       {1, 2, 3, 4, 5, 6, 7, 8, 9},
     );
+    // Modifier+digit jersey / verb-number shortcuts are gone, and plain
+    // Enter no longer re-applies the last combo.
+    for (final digit in [
+      LogicalKeyboardKey.digit2,
+      LogicalKeyboardKey.numpad2,
+    ]) {
+      expect(shortcuts[SingleActivator(digit, shift: true)], isNull);
+      expect(shortcuts[SingleActivator(digit, control: true)], isNull);
+      expect(shortcuts[SingleActivator(digit, meta: true)], isNull);
+      expect(shortcuts[SingleActivator(digit, alt: true)], isNull);
+    }
     expect(
-      shortcuts.values.whereType<ShiftNumberIntent>().map((i) => i.number),
-      containsAll(<int>[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
-    );
-    expect(
-      shortcuts.values.whereType<JerseyDigitIntent>(),
-      contains(
-        isA<JerseyDigitIntent>()
-            .having((intent) => intent.digit, 'digit', 2)
-            .having((intent) => intent.isHome, 'isHome', isTrue),
-      ),
-    );
-    expect(
-      shortcuts.values.whereType<JerseyDigitIntent>(),
-      contains(
-        isA<JerseyDigitIntent>()
-            .having((intent) => intent.digit, 'digit', 2)
-            .having((intent) => intent.isHome, 'isHome', isFalse),
-      ),
+      shortcuts[const SingleActivator(LogicalKeyboardKey.enter)],
+      isNull,
     );
   });
 
@@ -153,17 +148,14 @@ void main() {
       chord(key: LogicalKeyboardKey.keyE, meta: true, ftpMode: false),
       CaptionV2SaveChord.save,
     );
+    // ⌘U is no longer an FTP alias.
     expect(
       chord(key: LogicalKeyboardKey.keyU, meta: true),
-      CaptionV2SaveChord.transmit,
+      CaptionV2SaveChord.none,
     );
     expect(
       chord(key: LogicalKeyboardKey.keyU, control: true),
-      CaptionV2SaveChord.transmit,
-    );
-    expect(
-      chord(key: LogicalKeyboardKey.keyU, meta: true, ftpMode: false),
-      CaptionV2SaveChord.save,
+      CaptionV2SaveChord.none,
     );
     expect(
       chord(key: LogicalKeyboardKey.keyB, meta: true),

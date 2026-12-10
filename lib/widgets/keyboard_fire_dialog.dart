@@ -1464,7 +1464,6 @@ class _KeyboardFirePanelState extends State<KeyboardFirePanel> {
     final result = await showAppContextMenu<String>(
       context: context,
       position: appContextMenuPosition(context, position),
-      color: Colors.grey.shade50,
       elevation: 3,
       items: [
         PopupMenuItem(
@@ -1472,7 +1471,7 @@ class _KeyboardFirePanelState extends State<KeyboardFirePanel> {
           height: 28,
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Text('Edit',
-              style: TextStyle(fontSize: 11, color: Colors.grey.shade800)),
+              style: TextStyle(color: appContextMenuInk)),
         ),
         PopupMenuItem(
           value: 'delete',
@@ -6717,12 +6716,12 @@ class _KeyboardFirePanelState extends State<KeyboardFirePanel> {
                 isPinned ? PhosphorIconsFill.pushPin : PhosphorIconsRegular.pushPin,
                 size: 16,
                 color:
-                    isPinned ? const Color(0xFFF59E0B) : Colors.grey.shade600,
+                    isPinned ? const Color(0xFFF59E0B) : appContextMenuIconInk,
               ),
               const SizedBox(width: 8),
               Text(
                 isPinned ? 'Unpin verb' : 'Pin verb (holds for every image)',
-                style: TextStyle(fontSize: 12, color: Colors.grey.shade800),
+                style: TextStyle(color: appContextMenuInk),
               ),
             ],
           ),
@@ -6735,12 +6734,12 @@ class _KeyboardFirePanelState extends State<KeyboardFirePanel> {
             Icon(
               isFavorite ? PhosphorIconsFill.star : PhosphorIconsRegular.star,
               size: 16,
-              color: isFavorite ? Colors.amber : Colors.grey.shade600,
+              color: isFavorite ? Colors.amber : appContextMenuIconInk,
             ),
             const SizedBox(width: 8),
             Text(
               isFavorite ? 'Remove from Favorites' : 'Add to Favorites',
-              style: TextStyle(fontSize: 12, color: Colors.grey.shade800),
+              style: TextStyle(color: appContextMenuInk),
             ),
           ],
         ),
@@ -6750,11 +6749,11 @@ class _KeyboardFirePanelState extends State<KeyboardFirePanel> {
         height: 32,
         child: Row(
           children: [
-            PhosphorIcon(PhosphorIconsRegular.pencilSimple, size: 16, color: Colors.grey.shade600),
+            PhosphorIcon(PhosphorIconsRegular.pencilSimple, size: 16, color: appContextMenuIconInk),
             const SizedBox(width: 8),
             Text(
               'Edit Verb',
-              style: TextStyle(fontSize: 12, color: Colors.grey.shade800),
+              style: TextStyle(color: appContextMenuInk),
             ),
           ],
         ),
@@ -6764,11 +6763,11 @@ class _KeyboardFirePanelState extends State<KeyboardFirePanel> {
         height: 32,
         child: Row(
           children: [
-            PhosphorIcon(PhosphorIconsRegular.trash, size: 16, color: Colors.grey.shade600),
+            PhosphorIcon(PhosphorIconsRegular.trash, size: 16, color: appContextMenuIconInk),
             const SizedBox(width: 8),
             Text(
               'Delete verb',
-              style: TextStyle(fontSize: 12, color: Colors.grey.shade800),
+              style: TextStyle(color: appContextMenuInk),
             ),
           ],
         ),
@@ -7049,7 +7048,7 @@ class _KeyboardFirePanelState extends State<KeyboardFirePanel> {
                       value: 'ftp_settings',
                       child: Row(
                         children: [
-                          PhosphorIcon(PhosphorIconsRegular.gear, size: 18, color: Colors.black87),
+                          PhosphorIcon(PhosphorIconsRegular.gear, size: 18),
                           SizedBox(width: 8),
                           Text('FTP Settings'),
                         ],

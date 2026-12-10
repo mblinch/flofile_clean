@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../widgets/ff_menu.dart';
+
 /// macOS [NSSpellChecker] via platform channel. No-op on other platforms.
 class MacSpellCheckService implements SpellCheckService {
   MacSpellCheckService._();
@@ -90,7 +92,7 @@ Widget floSpellCheckContextMenuBuilder(
       .where((item) => item.type != ContextMenuButtonType.delete)
       .toList(growable: false);
 
-  return AdaptiveTextSelectionToolbar.buttonItems(
+  return FfTextContextMenu(
     anchors: editableTextState.contextMenuAnchors,
     buttonItems: <ContextMenuButtonItem>[
       ...replacements,

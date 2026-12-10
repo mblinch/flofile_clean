@@ -181,7 +181,7 @@ void main() {
         'Dylan Guenther #11 of the Utah Mammoth',
       ),
     );
-    expect(body, contains('walks the hallway tunnel before the game'));
+    expect(body, contains('walk the hallway tunnel before the game'));
     expect(body, isNot(contains('against')));
     expect(body, isNot(contains('before the game against')));
     expect(body, isNot(contains('before playing')));
@@ -233,7 +233,7 @@ void main() {
         'Dylan Guenther #11 of the Utah Mammoth',
       ),
     );
-    expect(body, contains('walks the hallway tunnel after the game'));
+    expect(body, contains('walk the hallway tunnel after the game'));
     expect(body, isNot(contains('against')));
     expect(body, isNot(contains('after the game against')));
     expect(body, isNot(contains('after defeating')));
@@ -241,7 +241,8 @@ void main() {
     expect('after the game'.allMatches(body).length, 1);
   });
 
-  test('non-empty opponentJoiner implies wantsOpponent', () {
+  // Since 2.0.62 a verb's own Opponent switch wins over leftover joiner text.
+  test('explicit wantsOpponent false wins over opponentJoiner text', () {
     final catalog = EffectiveVerbCatalog.merge(
       sport: 'hockey',
       categoryOrder: const ['Goalie', 'Non Game-Action'],
@@ -275,13 +276,13 @@ void main() {
       catalogComplete: true,
     );
 
-    expect(catalog.byKey['Hallway']?.wantsOpponent, isTrue);
+    expect(catalog.byKey['Hallway']?.wantsOpponent, isFalse);
     expect(catalog.byKey['Hallway']?.opponentJoiner, 'against');
-    expect(catalog.byKey['Stands in Net']?.wantsOpponent, isTrue);
+    expect(catalog.byKey['Stands in Net']?.wantsOpponent, isFalse);
     expect(catalog.byKey['Stands in Net']?.opponentJoiner, 'against');
   });
 
-  test('blank opponentJoiner still names the other team', () {
+  test('blank opponentJoiner keeps the verb\'s own Opponent switch', () {
     final catalog = EffectiveVerbCatalog.merge(
       sport: 'hockey',
       categoryOrder: const ['Offense'],
@@ -304,7 +305,7 @@ void main() {
       catalogComplete: true,
     );
 
-    expect(catalog.byKey['Skates']?.wantsOpponent, isTrue);
+    expect(catalog.byKey['Skates']?.wantsOpponent, isFalse);
     expect(catalog.byKey['Skates']?.opponentJoiner, isEmpty);
   });
 

@@ -3970,11 +3970,18 @@ class _DirectoryColumn extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 6),
               child: Row(
                 children: [
+                  // The action bolt stands in for a VERBS title (as in
+                  // the Info layout's Verbs header).
                   if (verbs)
-                    PhosphorIcon(
-                      PhosphorIconsFill.lightning,
-                      size: 10,
-                      color: FfTokens.firebar,
+                    Tooltip(
+                      message: 'Verbs',
+                      waitDuration: const Duration(milliseconds: 400),
+                      child: Icon(
+                        Icons.bolt_rounded,
+                        size: 16,
+                        color: ffAdapt(Colors.white),
+                        semanticLabel: 'Verbs',
+                      ),
                     )
                   else
                     Container(
@@ -3987,6 +3994,7 @@ class _DirectoryColumn extends StatelessWidget {
                       ),
                     ),
                   const SizedBox(width: 6),
+                  if (!verbs)
                   Text(
                     title,
                     style: const TextStyle(

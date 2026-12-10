@@ -115,6 +115,7 @@ List<WheelCategory> defaultHockeyWheelCategories({
       verbKeys: [
         'Warm Ups',
         'Player Introductions',
+        'Player Intros',
         'National Anthem',
         'Takes the Ice',
         'Stretching',

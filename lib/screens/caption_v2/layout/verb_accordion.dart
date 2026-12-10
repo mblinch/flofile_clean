@@ -2158,7 +2158,7 @@ class _PinnedVerbSlot extends StatelessWidget {
           Expanded(
             child: hasVerb
                 ? CmdClick(
-                    // Tap selects / re-arms the pin; ⌘-click unpins.
+                    // Tap selects / re-arms the pin; long press unpins.
                     onTap: () {
                       onVerbArmed?.call();
                       controller.selectVerb(verb!.key);

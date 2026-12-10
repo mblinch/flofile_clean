@@ -638,7 +638,11 @@ class VerbSubOptions {
     if (rbiPlacesAfterHit) {
       return '$leadIn $hitNoun $label';
     }
-    return '$leadIn $label $hitNoun';
+    // "hits an RBI single", not "a RBI single" (RBI is said "ar-bee-eye").
+    final lead = label.startsWith('R') && RegExp(r'(^|\s)a$').hasMatch(leadIn)
+        ? '${leadIn}n'
+        : leadIn;
+    return '$lead $label $hitNoun';
   }
 
   /// Builds "hits a two-run home run" using [homeRunStyle].

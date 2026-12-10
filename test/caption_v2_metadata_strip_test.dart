@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quick_cap/screens/caption_v2/widgets/caption_strip.dart';
 
@@ -73,7 +74,7 @@ void main() {
     expect(find.text('KEYWORDS'), findsNothing);
   });
 
-  testWidgets('MLB timestamp loading state does not overflow', (tester) async {
+  testWidgets('inning row has no MLB button and does not overflow', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -82,8 +83,11 @@ void main() {
             trailing: '',
             chips: const [],
             inningLabel: '1st',
-            onInningDecrement: () {},
-            onInningIncrement: () {},
+            // The live screen always uses the inning squares (the old
+            // -/+ stepper only survives in the dev gallery).
+            inning: 1,
+            regulationCount: 9,
+            onInningSelected: (_) {},
             onPreTap: () {},
             onPostTap: () {},
             mlbTimestampVisible: true,
@@ -94,8 +98,8 @@ void main() {
       ),
     );
 
-    expect(find.text('MLB'), findsOneWidget);
-    expect(find.text('OFF'), findsOneWidget);
+    // The MLB time button no longer sits in the inning row.
+    expect(find.text('MLB'), findsNothing);
     final error = tester.takeException();
     expect(error, isNull);
   });
@@ -127,10 +131,10 @@ void main() {
 
     expect(find.text('9'), findsOneWidget);
     expect(find.text('10'), findsNothing);
-    expect(find.byIcon(Icons.arrow_forward), findsOneWidget);
-    expect(find.byIcon(Icons.arrow_back), findsNothing);
+    expect(find.byIcon(PhosphorIconsRegular.arrowRight), findsOneWidget);
+    expect(find.byIcon(PhosphorIconsRegular.arrowLeft), findsNothing);
 
-    await tester.tap(find.byIcon(Icons.arrow_forward));
+    await tester.tap(find.byIcon(PhosphorIconsRegular.arrowRight));
     await tester.pumpAndSettle();
     expect(find.text('10'), findsOneWidget);
     expect(find.text('18'), findsOneWidget);
@@ -140,17 +144,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(selected, 14);
 
-    await tester.tap(find.byIcon(Icons.arrow_forward));
+    await tester.tap(find.byIcon(PhosphorIconsRegular.arrowRight));
     await tester.pumpAndSettle();
     expect(find.text('19'), findsOneWidget);
     expect(find.text('27'), findsOneWidget);
-    expect(find.byIcon(Icons.arrow_forward), findsNothing);
+    expect(find.byIcon(PhosphorIconsRegular.arrowRight), findsNothing);
 
     await tester.tap(find.text('27'));
     await tester.pumpAndSettle();
     expect(selected, 27);
 
-    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.tap(find.byIcon(PhosphorIconsRegular.arrowLeft));
     await tester.pumpAndSettle();
     expect(find.text('10'), findsOneWidget);
     expect(find.text('18'), findsOneWidget);

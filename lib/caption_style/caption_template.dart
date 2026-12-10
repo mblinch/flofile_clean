@@ -2273,7 +2273,9 @@ class CaptionTemplate {
       showPersonalityField: json['showPersonalityField'] as bool? ?? true,
       showKeywordsField: json['showKeywordsField'] as bool? ?? false,
       timingPhraseCaps: json['timingPhraseCaps'] as bool? ?? false,
-      includeTimingPhrase: json['includeTimingPhrase'] as bool? ?? true,
+      // No longer an option: time of game is written whenever a period
+      // button is picked, so a stored "false" is ignored.
+      includeTimingPhrase: true,
       separator: json['separator'] as String? ?? '; ',
       creditFormat: CreditFormat.values.firstWhere(
         (e) => e.name == json['creditFormat'],

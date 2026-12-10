@@ -1,9 +1,17 @@
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart' show kIsWeb;
+
 /// Tank01 leagues on RapidAPI — admin roster testing.
 ///
-/// Prefer `--dart-define=TANK01_RAPIDAPI_KEY=...` when building.
-const String kTank01RapidApiKey =
-    'e880499f5fmsh348fc62e5bd19e8p1ada50jsn1a2e95b20354';
-
+/// The RapidAPI key is never written in source (this repository is public).
+/// Supply it when building or running an admin build:
+///
+///   flutter run --dart-define=TANK01_RAPIDAPI_KEY=...
+///
+/// or set the `TANK01_RAPIDAPI_KEY` environment variable before launching a
+/// desktop build from a terminal. Without a key the Tank01 admin tools report
+/// "not configured"; captioning is unaffected (rosters come from Firestore).
 const String kTank01MlbHost =
     'tank01-mlb-live-in-game-real-time-statistics.p.rapidapi.com';
 const String kTank01NbaHost = 'tank01-fantasy-stats.p.rapidapi.com';
@@ -93,8 +101,13 @@ extension Tank01LeagueX on Tank01League {
 String? get tank01RapidApiKey {
   const fromDefine = String.fromEnvironment('TANK01_RAPIDAPI_KEY');
   if (fromDefine.isNotEmpty) return fromDefine;
-  final configured = kTank01RapidApiKey.trim();
-  if (configured.isNotEmpty) return configured;
+  if (kIsWeb) return null;
+  try {
+    final fromEnv = Platform.environment['TANK01_RAPIDAPI_KEY']?.trim() ?? '';
+    if (fromEnv.isNotEmpty) return fromEnv;
+  } catch (_) {
+    // No process environment on this platform.
+  }
   return null;
 }
 

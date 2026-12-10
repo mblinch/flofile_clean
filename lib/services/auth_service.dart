@@ -15,10 +15,12 @@ import 'preferences_service.dart';
 import 'usage_analytics_service.dart';
 import 'user_preferences_firestore_service.dart';
 
-/// Firebase Authentication via Google Sign-In.
+/// Firebase Authentication via Google Sign-In and Sign in with Apple.
 ///
 /// Google supplies an ID token; [FirebaseAuth.signInWithCredential] stores the
-/// user in Firebase. Auth state persists across app restarts via Firebase Auth.
+/// user in Firebase. Apple goes through [FirebaseAuth.signInWithProvider]
+/// (native sheet on iOS/macOS). Auth state persists across app restarts via
+/// Firebase Auth.
 class AuthService {
   AuthService._();
 
@@ -197,6 +199,74 @@ class AuthService {
     _signInSkipped = false;
     await _onUserChanged(result.user);
     return result;
+  }
+
+  /// Sign in with Apple uses the native system sheet, so it is only offered on
+  /// Apple platforms. Android/Windows would need the web flow (Services ID).
+  bool get isAppleSignInAvailable =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.iOS ||
+          defaultTargetPlatform == TargetPlatform.macOS);
+
+  /// True when the signed-in Firebase user has an Apple identity attached.
+  bool get currentUserUsesApple =>
+      currentUser?.providerData.any((p) => p.providerId == 'apple.com') ??
+      false;
+
+  static AppleAuthProvider _appleProvider() => AppleAuthProvider()
+    ..addScope('email')
+    ..addScope('name');
+
+  Future<UserCredential> signInWithApple() async {
+    final auth = _auth;
+    if (auth == null) {
+      throw StateError('Firebase is not initialized');
+    }
+    if (!isAppleSignInAvailable) {
+      throw StateError('Sign in with Apple is not supported on this platform');
+    }
+    final result = await auth.signInWithProvider(_appleProvider());
+    _signInSkipped = false;
+    await _onUserChanged(result.user);
+    return result;
+  }
+
+  /// Apple requires apps to revoke the user's Sign in with Apple token when
+  /// the account is deleted. Revoking needs a fresh authorization code, so
+  /// this shows the Apple sheet once more. No-op for non-Apple accounts.
+  ///
+  /// Throws if the user cancels or the re-auth fails — callers should abort
+  /// the deletion in that case.
+  Future<void> revokeAppleSignInForDeletion() async {
+    final auth = _auth;
+    final user = currentUser;
+    if (auth == null || user == null || !currentUserUsesApple) return;
+    if (!isAppleSignInAvailable) return;
+    final result = await user.reauthenticateWithProvider(_appleProvider());
+    final code = result.additionalUserInfo?.authorizationCode;
+    if (code == null || code.isEmpty) {
+      debugPrint('[Auth] Apple re-auth returned no authorization code');
+      return;
+    }
+    await auth.revokeTokenWithAuthorizationCode(code);
+  }
+
+  /// True when [error] just means the user dismissed a sign-in sheet.
+  static bool isUserCanceled(Object error) {
+    if (error is GoogleSignInException) {
+      return error.code == GoogleSignInExceptionCode.canceled;
+    }
+    final String code;
+    if (error is FirebaseAuthException) {
+      code = error.code;
+    } else if (error is FirebaseException) {
+      code = error.code;
+    } else {
+      return false;
+    }
+    return code == 'canceled' ||
+        code == 'cancelled' ||
+        code == 'web-context-canceled';
   }
 
   static bool _looksLikeKeychainError(Object error) {

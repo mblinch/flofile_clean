@@ -749,6 +749,10 @@ class AmbientPhotoGlow extends StatelessWidget {
                       ),
                     ),
                   ),
+                  // A navy wash over the glow, so the stage leans blue like
+                  // the panels around it whatever the photo's colours.
+                  if (!ffLightMode.value)
+                    const ColoredBox(color: Color(0x6616345C)),
                   // Keep the edges of the stage dark so the glow reads as light
                   // spilling from the photo, not a coloured panel.
                   DecoratedBox(
@@ -939,9 +943,26 @@ class _PhotoLoupePreviewState extends State<PhotoLoupePreview>
 
   JerseyOcrSuggestion? _verbAnchor;
 
+  ModalRoute<dynamic>? _route;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _route = ModalRoute.of(context);
+  }
+
   void _onGlobalPointer(PointerEvent event) {
     if (!mounted) return;
     if (widget.editSession.cropping) return;
+    // The global route sees pointers even under a dialog (Preferences etc.).
+    // No loupe while another route is on top of ours.
+    if (_route != null && !_route!.isCurrent) {
+      if (_cursor != null || _pointerDown) {
+        _cancelHold();
+        _setCursor(null);
+      }
+      return;
+    }
 
     if (event is PointerHoverEvent) {
       _hoverFromGlobal(event.position);
@@ -2382,7 +2403,6 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
   FocusNode? _queryFocusStore;
   FocusNode get _queryFocus =>
       _queryFocusStore ??= FocusNode(debugLabel: 'Caption search');
-  bool _findHandlerOn = false;
 
   /// True while the pointer is on the timeline scrubber; the grid blurs so
   /// the hover preview reads. Lazy so a live state survives hot reload.
@@ -2432,32 +2452,9 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
     _focusNode.dispose();
     _scrollController.dispose();
     _scrubHoverStore?.dispose();
-    if (_findHandlerOn) HardwareKeyboard.instance.removeHandler(_handleFind);
     _queryStore?.dispose();
     _queryFocusStore?.dispose();
     super.dispose();
-  }
-
-  /// ⌘F / Ctrl+F opens caption search in the Story view. Registered from
-  /// build so it also wires up after hot reload.
-  void _ensureFindHandler() {
-    if (_findHandlerOn) return;
-    _findHandlerOn = true;
-    HardwareKeyboard.instance.addHandler(_handleFind);
-  }
-
-  bool _handleFind(KeyEvent event) {
-    if (event is! KeyDownEvent || !mounted) return false;
-    if (event.logicalKey != LogicalKeyboardKey.keyF) return false;
-    final keys = HardwareKeyboard.instance;
-    if (!(keys.isMetaPressed || keys.isControlPressed) ||
-        keys.isAltPressed ||
-        keys.isShiftPressed) {
-      return false;
-    }
-    if (controller.imagePaths.isEmpty) return false;
-    _openSearch();
-    return true;
   }
 
   void _openSearch() {
@@ -2931,7 +2928,6 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
   @override
   Widget build(BuildContext context) {
     _ensureSelectAllHandler();
-    _ensureFindHandler();
     if (_lastSessionGeneration != controller.sessionGeneration) {
       _lastSessionGeneration = controller.sessionGeneration;
       _scope = _BrowseScope.all;
@@ -4431,8 +4427,10 @@ class _GameTimelinePainter extends CustomPainter {
   final Color labelColor;
   final Color activeLabelColor;
 
-  static Color get _track => ffAdapt(const Color(0xFF22262C));
-  static Color get _bar => ffAdapt(const Color(0xFFA3A8B0));
+  // Cool blue glass, the same wash as the roster tiles and phase tabs.
+  static Color get _track => ffAdapt(const Color(0x2494B3DA));
+  static Color get _trackEdge => ffAdapt(const Color(0x2494B3DA));
+  static Color get _bar => ffAdapt(const Color(0xFF9DB8D9));
 
   /// Track centre line; labels use the room above it.
   static double midYFor(double height, double zoom) =>
@@ -4456,6 +4454,17 @@ class _GameTimelinePainter extends CustomPainter {
           Radius.circular(3 + zoom),
         ),
         Paint()..color = _track,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTRB(x0 + 0.5, midY - g.trackHeight / 2 + 0.5, x1 - 0.5,
+              midY + g.trackHeight / 2 - 0.5),
+          Radius.circular(2.5 + zoom),
+        ),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1
+          ..color = _trackEdge,
       );
       final label = s.label;
       if (label == null) continue;
@@ -4523,7 +4532,7 @@ class _GameTimelinePainter extends CustomPainter {
     if (peak <= 0) peak = 1;
 
     final bar = Paint()..color = _bar;
-    final quiet = Paint()..color = ffAdapt(const Color(0xFF4A505A));
+    final quiet = Paint()..color = ffAdapt(const Color(0xFF45566E));
     final warn = Paint()..color = conflictColor;
     final hoverCell =
         hover != null && hover! < g.cells.length ? g.cells[hover!] : null;
@@ -4560,11 +4569,18 @@ class _GameTimelinePainter extends CustomPainter {
           Rect.fromLTWH(x, midY - g.trackHeight / 2 - 2, w, g.trackHeight + 4);
       canvas.drawRRect(
         RRect.fromRectAndRadius(block.inflate(1.5), const Radius.circular(3)),
-        Paint()..color = ffAdapt(const Color(0xFF14161A)),
+        Paint()..color = ffAdapt(const Color(0xFF0C141F)),
+      );
+      // Soft blue halo behind the playhead.
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(block.inflate(1), const Radius.circular(3)),
+        Paint()
+          ..color = ffAdapt(const Color(0x8094B3DA))
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
       );
       canvas.drawRRect(
         RRect.fromRectAndRadius(block, const Radius.circular(2)),
-        Paint()..color = ffAdapt(Colors.white),
+        Paint()..color = ffAdapt(const Color(0xFFE6F1FF)),
       );
     }
   }
@@ -4582,8 +4598,7 @@ const Duration _kIntermissionGap = Duration(minutes: 15);
 
 /// True when the caption style writes game timing (period, inning, half),
 /// so groups can follow the timing in your captions.
-bool captionGroupsByTiming(CaptionV2Controller controller) =>
-    controller.includeTimingPhrase;
+bool captionGroupsByTiming(CaptionV2Controller controller) => true;
 
 /// True when the thumbs should be split under game-timing headers: timing
 /// is on and at least one captioned photo states a period. With no game

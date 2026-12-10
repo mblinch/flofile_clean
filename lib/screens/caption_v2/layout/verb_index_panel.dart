@@ -8,12 +8,14 @@ import 'package:flutter/services.dart';
 
 import 'package:phosphor_icons/phosphor_icons.dart';
 
+import '../widgets/verb_extras_card.dart';
 import '../../../caption_style/verb_index_filter_mode.dart';
 import '../../../services/bluetooth_remote/wheel_categories.dart';
 import '../../../theme/ff_tokens.dart';
 import '../caption_v2_shortcuts.dart';
 import '../data/caption_v2_controller.dart';
 import '../data/effective_verb_catalog.dart';
+import '../../../widgets/ff_menu.dart';
 import 'caption_v2_verb_editor.dart';
 import 'verb_accordion.dart';
 import '../widgets/letter_keycap.dart';
@@ -459,6 +461,7 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
     super.initState();
     c.verbIndexPanelsShown++;
     _timingHidden = _timingBlockedNow();
+    _focusPath = c.currentPath;
     c.addListener(_onTimingMaybeChanged);
     widget.filterController.addListener(_onFilterChanged);
     _scroll.addListener(_onScroll);
@@ -840,10 +843,32 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
     return null;
   }
 
+  String? _focusPath;
+
+  /// A new photo starts clean: the verb picked on the last photo must not
+  /// stay lit here. A burst's remembered verb is the one exception.
+  void _dropFocusOnNewPhoto() {
+    final path = c.currentPath;
+    if (path == _focusPath) return;
+    _focusPath = path;
+    final key = _focusKey;
+    if (key == null || key == c.selectedVerb || key == c.burstMemoryVerb) {
+      return;
+    }
+    if (widget.filterController.text.trim().isNotEmpty) return;
+    setState(() {
+      _focusKey = null;
+      _keyboardMode = false;
+      _pillVisible = false;
+      _pillRect = null;
+    });
+  }
+
   /// Game timing changed: in one motion, verbs that don't fit dissolve where
   /// they stand while the rest glide (and resize) into the new order.
   void _onTimingMaybeChanged() {
     if (!mounted) return;
+    _dropFocusOnNewPhoto();
     final blocked = _timingBlockedNow();
     if (blocked.length == _timingHidden.length &&
         blocked.containsAll(_timingHidden)) {
@@ -1059,6 +1084,29 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
       if (!mounted) return;
       _movePillTo(key);
       _ensureVisible(key);
+    });
+  }
+
+  Size? _pillListSize;
+
+  /// The window was resized and the verbs reflowed: put the highlight back
+  /// on its verb at once, rather than leaving it where the verb used to be.
+  void _pillFollowsResize(Size size) {
+    final before = _pillListSize;
+    _pillListSize = size;
+    if (before == null || before == size || !_pillVisible) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_pillVisible) return;
+      final key = _focusKey;
+      if (key == null || _keyFor(key).currentContext == null) {
+        _movePillTo(null);
+        return;
+      }
+      _movePillTo(key);
+      setState(() => _pillSnap = true);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() => _pillSnap = false);
+      });
     });
   }
 
@@ -1736,8 +1784,9 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
                                       ),
                                     Positioned.fill(
                                       child: LayoutBuilder(
-                                        builder: (context, box) =>
-                                            ScrollConfiguration(
+                                        builder: (context, box) {
+                                          _pillFollowsResize(box.biggest);
+                                          return ScrollConfiguration(
                                           behavior:
                                               ScrollConfiguration.of(context)
                                                   .copyWith(scrollbars: false),
@@ -1830,7 +1879,21 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
                                                       c.verbIndexFontSize,
                                                   minWidth:
                                                       _minIndexWidth(dens),
-                                                  child: _VerbIndexGroupGrid(
+                                                  child: ValueListenableBuilder<String?>(
+                                                    valueListenable:
+                                                        VerbExtrasCard
+                                                            .dismissedFor,
+                                                    builder: (context, _, grid) =>
+                                                        _SoftenOtherVerbs(
+                                                      on: VerbExtrasCard
+                                                          .isOpen(c),
+                                                      extras: VerbExtrasCard
+                                                              .hasExtras(c)
+                                                          ? c
+                                                          : null,
+                                                      child: grid!,
+                                                    ),
+                                                    child: _VerbIndexGroupGrid(
                                                     columns: _columnsActive,
                                                     groups: groups,
                                                     categoryMode: c
@@ -1884,11 +1947,13 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
                                                     onContextMenu:
                                                         _showVerbContextMenu,
                                                   ),
+                                                  ),
                                                 ),
                                               ],
                                             ],
                                           ),
-                                        ),
+                                          );
+                                        },
                                       ),
                                     ),
                                     Positioned(
@@ -2174,7 +2239,11 @@ class _VerbIndexGroupGrid extends StatelessWidget {
     required this.onToggleFavorite,
     required this.onTogglePin,
     required this.onContextMenu,
+    this.extras,
   });
+
+  /// Shown under the group holding [selectedKey] (baseball follow-ups).
+  final Widget? extras;
 
   final Set<String> usedKeys;
 
@@ -2255,8 +2324,10 @@ class _VerbIndexGroupGrid extends StatelessWidget {
       Widget col(List<(String, List<EffectiveVerb>)> gs) => Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (var i = 0; i < gs.length; i++)
+              for (var i = 0; i < gs.length; i++) ...[
                 _row(gs[i], isLast: i == gs.length - 1, shaded: i.isOdd),
+                if (_holdsSelected(gs[i])) extras!,
+              ],
             ],
           );
       return Row(
@@ -2272,15 +2343,49 @@ class _VerbIndexGroupGrid extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (var i = 0; i < groups.length; i++)
+        for (var i = 0; i < groups.length; i++) ...[
           _row(
             groups[i],
             isLast: i == groups.length - 1,
             shaded: i.isOdd,
           ),
+          if (_holdsSelected(groups[i])) extras!,
+        ],
       ],
     );
   }
+
+  /// The picked verb's follow-up card goes right under its own group.
+  bool _holdsSelected((String, List<EffectiveVerb>) group) =>
+      extras != null &&
+      selectedKey != null &&
+      group.$2.any((v) => v.key == selectedKey);
+}
+
+/// True under the index while the picked verb's follow-up card is showing.
+class _SoftenOtherVerbs extends InheritedWidget {
+  const _SoftenOtherVerbs({
+    required this.on,
+    required this.extras,
+    required super.child,
+  });
+
+  final bool on;
+
+  /// Set while the picked verb has follow-ups to float under its word.
+  final CaptionV2Controller? extras;
+
+  static CaptionV2Controller? extrasOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<_SoftenOtherVerbs>()
+      ?.extras;
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_SoftenOtherVerbs>()?.on ??
+      false;
+
+  @override
+  bool updateShouldNotify(_SoftenOtherVerbs old) =>
+      old.on != on || old.extras != extras;
 }
 
 /// Faves / Frequent filter track — shared by Index and A–Z layouts.
@@ -3553,7 +3658,9 @@ class _LetterRowState extends State<_LetterRow> {
               ? Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Padding(
+                    _softened(
+                      _SoftenOtherVerbs.of(context),
+                      Padding(
                       padding: const EdgeInsets.only(top: 3, bottom: 0),
                       child: Text(
                         widget.letter.toUpperCase(),
@@ -3568,6 +3675,7 @@ class _LetterRowState extends State<_LetterRow> {
                           color: letterColor,
                           shadows: letterShadows,
                         ),
+                      ),
                       ),
                     ),
                     _verbWrap(),
@@ -3621,6 +3729,43 @@ class _LetterRowState extends State<_LetterRow> {
   }
 
   Widget _chipAt(int i) {
+    final verb = widget.verbs[i];
+    // While the picked verb's follow-up card is open, every other verb goes
+    // soft so the eye stays on the verb being finished. Still clickable.
+    final extras = _SoftenOtherVerbs.extrasOf(context);
+    if (verb.key == widget.selectedKey && extras != null) {
+      // The picked verb's follow-ups float just under the word.
+      return VerbExtrasAnchor(controller: extras, child: _plainChipAt(i));
+    }
+    return _softened(
+      _SoftenOtherVerbs.of(context) && verb.key != widget.selectedKey,
+      _plainChipAt(i),
+    );
+  }
+
+  Widget _softened(bool soften, Widget child) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: soften ? 1 : 0),
+      duration: const Duration(milliseconds: 160),
+      curve: Curves.easeOut,
+      child: child,
+      builder: (context, t, child) => t <= 0.01
+          ? child!
+          : Opacity(
+              opacity: 1 - 0.5 * t,
+              child: ImageFiltered(
+                imageFilter: ImageFilter.blur(
+                  sigmaX: 3.4 * t,
+                  sigmaY: 3.4 * t,
+                  tileMode: TileMode.decal,
+                ),
+                child: child,
+              ),
+            ),
+    );
+  }
+
+  Widget _plainChipAt(int i) {
     final verb = widget.verbs[i];
     return _VerbChip(
       key: widget.keyFor(verb.key),
@@ -4172,9 +4317,8 @@ class _VerbChip extends StatefulWidget {
 class _VerbChipState extends State<_VerbChip> {
   bool _hot = false;
 
-  // Read modifiers on pointer-down — by tap-up ⌘/⌥ is often already released.
+  // Read modifiers on pointer-down — by tap-up ⌥ is often already released.
   bool _handledByAlt = false;
-  bool _handledByCmd = false;
 
   @override
   Widget build(BuildContext context) {
@@ -4214,13 +4358,9 @@ class _VerbChipState extends State<_VerbChip> {
         onTapDown: (_) {
           final kb = HardwareKeyboard.instance;
           _handledByAlt = kb.isAltPressed && widget.onAltClick != null;
-          _handledByCmd = !_handledByAlt &&
-              (kb.isMetaPressed || kb.isControlPressed) &&
-              widget.onCmdClick != null;
         },
         onTapCancel: () {
           _handledByAlt = false;
-          _handledByCmd = false;
         },
         onTap: () {
           if (_handledByAlt) {
@@ -4228,14 +4368,9 @@ class _VerbChipState extends State<_VerbChip> {
             widget.onAltClick?.call();
             return;
           }
-          if (_handledByCmd) {
-            _handledByCmd = false;
-            widget.onCmdClick?.call();
-            return;
-          }
           widget.onTap();
         },
-        // Long press pins too (same as ⌘-Click).
+        // Long press pins.
         onLongPress: widget.onCmdClick,
         onSecondaryTapDown: widget.onSecondary == null
             ? null
@@ -4586,7 +4721,7 @@ class _ShortcutsCard extends StatelessWidget {
       ('Tab', 'Next match'),
       ('↵', 'Pick focused verb'),
       ('⇧ ↵', 'Add / remove favorite'),
-      ('⌘-click', 'Pin / unpin verb'),
+      ('Long press', 'Pin / unpin verb'),
       ('⌘ 1–9', 'Pick favorite'),
       ('Hold ⌥', 'Show two-key codes'),
       ('⌘ Z', 'Undo'),
@@ -4670,7 +4805,7 @@ class _ShortcutsCard extends StatelessWidget {
   }
 }
 
-/// Verb Index right-click menu — visuals only; same actions as before.
+/// Verb Index right-click menu, on the shared frosted-glass surface.
 Future<String?> _showVerbIndexContextMenu({
   required BuildContext context,
   required Offset globalPosition,
@@ -4679,263 +4814,48 @@ Future<String?> _showVerbIndexContextMenu({
   required bool isPinned,
   required bool isQuick,
 }) {
-  final overlayState = Overlay.of(context);
-  final overlayBox = overlayState.context.findRenderObject() as RenderBox?;
-  if (overlayBox == null || !overlayBox.hasSize) {
-    return Future<String?>.value();
-  }
-  final origin = overlayBox.globalToLocal(globalPosition);
-  const menuW = 188.0;
-  final completer = Completer<String?>();
-  late OverlayEntry entry;
-  var closed = false;
-
-  void close([String? value]) {
-    if (closed) return;
-    closed = true;
-    entry.remove();
-    if (!completer.isCompleted) completer.complete(value);
-  }
-
-  entry = OverlayEntry(
-    builder: (menuContext) {
-      return Stack(
+  return showFfPopover<String>(
+    context: context,
+    globalPosition: globalPosition,
+    width: 208,
+    builder: (context, close) => Padding(
+      padding: const EdgeInsets.all(5),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Positioned.fill(
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTap: () => close(),
-            ),
+          FfMenuHeader(verbLabel),
+          FfMenuActionRow(
+            icon: isFavorite
+                ? PhosphorIconsFill.star
+                : PhosphorIconsRegular.star,
+            label: isFavorite ? 'Remove from Favorites' : 'Add to Favorites',
+            shortcut: '⇧↵',
+            onTap: () => close('favorite'),
           ),
-          CustomSingleChildLayout(
-            delegate: _VerbIndexMenuPlace(
-              origin: origin,
-              width: menuW,
-            ),
-            child: Focus(
-              autofocus: true,
-              onKeyEvent: (node, event) {
-                if (event is KeyDownEvent &&
-                    event.logicalKey == LogicalKeyboardKey.escape) {
-                  close();
-                  return KeyEventResult.handled;
-                }
-                return KeyEventResult.ignored;
-              },
-              child: Material(
-                color: Colors.transparent,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: FfTokens.nocturneSunken, // #262D35
-                    borderRadius: BorderRadius.circular(9),
-                    boxShadow: [
-                      BoxShadow(
-                        color: ffAdapt(const Color(0x29E8EEF4)),
-                        blurRadius: 0,
-                        spreadRadius: 1,
-                      ),
-                      BoxShadow(
-                        color: ffAdapt(const Color(0x80000000)),
-                        blurRadius: 32,
-                        offset: Offset(0, 12),
-                      ),
-                    ],
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(8, 5, 8, 3),
-                          child: Text(
-                            verbLabel,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontFamily: FfTokens.fontFamily,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              height: 1,
-                              color: FfTokens.nocturneT3,
-                              decoration: TextDecoration.none,
-                            ),
-                          ),
-                        ),
-                        _VerbIndexMenuItem(
-                          icon: isFavorite
-                              ? PhosphorIconsFill.star
-                              : PhosphorIconsRegular.star,
-                          label: isFavorite
-                              ? 'Remove from Favorites'
-                              : 'Add to Favorites',
-                          shortcut: '⇧↵',
-                          onTap: () => close('favorite'),
-                        ),
-                        _VerbIndexMenuItem(
-                          icon: isQuick
-                              ? PhosphorIconsFill.star
-                              : PhosphorIconsRegular.star,
-                          label: isQuick
-                              ? 'Remove from Quick verbs'
-                              : 'Add to Quick verbs',
-                          onTap: () => close('quick'),
-                        ),
-                        _VerbIndexMenuItem(
-                          icon: isPinned
-                              ? PhosphorIconsFill.pushPin
-                              : PhosphorIconsRegular.pushPin,
-                          label: isPinned ? 'Unpin Verb' : 'Pin Verb',
-                          shortcut: '⌘',
-                          onTap: () => close('pin'),
-                        ),
-                        _VerbIndexMenuItem(
-                          icon: PhosphorIconsRegular.pencilSimple,
-                          label: 'Edit verb…',
-                          onTap: () => close('edit'),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
+          FfMenuActionRow(
+            icon: isQuick
+                ? PhosphorIconsFill.star
+                : PhosphorIconsRegular.star,
+            label: isQuick ? 'Remove from Quick verbs' : 'Add to Quick verbs',
+            onTap: () => close('quick'),
+          ),
+          FfMenuActionRow(
+            icon: isPinned
+                ? PhosphorIconsFill.pushPin
+                : PhosphorIconsRegular.pushPin,
+            label: isPinned ? 'Unpin Verb' : 'Pin Verb',
+            onTap: () => close('pin'),
+          ),
+          FfMenuActionRow(
+            icon: PhosphorIconsRegular.pencilSimple,
+            label: 'Edit verb…',
+            onTap: () => close('edit'),
           ),
         ],
-      );
-    },
-  );
-  overlayState.insert(entry);
-  return completer.future;
-}
-
-class _VerbIndexMenuPlace extends SingleChildLayoutDelegate {
-  _VerbIndexMenuPlace({required this.origin, required this.width});
-
-  final Offset origin;
-  final double width;
-
-  @override
-  BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
-    return BoxConstraints(
-      minWidth: width,
-      maxWidth: width,
-      maxHeight: constraints.maxHeight - 16,
-    );
-  }
-
-  @override
-  Offset getPositionForChild(Size size, Size childSize) {
-    var x = origin.dx;
-    var y = origin.dy;
-    final maxX = size.width - 8 - childSize.width;
-    final maxY = size.height - 8 - childSize.height;
-    if (x > maxX) x = maxX < 8 ? 8.0 : maxX;
-    if (x < 8) x = 8;
-    if (y > maxY) y = maxY < 8 ? 8.0 : maxY;
-    if (y < 8) y = 8;
-    return Offset(x, y);
-  }
-
-  @override
-  bool shouldRelayout(covariant _VerbIndexMenuPlace oldDelegate) {
-    return origin != oldDelegate.origin || width != oldDelegate.width;
-  }
-}
-
-class _VerbIndexMenuItem extends StatefulWidget {
-  const _VerbIndexMenuItem({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    this.shortcut,
-  });
-
-  final IconData icon;
-  final String label;
-  final String? shortcut;
-  final VoidCallback onTap;
-
-  @override
-  State<_VerbIndexMenuItem> createState() => _VerbIndexMenuItemState();
-}
-
-class _VerbIndexMenuItemState extends State<_VerbIndexMenuItem> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 80),
-          height: 30,
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          decoration: BoxDecoration(
-            color: _hovered ? ffAdapt(const Color(0xFF2F363C)) : Colors.transparent,
-            borderRadius: BorderRadius.circular(6),
-          ),
-          child: Row(
-            children: [
-              PhosphorIcon(
-                widget.icon,
-                size: 14,
-                color: FfTokens.nocturneT2,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  widget.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: FfTokens.fontFamily,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w500,
-                    height: 1,
-                    color: FfTokens.nocturneTx,
-                    decoration: TextDecoration.none,
-                  ),
-                ),
-              ),
-              if (widget.shortcut != null) ...[
-                const SizedBox(width: 8),
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: ffAdapt(const Color(0xFF1A232D)),
-                    borderRadius: BorderRadius.circular(4),
-                    border: Border.all(color: ffAdapt(const Color(0x1FE8EEF4))),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 5,
-                      vertical: 2,
-                    ),
-                    child: Text(
-                      widget.shortcut!,
-                      style: TextStyle(
-                        fontFamily: FfTokens.fontFamily,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w600,
-                        height: 1,
-                        color: FfTokens.nocturneT2,
-                        decoration: TextDecoration.none,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
       ),
-    );
-  }
+    ),
+  );
 }
 
 class _QuickVerbPickerDialog extends StatefulWidget {

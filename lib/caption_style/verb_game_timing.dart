@@ -72,22 +72,33 @@ abstract final class VerbGameTiming {
     final c = category.trim().toLowerCase();
     if (c.isEmpty) return false;
     return c != 'non game-action' &&
+        c != 'pre-game' &&
+        c != 'post-game' &&
         c != 'reactions' &&
         c != 'favorites' &&
         c != 'all' &&
         c != 'other';
   }
 
-  /// Default timing for a verb with no stored [recordKey]. Custom verbs can
-  /// be used any time until their creator narrows them.
+  static final Map<String, Set<GamePhase>> _byVerbLower = {
+    for (final e in _byVerb.entries) e.key.toLowerCase(): e.value,
+  };
+
+  /// Default timing for a verb with no stored [recordKey]. A verb named in
+  /// [_byVerb] keeps that timing even when it was added as a custom verb
+  /// ("Three Stars", "Player Intros"); other custom verbs can be used any
+  /// time until their creator narrows them.
   static Set<GamePhase> defaults(
     String key, {
     String category = '',
     bool isCustom = false,
   }) {
-    if (isCustom) return all;
-    final known = _byVerb[key.trim()];
+    final known = _byVerbLower[key.trim().toLowerCase()];
     if (known != null) return known;
+    if (isCustom) return all;
+    final c = category.trim().toLowerCase();
+    if (c == 'pre-game') return const {GamePhase.pre};
+    if (c == 'post-game') return const {GamePhase.post};
     return _isGameActionCategory(category) ? const {GamePhase.live} : all;
   }
 

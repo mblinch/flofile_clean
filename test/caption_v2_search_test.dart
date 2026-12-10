@@ -390,6 +390,14 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
     await tester.pump();
 
+    // On an empty field the bar leaves the chip alone: the caption screen's
+    // hardware key handler removes it, and the bar must not remove a second.
+    expect(controller.firebarCommitted, hasLength(1));
+
+    // What that screen handler calls for the same key press.
+    expect(controller.backspaceFirebarShorthand(), isTrue);
+    await tester.pump();
+
     expect(controller.firebarCommitted, isEmpty);
     expect(controller.searchQuery, isEmpty);
     expect(controller.isPlayerSelected(matthews, isHome: true), isFalse);

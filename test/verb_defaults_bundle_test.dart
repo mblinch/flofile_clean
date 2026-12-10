@@ -213,8 +213,9 @@ void main() {
 
     final fixed = VerbDefaultsBundle.ensureComplete(misfiled, 'hockey');
     final overrides = Map<String, dynamic>.from(fixed['verbOverrides'] as Map);
-    // Generic Celebrates is no longer a hockey factory verb.
-    expect(overrides.containsKey('Celebrates'), isFalse);
+    // Generic Celebrates is not a hockey factory verb, so it is kept as an
+    // added default (ensureComplete never drops a real added verb).
+    expect(overrides.containsKey('Celebrates'), isTrue);
     expect(overrides['Celebrates a Goal']?['category'], 'Non Game-Action');
     expect(overrides['Post Game Win']?['category'], 'Non Game-Action');
     expect(overrides['Defends']?['category'], 'Defense');

@@ -1518,13 +1518,6 @@ class _DrumPickerState extends State<DrumPicker> {
       builder: (context, constraints) {
         _scheduleVerbFitOnLaneResize(constraints);
         final showCustom = constraints.maxHeight >= 140;
-        final selectedKey = controller.selectedVerb;
-        final showRbi =
-            selectedKey != null && controller.verbNeedsRbi(selectedKey);
-        final showBase =
-            selectedKey != null && controller.verbNeedsBase(selectedKey);
-        final showCelebration =
-            selectedKey != null && controller.verbNeedsCelebration(selectedKey);
         // Flush with roster lanes — same 36px top bar, no extra top pad, so
         // the first jersey-range rule lines up with Quick verbs.
         return Column(
@@ -1563,36 +1556,6 @@ class _DrumPickerState extends State<DrumPicker> {
                       },
                     ),
             ),
-            if (showRbi || showBase || showCelebration)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (showRbi)
-                      RbiRow(
-                        value: controller.rbi,
-                        compact: true,
-                        homeRunStyle: selectedKey == 'Home Run',
-                        onChanged: controller.setRbi,
-                      ),
-                    if (showBase)
-                      BaseRow(
-                        value: controller.selectedBase,
-                        compact: true,
-                        onChanged: controller.setSelectedBase,
-                      ),
-                    if (showCelebration)
-                      CelebrationDropdown(
-                        compact: true,
-                        reactions: controller.reactionOptionsFor(selectedKey!),
-                        celebrations: const <String>[],
-                        selected: controller.celebrationType,
-                        onChanged: controller.setCelebrationType,
-                      ),
-                  ],
-                ),
-              ),
             if (showCustom)
               Padding(
                 padding: const EdgeInsets.fromLTRB(4, 6, 4, 6),

@@ -5297,40 +5297,6 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
     );
   }
 
-  Widget _timingPhraseSegments() {
-    final include = _template.includeTimingPhrase;
-    return Tooltip(
-      message: include
-          ? 'Include the $_timingUnitNoun in the caption'
-          : 'Omit the $_timingUnitNoun from the caption',
-      waitDuration: const Duration(milliseconds: 400),
-      child: _optionSegmentedControl(
-        options: [
-          _SegOption(
-            label: 'Show',
-            selected: include,
-            onTap: () {
-              if (_coreStyleLocked) return;
-              setState(() {
-                _template = _template.copyWith(includeTimingPhrase: true);
-              });
-            },
-          ),
-          _SegOption(
-            label: 'Hide',
-            selected: !include,
-            onTap: () {
-              if (_coreStyleLocked) return;
-              setState(() {
-                _template = _template.copyWith(includeTimingPhrase: false);
-              });
-            },
-          ),
-        ],
-      ),
-    );
-  }
-
   Future<void> _setShowKeywordsField(bool show) async {
     if (_coreStyleLocked) return;
     setState(() => _template = _template.copyWith(showKeywordsField: show));
@@ -8644,7 +8610,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
     }
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+      padding: const EdgeInsets.symmetric(vertical: 10),
       child: Wrap(
         spacing: 16,
         runSpacing: 6,
@@ -8712,45 +8678,42 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
   Widget _buildPreferencesStructureSection() {
     return PreferencesSection(
       label: 'Structure',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
+      child: PreferencesCard(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              const Spacer(),
-              PreferencesTextLink(
-                label: 'Insert field',
-                icon: PhosphorIconsBold.plus,
-                onPressed: () {
-                  setState(() {
-                    _structureInsertPaletteOpen = !_structureInsertPaletteOpen;
-                  });
-                  _structureFormulaFieldKey.currentState?.keepFocus();
-                },
+              _nocturneStructureFormulaField(),
+              if (_structureInsertPaletteOpen) ...[
+                const SizedBox(height: 10),
+                _nocturneStructureAddPalette(forceInline: true),
+              ],
+              const SizedBox(height: 10),
+              Divider(height: 1, thickness: 1, color: _t.divider),
+              // Footer: what the chips mean on the left, the one action on
+              // the right — keeps the card flush with Player output's top.
+              Row(
+                children: [
+                  Expanded(child: _buildPreferencesStructureLegend()),
+                  const SizedBox(width: 12),
+                  PreferencesTextLink(
+                    label: 'Insert field',
+                    icon: PhosphorIconsBold.plus,
+                    onPressed: () {
+                      setState(() {
+                        _structureInsertPaletteOpen =
+                            !_structureInsertPaletteOpen;
+                      });
+                      _structureFormulaFieldKey.currentState?.keepFocus();
+                    },
+                  ),
+                ],
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          PreferencesCard(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _nocturneStructureFormulaField(),
-                  if (_structureInsertPaletteOpen) ...[
-                    const SizedBox(height: 10),
-                    _nocturneStructureAddPalette(forceInline: true),
-                  ],
-                  const SizedBox(height: 10),
-                  Divider(height: 1, thickness: 1, color: _t.divider),
-                  _buildPreferencesStructureLegend(),
-                ],
-              ),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -8778,7 +8741,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
             ),
           ),
           SizedBox(
-            width: 186,
+            width: 224,
             child: _nocturneTwoOptionSwitch(options: options, expand: true),
           ),
         ],
@@ -8807,7 +8770,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
     };
 
     return SizedBox(
-      width: 390,
+      width: 420,
       child: PreferencesSection(
         label: 'Player output',
         child: PreferencesRowsCard(
@@ -8843,30 +8806,44 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
           LayoutBuilder(
             builder: (context, constraints) {
               final stack = constraints.maxWidth < 980;
+              final footer = widget.preferencesFooter;
               if (stack) {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _buildPreferencesStructureSection(),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 18),
                     _buildPreferencesPlayerOutputSection(),
+                    if (footer != null) ...[
+                      const SizedBox(height: 18),
+                      footer,
+                    ],
                   ],
                 );
               }
+              // Two columns: what the caption is made of (structure + extra
+              // fields) on the left, how players print on the right.
               return Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(child: _buildPreferencesStructureSection()),
-                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _buildPreferencesStructureSection(),
+                        if (footer != null) ...[
+                          const SizedBox(height: 18),
+                          footer,
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 18),
                   _buildPreferencesPlayerOutputSection(),
                 ],
               );
             },
           ),
-          if (widget.preferencesFooter != null) ...[
-            const SizedBox(height: 18),
-            widget.preferencesFooter!,
-          ],
         ],
       ),
     );
@@ -10957,9 +10934,9 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(child: cell('Time of game', _timingPhraseSegments())),
-              const SizedBox(width: 8),
               Expanded(child: cell('Diacritics', _diacriticsSegments())),
+              const SizedBox(width: 8),
+              const Expanded(child: SizedBox.shrink()),
             ],
           ),
           Divider(height: tight ? 12 : 16, color: t.text.withValues(alpha: 0.08)),

@@ -1242,9 +1242,30 @@ class CaptionFormulaRenderer {
     final actions = (previewActions != null && previewActions.isNotEmpty)
         ? previewActions
         : _previewActionsForSport(sport);
-    final player = players[rand.nextInt(players.length)];
-    final lead = _singlePlayerLead(template, player, sport: sport);
+    var player = players[rand.nextInt(players.length)];
     final actionTemplate = actions[rand.nextInt(actions.length)];
+    // An action borrowed from the open photo can already name a player or a
+    // team ("fights against Aleksander Barkov #16 of the Florida Panthers").
+    // The subject must be someone else, from the other side.
+    bool clashes(CaptionPreviewPlayer p) {
+      final action = actionTemplate.toLowerCase();
+      final name = p.name.trim().toLowerCase();
+      final team = p.team.trim().toLowerCase();
+      return (name.isNotEmpty && action.contains(name)) ||
+          (team.isNotEmpty && action.contains(team));
+    }
+
+    if (clashes(player)) {
+      final start = players.indexOf(player);
+      for (var step = 1; step < players.length; step++) {
+        final next = players[(start + step) % players.length];
+        if (!clashes(next)) {
+          player = next;
+          break;
+        }
+      }
+    }
+    final lead = _singlePlayerLead(template, player, sport: sport);
     var opp = player.opponent;
     if (template.removeDiacritics) {
       opp = CaptionTextNormalize.stripDiacritics(opp);
@@ -1745,6 +1766,10 @@ class CaptionFormulaRenderer {
       // ")" chip is held forever and never written to IPTC.
       final deferEmptyGeoGlue = _shouldDeferGlueForEmptyGeo(template);
       String? pendingGlue;
+      // An empty field was skipped since [pendingGlue] was held: that glue
+      // belonged to the missing field ("Philadelphia, [state] (") and goes
+      // with it, rather than landing before the next literal.
+      var emptyAfterPending = false;
       for (var i = 0; i < n; i++) {
         final s = order[i];
         if (customSegmentPlaceholderIndex == null &&
@@ -1761,7 +1786,12 @@ class CaptionFormulaRenderer {
             // Keep the latest geo glue before the next content piece so an
             // empty geo field (auto-adapt) does not stack ", ," separators.
             pendingGlue = part;
+            emptyAfterPending = false;
             continue;
+          }
+          if (deferEmptyGeoGlue && emptyAfterPending) {
+            pendingGlue = null;
+            emptyAfterPending = false;
           }
           if (deferEmptyGeoGlue &&
               pendingGlue != null &&
@@ -1776,7 +1806,11 @@ class CaptionFormulaRenderer {
               : _joinWithoutDuplicateOverlap(joined, part);
           continue;
         }
-        if (part.isEmpty) continue;
+        if (part.isEmpty) {
+          if (pendingGlue != null) emptyAfterPending = true;
+          continue;
+        }
+        emptyAfterPending = false;
         if (deferEmptyGeoGlue) {
           if (pendingGlue != null && pendingGlue.isNotEmpty) {
             joined = joined.isEmpty

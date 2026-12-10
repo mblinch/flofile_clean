@@ -312,6 +312,14 @@ class CaptionV2CaptionDomain {
       case 'Hit by Pitch':
         return '$action by $target';
       case 'Tags':
+        // Default wording is "tags a runner out". A named runner replaces
+        // "a runner"; with only the club, name it after the phrase.
+        final generic = RegExp(r'\s+a runner out$', caseSensitive: false);
+        if (generic.hasMatch(action)) {
+          return named != null && named.isNotEmpty
+              ? '${action.replaceFirst(generic, '')} $named out'
+              : '$action against $target';
+        }
         return '$action $target out';
       case 'Steals the Ball':
         return '$action from $target';
