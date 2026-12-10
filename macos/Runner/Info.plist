@@ -42,6 +42,8 @@
 	<string>https://mblinch.github.io/flofile_clean/appcast.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>4yqvvc7eAvcggD6+srm+dBvCpwIaaYHZyaDoMc9mfVs=</string>
+	<key>SUEnableAutomaticChecks</key>
+	<false/>
 	<key>GIDClientID</key>
 	<string>737938045380-glsi10g9l570m64k8d9nepvekb6fm629.apps.googleusercontent.com</string>
 	<key>CFBundleURLTypes</key>

@@ -2,11 +2,22 @@ import Cocoa
 import FlutterMacOS
 import Sparkle
 
+/// Lets Sparkle's "Install and Relaunch" quit straight away: without this the
+/// "Quit FloFile?" dialog stepped in mid-relaunch and the app froze.
+final class FloSparkleDelegate: NSObject, SPUUpdaterDelegate {
+  func updaterWillRelaunchApplication(_ updater: SPUUpdater) {
+    MainFlutterWindow.skipQuitConfirm = true
+  }
+}
+
 @main
 class AppDelegate: FlutterAppDelegate {
+  // Sparkle keeps only a weak reference to its delegate.
+  private static let sparkleDelegate = FloSparkleDelegate()
+
   private let updaterController = SPUStandardUpdaterController(
     startingUpdater: true,
-    updaterDelegate: nil,
+    updaterDelegate: AppDelegate.sparkleDelegate,
     userDriverDelegate: nil
   )
 
@@ -91,6 +102,10 @@ class AppDelegate: FlutterAppDelegate {
 
   override func applicationDidFinishLaunching(_ notification: Notification) {
     super.applicationDidFinishLaunching(notification)
+    // Only the Dart side checks for updates (one prompt). Sparkle's own
+    // scheduled check showed a second alert; this also overrides a "check
+    // automatically" answer saved by older builds.
+    updaterController.updater.automaticallyChecksForUpdates = false
     // Launch update check lives in Dart (AppUpdateCoordinator): it shows the
     // takeover + banner and calls checkForUpdates via caption_writer/updater.
     // Install channel + flush launch-opened files once Flutter is ready.
