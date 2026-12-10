@@ -209,17 +209,39 @@ class AppDelegate: FlutterAppDelegate {
 
   override func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     if MainFlutterWindow.skipQuitConfirm {
+      AppDelegate.armQuitWatchdog()
       return .terminateNow
     }
     MainFlutterWindow.requestQuitConfirmation { confirmed in
       if confirmed {
         MainFlutterWindow.skipQuitConfirm = true
+        AppDelegate.armQuitWatchdog()
         NSApp.reply(toApplicationShouldTerminate: true)
       } else {
         NSApp.reply(toApplicationShouldTerminate: false)
       }
     }
     return .terminateLater
+  }
+
+  /// Flutter's shutdown waits for every Dart I/O task to finish. A folder
+  /// read stuck on a slow or sleeping drive (or a pending disk-access
+  /// prompt) never finishes, so quitting hung with a spinning wheel and
+  /// Sparkle could never install an update. Once quitting is decided, give
+  /// the normal shutdown 3 s, then exit regardless.
+  private static var quitWatchdogArmed = false
+
+  static func armQuitWatchdog() {
+    guard !quitWatchdogArmed else { return }
+    quitWatchdogArmed = true
+    DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 3) {
+      _exit(0)
+    }
+  }
+
+  override func applicationWillTerminate(_ notification: Notification) {
+    AppDelegate.armQuitWatchdog()
+    super.applicationWillTerminate(notification)
   }
 
   override func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
