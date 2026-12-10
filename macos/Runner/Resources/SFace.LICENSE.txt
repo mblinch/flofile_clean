@@ -1,0 +1,6 @@
+SFace.mlmodel is a Core ML conversion (fp16 weights) of
+face_recognition_sface_2021dec.onnx from OpenCV Zoo
+(https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface),
+licensed under the Apache License, Version 2.0.
+Model: MobileFaceNet trained with the SFace loss (Yaoyao Zhong et al.).
+Used only by the admin Face ID test.

@@ -44,6 +44,10 @@ class NhlApiService {
     'Winnipeg Jets': 'WPG',
   };
 
+  /// Tri-code (e.g. `TOR`) for a full team name, or null when unknown.
+  static String? triCodeForTeamName(String teamName) =>
+      _teamTriCodes[teamName.trim()];
+
   /// Fetches all NHL teams from the standings endpoint
   Future<List<TeamInfo>> fetchAllTeams() async {
     try {

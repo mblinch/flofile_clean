@@ -13542,6 +13542,16 @@ class CaptionV2Controller extends ChangeNotifier {
     return out.sublist(0, 200);
   }
 
+  /// Developer detection test: the app's own ranked roster matches for
+  /// [hits], and the Vision word bias it sends with a scan. Set [homeRoster],
+  /// [awayRoster] and [sport] first.
+  List<JerseyOcrSuggestion> matchJerseyOcrHitsForDetectionTest(
+    List<JerseyOcrHit> hits,
+  ) =>
+      _matchJerseyOcrHits(hits);
+
+  List<String> ocrCustomWordsForDetectionTest() => _ocrCustomWords();
+
   List<JerseyOcrSuggestion> _matchJerseyOcrHits(List<JerseyOcrHit> hits) {
     if (hits.isEmpty) return const [];
 

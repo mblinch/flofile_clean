@@ -37,6 +37,7 @@
 		E8D4C2B62F6B020100255E4D /* JerseyOcrPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8D4C2B52F6B020100255E4D /* JerseyOcrPlugin.swift */; };
 		E8D4C2B82F6C030100255E4E /* MacAuthKeychainPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8D4C2B72F6C030100255E4E /* MacAuthKeychainPlugin.swift */; };
 		EXIFTOOL_BUILD /* exiftool in Resources */ = {isa = PBXBuildFile; fileRef = EXIFTOOL_REF /* exiftool */; };
+		SFACE_MODEL_BUILD /* SFace.mlmodel in Resources */ = {isa = PBXBuildFile; fileRef = SFACE_MODEL_REF /* SFace.mlmodel */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -102,6 +103,7 @@
 		E8D4C2B32F6A010100255E4C /* MacSpellCheckPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSpellCheckPlugin.swift; sourceTree = "<group>"; };
 		E8D4C2B52F6B020100255E4D /* JerseyOcrPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JerseyOcrPlugin.swift; sourceTree = "<group>"; };
 		E8D4C2B72F6C030100255E4E /* MacAuthKeychainPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacAuthKeychainPlugin.swift; sourceTree = "<group>"; };
+		SFACE_MODEL_REF /* SFace.mlmodel */ = {isa = PBXFileReference; lastKnownFileType = file.mlmodel; name = SFace.mlmodel; path = Runner/Resources/SFace.mlmodel; sourceTree = "<group>"; };
 		EXIFTOOL_REF /* exiftool */ = {isa = PBXFileReference; lastKnownFileType = text.script; name = exiftool; path = Runner/Resources/exiftool; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -175,6 +177,7 @@
 				33CC10F42044A3C60003C045 /* MainMenu.xib */,
 				33CC10F72044A3C60003C045 /* Info.plist */,
 				EXIFTOOL_REF /* exiftool */,
+				SFACE_MODEL_REF /* SFace.mlmodel */,
 			);
 			name = Resources;
 			path = ..;
@@ -353,6 +356,7 @@
 				33CC10F32044A3C60003C045 /* Assets.xcassets in Resources */,
 				33CC10F62044A3C60003C045 /* MainMenu.xib in Resources */,
 				EXIFTOOL_BUILD /* exiftool in Resources */,
+				SFACE_MODEL_BUILD /* SFace.mlmodel in Resources */,
 				1B96E8307627A60ED550B144 /* GoogleService-Info.plist in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

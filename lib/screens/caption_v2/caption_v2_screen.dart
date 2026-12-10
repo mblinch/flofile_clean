@@ -26,6 +26,7 @@ import '../../theme/ff_tokens.dart';
 import '../../widgets/flo_caption_typing_loader.dart';
 import '../../widgets/flo_orbit_breach.dart';
 import '../../widgets/admin_screen.dart';
+import '../../widgets/admin_face_id_dialog.dart';
 import '../../widgets/app_styled_dialogs.dart';
 import '../../widgets/caption_layout_builder_dialog.dart';
 import '../../widgets/oriented_file_preview.dart';
@@ -6800,6 +6801,15 @@ class _TitleAccountChipState extends State<_TitleAccountChip> {
                   AdminScreen.open(context, onClosed: widget.onAdminClosed),
                 ),
               ),
+              // Temporary face ID test — admins only, Mac only.
+              if (faceIdTestAvailable && widget.controller != null)
+                menuItem(
+                  label: 'Face ID test…',
+                  icon: PhosphorIconsRegular.smiley,
+                  onTap: () => unawaited(
+                    showAdminFaceIdDialog(context, widget.controller!),
+                  ),
+                ),
               _AccountMenuControlRow(
                 icon: PhosphorIconsRegular.deviceMobile,
                 label: 'Preview',

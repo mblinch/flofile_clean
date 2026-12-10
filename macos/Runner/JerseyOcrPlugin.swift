@@ -1,5 +1,6 @@
 import AppKit
 import CoreImage
+import CoreML
 import FlutterMacOS
 import ImageIO
 import Vision
@@ -87,6 +88,10 @@ class JerseyOcrPlugin: NSObject, FlutterPlugin {
     if call.method == "cancelPrescan" {
       cancelPrescan()
       result(nil)
+      return
+    }
+    if call.method == "faceEmbed" {
+      handleFaceEmbed(call, result: result)
       return
     }
     guard call.method == "recognize" else {
@@ -1540,5 +1545,283 @@ class JerseyOcrPlugin: NSObject, FlutterPlugin {
       kCGImageSourceThumbnailMaxPixelSize: maxPixelDimension,
     ]
     return CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts as CFDictionary)
+  }
+}
+
+// MARK: - Face ID (admin test)
+//
+// Finds faces, straightens each one by its eye line, crops it square, and
+// returns Vision's on-device image feature print of the crop as a face code.
+// Works on a file path or on raw bytes (headshots are never written to disk).
+// Nothing is stored here: the Dart side keeps codes in memory for one session.
+extension JerseyOcrPlugin {
+  private static let faceQueue = DispatchQueue(
+    label: "caption_writer.face_id",
+    qos: .userInitiated
+  )
+  private static let faceContext = CIContext(options: [.cacheIntermediates: false])
+  private static let faceCropSide: CGFloat = 224
+
+  fileprivate func handleFaceEmbed(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard let args = call.arguments as? [String: Any] else {
+      result(FlutterError(code: "bad_args", message: "Expected arguments", details: nil))
+      return
+    }
+    let maxPx = CGFloat((args["maxPixelDimension"] as? NSNumber)?.intValue ?? 2400)
+    let maxFaces = (args["maxFaces"] as? NSNumber)?.intValue ?? 12
+    let path = args["path"] as? String
+    let bytes = (args["bytes"] as? FlutterStandardTypedData)?.data
+    Self.faceQueue.async {
+      var image: CGImage?
+      if let bytes {
+        image = Self.loadOrientedImage(data: bytes, maxPixelDimension: maxPx)
+      } else if let path, !path.isEmpty {
+        image = Self.loadOrientedImage(path: path, maxPixelDimension: maxPx)
+      }
+      let faces = image.map { Self.embedFaces(in: $0, maxFaces: maxFaces) } ?? []
+      DispatchQueue.main.async { result(faces) }
+    }
+  }
+
+  private static func loadOrientedImage(data: Data, maxPixelDimension: CGFloat) -> CGImage? {
+    guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+    let opts: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceThumbnailMaxPixelSize: maxPixelDimension,
+    ]
+    return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+  }
+
+  private static func embedFaces(in image: CGImage, maxFaces: Int) -> [[String: Any]] {
+    let handler = VNImageRequestHandler(cgImage: image, options: [:])
+    let landmarksRequest = VNDetectFaceLandmarksRequest()
+    do {
+      try handler.perform([landmarksRequest])
+    } catch {
+      return []
+    }
+    var faces = landmarksRequest.results ?? []
+    faces.sort {
+      $0.boundingBox.width * $0.boundingBox.height > $1.boundingBox.width * $1.boundingBox.height
+    }
+    faces = Array(faces.prefix(max(1, maxFaces)))
+    if faces.isEmpty { return [] }
+
+    var qualityById: [UUID: Float] = [:]
+    let qualityRequest = VNDetectFaceCaptureQualityRequest()
+    qualityRequest.inputFaceObservations = faces
+    if (try? handler.perform([qualityRequest])) != nil {
+      for obs in qualityRequest.results ?? [] {
+        if let q = obs.faceCaptureQuality { qualityById[obs.uuid] = q }
+      }
+    }
+
+    let size = CGSize(width: image.width, height: image.height)
+    // Flatten transparency (league headshots are cut-out PNGs) onto mid grey.
+    let backdrop = CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5))
+      .cropped(to: CGRect(origin: .zero, size: size))
+    let base = CIImage(cgImage: image).composited(over: backdrop)
+
+    let sface = sfaceModel
+    var out: [[String: Any]] = []
+    for face in faces {
+      var crop: CGImage?
+      var vector: [Float]?
+      var engine = "featureprint"
+      if let sface, let aligned = sfaceAligned(image: image, face: face) {
+        crop = aligned
+        vector = sfaceEmbedding(model: sface, face: aligned)
+        engine = "sface"
+      }
+      if vector == nil {
+        crop = alignedCrop(base: base, face: face, imageSize: size)
+        vector = crop.flatMap { featurePrint(of: $0) }
+        engine = "featureprint"
+      }
+      guard let crop, let vector else { continue }
+      let bb = face.boundingBox
+      var entry: [String: Any] = [
+        "boundingBox": [
+          "x": Double(bb.minX), "y": Double(bb.minY),
+          "width": Double(bb.width), "height": Double(bb.height),
+        ],
+        "vector": FlutterStandardTypedData(float32: vector.withUnsafeBufferPointer { Data(buffer: $0) }),
+      ]
+      entry["engine"] = engine
+      entry["pixels"] = Double(bb.width * size.width)
+      if let q = qualityById[face.uuid] { entry["quality"] = Double(q) }
+      if let yaw = face.yaw { entry["yaw"] = yaw.doubleValue }
+      if let thumb = jpegThumb(crop) {
+        entry["thumb"] = FlutterStandardTypedData(bytes: thumb)
+      }
+      out.append(entry)
+    }
+    return out
+  }
+
+  /// Square crop around the face, rotated so the eyes are level, rendered
+  /// in greyscale at a fixed size so studio headshots and game frames
+  /// compare on shape rather than lighting or colour.
+  private static func alignedCrop(
+    base: CIImage,
+    face: VNFaceObservation,
+    imageSize: CGSize
+  ) -> CGImage? {
+    let bb = face.boundingBox
+    // Vision and Core Image both use a bottom-left origin.
+    let rect = CGRect(
+      x: bb.minX * imageSize.width, y: bb.minY * imageSize.height,
+      width: bb.width * imageSize.width, height: bb.height * imageSize.height
+    )
+    guard rect.width >= 12, rect.height >= 12 else { return nil }
+    let center = CGPoint(x: rect.midX, y: rect.midY)
+
+    var angle: CGFloat = 0
+    if let left = face.landmarks?.leftEye?.pointsInImage(imageSize: imageSize),
+       let right = face.landmarks?.rightEye?.pointsInImage(imageSize: imageSize),
+       !left.isEmpty, !right.isEmpty {
+      func mean(_ pts: [CGPoint]) -> CGPoint {
+        let s = pts.reduce(CGPoint.zero) { CGPoint(x: $0.x + $1.x, y: $0.y + $1.y) }
+        return CGPoint(x: s.x / CGFloat(pts.count), y: s.y / CGFloat(pts.count))
+      }
+      let a = mean(left), b = mean(right)
+      let (p, q) = a.x <= b.x ? (a, b) : (b, a)
+      angle = atan2(q.y - p.y, q.x - p.x)
+      if abs(angle) > .pi / 3 { angle = 0 }
+    }
+
+    let side = max(rect.width, rect.height) * 1.2
+    let rotate = CGAffineTransform(translationX: center.x, y: center.y)
+      .rotated(by: -angle)
+      .translatedBy(x: -center.x, y: -center.y)
+    let cropRect = CGRect(x: center.x - side / 2, y: center.y - side / 2, width: side, height: side)
+    let scale = faceCropSide / side
+    let grey = base.transformed(by: rotate)
+      .cropped(to: cropRect)
+      .transformed(by: CGAffineTransform(translationX: -cropRect.minX, y: -cropRect.minY))
+      .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+      .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0.0])
+    let outRect = CGRect(x: 0, y: 0, width: faceCropSide, height: faceCropSide)
+    return faceContext.createCGImage(grey, from: outRect)
+  }
+
+  // MARK: SFace (OpenCV Zoo, Apache-2.0) — dedicated face-recognition model
+
+  /// Compiled once, on first use. Nil when the model is not bundled.
+  private static let sfaceModel: MLModel? = {
+    let config = MLModelConfiguration()
+    config.computeUnits = .all
+    if let compiled = Bundle.main.url(forResource: "SFace", withExtension: "mlmodelc") {
+      return try? MLModel(contentsOf: compiled, configuration: config)
+    }
+    guard let raw = Bundle.main.url(forResource: "SFace", withExtension: "mlmodel"),
+          let compiled = try? MLModel.compileModel(at: raw) else { return nil }
+    return try? MLModel(contentsOf: compiled, configuration: config)
+  }()
+
+  /// ArcFace/SFace five-point template on a 112×112 crop (top-left origin):
+  /// left eye, right eye, nose tip, left mouth corner, right mouth corner.
+  private static let sfaceTemplate: [CGPoint] = [
+    CGPoint(x: 38.2946, y: 51.6963), CGPoint(x: 73.5318, y: 51.5014),
+    CGPoint(x: 56.0252, y: 71.7366), CGPoint(x: 41.5493, y: 92.3655),
+    CGPoint(x: 70.7299, y: 92.2041),
+  ]
+
+  /// Five face points from Vision landmarks, in image pixels with a
+  /// bottom-left origin, ordered as [sfaceTemplate] (left/right as seen in
+  /// the image).
+  private static func fivePoints(_ face: VNFaceObservation, imageSize: CGSize) -> [CGPoint]? {
+    guard let lm = face.landmarks else { return nil }
+    func pts(_ r: VNFaceLandmarkRegion2D?) -> [CGPoint]? {
+      guard let r, r.pointCount > 0 else { return nil }
+      return r.pointsInImage(imageSize: imageSize)
+    }
+    func mean(_ p: [CGPoint]) -> CGPoint {
+      let s = p.reduce(CGPoint.zero) { CGPoint(x: $0.x + $1.x, y: $0.y + $1.y) }
+      return CGPoint(x: s.x / CGFloat(p.count), y: s.y / CGFloat(p.count))
+    }
+    guard let le = pts(lm.leftPupil) ?? pts(lm.leftEye),
+          let re = pts(lm.rightPupil) ?? pts(lm.rightEye),
+          let nose = pts(lm.nose),
+          let lips = pts(lm.outerLips) else { return nil }
+    let eyes = [mean(le), mean(re)].sorted { $0.x < $1.x }
+    // Nose tip: the lowest point of the nose outline (smallest y, bottom-left origin).
+    let tip = nose.min { $0.y < $1.y }!
+    let mouthL = lips.min { $0.x < $1.x }!
+    let mouthR = lips.max { $0.x < $1.x }!
+    return [eyes[0], eyes[1], tip, mouthL, mouthR]
+  }
+
+  /// The face warped onto the 112×112 template by a least-squares
+  /// similarity transform (rotation, uniform scale, shift), as OpenCV's
+  /// FaceRecognizerSF.alignCrop does.
+  private static func sfaceAligned(image: CGImage, face: VNFaceObservation) -> CGImage? {
+    let size = CGSize(width: image.width, height: image.height)
+    guard let src = fivePoints(face, imageSize: size) else { return nil }
+    let side: CGFloat = 112
+    // Work in Core Graphics' bottom-left space: flip the template.
+    let dst = sfaceTemplate.map { CGPoint(x: $0.x, y: side - $0.y) }
+    let n = CGFloat(src.count)
+    let sm = CGPoint(x: src.map(\.x).reduce(0, +) / n, y: src.map(\.y).reduce(0, +) / n)
+    let dm = CGPoint(x: dst.map(\.x).reduce(0, +) / n, y: dst.map(\.y).reduce(0, +) / n)
+    var a: CGFloat = 0, b: CGFloat = 0, norm: CGFloat = 0
+    for (p, q) in zip(src, dst) {
+      let sx = p.x - sm.x, sy = p.y - sm.y
+      let dx = q.x - dm.x, dy = q.y - dm.y
+      a += sx * dx + sy * dy
+      b += sx * dy - sy * dx
+      norm += sx * sx + sy * sy
+    }
+    guard norm > 1 else { return nil }
+    let c = a / norm, s = b / norm
+    let tx = dm.x - (c * sm.x - s * sm.y)
+    let ty = dm.y - (s * sm.x + c * sm.y)
+    let transform = CGAffineTransform(a: c, b: s, c: -s, d: c, tx: tx, ty: ty)
+
+    guard let ctx = CGContext(
+      data: nil, width: Int(side), height: Int(side), bitsPerComponent: 8,
+      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+    ) else { return nil }
+    ctx.setFillColor(CGColor(gray: 0.5, alpha: 1))
+    ctx.fill(CGRect(x: 0, y: 0, width: side, height: side))
+    ctx.interpolationQuality = .high
+    ctx.concatenate(transform)
+    ctx.draw(image, in: CGRect(origin: .zero, size: size))
+    return ctx.makeImage()
+  }
+
+  private static func sfaceEmbedding(model: MLModel, face: CGImage) -> [Float]? {
+    guard let constraint = model.modelDescription.inputDescriptionsByName["face"]?.imageConstraint,
+          let value = try? MLFeatureValue(cgImage: face, constraint: constraint, options: nil),
+          let input = try? MLDictionaryFeatureProvider(dictionary: ["face": value]),
+          let output = try? model.prediction(from: input),
+          let array = output.featureValue(for: "embedding")?.multiArrayValue else { return nil }
+    return (0..<array.count).map { Float(truncating: array[$0]) }
+  }
+
+  private static func featurePrint(of image: CGImage) -> [Float]? {
+    let request = VNGenerateImageFeaturePrintRequest()
+    request.imageCropAndScaleOption = .scaleFill
+    let handler = VNImageRequestHandler(cgImage: image, options: [:])
+    guard (try? handler.perform([request])) != nil,
+          let obs = request.results?.first as? VNFeaturePrintObservation else { return nil }
+    let count = obs.elementCount
+    switch obs.elementType {
+    case .float:
+      return obs.data.withUnsafeBytes { Array($0.bindMemory(to: Float.self).prefix(count)) }
+    case .double:
+      return obs.data.withUnsafeBytes { $0.bindMemory(to: Double.self).prefix(count).map { Float($0) } }
+    default:
+      return nil
+    }
+  }
+
+  private static func jpegThumb(_ image: CGImage) -> Data? {
+    NSBitmapImageRep(cgImage: image).representation(
+      using: .jpeg,
+      properties: [.compressionFactor: 0.8]
+    )
   }
 }
