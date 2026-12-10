@@ -1,0 +1,23 @@
+{
+  "format": "flofile-test-roster/1",
+  "sport": "hockey",
+  "league": "NHL",
+  "home": {
+    "team": "Harbour City Owls",
+    "abbr": "HCO",
+    "players": [
+      {"name": "Alex Stone", "number": "34", "position": "C"},
+      {"name": "Marc-André Côté", "number": "29", "position": "D"},
+      {"name": "Tom Reilly Jr.", "number": "8", "position": "LW"}
+    ]
+  },
+  "visitor": {
+    "team": "Lakeside Foxes",
+    "abbr": "LKF",
+    "players": [
+      {"name": "Ben Carter", "number": "12", "position": "RW"},
+      {"name": "Luis Peña", "number": "34", "position": "G"},
+      {"name": "Sam Okafor", "number": "91", "position": "C"}
+    ]
+  }
+}

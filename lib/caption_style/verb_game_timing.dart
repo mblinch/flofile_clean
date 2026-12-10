@@ -59,6 +59,14 @@ abstract final class VerbGameTiming {
     'Three Stars': {GamePhase.post},
     'Walks Off Field': {GamePhase.post},
     'Runs Off Field': {GamePhase.post},
+    // Game action that would otherwise read as "any time": added as custom
+    // verbs (soccer) or filed outside an action category.
+    'Goes to the Net': {GamePhase.live},
+    'Header': {GamePhase.live},
+    'Runs': {GamePhase.live},
+    'Runs with the Ball': {GamePhase.live},
+    'Celebrates a Goal': {GamePhase.live},
+    'Pitching': {GamePhase.live},
     // Any time.
     'Looks On': all,
     'Bench': {GamePhase.live},

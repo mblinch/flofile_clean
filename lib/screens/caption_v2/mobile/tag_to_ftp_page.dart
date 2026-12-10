@@ -303,6 +303,8 @@ class _TagToFtpPageState extends State<TagToFtpPage> {
               background: MobileDesign.bg,
               child: Row(
                 children: [
+                  // Mac: clear the window's close / minimise / zoom buttons.
+                  if (!kIsWeb && Platform.isMacOS) const SizedBox(width: 72),
                   IconButton(
                     onPressed: () => Navigator.pop(context),
                     icon: const Icon(

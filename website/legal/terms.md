@@ -1,6 +1,6 @@
 # FloFile Captions — Terms of Service
 
-**Effective date:** November 26, 2026 · **Last updated:** November 26, 2026
+**Effective date:** November 26, 2026 · **Last updated:** December 10, 2026
 
 ## 1. Agreement and who we are
 
@@ -17,7 +17,7 @@ If you don't agree, don't use the Service.
 - FloFile is a professional tool for photographers, editors and media organizations. You agree to use it for business or professional purposes.
 - You must be at least 18 and able to form a binding contract.
 - Give accurate account information and keep it current.
-- Keep your login secure. You are responsible for activity under your account. Tell us at [support email] if you suspect unauthorized access.
+- Keep your login secure. You are responsible for activity under your account. Tell us at dev@flofilecaptions.com if you suspect unauthorized access.
 - **No account sharing.** Each account and licence is for one named person only. You may not share your account, login or licence with anyone else, including colleagues, assistants, other photographers or your employer. See section 4 for how many devices you can use. Sharing an account is grounds for suspension or termination without refund.
 - We may verify identity or eligibility before granting or keeping access.
 
@@ -42,7 +42,7 @@ While your account is in good standing, we grant you a limited, non-exclusive, n
 - **1 iOS device** (iPhone or iPad); and
 - **1 Android device**.
 
-You can have the iOS and Android versions active at the same time. To use FloFile on a new device once you've reached a limit, deactivate an old one in your account settings or contact [support email]. We may limit how often devices can be swapped, to prevent licence sharing, and we may check device activations to enforce these limits.
+You can have the iOS and Android versions active at the same time. To use FloFile on a new device once you've reached a limit, deactivate an old one in your account settings or contact dev@flofilecaptions.com. We may limit how often devices can be swapped, to prevent licence sharing, and we may check device activations to enforce these limits.
 
 You agree not to:
 
@@ -82,7 +82,7 @@ Our Privacy Notice explains what personal information we collect, why, and how t
 - We use Google Firebase for accounts and app data, and Paddle for billing. These providers may store data outside Canada, including in the United States.
 - We collect what we need to run your account, process payments, provide support and improve the app (for example, crash reports and basic usage data).
 - We don't sell your personal information.
-- You can ask to access, correct or delete your personal information by writing to [privacy email].
+- You can ask to access, correct or delete your personal information by writing to dev@flofilecaptions.com.
 
 We handle personal information in line with Canada's federal privacy law (PIPEDA) and, for users in the EU or UK, the GDPR where it applies.
 
@@ -103,4 +103,4 @@ We handle personal information in line with Canada's federal privacy law (PIPEDA
 - **Governing law.** These Terms are governed by the laws of Ontario and the federal laws of Canada that apply there. You and we agree to the courts of Toronto, Ontario. The UN Convention on Contracts for the International Sale of Goods does not apply.
 - **Your local rights.** If you are a consumer, or your local law gives you rights that can't be waived (such as EU or Australian consumer rights), those rights still apply. Nothing in these Terms takes them away.
 - **Whole agreement.** These Terms, plus the Privacy Notice, Refund Policy and any plan terms shown at checkout, are the whole agreement. If one part is unenforceable, the rest still applies. Not enforcing a term isn't a waiver. You may not transfer these Terms; we may transfer them in a sale or reorganization of our business.
-- **Contact.** 1001746423 Ontario Inc., [business address], Ontario, Canada · [support email]
+- **Contact.** 1001746423 Ontario Inc., Toronto, Ontario, Canada · dev@flofilecaptions.com

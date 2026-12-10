@@ -12,7 +12,7 @@ Our order process is conducted by our online reseller Paddle.com. Paddle.com is 
 2. Look up your order using the email address you bought with.
 3. Request a refund. You can also reply to your Paddle receipt email.
 
-If you have trouble, email us at [support email] and we'll help you reach Paddle.
+If you have trouble, email us at dev@flofilecaptions.com and we'll help you reach Paddle.
 
 ## What happens after a refund
 
@@ -28,4 +28,4 @@ You can cancel anytime in your FloFile account settings or at [paddle.net](https
 
 This policy doesn't limit any refund or cancellation rights you have under the law where you live, including consumer rights in the EU, UK, Australia or Canada. Paddle's [Refund Policy](https://www.paddle.com/legal/refund-policy) and [Buyer Terms](https://www.paddle.com/legal/buyer-terms) also apply to your purchase.
 
-**Questions:** [support email] · 1001746423 Ontario Inc., operating as FloFile
+**Questions:** dev@flofilecaptions.com · 1001746423 Ontario Inc., operating as FloFile

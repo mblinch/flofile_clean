@@ -845,7 +845,14 @@ class _AdminVerbAuthoringEditorState extends State<AdminVerbAuthoringEditor> {
     // Ignore a pane draft whose key does not match the selected verb — that
     // is a stale Untitled-verb capture from before a rename.
     final captured = _editorPaneKey.currentState?.captureDraft();
-    if (captured != null && captured.key == _selectedKey) {
+    final current = _selectedVerb;
+    // Looking at a verb is not an edit: only keep the pane's copy when it
+    // differs from what is already stored.
+    final untouched = captured != null &&
+        current != null &&
+        _pendingDraft == null &&
+        jsonEncode(captured.toRecord()) == jsonEncode(current.toRecord());
+    if (captured != null && captured.key == _selectedKey && !untouched) {
       _pendingDraft = captured;
       final name = captured.label.trim();
       if (captured.isCustom && name.isNotEmpty && name != captured.key) {

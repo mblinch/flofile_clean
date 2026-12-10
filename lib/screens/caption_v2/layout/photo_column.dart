@@ -122,6 +122,7 @@ String _formatShutter(String raw) {
 class _PhotoColumnState extends State<PhotoColumn> {
   final ValueNotifier<JerseyOcrSuggestion?> _ocrHover =
       ValueNotifier<JerseyOcrSuggestion?>(null);
+  final ValueNotifier<Size?> _photoSize = ValueNotifier<Size?>(null);
 
   static const double _handleHeight = 7;
 
@@ -146,6 +147,7 @@ class _PhotoColumnState extends State<PhotoColumn> {
   @override
   void dispose() {
     _ocrHover.dispose();
+    _photoSize.dispose();
     super.dispose();
   }
 
@@ -166,6 +168,7 @@ class _PhotoColumnState extends State<PhotoColumn> {
         path: path,
         tokens: t,
         ocrHover: _ocrHover,
+        photoSize: _photoSize,
         onSavePrevious: widget.onSavePrevious,
         onSaveNext: widget.onSaveNext,
         editSession: widget.editSession,
@@ -184,7 +187,9 @@ class _PhotoColumnState extends State<PhotoColumn> {
         final fit = widget.fitAspect;
         final double fraction;
         if (fit != null && fit > 0 && _dragged != true && availableHeight > 0) {
-          final wanted = _cardChrome + constraints.maxWidth / fit;
+          final wanted = _cardChrome +
+              (fit >= 1 ? _PhotoCard.controlBarHeight : 0) +
+              constraints.maxWidth / fit;
           fraction = (wanted / availableHeight)
               .clamp(minFraction, _maxPreviewFraction);
         } else {
@@ -205,6 +210,7 @@ class _PhotoColumnState extends State<PhotoColumn> {
                 path: path,
                 tokens: t,
                 ocrHover: _ocrHover,
+                photoSize: _photoSize,
                 onSavePrevious: widget.onSavePrevious,
                 onSaveNext: widget.onSaveNext,
                 editSession: widget.editSession,
@@ -427,6 +433,7 @@ class _PhotoCard extends StatelessWidget {
     required this.path,
     required this.tokens,
     required this.ocrHover,
+    required this.photoSize,
     required this.onSavePrevious,
     required this.onSaveNext,
     required this.editSession,
@@ -435,6 +442,9 @@ class _PhotoCard extends StatelessWidget {
   });
 
   final bool minimal;
+
+  /// Pixel size of the photo on show, as the preview decoded it.
+  final ValueNotifier<Size?> photoSize;
   static const double metaBarHeight = 30;
   static const EdgeInsets metaBarPadding = EdgeInsets.fromLTRB(8, 0, 8, 0);
 
@@ -489,6 +499,7 @@ class _PhotoCard extends StatelessWidget {
       controller: controller,
       editSession: editSession,
       ocrHover: ocrHover,
+      onImageSize: (size) => photoSize.value = size,
       onOpenZoom: () => showCaptionV2Zoom(context, path),
       onSecondaryTapDown: (details) => showCaptionV2PhotoMenu(
         context: context,
@@ -497,6 +508,159 @@ class _PhotoCard extends StatelessWidget {
         position: details.globalPosition,
         pasteTargets: selected.length > 1 ? selected : null,
       ),
+    );
+  }
+
+  /// Strip above a horizontal photo (over the top of a vertical one) for
+  /// its controls.
+  static const double controlBarHeight = 44;
+
+  static Rect _contain(Size image, Rect area) {
+    if (area.isEmpty || image.isEmpty) return area;
+    final fitted = applyBoxFit(BoxFit.contain, image, area.size).destination;
+    return Alignment.center.inscribe(fitted, area);
+  }
+
+  /// Photo with its controls (frame count, Voice, Scan, player matches) kept
+  /// on a strip across the top: above horizontals (shrinking them only when
+  /// their margin is too small), over the top edge of verticals.
+  Widget _stage(
+    BuildContext context, {
+    required String? shown,
+    required int shownIndex,
+    required Size pane,
+    required Size? photo,
+  }) {
+    final full = Offset.zero & pane;
+    final single = controller.orderedSelectedImagePaths.length <= 1;
+    // Unknown shape (still loading, multi-select): treat as horizontal.
+    final image = (single ? photo : null) ?? const Size(3, 2);
+    // Verticals keep their full size; the strip sits over the top of them.
+    final landscape = image.width >= image.height;
+    var inset = EdgeInsets.zero;
+    if (shown != null && landscape) {
+      final fitted = _contain(image, full);
+      if (fitted.top < controlBarHeight) {
+        inset = const EdgeInsets.only(top: controlBarHeight);
+      }
+    }
+    final photoRect = _contain(image, inset.deflateRect(full));
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        // Clear: the panel's frosted glass shows through, and the
+        // photo's own glow sits on top of it.
+        if (shown != null && single)
+          AmbientPhotoGlow(
+            path: shown,
+            version: controller.imageContentStamp(shown),
+          ),
+        ColoredBox(
+          color: Colors.transparent,
+          child: shown == null
+              ? Center(
+                  child: TextButton(
+                    onPressed: controller.pickImageFolder,
+                    child: Text(
+                      'Open photo folder',
+                      style: tokens.labelStyle.copyWith(
+                        color: tokens.accent,
+                      ),
+                    ),
+                  ),
+                )
+              : Padding(
+                  padding: inset,
+                  child: _previewFor(context, shown),
+                ),
+        ),
+        if (shown != null) ...[
+          // Explicit width so the centered hit target stays on the
+          // 40px arrow — not the full preview (blocks loupe hover).
+          Positioned(
+            left: inset.left + 12,
+            top: inset.top,
+            bottom: inset.bottom,
+            width: 40,
+            child: Center(
+              child: PhotoSaveArrow(
+                direction: AxisDirection.left,
+                onPressed: onSavePrevious,
+              ),
+            ),
+          ),
+          Positioned(
+            right: inset.right + 12,
+            top: inset.top,
+            bottom: inset.bottom,
+            width: 40,
+            child: Center(
+              child: PhotoSaveArrow(
+                direction: AxisDirection.right,
+                onPressed: onSaveNext,
+              ),
+            ),
+          ),
+          Positioned(
+            left: 12,
+            right: 12,
+            top: math.max(0.0, photoRect.top - controlBarHeight),
+            height: controlBarHeight,
+            child: _controls(shownIndex),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _controls(int shownIndex) {
+    final missing = controller.frameIptcLoaded &&
+        controller.missingCaptionIptcLabels.isNotEmpty &&
+        onEditMissing != null;
+    final counter = _PhotoFrameCounter(
+      index: (shownIndex < 0 ? controller.currentIndex : shownIndex) + 1,
+      total: controller.imagePaths.length,
+      tokens: tokens,
+    );
+    final scan = controller.jerseyOcrEnabled
+        ? _PhotoOcrScanButton(controller: controller, tokens: tokens)
+        : null;
+    final matches = controller.jerseyOcrEnabled &&
+            (controller.jerseySuggestions.isNotEmpty ||
+                controller.jerseyOcrBusy)
+        ? _PhotoOcrSuggestionChips(
+            controller: controller,
+            tokens: tokens,
+            ocrHover: ocrHover,
+            vertical: false,
+          )
+        : null;
+
+    return Row(
+      children: [
+        // Player matches fill the left of the strip, reading outward from
+        // the buttons; scroll sideways if there are more than fit.
+        Expanded(
+          child: matches == null
+              ? const SizedBox.shrink()
+              : Align(
+                  alignment: Alignment.centerRight,
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    reverse: true,
+                    child: matches,
+                  ),
+                ),
+        ),
+        if (scan != null) ...[const SizedBox(width: 6), scan],
+        if (missing) ...[
+          const SizedBox(width: 6),
+          _PhotoMissingFieldsChip(onTap: onEditMissing!),
+        ],
+        const SizedBox(width: 6),
+        counter,
+      ],
     );
   }
 
@@ -539,122 +703,17 @@ class _PhotoCard extends StatelessWidget {
                 large: minimal,
               ),
             Expanded(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  // Clear: the panel's frosted glass shows through, and the
-                  // photo's own glow sits on top of it.
-                  if (shown != null &&
-                      controller.orderedSelectedImagePaths.length <= 1)
-                    AmbientPhotoGlow(
-                      path: shown,
-                      version: controller.imageContentStamp(shown),
-                    ),
-                  ColoredBox(
-                    color: Colors.transparent,
-                    child: shown == null
-                        ? Center(
-                            child: TextButton(
-                              onPressed: controller.pickImageFolder,
-                              child: Text(
-                                'Open photo folder',
-                                style: tokens.labelStyle.copyWith(
-                                  color: tokens.accent,
-                                ),
-                              ),
-                            ),
-                          )
-                        : _previewFor(
-                            context,
-                            shown,
-                          ),
+              child: ValueListenableBuilder<Size?>(
+                valueListenable: photoSize,
+                builder: (context, size, _) => LayoutBuilder(
+                  builder: (context, box) => _stage(
+                    context,
+                    shown: shown,
+                    shownIndex: shownIndex,
+                    pane: Size(box.maxWidth, box.maxHeight),
+                    photo: size,
                   ),
-                  if (shown != null) ...[
-                    // Explicit width so the centered hit target stays on the
-                    // 40px arrow — not the full preview (blocks loupe hover).
-                    Positioned(
-                      left: 12,
-                      top: 0,
-                      bottom: 0,
-                      width: 40,
-                      child: Center(
-                        child: PhotoSaveArrow(
-                          direction: AxisDirection.left,
-                          onPressed: onSavePrevious,
-                        ),
-                      ),
-                    ),
-                    Positioned(
-                      right: 12,
-                      top: 0,
-                      bottom: 0,
-                      width: 40,
-                      child: Center(
-                        child: PhotoSaveArrow(
-                          direction: AxisDirection.right,
-                          onPressed: onSaveNext,
-                        ),
-                      ),
-                    ),
-                    // Above save arrows so the missing-fields chip stays
-                    // clickable in the top-right corner.
-                    Positioned(
-                      top: 10,
-                      right: 12,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              // Wait for the frame's IPTC: while it loads
-                              // every field reads empty.
-                              if (controller.frameIptcLoaded &&
-                                  controller
-                                      .missingCaptionIptcLabels.isNotEmpty &&
-                                  onEditMissing != null) ...[
-                                _PhotoMissingFieldsChip(
-                                  onTap: onEditMissing!,
-                                ),
-                                const SizedBox(width: 6),
-                              ],
-                              _PhotoFrameCounter(
-                                index: (shownIndex < 0
-                                        ? controller.currentIndex
-                                        : shownIndex) +
-                                    1,
-                                total: controller.imagePaths.length,
-                                tokens: tokens,
-                              ),
-                            ],
-                          ),
-                          if (controller.jerseyOcrEnabled) ...[
-                            const SizedBox(height: 8),
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                _PhotoOcrScanButton(
-                                  controller: controller,
-                                  tokens: tokens,
-                                ),
-                              ],
-                            ),
-                            if (controller.jerseySuggestions.isNotEmpty ||
-                                controller.jerseyOcrBusy) ...[
-                              const SizedBox(height: 8),
-                              _PhotoOcrSuggestionChips(
-                                controller: controller,
-                                tokens: tokens,
-                                ocrHover: ocrHover,
-                              ),
-                            ],
-                          ],
-                        ],
-                      ),
-                    ),
-                  ],
-                ],
+                ),
               ),
             ),
             if (path != null)
@@ -759,7 +818,10 @@ class AmbientPhotoGlow extends StatelessWidget {
                     decoration: BoxDecoration(
                       gradient: RadialGradient(
                         radius: 0.95,
-                        colors: [ffAdapt(const Color(0x00000000)), ffAdapt(const Color(0x66000000))],
+                        colors: [
+                          ffAdapt(const Color(0x00000000)),
+                          ffAdapt(const Color(0x66000000))
+                        ],
                       ),
                     ),
                   ),
@@ -882,7 +944,11 @@ class PhotoLoupePreview extends StatefulWidget {
     required this.ocrHover,
     required this.onOpenZoom,
     required this.onSecondaryTapDown,
+    this.onImageSize,
   });
+
+  /// Reports the decoded photo's size (already EXIF-oriented).
+  final ValueChanged<Size>? onImageSize;
 
   final String path;
   final int version;
@@ -1132,6 +1198,7 @@ class _PhotoLoupePreviewState extends State<PhotoLoupePreview>
       _bytes = bytes;
       _imageSize = size;
     });
+    if (size != null) widget.onImageSize?.call(size);
     unawaited(_loadFullBytes(token));
   }
 
@@ -1455,6 +1522,23 @@ bool _sameOcrMark(JerseyOcrSuggestion a, JerseyOcrSuggestion b) {
       a.matchedText == b.matchedText;
 }
 
+/// One box per player match. Same spot keeps the stronger match.
+/// One mark per box. [matches] is already ranked (confirmed name+number
+/// first), so the first player seen at a spot is the one we label.
+/// Shared by the photo labels and the chip list, so a player labelled on the
+/// photo never gets a second chip beside it.
+List<JerseyOcrSuggestion> _ocrPlayerMarks(List<JerseyOcrSuggestion> matches) {
+  final best = <String, JerseyOcrSuggestion>{};
+  for (final match in matches) {
+    final box = match.box;
+    if (box == null || box.width <= 0.004 || box.height <= 0.004) continue;
+    final key = '${(box.x * 40).round()}|${(box.y * 40).round()}|'
+        '${(box.width * 40).round()}|${(box.height * 40).round()}';
+    best.putIfAbsent(key, () => match);
+  }
+  return best.values.toList();
+}
+
 class _OcrNumberMarks extends StatelessWidget {
   const _OcrNumberMarks({
     required this.imageRect,
@@ -1478,7 +1562,7 @@ class _OcrNumberMarks extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final marks = _playerMarks(matches);
+    final marks = _ocrPlayerMarks(matches);
     if (!enabled || imageRect.isEmpty || marks.isEmpty) {
       return const SizedBox.shrink();
     }
@@ -1494,21 +1578,6 @@ class _OcrNumberMarks extends StatelessWidget {
         );
       },
     );
-  }
-
-  /// One box per player match. Same spot keeps the stronger match.
-  /// One mark per box. [matches] is already ranked (confirmed name+number
-  /// first), so the first player seen at a spot is the one we label.
-  List<JerseyOcrSuggestion> _playerMarks(List<JerseyOcrSuggestion> matches) {
-    final best = <String, JerseyOcrSuggestion>{};
-    for (final match in matches) {
-      final box = match.box;
-      if (box == null || box.width <= 0.004 || box.height <= 0.004) continue;
-      final key = '${(box.x * 40).round()}|${(box.y * 40).round()}|'
-          '${(box.width * 40).round()}|${(box.height * 40).round()}';
-      best.putIfAbsent(key, () => match);
-    }
-    return best.values.toList();
   }
 
   bool _isHovered(JerseyOcrSuggestion match, JerseyOcrSuggestion? hovered) {
@@ -1563,44 +1632,68 @@ class _OcrNumberMarks extends StatelessWidget {
     final menuLeft = landscape
         ? (rect.center.dx - 100).clamp(imageRect.left, imageRect.right - 8)
         : namePosition.left;
+    final shown = emphasized || showVerbs;
+    // Hovering the number (or the name label above it) reveals that one
+    // player's box and name. Taller/wider than the box so the pointer can
+    // reach the label without it vanishing.
+    final hoverRect = landscape
+        ? Rect.fromLTRB(
+            math.max(imageRect.left,
+                math.min(rect.left, rect.center.dx - 90)),
+            math.max(imageRect.top, rect.top - 34),
+            math.min(imageRect.right,
+                math.max(rect.right, rect.center.dx + 90)),
+            rect.bottom)
+        : Rect.fromLTRB(rect.left, rect.top,
+            math.min(imageRect.right, rect.right + 180), rect.bottom);
     return [
-      Positioned(
-        left: rect.left,
-        top: rect.top,
-        width: rect.width,
-        height: rect.height,
-        child: IgnorePointer(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: emphasized ? 0.28 : 0.16),
-              borderRadius: BorderRadius.circular(3),
-              border: Border.all(color: color, width: emphasized ? 2.5 : 2),
-            ),
-          ),
+      Positioned.fromRect(
+        rect: hoverRect,
+        child: MouseRegion(
+          opaque: false,
+          hitTestBehavior: HitTestBehavior.translucent,
+          onEnter: (_) => hover.value = match,
+          onExit: (_) {
+            if (identical(hover.value, match)) hover.value = null;
+          },
         ),
       ),
-      Positioned(
-        left: namePosition.left,
-        top: namePosition.top,
-        child: FractionalTranslation(
-          translation: namePosition.translation,
-          child: MouseRegion(
-            cursor: SystemMouseCursors.click,
-            onEnter: (_) => hover.value = match,
-            onExit: (_) {
-              if (identical(hover.value, match)) hover.value = null;
-            },
-            child: Tooltip(
-              message: detail.isEmpty ? label : detail,
-              waitDuration: const Duration(milliseconds: 250),
-              child: GestureDetector(
-                onTap: () => onNameTap(match),
-                child: nameChip,
+      if (shown)
+        Positioned(
+          left: rect.left,
+          top: rect.top,
+          width: rect.width,
+          height: rect.height,
+          child: IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.22),
+                borderRadius: BorderRadius.circular(3),
+                border: Border.all(color: color, width: 2.5),
               ),
             ),
           ),
         ),
-      ),
+      if (shown)
+        Positioned(
+          left: namePosition.left,
+          top: namePosition.top,
+          child: FractionalTranslation(
+            translation: namePosition.translation,
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              onEnter: (_) => hover.value = match,
+              child: Tooltip(
+                message: detail.isEmpty ? label : detail,
+                waitDuration: const Duration(milliseconds: 250),
+                child: GestureDetector(
+                  onTap: () => onNameTap(match),
+                  child: nameChip,
+                ),
+              ),
+            ),
+          ),
+        ),
       if (showVerbs)
         Positioned(
           left: menuLeft,
@@ -1769,11 +1862,15 @@ class _PhotoOcrSuggestionChips extends StatelessWidget {
     required this.controller,
     required this.tokens,
     required this.ocrHover,
+    this.vertical = false,
   });
 
   final CaptionV2Controller controller;
   final FfTokens tokens;
   final ValueNotifier<JerseyOcrSuggestion?> ocrHover;
+
+  /// Stack the chips (column beside a vertical photo) instead of a row.
+  final bool vertical;
 
   @override
   Widget build(BuildContext context) {
@@ -1812,109 +1909,44 @@ class _PhotoOcrSuggestionChips extends StatelessWidget {
         ),
       );
     }
-    if (matches.isEmpty) {
-      return controller.jerseyOcrPrescanActive
-          ? _PrescanBadge(controller: controller, tokens: tokens)
-          : const SizedBox.shrink();
-    }
+    // Every suggestion gets a chip, including players already labelled on
+    // the photo: the label is easy to miss, the chip row is where people look.
+    // Folder pre-scan progress lives in the title bar, not over the photo.
+    if (matches.isEmpty) return const SizedBox.shrink();
 
     return ValueListenableBuilder<JerseyOcrSuggestion?>(
       valueListenable: ocrHover,
       builder: (context, hovered, _) {
-        return ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 220),
-          child: Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final match in matches.take(6))
-                _OcrMatchChip(
-                  match: match,
-                  tokens: tokens,
-                  selected: controller.isPlayerSelected(
-                    match.player,
-                    isHome: match.isHome,
-                  ),
-                  hovered: identical(hovered, match),
-                  onHover: (value) => ocrHover.value = value,
-                  onTap: () =>
-                      controller.selectPlayerFromTextRecognition(match),
-                ),
-              if (controller.jerseyOcrPrescanActive)
-                _PrescanBadge(controller: controller, tokens: tokens),
+        final chips = [
+          for (final match in matches.take(kJerseyOcrMaxChips))
+            _OcrMatchChip(
+              match: match,
+              tokens: tokens,
+              selected: controller.isPlayerSelected(
+                match.player,
+                isHome: match.isHome,
+              ),
+              hovered: identical(hovered, match),
+              onHover: (value) => ocrHover.value = value,
+              onTap: () => controller.selectPlayerFromTextRecognition(match),
+            ),
+        ];
+        if (vertical) {
+          return Wrap(spacing: 6, runSpacing: 6, children: chips);
+        }
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < chips.length; i++) ...[
+              if (i > 0) const SizedBox(width: 6),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 200),
+                child: chips[i],
+              ),
             ],
-          ),
+          ],
         );
       },
-    );
-  }
-}
-
-/// "Pre-scan 12/80" — background OCR warming the rest of the folder.
-class _PrescanBadge extends StatelessWidget {
-  const _PrescanBadge({required this.controller, required this.tokens});
-
-  final CaptionV2Controller controller;
-  final FfTokens tokens;
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      waitDuration: const Duration(milliseconds: 350),
-      message: 'Text recognition is scanning the rest of the folder in the '
-          'background so each frame is ready when you get to it.',
-      child: Material(
-        color: FfTokens.viewerChrome,
-        borderRadius: BorderRadius.circular(7),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(7),
-            border: Border.all(color: tokens.divider),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                width: 10,
-                height: 10,
-                child: CircularProgressIndicator(
-                  strokeWidth: 1.5,
-                  color: tokens.textTertiary,
-                ),
-              ),
-              const SizedBox(width: 6),
-              Text(
-                'Pre-scan ${controller.jerseyOcrPrescanDone}/'
-                '${controller.jerseyOcrPrescanTotal}',
-                style: tokens.metaStyle.copyWith(
-                  fontSize: 11,
-                  color: tokens.textTertiary,
-                ),
-              ),
-              const SizedBox(width: 4),
-              TextButton(
-                onPressed: controller.stopJerseyOcrPrescan,
-                style: TextButton.styleFrom(
-                  foregroundColor: tokens.text,
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  visualDensity: VisualDensity.compact,
-                ),
-                child: Text(
-                  'Stop',
-                  style: tokens.metaStyle.copyWith(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: tokens.text,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }
@@ -1942,57 +1974,54 @@ class _OcrMatchChip extends StatelessWidget {
     return MouseRegion(
       onEnter: (_) => onHover(match),
       onExit: (_) => onHover(null),
-      child: Tooltip(
-        message:
-            '${match.isHome ? 'Home' : 'Away'} · matched “${match.matchedText}” '
-            '(${match.matchKind == JerseyOcrMatchKind.jersey ? 'jersey' : 'name'})',
-        child: Material(
-          // Opaque fills: these chips sit over the photo, so any alpha lets the
-          // image bleed through the text.
-          color: hovered
-              ? Color.alphaBlend(
-                  _ocrTargetTeal.withValues(alpha: 0.32),
-                  FfTokens.viewerChrome,
-                )
-              : selected
-                  ? Color.alphaBlend(
-                      tokens.accent.withValues(alpha: 0.45),
-                      FfTokens.viewerChrome,
-                    )
-                  : FfTokens.viewerChrome,
+      // No tooltip: hovering lights the matching box on the photo, and a
+      // tooltip here would cover that box's own name label.
+      child: Material(
+        // Opaque fills: these chips sit over the photo, so any alpha lets the
+        // image bleed through the text.
+        color: hovered
+            ? Color.alphaBlend(
+                _ocrTargetTeal.withValues(alpha: 0.32),
+                FfTokens.viewerChrome,
+              )
+            : selected
+                ? Color.alphaBlend(
+                    tokens.accent.withValues(alpha: 0.45),
+                    FfTokens.viewerChrome,
+                  )
+                : FfTokens.viewerChrome,
+        borderRadius: BorderRadius.circular(7),
+        child: InkWell(
+          onTap: onTap,
           borderRadius: BorderRadius.circular(7),
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(7),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(7),
-                border: Border.all(
-                  color: hovered
-                      ? _ocrTargetTealHot
-                      : selected
-                          ? tokens.accent.withValues(alpha: 0.55)
-                          : tokens.divider,
-                ),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(7),
+              border: Border.all(
+                color: hovered
+                    ? _ocrTargetTealHot
+                    : selected
+                        ? tokens.accent.withValues(alpha: 0.55)
+                        : tokens.divider,
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Flexible(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: tokens.metaStyle.copyWith(
-                        fontSize: 11,
-                        color: tokens.text,
-                        fontWeight: FontWeight.w600,
-                      ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: tokens.metaStyle.copyWith(
+                      fontSize: 11,
+                      color: tokens.text,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
@@ -2253,8 +2282,10 @@ class PhotoSaveArrow extends StatelessWidget {
   final AxisDirection direction;
   final VoidCallback onPressed;
 
-  static Color get _fill => ffAdapt(const Color(0xB8101418)); // rgba(16,20,24,.72)
-  static Color get _hover => ffAdapt(const Color(0xEB101418)); // rgba(16,20,24,.92)
+  static Color get _fill =>
+      ffAdapt(const Color(0xB8101418)); // rgba(16,20,24,.72)
+  static Color get _hover =>
+      ffAdapt(const Color(0xEB101418)); // rgba(16,20,24,.92)
 
   @override
   Widget build(BuildContext context) {
@@ -3348,8 +3379,10 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: [
-                  ffAdapt(Colors.white).withValues(alpha: selected ? 0.10 : 0.07),
-                  ffAdapt(Colors.white).withValues(alpha: selected ? 0.05 : 0.025),
+                  ffAdapt(Colors.white)
+                      .withValues(alpha: selected ? 0.10 : 0.07),
+                  ffAdapt(Colors.white)
+                      .withValues(alpha: selected ? 0.05 : 0.025),
                 ],
               ),
               borderRadius: BorderRadius.circular(8),
@@ -3485,11 +3518,13 @@ class _SentBadge extends StatelessWidget {
         shape: BoxShape.circle,
         boxShadow: [
           BoxShadow(
-              color: ffAdapt(const Color(0x80000000)), blurRadius: 4, offset: Offset(0, 1)),
+              color: ffAdapt(const Color(0x80000000)),
+              blurRadius: 4,
+              offset: Offset(0, 1)),
         ],
       ),
-      child:
-          Icon(Icons.check_rounded, size: 11, color: ffAdapt(const Color(0xFF062A14))),
+      child: Icon(Icons.check_rounded,
+          size: 11, color: ffAdapt(const Color(0xFF062A14))),
     );
   }
 }
@@ -3697,9 +3732,8 @@ class _TimelinePopupButtonState extends State<_TimelinePopupButton> {
                 height: 18,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: _hover || open
-                      ? FfTokens.flatHover
-                      : Colors.transparent,
+                  color:
+                      _hover || open ? FfTokens.flatHover : Colors.transparent,
                   borderRadius: BorderRadius.circular(5),
                 ),
                 child: AnimatedRotation(
@@ -3887,7 +3921,9 @@ class _TimelineCloseButtonState extends State<_TimelineCloseButton> {
             height: 24,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: _hover ? ffAdapt(const Color(0xFF2A2F36)) : Colors.transparent,
+              color: _hover
+                  ? ffAdapt(const Color(0xFF2A2F36))
+                  : Colors.transparent,
               borderRadius: BorderRadius.circular(7),
             ),
             child: PhosphorIcon(
@@ -4060,7 +4096,8 @@ class _GameTimelineTrackState extends State<_GameTimelineTrack> {
             decoration: BoxDecoration(
               color: ffAdapt(const Color(0xF0181B20)),
               borderRadius: BorderRadius.circular(9),
-              border: Border.all(color: ffAdapt(Colors.white).withValues(alpha: 0.12)),
+              border: Border.all(
+                  color: ffAdapt(Colors.white).withValues(alpha: 0.12)),
               boxShadow: [
                 BoxShadow(
                   color: ffAdapt(const Color(0xAA000000)),

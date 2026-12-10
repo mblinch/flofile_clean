@@ -696,37 +696,17 @@ class FtpRenameTemplate {
     return trimmed;
   }
 
-  /// Digits pulled from IPTC for the number-sequence system.
+  /// A photo's own number, from the trailing digits of its Object Name
+  /// ("Game_0042" → 42).
   ///
-  /// Prefers trailing digits in Object Name, then any digits in MEID /
-  /// Transmission Reference / Original Transmission Reference.
+  /// The event number (MEID / Transmission Reference) is not used: it is the
+  /// same on every photo of a game, so every upload got the same file name.
   static int? sequenceFromIptc(Map<String, String> iptc) {
-    String? pick(List<String> keys) {
-      for (final key in keys) {
-        final v = _iptcLookup(iptc, key);
-        if (v != null && v.trim().isNotEmpty) return v.trim();
-      }
-      return null;
+    for (final key in const ['Object Name', 'ObjectName', 'Title']) {
+      final v = _iptcLookup(iptc, key);
+      if (v != null && v.trim().isNotEmpty) return _trailingDigits(v.trim());
     }
-
-    final objectName = pick(const [
-      'Object Name',
-      'ObjectName',
-      'Title',
-    ]);
-    final fromObject = _trailingDigits(objectName);
-    if (fromObject != null) return fromObject;
-
-    final meid = pick(const [
-      'MEID',
-      'Original Transmission Reference',
-      'OriginalTransmissionReference',
-      'Transmission Reference',
-      'TransmissionReference',
-      'Job Id',
-      'JobID',
-    ]);
-    return _anyDigits(meid);
+    return null;
   }
 
   /// Formats a sequence number (default width 4 → `0042`).
@@ -969,13 +949,6 @@ class FtpRenameTemplate {
   static int? _trailingDigits(String? raw) {
     if (raw == null || raw.isEmpty) return null;
     final m = RegExp(r'(\d+)\s*$').firstMatch(raw);
-    if (m == null) return null;
-    return int.tryParse(m.group(1)!);
-  }
-
-  static int? _anyDigits(String? raw) {
-    if (raw == null || raw.isEmpty) return null;
-    final m = RegExp(r'(\d+)').firstMatch(raw);
     if (m == null) return null;
     return int.tryParse(m.group(1)!);
   }

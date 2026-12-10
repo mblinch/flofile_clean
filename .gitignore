@@ -83,3 +83,6 @@ scripts/node_modules/
 
 # Local roster job list (copy from tool/roster_sync_initial.example.json)
 tool/roster_sync_initial.json
+# Jersey detection test fixture (tiny, drawn by tool/make_detection_fixture.py)
+!test/fixtures/detection/**/*.jpg
+test/fixtures/detection/_reports/

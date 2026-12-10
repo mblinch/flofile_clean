@@ -888,14 +888,8 @@ class CaptionTemplate {
   /// first added) do not throw on read; treat null as false.
   final bool? useTeamPossessive;
 
-  /// Getty wire captions never include roster positions (abbreviated or expanded).
-  bool get effectiveIncludePlayerPosition {
-    if (wireStyle == WireStyle.getty ||
-        wireStyle == WireStyle.gettyInternational) {
-      return false;
-    }
-    return includePlayerPosition;
-  }
+  /// Getty styles start with position off; the user may turn it on.
+  bool get effectiveIncludePlayerPosition => includePlayerPosition;
 
   /// Controls US vs international spelling for expanded position labels
   /// (e.g. `center` vs `centre`) when AP / Imagn write positions out.
@@ -2171,6 +2165,12 @@ class CaptionTemplate {
         'numberFormat': numberFormat.name,
         'captionTeamOrder': captionTeamOrder.name,
         if (!includePlayerPosition) 'includePlayerPosition': false,
+        // Getty leaves position off. Turning it on is the user's own choice,
+        // stored under its own key so older Getty styles stay off.
+        if (includePlayerPosition &&
+            (wireStyle == WireStyle.getty ||
+                wireStyle == WireStyle.gettyInternational))
+          'gettyPositionOn': true,
         if (useTeamPossessive == true) 'useTeamPossessive': true,
         if (!americanEnglish) 'americanEnglish': false,
         if (!removeDiacritics) 'removeDiacritics': false,
@@ -2265,7 +2265,10 @@ class CaptionTemplate {
         orElse: () => NumberFormatStyle.parens,
       ),
       captionTeamOrder: _parseCaptionTeamOrder(json),
-      includePlayerPosition: json['includePlayerPosition'] as bool? ?? true,
+      includePlayerPosition: (json['wireStyle']?.toString() == 'getty' ||
+              json['wireStyle']?.toString() == 'gettyInternational')
+          ? json['gettyPositionOn'] == true
+          : json['includePlayerPosition'] as bool? ?? true,
       useTeamPossessive: json['useTeamPossessive'] as bool? ??
           (json['wireStyle']?.toString() == 'cp'),
       americanEnglish: json['americanEnglish'] as bool? ?? true,

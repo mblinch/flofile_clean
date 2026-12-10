@@ -3,46 +3,27 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Download — FloFile Captions for Mac</title>
-  <meta name="description" content="Sign in to download FloFile Captions for macOS. System requirements and product overview.">
-  <meta name="theme-color" content="#10141B">
+  <title>Download — FloFile Captions</title>
+  <meta name="description" content="Download FloFile Captions for Mac.">
+  <meta name="theme-color" content="#06080B">
   <link rel="canonical" href="https://flofilecaptions.com/download.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="FloFile Captions">
   <meta property="og:title" content="Download — FloFile Captions">
-  <meta property="og:description" content="Sign in to get FloFile Captions for Mac.">
+  <meta property="og:description" content="Download FloFile Captions for Mac.">
   <meta property="og:url" content="https://flofilecaptions.com/download.html">
   <meta property="og:image" content="https://flofilecaptions.com/images/og-default.svg">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Download — FloFile Captions">
-  <meta name="twitter:description" content="macOS build of FloFile Captions.">
+  <meta name="twitter:description" content="Download FloFile Captions for Mac.">
   <meta name="twitter:image" content="https://flofilecaptions.com/images/og-default.svg">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/styles.css?v=paddle-legal">
-  <script type="application/ld+json">
-  {
-    "@context": "https://schema.org",
-    "@type": "Organization",
-    "name": "1001746423 Ontario Inc.",
-    "alternateName": "FloFile",
-    "url": "https://flofilecaptions.com",
-    "brand": {
-      "@type": "Brand",
-      "name": "FloFile Captions"
-    },
-    "address": {
-      "@type": "PostalAddress",
-      "addressLocality": "Toronto",
-      "addressRegion": "ON",
-      "addressCountry": "CA"
-    }
-  }
-  </script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/styles.css?v=appwin-1">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -50,86 +31,66 @@
     <header class="site-header">
       <div class="wrap header-inner">
         <a class="brand" href="/">
-          <span class="brand-mark" aria-hidden="true"></span>
+          <img class="brand-logo" src="/images/logo-rocket.png" alt="" width="32" height="32">
           FloFile Captions
         </a>
         <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav">Menu</button>
         <nav id="site-nav" class="nav" aria-label="Primary">
           <a href="/#features">Features</a>
           <a href="/pricing">Pricing</a>
-          <a href="/about.html">About</a>
-          <a href="/download.html" aria-current="page">Download</a>
           <a href="/contact.html">Contact</a>
-          <a class="nav-cta-outline" href="/admin/">Sign in</a>
-          <span id="download-user-chip" class="download-user-chip" hidden></span>
-          <button id="download-sign-out" class="btn btn-ghost btn-sm" type="button" hidden>Sign out</button>
+          <a class="nav-cta" href="/download.html">Download</a>
         </nav>
       </div>
     </header>
 
     <main id="main" class="section">
       <div class="wrap">
-        <p class="eyebrow">Download</p>
-        <div class="glow" style="--glow-w: 560px; --glow-h: 360px;">
-          <h1>Get FloFile Captions</h1>
-        </div>
+        <h1>Get FloFile Captions</h1>
         <p class="lede">
-          FloFile Captions runs on macOS. Sign in with Google to unlock the
-          current Mac beta download.
+          FloFile is in beta on Mac. Sign in with Google to download it.
         </p>
-
-        <p class="version-pill" style="margin-top: 1.5rem;">Product · FloFile Captions · macOS</p>
 
         <p id="download-status" class="download-status" aria-live="polite"></p>
 
         <div class="download-cards download-cards-single">
           <article id="download-signed-out" class="card">
-            <h2>macOS</h2>
-            <p>
-              Sign in with the Google account you use for FloFile to download
-              the latest Mac beta build.
-            </p>
+            <h2>Mac</h2>
+            <p>Sign in with the Google account you use for FloFile.</p>
             <button id="download-sign-in" class="btn btn-primary" type="button">
               Sign in with Google
             </button>
           </article>
 
           <article id="download-signed-in" class="card" hidden>
-            <h2>macOS</h2>
+            <h2>Mac</h2>
             <p>
               You’re signed in. Download the zip, unzip it, and open
-              <strong>FloFile Beta</strong>. macOS may ask you to confirm the
-              first launch.
+              <strong>FloFile Beta</strong>.
             </p>
             <p id="mac-download-version" class="version-pill" style="margin-bottom: 1rem;">
               FloFile Beta
             </p>
-            <a
-              id="mac-download-btn"
-              class="btn btn-primary"
-              href="#"
-              rel="noopener noreferrer"
-            >
+            <a id="mac-download-btn" class="btn btn-primary" href="#" rel="noopener noreferrer">
               Download for Mac
             </a>
+            <p style="margin: 1rem 0 0;">
+              <span id="download-user-chip" class="download-user-chip" hidden></span>
+              <button id="download-sign-out" class="btn btn-ghost btn-sm" type="button" hidden>Sign out</button>
+            </p>
           </article>
         </div>
 
         <div class="section-tight">
-          <h2>System requirements</h2>
+          <h2>What you need</h2>
           <ul class="reqs">
-            <li><strong>macOS:</strong> 11 (Big Sur) or later</li>
-            <li>Internet connection for optional sign-in and sync features</li>
-            <li>Permission to read and write the photo folders you caption</li>
+            <li>A Mac running macOS 11 (Big Sur) or later</li>
+            <li>An internet connection to sign in</li>
           </ul>
         </div>
 
         <div class="note">
-          Questions about licensing or the product:
-          [support email] · [support phone].
-          See also <a href="/pricing">Pricing</a>,
-          <a href="/contact.html">Contact</a>, and
-          <a href="/about.html">About</a>.
+          Need help? Email <a href="mailto:dev@flofilecaptions.com">dev@flofilecaptions.com</a>.
         </div>
       </div>
     </main>
@@ -139,25 +100,26 @@
         <div class="footer-inner">
           <div class="footer-brand">
             FloFile Captions
-            <span>IPTC captioning for professional sports photographers.</span>
+            <span>Photo captions for sports photographers.</span>
           </div>
           <nav class="footer-nav" aria-label="Footer">
             <a href="/pricing">Pricing</a>
+            <a href="/about.html">About</a>
             <a href="/terms">Terms of Service</a>
             <a href="/refunds">Refund Policy</a>
             <a href="/privacy">Privacy Notice</a>
             <a href="/contact.html">Contact</a>
           </nav>
         </div>
-        <p class="footer-support">Support: [support email] · [support phone]</p>
+        <p class="footer-support">Support: <a href="mailto:dev@flofilecaptions.com">dev@flofilecaptions.com</a></p>
         <p class="footer-legal">© <span class="footer-year">2026</span> 1001746423 Ontario Inc., operating as FloFile</p>
       </div>
     </footer>
   </div>
+  <script src="/js/main.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="/js/firebase-config.js"></script>
   <script src="/js/download-auth.js"></script>
-  <script src="/js/main.js"></script>
 </body>
 </html>

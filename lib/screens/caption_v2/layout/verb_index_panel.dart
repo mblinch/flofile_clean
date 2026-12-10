@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
+import '../../../widgets/top_toast.dart';
+import '../../../services/claude_verb_picker.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
@@ -11,6 +13,7 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import '../widgets/verb_extras_card.dart';
 import '../../../caption_style/verb_index_filter_mode.dart';
 import '../../../services/bluetooth_remote/wheel_categories.dart';
+import '../../../theme/ff_glass_sheen.dart';
 import '../../../theme/ff_tokens.dart';
 import '../caption_v2_shortcuts.dart';
 import '../data/caption_v2_controller.dart';
@@ -38,6 +41,9 @@ const _kSepStarSize = 7.0;
 const _kSepDotSize = 3.0;
 Color get _kSepStarInk => ffAdapt(const Color(0xFF5A6570));
 Color get _kMatch => ffAdapt(const Color(0xFFE8763A));
+/// Suggest strip verb size: about what the Verb Index fits to on a
+/// typical window, so suggestions read like the list.
+const _kSuggestedFontSize = 15.0;
 Color get _kPill => ffAdapt(const Color(0xFF2F363C));
 Color get _kSelectedFill => ffAdapt(const Color(0xFF20313C));
 Color get _kSelectedEdge => ffAdapt(const Color(0xFF3A6076));
@@ -1295,6 +1301,21 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
     }
   }
 
+  void _writeSuggestedCaption(CaptionV2Controller c) {
+    final before = c.writeSuggestedCaption();
+    if (before == null || !mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showTopSnackBar(
+      SnackBar(
+        content: const Text('Caption written from suggestions'),
+        duration: const Duration(seconds: 4),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () => c.restoreCaptionUndoSnapshot(before),
+        ),
+      ),
+    );
+  }
+
   Future<void> _pick(EffectiveVerb verb, {Offset? origin}) async {
     // Header 📌 pin mode: this tap pins instead of picking.
     if (c.consumePinModeVerb(verb.key)) return;
@@ -1672,6 +1693,14 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
           };
           // Used-this-game dots only; no per-period suggestion row.
           final usage = c.verbUsageThisGame(c.liveTimingTag);
+          // Admin "Suggest" mode (title bar) only, while being tested.
+          final suggestions = searching || !c.showPhotoVerbSuggestions
+              ? const <({EffectiveVerb verb, String reason})>[]
+              : c.verbIndexSuggestions();
+          final showSuggestions =
+              !searching && c.showPhotoVerbSuggestions;
+          final writePicks =
+              showSuggestions ? c.suggestedCaptionPicks() : null;
 
           _scheduleDots();
 
@@ -1702,6 +1731,31 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (showSuggestions)
+                        _SuggestedStrip(
+                          // Fixed, not [fs]: the list auto-fits to the space
+                          // under this strip, so tying the strip to the fitted
+                          // size made the two resize each other in a loop.
+                          fontSize: _kSuggestedFontSize,
+                          suggestions: suggestions,
+                          emptyReason: suggestions.isEmpty
+                              ? c.photoVerbEmptyReason()
+                              : null,
+                          writePicks: writePicks,
+                          onWrite: () => _writeSuggestedCaption(c),
+                          claude: (
+                            pick: c.claudePick,
+                            verb: c.claudePickVerb,
+                            busy: c.claudePickBusy,
+                            error: c.claudePickError,
+                            sessionTokens: c.claudeSessionTokens,
+                            sessionCost: c.claudeSessionCostUsd,
+                            sessionCalls: c.claudeSessionCalls,
+                          ),
+                          onAskClaude: () => unawaited(c.askClaudeForVerb()),
+                          onPick: _pick,
+                          selectedKey: c.selectedVerb,
+                        ),
                       Expanded(
                         child:
                             NotificationListener<SizeChangedLayoutNotification>(
@@ -3848,17 +3902,329 @@ Color _indexVerbColor(
   }
 }
 
-class _SuggestionPill extends StatefulWidget {
-  const _SuggestionPill({required this.verb, required this.onPick});
+/// Frosted-glass tones for Suggest mode: white at different strengths, so
+/// the strip reads as glass over the panel rather than another grey band.
+Color _glassInk(double a) =>
+    ffLightMode.value ? const Color(0xFF14202B).withValues(alpha: a) : Colors.white.withValues(alpha: a);
 
-  final EffectiveVerb verb;
+/// Blue glass tint for Suggest mode: the app's own steel-blue accent.
+Color _glassBlue(double a) => FfTokens.accentHover.withValues(alpha: a);
+
+/// Suggest mode strip at the top of the Verb Index: frosted glass bar with a
+/// "SUGGESTED" heading and a glass "Write caption" button, then the
+/// suggested verbs with their probability.
+class _SuggestedStrip extends StatelessWidget {
+  const _SuggestedStrip({
+    required this.claude,
+    required this.onAskClaude,
+    required this.fontSize,
+    required this.suggestions,
+    required this.emptyReason,
+    required this.writePicks,
+    required this.onWrite,
+    required this.onPick,
+    required this.selectedKey,
+  });
+
+  /// Admin test: Claude's pick for this photo and the tokens spent.
+  final _ClaudeState claude;
+  final VoidCallback onAskClaude;
+
+  /// The Verb Index's verb size, so suggestions read like the list.
+  final double fontSize;
+  final List<({EffectiveVerb verb, String reason})> suggestions;
+  final String? emptyReason;
+  final ({List<JerseyOcrSuggestion> players, EffectiveVerb? verb})? writePicks;
+  final VoidCallback onWrite;
   final Future<void> Function(EffectiveVerb verb, {Offset? origin}) onPick;
+  final String? selectedKey;
+
+  static int? _percent(String reason) {
+    final m = RegExp(r'looks like it \((\d+)%\)').firstMatch(reason);
+    return m == null ? null : int.tryParse(m.group(1)!);
+  }
+
+  static const _radius = 12.0;
 
   @override
-  State<_SuggestionPill> createState() => _SuggestionPillState();
+  Widget build(BuildContext context) {
+    final picks = writePicks;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(_kListSidePad, 8, _kListSidePad, 4),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(_radius),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.35),
+              blurRadius: 18,
+              offset: const Offset(0, 6),
+            ),
+            BoxShadow(
+              color: _glassBlue(0.22),
+              blurRadius: 16,
+              spreadRadius: -2,
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(_radius),
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+            child: CustomPaint(
+              painter: const FfGlassSheen(radius: _radius, strength: 1.2),
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(12, 8, 8, 10),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [_glassBlue(0.26), _glassBlue(0.10)],
+                  ),
+                  borderRadius: BorderRadius.circular(_radius),
+                  border: Border.all(color: _glassBlue(0.55)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.auto_awesome_rounded,
+                          size: 11,
+                          color: _glassBlue(1),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          'SUGGESTED',
+                          style: TextStyle(
+                            fontFamily: FfTokens.fontFamily,
+                            fontSize: _categoryHeadSize(fontSize),
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 1.1,
+                            height: 1.4,
+                            color: _glassInk(0.78),
+                          ),
+                        ),
+                        const Spacer(),
+                        if (picks != null)
+                          _WriteCaptionLink(picks: picks, onWrite: onWrite),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    if (suggestions.isEmpty)
+                      Text(
+                        emptyReason ?? '',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: _verbIndexTextStyle(
+                          fontSize: 12.5,
+                          color: _glassInk(0.55),
+                          height: 1.35,
+                        ),
+                      )
+                    else
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final s in suggestions)
+                            _SuggestedWord(
+                              fontSize: fontSize,
+                              verb: s.verb,
+                              reason: s.reason,
+                              percent: _percent(s.reason),
+                              selected: s.verb.key == selectedKey,
+                              onPick: onPick,
+                            ),
+                        ],
+                      ),
+                    const SizedBox(height: 8),
+                    Container(height: 1, color: _glassBlue(0.25)),
+                    const SizedBox(height: 7),
+                    _ClaudeRow(
+                      state: claude,
+                      fontSize: fontSize,
+                      selectedKey: selectedKey,
+                      onAsk: onAskClaude,
+                      onPick: onPick,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
-class _SuggestionPillState extends State<_SuggestionPill> {
+typedef _ClaudeState = ({
+  ClaudeVerbPick? pick,
+  EffectiveVerb? verb,
+  bool busy,
+  String? error,
+  int sessionTokens,
+  double sessionCost,
+  int sessionCalls,
+});
+
+String _fmtTokens(int n) {
+  final s = n.toString();
+  final b = StringBuffer();
+  for (var i = 0; i < s.length; i++) {
+    if (i > 0 && (s.length - i) % 3 == 0) b.write(',');
+    b.write(s[i]);
+  }
+  return b.toString();
+}
+
+String _fmtUsd(double v) =>
+    v < 0.01 ? '\$${v.toStringAsFixed(4)}' : '\$${v.toStringAsFixed(3)}';
+
+/// Admin test row: ask Claude for the verb, then show its pick with the
+/// tokens and cost of that call.
+class _ClaudeRow extends StatelessWidget {
+  const _ClaudeRow({
+    required this.state,
+    required this.fontSize,
+    required this.selectedKey,
+    required this.onAsk,
+    required this.onPick,
+  });
+
+  final _ClaudeState state;
+  final double fontSize;
+  final String? selectedKey;
+  final VoidCallback onAsk;
+  final Future<void> Function(EffectiveVerb verb, {Offset? origin}) onPick;
+
+  TextStyle get _meta => TextStyle(
+        fontFamily: FfTokens.fontFamily,
+        fontSize: 11,
+        fontWeight: FontWeight.w500,
+        height: 1.3,
+        color: _glassInk(0.6),
+        fontFeatures: const [FontFeature.tabularFigures()],
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final pick = state.pick;
+    final verb = state.verb;
+    final session = state.sessionCalls == 0
+        ? 'No Claude calls yet this session.'
+        : 'This session: ${state.sessionCalls} '
+            '${state.sessionCalls == 1 ? 'call' : 'calls'} · '
+            '${_fmtTokens(state.sessionTokens)} tokens · '
+            '${_fmtUsd(state.sessionCost)}';
+    final children = <Widget>[];
+    if (state.busy) {
+      children.add(Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            width: 11,
+            height: 11,
+            child: CircularProgressIndicator(
+              strokeWidth: 1.5,
+              color: _glassInk(0.8),
+            ),
+          ),
+          const SizedBox(width: 7),
+          Text('Asking Claude…', style: _meta),
+        ],
+      ));
+    } else if (pick != null) {
+      if (verb != null) {
+        children.add(_SuggestedWord(
+          fontSize: fontSize,
+          verb: verb,
+          reason: 'Claude: ${pick.why}',
+          percent: (pick.confidence * 100).round(),
+          selected: verb.key == selectedKey,
+          onPick: onPick,
+        ));
+      } else {
+        children.add(Text(
+          pick.why.isEmpty ? 'Claude couldn\'t tell.' : pick.why,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: _meta.copyWith(color: _glassInk(0.75)),
+        ));
+      }
+      children.add(Text(
+        '${_fmtTokens(pick.inputTokens)} in · '
+        '${_fmtTokens(pick.outputTokens)} out · '
+        '${_fmtUsd(pick.costUsd)} · '
+        '${(pick.ms / 1000).toStringAsFixed(1)}s',
+        style: _meta,
+      ));
+    } else if (state.error != null) {
+      children.add(Text(
+        state.error!,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: _meta.copyWith(color: ffAdapt(const Color(0xFFE59A9A))),
+      ));
+    }
+    return Tooltip(
+      message: '${ClaudeVerbPicker.model} · admin test\n$session',
+      waitDuration: const Duration(milliseconds: 400),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Text(
+            'CLAUDE',
+            style: TextStyle(
+              fontFamily: FfTokens.fontFamily,
+              fontSize: _categoryHeadSize(fontSize) - 1,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.1,
+              height: 1.4,
+              color: _glassInk(0.6),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: children,
+            ),
+          ),
+          if (!state.busy)
+            _GlassTextButton(
+              icon: Icons.auto_awesome_rounded,
+              label: pick == null ? 'Ask Claude' : 'Ask again',
+              onTap: onAsk,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Small blue glass text button (same look as Write caption).
+class _GlassTextButton extends StatefulWidget {
+  const _GlassTextButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  State<_GlassTextButton> createState() => _GlassTextButtonState();
+}
+
+class _GlassTextButtonState extends State<_GlassTextButton> {
   bool _hover = false;
 
   @override
@@ -3868,35 +4234,213 @@ class _SuggestionPillState extends State<_SuggestionPill> {
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
       child: GestureDetector(
-        onTap: () {
-          final box = context.findRenderObject() as RenderBox?;
-          widget.onPick(
-            widget.verb,
-            origin: box?.localToGlobal(Offset.zero),
-          );
-        },
+        onTap: widget.onTap,
+        behavior: HitTestBehavior.opaque,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          height: 26,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          alignment: Alignment.center,
+          duration: const Duration(milliseconds: 140),
+          padding: const EdgeInsets.fromLTRB(8, 4, 10, 4),
           decoration: BoxDecoration(
-            color: _hover ? ffAdapt(const Color(0x33FF7A3D)) : ffAdapt(const Color(0x1AFF7A3D)),
-            borderRadius: BorderRadius.circular(13),
-            border: Border.all(
-              color: ffAdapt(const Color(0xFFFF7A3D))
-                  .withValues(alpha: _hover ? 0.7 : 0.35),
+            color: _glassBlue(_hover ? 0.48 : 0.32),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: _glassBlue(_hover ? 0.95 : 0.7)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(widget.icon, size: 12, color: _glassInk(0.95)),
+              const SizedBox(width: 4),
+              Text(
+                widget.label,
+                style: TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  height: 1.2,
+                  color: _glassInk(0.95),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One suggested verb as a small glass chip: name, then its probability.
+class _SuggestedWord extends StatefulWidget {
+  const _SuggestedWord({
+    required this.fontSize,
+    required this.verb,
+    required this.reason,
+    required this.percent,
+    required this.selected,
+    required this.onPick,
+  });
+
+  final double fontSize;
+  final EffectiveVerb verb;
+  final String reason;
+  final int? percent;
+  final bool selected;
+  final Future<void> Function(EffectiveVerb verb, {Offset? origin}) onPick;
+
+  @override
+  State<_SuggestedWord> createState() => _SuggestedWordState();
+}
+
+class _SuggestedWordState extends State<_SuggestedWord> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = widget.selected;
+    final pct = widget.percent;
+    return Tooltip(
+      message: pct == null
+          ? widget.reason
+          : 'Probability $pct%\n${widget.reason}',
+      waitDuration: const Duration(milliseconds: 400),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          onTap: () {
+            final box = context.findRenderObject() as RenderBox?;
+            widget.onPick(widget.verb, origin: box?.localToGlobal(Offset.zero));
+          },
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            padding: const EdgeInsets.fromLTRB(10, 5, 6, 5),
+            decoration: BoxDecoration(
+              color: selected
+                  ? FfGlassSheen.tint(Colors.white, selected: true)
+                  : _glassBlue(_hover ? 0.32 : 0.18),
+              borderRadius: BorderRadius.circular(9),
+              border: Border.all(
+                color: selected
+                    ? FfGlassSheen.accent.withValues(alpha: 0.9)
+                    : _glassBlue(_hover ? 0.75 : 0.45),
+              ),
+              boxShadow: [
+                FfGlassSheen.chipShadow(hovered: _hover, selected: selected),
+              ],
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  widget.verb.label,
+                  softWrap: false,
+                  style: _verbIndexTextStyle(
+                    fontSize: widget.fontSize,
+                    thinFace: true,
+                    color: _hover || selected
+                        ? _glassInk(1)
+                        : _kVerbInk,
+                    height: 1.2,
+                  ),
+                ),
+                if (pct != null) ...[
+                  const SizedBox(width: 7),
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(5, 2, 5, 2),
+                    decoration: BoxDecoration(
+                      color: _glassBlue(0.30),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      '$pct%',
+                      style: TextStyle(
+                        fontFamily: FfTokens.fontFamily,
+                        fontSize: (widget.fontSize * 0.68).clamp(9.0, 13.0),
+                        fontWeight: FontWeight.w600,
+                        height: 1.1,
+                        color: _glassInk(0.85),
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
-          child: Text(
-            widget.verb.label,
-            softWrap: false,
-            style: TextStyle(
-              fontFamily: FfTokens.fontFamily,
-              fontSize: 13,
-              fontWeight: FontWeight.w500,
-              height: 1,
-              color: _hover ? ffAdapt(Colors.white) : FfTokens.nocturneTx,
+        ),
+      ),
+    );
+  }
+}
+
+/// Glass button: fill in the jersey-reader players and top verb.
+class _WriteCaptionLink extends StatefulWidget {
+  const _WriteCaptionLink({required this.picks, required this.onWrite});
+
+  final ({List<JerseyOcrSuggestion> players, EffectiveVerb? verb}) picks;
+  final VoidCallback onWrite;
+
+  @override
+  State<_WriteCaptionLink> createState() => _WriteCaptionLinkState();
+}
+
+class _WriteCaptionLinkState extends State<_WriteCaptionLink> {
+  bool _hover = false;
+
+  String get _tip {
+    final lines = <String>[];
+    for (final p in widget.picks.players) {
+      final number = p.jersey.isEmpty ? '' : '#${p.jersey} ';
+      final how = p.confirmed
+          ? 'number and name read'
+          : p.matchKind == JerseyOcrMatchKind.jersey
+              ? 'jersey number read'
+              : 'name read';
+      final side = p.isHome ? 'home' : 'away';
+      lines.add('Player: $number${p.player.fullName} · $side ($how, '
+          '${(p.confidence * 100).round()}%)');
+    }
+    final v = widget.picks.verb;
+    if (v != null) lines.add('Verb: ${v.label}');
+    lines.add('Only fills what is empty. Undo is in the toast.');
+    return lines.join('\n');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: _tip,
+      waitDuration: const Duration(milliseconds: 300),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          onTap: widget.onWrite,
+          behavior: HitTestBehavior.opaque,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            padding: const EdgeInsets.fromLTRB(8, 4, 10, 4),
+            decoration: BoxDecoration(
+              color: _glassBlue(_hover ? 0.48 : 0.32),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: _glassBlue(_hover ? 0.95 : 0.7)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.edit_note_rounded, size: 14, color: _glassInk(0.95)),
+                const SizedBox(width: 4),
+                Text(
+                  'Write caption',
+                  style: TextStyle(
+                    fontFamily: FfTokens.fontFamily,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    height: 1.2,
+                    color: _glassInk(0.95),
+                  ),
+                ),
+              ],
             ),
           ),
         ),

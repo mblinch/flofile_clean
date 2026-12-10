@@ -167,7 +167,8 @@ class _SingleRosterImportDialogState extends State<_SingleRosterImportDialog> {
                   IconButton(
                     tooltip: 'Close',
                     onPressed: () => Navigator.pop(context),
-                    icon: PhosphorIcon(PhosphorIconsRegular.x, color: t.textSecondary),
+                    icon: PhosphorIcon(PhosphorIconsRegular.x,
+                        color: t.textSecondary),
                   ),
                 ],
               ),
@@ -217,7 +218,8 @@ class _SingleRosterImportDialogState extends State<_SingleRosterImportDialog> {
                 children: [
                   OutlinedButton.icon(
                     onPressed: _paste,
-                    icon: const PhosphorIcon(PhosphorIconsRegular.clipboardText, size: 16),
+                    icon: const PhosphorIcon(PhosphorIconsRegular.clipboardText,
+                        size: 16),
                     label: const Text('Paste from clipboard'),
                   ),
                   const SizedBox(width: 8),
@@ -270,7 +272,9 @@ class _SingleRosterImportDialogState extends State<_SingleRosterImportDialog> {
                             leading: SizedBox(
                               width: 36,
                               child: Text(
-                                '#${entry.jerseyNumber}',
+                                entry.jerseyNumber.trim().isEmpty
+                                    ? ''
+                                    : '#${entry.jerseyNumber}',
                                 style: t.monoMetaStyle.copyWith(color: t.text),
                               ),
                             ),
@@ -492,7 +496,8 @@ class _RosterManagerDialogState extends State<_RosterManagerDialog> {
                   IconButton(
                     tooltip: 'Close',
                     onPressed: () => Navigator.pop(context),
-                    icon: PhosphorIcon(PhosphorIconsRegular.x, color: t.textSecondary),
+                    icon: PhosphorIcon(PhosphorIconsRegular.x,
+                        color: t.textSecondary),
                   ),
                 ],
               ),
@@ -664,7 +669,8 @@ class _AddPlayerDialogState extends State<_AddPlayerDialog> {
                     tooltip: 'Close',
                     visualDensity: VisualDensity.compact,
                     onPressed: () => Navigator.pop(context),
-                    icon: PhosphorIcon(PhosphorIconsRegular.x, color: t.textSecondary),
+                    icon: PhosphorIcon(PhosphorIconsRegular.x,
+                        color: t.textSecondary),
                   ),
                 ],
               ),
@@ -818,7 +824,8 @@ class _RosterColumn extends StatelessWidget {
               child: Center(
                 child: OutlinedButton.icon(
                   onPressed: onPaste,
-                  icon: const PhosphorIcon(PhosphorIconsRegular.clipboardText, size: 16),
+                  icon: const PhosphorIcon(PhosphorIconsRegular.clipboardText,
+                      size: 16),
                   label: const Text('Paste roster'),
                 ),
               ),
@@ -830,7 +837,8 @@ class _RosterColumn extends StatelessWidget {
               alignment: Alignment.centerLeft,
               child: TextButton.icon(
                 onPressed: onAddPlayer,
-                icon: const PhosphorIcon(PhosphorIconsRegular.userPlus, size: 15),
+                icon:
+                    const PhosphorIcon(PhosphorIconsRegular.userPlus, size: 15),
                 label: const Text('Add player'),
               ),
             ),
@@ -848,7 +856,9 @@ class _RosterColumn extends StatelessWidget {
                     leading: SizedBox(
                       width: 36,
                       child: Text(
-                        '#${player.jerseyNumber}',
+                        (player.jerseyNumber ?? '').trim().isEmpty
+                            ? ''
+                            : '#${player.jerseyNumber}',
                         style: t.monoMetaStyle.copyWith(color: t.text),
                       ),
                     ),
@@ -1057,7 +1067,8 @@ class _RosterImportDialogState extends State<_RosterImportDialog> {
                   IconButton(
                     tooltip: 'Close',
                     onPressed: _close,
-                    icon: PhosphorIcon(PhosphorIconsRegular.x, color: t.textSecondary),
+                    icon: PhosphorIcon(PhosphorIconsRegular.x,
+                        color: t.textSecondary),
                   ),
                 ],
               ),
@@ -1116,7 +1127,8 @@ class _RosterImportDialogState extends State<_RosterImportDialog> {
                 children: [
                   OutlinedButton.icon(
                     onPressed: _paste,
-                    icon: const PhosphorIcon(PhosphorIconsRegular.clipboardText, size: 16),
+                    icon: const PhosphorIcon(PhosphorIconsRegular.clipboardText,
+                        size: 16),
                     label: const Text('Paste from clipboard'),
                   ),
                   const SizedBox(width: 8),
@@ -1131,7 +1143,8 @@ class _RosterImportDialogState extends State<_RosterImportDialog> {
                 const SizedBox(height: 10),
                 Row(
                   children: [
-                    PhosphorIcon(PhosphorIconsRegular.checkCircle, size: 16, color: t.accent),
+                    PhosphorIcon(PhosphorIconsRegular.checkCircle,
+                        size: 16, color: t.accent),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
@@ -1185,7 +1198,9 @@ class _RosterImportDialogState extends State<_RosterImportDialog> {
                             leading: SizedBox(
                               width: 36,
                               child: Text(
-                                '#${entry.jerseyNumber}',
+                                entry.jerseyNumber.trim().isEmpty
+                                    ? ''
+                                    : '#${entry.jerseyNumber}',
                                 style: t.monoMetaStyle.copyWith(color: t.text),
                               ),
                             ),

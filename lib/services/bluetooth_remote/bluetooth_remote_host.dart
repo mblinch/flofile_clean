@@ -534,12 +534,6 @@ class BluetoothRemoteHost extends ChangeNotifier {
         cmd.op != RemoteCommandOp.remoteOpen &&
         cmd.op != RemoteCommandOp.hello) {
       final label = (c.sessionLoadingLabel ?? '').trim();
-      if (c.awaitingJerseyColors) {
-        return const RemoteAck(
-          ok: false,
-          error: 'Pick jersey colours on desktop',
-        );
-      }
       return RemoteAck(
         ok: false,
         error: label.isEmpty ? 'Loading session…' : label,
@@ -606,12 +600,6 @@ class BluetoothRemoteHost extends ChangeNotifier {
     // Wait for desktop sessionReady (not post-open strip warm / OCR).
     if (!_remoteUiReady(c)) {
       final label = (c.sessionLoadingLabel ?? '').trim();
-      if (c.awaitingJerseyColors) {
-        return const RemoteAck(
-          ok: false,
-          error: 'Pick jersey colours on desktop',
-        );
-      }
       return RemoteAck(
         ok: false,
         error: label.isEmpty ? 'Loading session…' : label,
@@ -967,12 +955,9 @@ class BluetoothRemoteHost extends ChangeNotifier {
     _heartbeat = null;
   }
 
-  /// Folder loaded and not blocked on the jersey-colour gate.
-  bool _remoteSessionOperable(CaptionV2Controller c) {
-    if (c.imagePaths.isEmpty) return false;
-    if (c.awaitingJerseyColors) return false;
-    return true;
-  }
+  /// Folder loaded.
+  bool _remoteSessionOperable(CaptionV2Controller c) =>
+      c.imagePaths.isNotEmpty;
 
   /// Phone remote chrome / commands — same bar as desktop leaving the
   /// session rocket (`sessionReady` and not still in [sessionLoading]).
@@ -1046,6 +1031,12 @@ class BluetoothRemoteHost extends ChangeNotifier {
       unawaited(c.ensureStaffLoaded());
     }
 
+    final sportKey = c.sport.trim().toLowerCase();
+    final isFootball = sportKey == 'football' ||
+        sportKey == 'nfl' ||
+        sportKey == 'ncaafb' ||
+        sportKey == 'ncaaf';
+
     List<RemotePlayerInfo> mapRoster(
       List<Player> roster, {
       required bool isHome,
@@ -1062,7 +1053,9 @@ class BluetoothRemoteHost extends ChangeNotifier {
             // Prefer fullName so the remote can show a surname, not "#34".
             name: full.isNotEmpty ? full : p.displayName,
             code: '$prefix$jersey',
-            unit: _footballUnitFor(p.position),
+            // Offense / defense / special teams is football only. Read from
+            // a baseball roster, "P" is a punter and pitchers get hidden.
+            unit: isFootball ? _footballUnitFor(p.position) : null,
             position:
                 (p.position ?? '').trim().isEmpty ? null : p.position!.trim(),
             favorite: c.isPlayerFavorite(p, isHome: isHome),
@@ -1190,11 +1183,9 @@ class BluetoothRemoteHost extends ChangeNotifier {
           c.sessionLoading || (!_remoteSessionOperable(c) && !c.sessionReady),
       sessionLoadingLabel: c.sessionLoading
           ? (c.sessionLoadingLabel ?? 'Loading session…')
-          : (c.awaitingJerseyColors
-              ? 'Pick jersey colours on desktop'
-              : (!_remoteSessionOperable(c) && !c.sessionReady
-                  ? 'Loading session…'
-                  : null)),
+          : (!_remoteSessionOperable(c) && !c.sessionReady
+              ? 'Loading session…'
+              : null),
       sessionReady:
           c.sessionReady && !c.sessionLoading && _remoteSessionOperable(c),
       ftpModeEnabled: c.ftpModeEnabled,

@@ -171,5 +171,9 @@ Future<String?> showGettyCustomEditorsNoteDialog({
         ],
       );
     },
-  ).whenComplete(controller.dispose);
+  ).whenComplete(() {
+    // The field is still on screen while the dialog fades out, so let the
+    // close animation finish before the controller goes away.
+    Future<void>.delayed(const Duration(milliseconds: 400), controller.dispose);
+  });
 }

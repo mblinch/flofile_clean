@@ -684,6 +684,10 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       await _loadFavorites(sport);
       await _loadTeams(restoreLastTeams: restoreTeams);
       await _loadCaptionStyles();
+      // Each sport has its own IPTC template: show this sport's.
+      if (mounted && gen == _sportSelectGen) {
+        unawaited(_refreshIptcCaptionWarning());
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -1719,7 +1723,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
 
       // 2) Selected IPTC template fills gaps for structure/caption preview.
       // Write-IPTC warnings only count the template when writing is enabled.
-      var preset = await prefs.getIptcWirePreset(wire);
+      var preset = await prefs.getIptcWirePreset(wire, sport: _sport);
       if (preset.isEmpty) {
         for (final t in visible) {
           if (t.wireStyle == wire && t.preset.isNotEmpty) {
@@ -2300,6 +2304,14 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       if (!mounted) return;
       final confirmed = await _confirmWriteIptc();
       if (confirmed != true || !mounted) return;
+    } else if (_sport != null) {
+      // Edit IPTC and apply-on-save read the active template: make it this
+      // sport's, not the last sport's.
+      await _prefs?.syncActiveMetadataPresetFromWire(
+        _iptcInlineWire,
+        sport: _sport,
+      );
+      if (!mounted) return;
     }
 
     setState(() => _going = true);
@@ -4631,8 +4643,8 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
         await sp.setString('selected_metadata_preset', json.encode(preset));
       }
     } else if (_iptcSource == _IptcSourceMode.apply) {
-      await prefs.saveIptcWirePreset(wire, preset: preset);
-      await prefs.syncActiveMetadataPresetFromWire(wire);
+      await prefs.saveIptcWirePreset(wire, preset: preset, sport: _sport);
+      await prefs.syncActiveMetadataPresetFromWire(wire, sport: _sport);
     }
     if (!mounted) return;
     setState(() {
@@ -8821,7 +8833,9 @@ class _GoTimeButtonState extends State<_GoTimeButton> {
   Widget build(BuildContext context) {
     final enabled = widget.enabled && !widget.loading;
     final active = widget.enabled;
-    final fg = active ? ffAdapt(Colors.white) : ffAdapt(Colors.white).withValues(alpha: 0.4);
+    final fg = active
+        ? ffAdapt(Colors.white)
+        : ffAdapt(Colors.white).withValues(alpha: 0.4);
     final buttonHeight = widget.height ?? (widget.compact ? 32 : 36);
     final gradient = !active
         ? null

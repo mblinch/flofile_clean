@@ -1,0 +1,48 @@
+      <div class="wrap">
+        <h1>Get FloFile Captions</h1>
+        <p class="lede">
+          FloFile is in beta on Mac. Sign in with Google to download it.
+        </p>
+
+        <p id="download-status" class="download-status" aria-live="polite"></p>
+
+        <div class="download-cards download-cards-single">
+          <article id="download-signed-out" class="card">
+            <h2>Mac</h2>
+            <p>Sign in with the Google account you use for FloFile.</p>
+            <button id="download-sign-in" class="btn btn-primary" type="button">
+              Sign in with Google
+            </button>
+          </article>
+
+          <article id="download-signed-in" class="card" hidden>
+            <h2>Mac</h2>
+            <p>
+              You’re signed in. Download the zip, unzip it, and open
+              <strong>FloFile Beta</strong>.
+            </p>
+            <p id="mac-download-version" class="version-pill" style="margin-bottom: 1rem;">
+              FloFile Beta
+            </p>
+            <a id="mac-download-btn" class="btn btn-primary" href="#" rel="noopener noreferrer">
+              Download for Mac
+            </a>
+            <p style="margin: 1rem 0 0;">
+              <span id="download-user-chip" class="download-user-chip" hidden></span>
+              <button id="download-sign-out" class="btn btn-ghost btn-sm" type="button" hidden>Sign out</button>
+            </p>
+          </article>
+        </div>
+
+        <div class="section-tight">
+          <h2>What you need</h2>
+          <ul class="reqs">
+            <li>A Mac running macOS 11 (Big Sur) or later</li>
+            <li>An internet connection to sign in</li>
+          </ul>
+        </div>
+
+        <div class="note">
+          Need help? Email <a href="mailto:{{SUPPORT_EMAIL}}">{{SUPPORT_EMAIL}}</a>.
+        </div>
+      </div>

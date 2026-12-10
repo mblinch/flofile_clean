@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../caption_style/caption_frame.dart';
+import '../../../caption_style/verb_suggestion_ranker.dart';
 import '../../../caption_style/caption_formula_renderer.dart';
 import '../../../caption_style/caption_session_context.dart';
 import '../../../caption_style/caption_style_catalog.dart';
@@ -36,6 +37,7 @@ import '../../../services/api_manager.dart';
 import '../../../services/flofile_storage_service.dart';
 import '../../../services/burst_detection_sound.dart';
 import '../../../services/card_ingest_service.dart';
+import '../../../services/voice_pick_parser.dart';
 import '../../../services/ftp_complete_sound.dart';
 import '../../../services/ftp_rename_template.dart';
 import '../../../services/ftpclient_service.dart';
@@ -45,6 +47,9 @@ import '../../../services/flo_caption_mark.dart';
 import '../../../services/iptc_template_apply_service.dart';
 import '../../../services/iptc_template_import_service.dart';
 import '../../../services/jersey_ocr_channel.dart';
+import '../../../services/claude_connector_server.dart';
+import '../../../services/claude_verb_picker.dart';
+import '../../../services/verb_classifier_channel.dart';
 import '../../../services/mlb_api_service.dart';
 import '../../../services/mlb_inning_feature_gate.dart';
 import '../../../services/mlb_inning_from_timestamp_service.dart';
@@ -170,6 +175,9 @@ enum PlayerInputSource {
 
   /// Typed as a custom name.
   typed,
+
+  /// Spoken into the mic (voice pick).
+  voice,
 }
 
 /// Actions that also have a keyboard shortcut. Using one with the mouse
@@ -712,6 +720,37 @@ class CaptionV2Controller extends ChangeNotifier {
   String? burstMemoryVerb;
   String? _burstMemoryBurstId;
 
+  /// On-device photo model guesses, by '<sport>|<path>'. Absent = not asked
+  /// yet; an unavailable result means no model is installed for the sport.
+  final Map<String, PhotoVerbResult> _photoVerbsByKey = {};
+  final Set<String> _photoVerbsInFlight = {};
+
+  /// Admin "Suggest" mode (title bar). Off: no model runs and no row shows.
+  bool photoVerbSuggestionsEnabled = false;
+
+  /// Suggestion row is admin-only while the feature is being tested.
+  bool get showPhotoVerbSuggestions =>
+      photoVerbSuggestionsEnabled &&
+      AdminService.isActuallyAdminSync() &&
+      !AdminService.previewAsNonAdmin.value;
+
+  Future<void> setPhotoVerbSuggestionsEnabled(bool enabled) async {
+    if (enabled == photoVerbSuggestionsEnabled) return;
+    photoVerbSuggestionsEnabled = enabled;
+    final path = currentPath;
+    if (enabled && path != null) {
+      _photoVerbsByKey.remove('${sport.trim().toLowerCase()}|$path');
+      _photoVerbsFor(path);
+    }
+    notifyListeners();
+    await _prefs?.savePhotoVerbSuggestions(enabled);
+  }
+
+  /// True once a verb model answered for the current sport.
+  bool get photoVerbModelAvailable =>
+      _photoVerbModelSports.contains(sport.trim().toLowerCase());
+  final Set<String> _photoVerbModelSports = {};
+
   static const double verbFontBasePx = 13.5;
   static const double verbFontStepPx = 0.5;
 
@@ -1197,6 +1236,118 @@ class CaptionV2Controller extends ChangeNotifier {
     }
     jerseySuggestions = _matchJerseyOcrHits(jerseyOcrHits);
     notifyListeners();
+  }
+
+  /// Two jersey colours found across scanned frames, shown in the title bar
+  /// so the user can say which one is home. Null until the reads separate
+  /// cleanly into two kits, or once answered / dismissed.
+  List<ui.Color>? teamColorChoices;
+  bool _teamColorQuestionClosed = false;
+  int _teamColorSampleCount = 0;
+
+  bool get showTeamColorQuestion =>
+      teamColorChoices != null &&
+      !_teamColorQuestionClosed &&
+      !singleTeamMode &&
+      sessionReady &&
+      jerseyOcrEnabled;
+
+  /// The user tapped the colour that [homeTeam] wears.
+  void answerTeamColor(int homeIndex) {
+    final choices = teamColorChoices;
+    if (choices == null || choices.length != 2) return;
+    _teamColorQuestionClosed = true;
+    homeJerseySwatch = choices[homeIndex];
+    setJerseySwatch(isHome: false, color: choices[1 - homeIndex]);
+  }
+
+  void dismissTeamColorQuestion() {
+    _teamColorQuestionClosed = true;
+    notifyListeners();
+  }
+
+  void _resetTeamColors() {
+    homeJerseySwatch = null;
+    awayJerseySwatch = null;
+    teamColorChoices = null;
+    _teamColorQuestionClosed = false;
+    _teamColorSampleCount = 0;
+  }
+
+  /// Splits the fabric colour under every jersey-number read into two kits.
+  /// Asks only when both kits show up on several frames and look clearly
+  /// different, so one team under odd lighting doesn't raise the question.
+  void _refreshTeamColorChoices() {
+    if (_teamColorQuestionClosed || singleTeamMode) return;
+    final samples = <ui.Color>[];
+    final framesBySample = <int>[];
+    var frame = 0;
+    for (final hits in _jerseyOcrByPath.values) {
+      frame++;
+      for (final hit in hits) {
+        if (!hit.onPerson || hit.region == 'helmet') continue;
+        final color = hit.fabricColor;
+        if (color == null) continue;
+        final digits = hit.text.replaceFirst(RegExp(r'^#+'), '').trim();
+        if (!RegExp(r'^\d{1,2}$').hasMatch(digits)) continue;
+        samples.add(color);
+        framesBySample.add(frame);
+      }
+    }
+    if (samples.length < 12 || samples.length == _teamColorSampleCount) return;
+    _teamColorSampleCount = samples.length;
+
+    // Seed with the two samples farthest apart, then refine (2-means).
+    var a = samples.first;
+    for (final c in samples) {
+      if (_jerseyColorDistance(c, samples.first) >
+          _jerseyColorDistance(a, samples.first)) {
+        a = c;
+      }
+    }
+    var b = a;
+    for (final c in samples) {
+      if (_jerseyColorDistance(c, a) > _jerseyColorDistance(b, a)) b = c;
+    }
+    var assign = List<bool>.filled(samples.length, true);
+    for (var iter = 0; iter < 8; iter++) {
+      for (var i = 0; i < samples.length; i++) {
+        assign[i] = _jerseyColorDistance(samples[i], a) <=
+            _jerseyColorDistance(samples[i], b);
+      }
+      ui.Color mean(bool side) {
+        var r = 0.0, g = 0.0, bl = 0.0, n = 0;
+        for (var i = 0; i < samples.length; i++) {
+          if (assign[i] != side) continue;
+          r += samples[i].r;
+          g += samples[i].g;
+          bl += samples[i].b;
+          n++;
+        }
+        if (n == 0) return side ? a : b;
+        return ui.Color.from(alpha: 1, red: r / n, green: g / n, blue: bl / n);
+      }
+
+      a = mean(true);
+      b = mean(false);
+    }
+    final countA = assign.where((x) => x).length;
+    final countB = samples.length - countA;
+    final framesA = <int>{};
+    final framesB = <int>{};
+    for (var i = 0; i < samples.length; i++) {
+      (assign[i] ? framesA : framesB).add(framesBySample[i]);
+    }
+    final minShare = math.min(countA, countB) / samples.length;
+    final ok = _jerseyColorDistance(a, b) >= 0.22 &&
+        minShare >= 0.2 &&
+        framesA.length >= 3 &&
+        framesB.length >= 3;
+    final next =
+        ok ? (_swatchLuma(a) <= _swatchLuma(b) ? [a, b] : [b, a]) : null;
+    final had = teamColorChoices != null;
+    teamColorChoices = next;
+    if (had || next != null) notifyListeners();
   }
 
   static double _swatchLuma(ui.Color color) {
@@ -1756,8 +1907,11 @@ class CaptionV2Controller extends ChangeNotifier {
       firebarAwayResults.length;
 
   /// Player names Firebar put into the caption (Firebar orange while open).
-  List<String> get firebarInsertedHighlights {
-    if (!searchOpen) return const [];
+  List<String> get firebarInsertedHighlights =>
+      searchOpen ? captionPlayerPhrases : const [];
+
+  /// Selected players' names as they appear in the caption (any layout).
+  List<String> get captionPlayerPhrases {
     final caption = displayedCaption;
     if (caption.trim().isEmpty) return const [];
     final found = <String>[];
@@ -1774,8 +1928,11 @@ class CaptionV2Controller extends ChangeNotifier {
   }
 
   /// Verb / action phrases in the caption (amber orange while Firebar is open).
-  List<String> get firebarInsertedVerbHighlights {
-    if (!searchOpen) return const [];
+  List<String> get firebarInsertedVerbHighlights =>
+      searchOpen ? captionVerbPhrases : const [];
+
+  /// The verb / action phrase as it appears in the caption (any layout).
+  List<String> get captionVerbPhrases {
     final caption = displayedCaption;
     if (caption.trim().isEmpty) return const [];
     final found = <String>[];
@@ -2277,61 +2434,570 @@ class CaptionV2Controller extends ChangeNotifier {
     return null;
   }
 
-  /// Suggestions for the Verb Index: same burst, nearby ±15s, then links.
+  /// Suggestions for the Verb Index, blending what the photo looks like
+  /// (on-device model), this burst's verb, verbs on photos a few seconds
+  /// away, and follow-ups (a goal just before → a celebration).
   List<({EffectiveVerb verb, String reason})> verbIndexSuggestions({
     int limit = 3,
   }) {
-    final out = <({EffectiveVerb verb, String reason})>[];
-    void add(String? raw, String reason) {
-      final verb = _verbIndexResolve(raw);
-      if (verb == null) return;
-      if (out.any((row) => row.verb.key == verb.key)) return;
-      if (out.length >= limit) return;
-      out.add((verb: verb, reason: reason));
-    }
-
-    if (burstMemoryVerb != null) {
-      add(burstMemoryVerb, 'used in this burst');
-    }
-
     final path = currentPath;
-    final now = path == null ? null : captureByPath[path];
+    if (path == null) return const [];
+
+    String? keyOf(String? raw) => _verbIndexResolve(raw)?.key;
+
+    final photo = <PhotoGuess>[];
+    final result = _photoVerbsFor(path);
+    for (final g in result?.guesses ?? const <PhotoVerbGuess>[]) {
+      final key = keyOf(g.label);
+      if (key != null) photo.add(PhotoGuess(key, g.confidence));
+    }
+
+    final nearby = <NearbyVerb>[];
+    final now = captureByPath[path];
     if (now != null) {
-      final nearby = <({String key, int dt})>[];
       for (final entry in _clicksByPath.entries) {
         if (entry.key == path) continue;
-        final verb = entry.value.verb?.trim();
-        if (verb == null || verb.isEmpty) continue;
+        final key = keyOf(entry.value.verb?.trim());
         final captured = captureByPath[entry.key];
-        if (captured == null) continue;
+        if (key == null || captured == null) continue;
         final dt = captured.difference(now).inSeconds;
-        if (dt.abs() > 15 || dt == 0) continue;
-        nearby.add((key: verb, dt: dt));
-      }
-      nearby.sort((a, b) => a.dt.abs().compareTo(b.dt.abs()));
-      for (final row in nearby) {
-        final abs = row.dt.abs();
-        final when = row.dt < 0 ? 'before' : 'after';
-        add(row.key, 'used on a photo ${abs}s $when');
+        if (dt == 0 || dt.abs() > VerbSuggestionRanker.followUpWindowSeconds) {
+          continue;
+        }
+        nearby.add(NearbyVerb(key, dt));
       }
     }
 
-    final last = burstMemoryVerb ??
-        (verbIndexHistory.isNotEmpty ? verbIndexHistory.first : null) ??
-        selectedVerb;
-    if (last != null) {
-      final label = _verbIndexResolve(last)?.label ?? last;
-      for (final linked in _verbIndexLinks[label] ?? const <String>[]) {
-        add(linked, 'usually follows $label');
-      }
-    }
-
-    return out;
+    final ranked = VerbSuggestionRanker.rank(
+      burstVerb: keyOf(burstMemoryVerb),
+      nearby: nearby,
+      photo: photo,
+      followUpsOf: (key) {
+        final label = _verbIndexResolve(key)?.label ?? key;
+        return [
+          for (final next in _verbIndexLinks[label] ?? const <String>[])
+            if (keyOf(next) case final k?) k,
+        ];
+      },
+      labelOf: (key) => _verbIndexResolve(key)?.label ?? key,
+      limit: limit,
+    );
+    return [
+      for (final r in ranked)
+        if (_verbIndexResolve(r.verb) case final verb?)
+          (verb: verb, reason: r.reason),
+    ];
   }
 
+  /// Jersey-reader players for Suggest mode's "Write caption": the best read
+  /// first (number and name both read, then highest confidence), then the
+  /// rest in the reader's order. Reads under 50% are dropped after the first,
+  /// and at most 4 players are taken.
+  List<JerseyOcrSuggestion> get suggestedCaptionPlayers {
+    if (jerseySuggestions.isEmpty) return const [];
+    final best = ([...jerseySuggestions]..sort((a, b) {
+          if (a.confirmed != b.confirmed) return a.confirmed ? -1 : 1;
+          return b.confidence.compareTo(a.confidence);
+        }))
+        .first;
+    return [
+      best,
+      ...jerseySuggestions
+          .where((m) => !identical(m, best) && m.confidence >= 0.5),
+    ].take(4).toList();
+  }
+
+  /// Suggest mode: this player was read in the photo (one of the players
+  /// Write caption would pick). Drives the roster tiles' "Detected" tag.
+  bool isPlayerDetected(Player player, {required bool isHome}) {
+    if (!showPhotoVerbSuggestions) return false;
+    return suggestedCaptionPlayers.any(
+      (m) => m.isHome == isHome && _samePlayer(m.player, player),
+    );
+  }
+
+  /// What "Write caption" would fill in. Players are only added when none is
+  /// picked yet, and the verb only when none is picked: choices already made
+  /// are kept. Null when there's nothing to add.
+  ({List<JerseyOcrSuggestion> players, EffectiveVerb? verb})?
+      suggestedCaptionPicks() {
+    if (!showPhotoVerbSuggestions || freeformMode) return null;
+    final players =
+        hasCaptionSubject ? const <JerseyOcrSuggestion>[] : suggestedCaptionPlayers;
+    EffectiveVerb? verb;
+    if (!hasVerbSelection && customVerbPhrase.trim().isEmpty) {
+      final top = verbIndexSuggestions(limit: 1);
+      verb = top.isEmpty ? null : top.first.verb;
+    }
+    if (players.isEmpty && verb == null) return null;
+    // A verb with no subject can't make a caption.
+    if (!hasCaptionSubject && players.isEmpty) return null;
+    return (players: players, verb: verb);
+  }
+
+  /// Suggest mode: select every jersey-reader player and the top suggested
+  /// verb so the caption template writes the caption. Returns the board
+  /// before, for Undo; null when there was nothing to fill.
+  CaptionUndoSnapshot? writeSuggestedCaption() {
+    final picks = suggestedCaptionPicks();
+    if (picks == null) return null;
+    final before = _captureCaptionUndoSnapshot();
+    for (final match in picks.players) {
+      final already = selectedPlayers.any(
+        (row) => row.isHome == match.isHome && _samePlayer(row.player, match.player),
+      );
+      if (already) continue; // selectPlayer toggles: never unpick here.
+      final detail = match.matchKind == JerseyOcrMatchKind.jersey
+          ? 'Jersey #${match.matchedText.trim()}'
+          : 'Name “${match.matchedText.trim()}”';
+      selectPlayer(
+        match.player,
+        isHome: match.isHome,
+        source: PlayerInputSource.textRecognition,
+        recognitionDetail: detail,
+        advanceTab: false,
+      );
+    }
+    final verb = picks.verb;
+    if (verb != null) selectVerb(verb.key);
+    notifyListeners();
+    return before;
+  }
+
+  // ── FloFile connector for the Claude desktop app ─────────────────────────
+  //
+  // Claude (on the user's own plan) calls these tools through flofile-mcp
+  // and the local bridge in [ClaudeConnectorServer]. No API key.
+
+  bool claudeConnectorEnabled = false;
+  bool _claudeConnectorListening = false;
+
+  void _listenForClaudeConnector() {
+    if (_claudeConnectorListening) return;
+    _claudeConnectorListening = true;
+    ClaudeConnectorServer.enabled.addListener(_onClaudeConnectorToggled);
+  }
+
+  /// Also hooks the connector toggle on the first update, so Preferences
+  /// opened from the app menu (no reload on close) still takes effect.
+  @override
+  void notifyListeners() {
+    if (!_claudeConnectorListening) _listenForClaudeConnector();
+    super.notifyListeners();
+  }
+
+  void _onClaudeConnectorToggled() {
+    final on = ClaudeConnectorServer.enabled.value;
+    if (on == claudeConnectorEnabled) return;
+    unawaited(_applyClaudeConnector(on).then((_) => notifyListeners()));
+  }
+  bool get claudeConnectorRunning => ClaudeConnectorServer.instance.running;
+
+  Future<void> setClaudeConnectorEnabled(bool enabled) async {
+    await _applyClaudeConnector(enabled);
+    notifyListeners();
+    await _prefs?.saveClaudeConnector(enabled);
+  }
+
+  Future<void> _applyClaudeConnector(bool enabled) async {
+    claudeConnectorEnabled = enabled;
+    // Admin-only while it is being tested.
+    if (enabled && AdminService.isActuallyAdminSync()) {
+      try {
+        await ClaudeConnectorServer.instance.start(handleConnectorTool);
+      } catch (e) {
+        debugPrint('ClaudeConnector: could not start: $e');
+      }
+    } else {
+      await ClaudeConnectorServer.instance.stop();
+    }
+  }
+
+  List<Map<String, Object?>> _connectorPlayers(List<Player> roster) => [
+        for (final p in roster)
+          {
+            'name': p.fullName,
+            if ((p.jerseyNumber ?? '').trim().isNotEmpty)
+              'number': p.jerseyNumber!.trim(),
+            if ((p.position ?? '').trim().isNotEmpty)
+              'position': p.position!.trim(),
+          },
+      ];
+
+  bool _connectorHasCaption(String path) =>
+      captionedImages.contains(path) ||
+      (fileCaptionByPath[path] ?? '').trim().isNotEmpty;
+
+  String? _connectorTime(String? path) {
+    final t = path == null ? null : captureByPath[path];
+    return t?.toIso8601String().substring(0, 19);
+  }
+
+  Map<String, Object?> _connectorState() {
+    final verbKey = selectedVerb;
+    final path = currentPath;
+    return {
+      'photo': path?.split('/').last,
+      if (_connectorTime(path) != null) 'captured': _connectorTime(path),
+      if (path != null) 'saved': savedImages.contains(path),
+      'index': imagePaths.isEmpty ? 0 : currentIndex + 1,
+      'count': imagePaths.length,
+      'sport': sport,
+      'home_team': homeTeam,
+      'away_team': awayTeam,
+      if (liveTimingTag != null) 'timing': liveTimingTag,
+      'selected_players': [
+        for (final row in selectedPlayers)
+          {
+            'name': row.player.fullName,
+            if ((row.player.jerseyNumber ?? '').trim().isNotEmpty)
+              'number': row.player.jerseyNumber!.trim(),
+            'team': row.isHome ? 'home' : 'away',
+          },
+      ],
+      'selected_verb':
+          verbKey == null ? null : (verbDefinition(verbKey)?.label ?? verbKey),
+      'caption': displayedCaption,
+    };
+  }
+
+  Player? _connectorFindPlayer(Map<String, dynamic> spec, bool isHome) {
+    final roster = isHome ? homeRoster : awayRoster;
+    final number = spec['number']?.toString().trim().replaceAll('#', '');
+    final name = spec['name']?.toString().trim().toLowerCase();
+    if (number != null && number.isNotEmpty) {
+      final hits =
+          roster.where((p) => (p.jerseyNumber ?? '').trim() == number).toList();
+      if (hits.length == 1) return hits.first;
+      if (hits.length > 1 && name != null && name.isNotEmpty) {
+        for (final p in hits) {
+          if (p.fullName.toLowerCase().contains(name)) return p;
+        }
+      }
+      if (hits.isNotEmpty) return hits.first;
+    }
+    if (name != null && name.isNotEmpty) {
+      for (final p in roster) {
+        if (p.fullName.toLowerCase() == name) return p;
+      }
+      for (final p in roster) {
+        if (p.fullName.toLowerCase().contains(name)) return p;
+      }
+    }
+    return null;
+  }
+
+  bool? _connectorIsHome(String? team) {
+    final t = (team ?? '').trim().toLowerCase();
+    if (t == 'home' || (t.isNotEmpty && t == homeTeam.toLowerCase())) {
+      return true;
+    }
+    if (t == 'away' || (t.isNotEmpty && t == awayTeam.toLowerCase())) {
+      return false;
+    }
+    if (t.isNotEmpty && homeTeam.toLowerCase().contains(t)) return true;
+    if (t.isNotEmpty && awayTeam.toLowerCase().contains(t)) return false;
+    return null;
+  }
+
+  /// One connector tool call from Claude.
+  Future<ConnectorToolResult> handleConnectorTool(
+    String tool,
+    Map<String, dynamic> args,
+  ) async {
+    String state() => const JsonEncoder.withIndent('  ').convert(
+          _connectorState(),
+        );
+    switch (tool) {
+      case 'get_current_photo':
+        final path = currentPath;
+        if (path == null) {
+          return const ConnectorToolResult(
+            'No photo is open in FloFile.',
+            isError: true,
+          );
+        }
+        final jpeg = await ClaudeConnectorServer.jpegFor(path);
+        return ConnectorToolResult(state(), jpeg: jpeg);
+      case 'get_state':
+        return ConnectorToolResult(state());
+      case 'list_verbs':
+        final out = <String, List<String>>{};
+        for (final entry in verbDefinitionsByCategory.entries) {
+          if (entry.key == 'Favorites' || entry.key == 'All') continue;
+          out[entry.key] = [for (final v in entry.value) v.label];
+        }
+        if (out.isEmpty) {
+          out['All'] = [
+            for (final v in verbDefinitionsByCategory['All'] ??
+                const <EffectiveVerb>[])
+              v.label,
+          ];
+        }
+        return ConnectorToolResult(
+          const JsonEncoder.withIndent('  ').convert(out),
+        );
+      case 'get_roster':
+        return ConnectorToolResult(const JsonEncoder.withIndent('  ').convert({
+          'home_team': homeTeam,
+          'home': _connectorPlayers(homeRoster),
+          'away_team': awayTeam,
+          'away': _connectorPlayers(awayRoster),
+        }));
+      case 'set_players':
+        final specs = (args['players'] as List?) ?? const [];
+        final notes = <String>[];
+        for (final raw in specs.whereType<Map>()) {
+          final spec = raw.cast<String, dynamic>();
+          final isHome = _connectorIsHome(spec['team']?.toString());
+          Player? player;
+          bool? side = isHome;
+          if (isHome != null) {
+            player = _connectorFindPlayer(spec, isHome);
+          } else {
+            final h = _connectorFindPlayer(spec, true);
+            final a = _connectorFindPlayer(spec, false);
+            if (h != null && a == null) {
+              player = h;
+              side = true;
+            } else if (a != null && h == null) {
+              player = a;
+              side = false;
+            } else if (h != null && a != null) {
+              notes.add('${spec['number'] ?? spec['name']}: on both teams — '
+                  'say which team.');
+              continue;
+            }
+          }
+          if (player == null || side == null) {
+            notes.add('${spec['number'] ?? spec['name']}: not on the roster.');
+            continue;
+          }
+          final already = selectedPlayers.any(
+            (row) => row.isHome == side && _samePlayer(row.player, player!),
+          );
+          if (!already) {
+            selectPlayer(
+              player,
+              isHome: side,
+              source: PlayerInputSource.textRecognition,
+              recognitionDetail: 'Claude',
+              advanceTab: false,
+            );
+          }
+          notes.add('${player.fullName}: selected.');
+        }
+        notifyListeners();
+        return ConnectorToolResult('${notes.join('\n')}\n\n${state()}');
+      case 'clear_players':
+        for (final row in List.of(selectedPlayers)) {
+          selectPlayer(row.player, isHome: row.isHome, advanceTab: false);
+        }
+        notifyListeners();
+        return ConnectorToolResult(state());
+      case 'set_verb':
+        final verb = _verbIndexResolve(args['verb']?.toString());
+        if (verb == null) {
+          return ConnectorToolResult(
+            'No verb "${args['verb']}" for $sport. Use list_verbs.',
+            isError: true,
+          );
+        }
+        if (selectedVerb != verb.key) selectVerb(verb.key);
+        notifyListeners();
+        return ConnectorToolResult(state());
+      case 'list_photos':
+        final unsavedOnly = args['only_unsaved'] == true;
+        final from = ((args['from'] as num?)?.toInt() ?? 1).clamp(1, 1 << 30);
+        final limit = ((args['limit'] as num?)?.toInt() ?? 100).clamp(1, 500);
+        final rows = <Map<String, Object?>>[];
+        for (var i = from - 1; i < imagePaths.length; i++) {
+          final p = imagePaths[i];
+          final saved = savedImages.contains(p);
+          if (unsavedOnly && saved) continue;
+          rows.add({
+            'number': i + 1,
+            'photo': p.split('/').last,
+            if (_connectorTime(p) != null) 'captured': _connectorTime(p),
+            'saved': saved,
+            'has_caption': _connectorHasCaption(p),
+            if (i == currentIndex) 'open': true,
+          });
+          if (rows.length >= limit) break;
+        }
+        return ConnectorToolResult(const JsonEncoder.withIndent('  ').convert({
+          'count': imagePaths.length,
+          'open': imagePaths.isEmpty ? null : currentIndex + 1,
+          'photos': rows,
+        }));
+      case 'save_caption':
+        final allowed = await _prefs?.getClaudeConnectorSave() ?? false;
+        if (!allowed) {
+          return const ConnectorToolResult(
+            'Saving from Claude is off in FloFile (Preferences → Admin → '
+            'Let Claude save). The caption is filled in; the photographer '
+            'saves it in FloFile.',
+            isError: true,
+          );
+        }
+        if (selectedVerb == null || selectedPlayers.isEmpty) {
+          return const ConnectorToolResult(
+            'Not saved: pick at least one player and a verb first.',
+            isError: true,
+          );
+        }
+        final ok = await saveCurrent();
+        return ConnectorToolResult(
+          ok
+              ? 'Saved.\n\n${state()}'
+              : 'Not saved: ${statusMessage ?? 'FloFile could not save'}.',
+          isError: !ok,
+        );
+      case 'go_to_photo':
+        if (imagePaths.isEmpty) {
+          return const ConnectorToolResult('No photos open.', isError: true);
+        }
+        final dir = args['direction']?.toString();
+        final n = (args['number'] as num?)?.toInt();
+        final target = n != null
+            ? n - 1
+            : dir == 'previous'
+                ? currentIndex - 1
+                : currentIndex + 1;
+        if (target < 0 || target >= imagePaths.length) {
+          return ConnectorToolResult(
+            'No photo there (1–${imagePaths.length}).',
+            isError: true,
+          );
+        }
+        goToIndex(target);
+        return ConnectorToolResult(state());
+      default:
+        return ConnectorToolResult('Unknown tool: $tool', isError: true);
+    }
+  }
+
+  // ── Admin test: ask Claude to pick the verb (costs API tokens) ──────────
+
+  final Map<String, ClaudeVerbPick> _claudePicks = {};
+  final Map<String, String> _claudeErrors = {};
+  final Set<String> _claudeInFlight = {};
+
+  /// Tokens / dollars spent on Claude picks since the app opened.
+  int claudeSessionTokens = 0;
+  double claudeSessionCostUsd = 0;
+  int claudeSessionCalls = 0;
+
+  String? get _claudeKey {
+    final path = currentPath;
+    if (path == null) return null;
+    return '${sport.trim().toLowerCase()}|$path';
+  }
+
+  ClaudeVerbPick? get claudePick =>
+      showPhotoVerbSuggestions ? _claudePicks[_claudeKey] : null;
+  String? get claudePickError =>
+      showPhotoVerbSuggestions ? _claudeErrors[_claudeKey] : null;
+  bool get claudePickBusy => _claudeInFlight.contains(_claudeKey);
+
+  /// The verb Claude picked, resolved to this sport's catalog.
+  EffectiveVerb? get claudePickVerb => _verbIndexResolve(claudePick?.verb);
+
+  /// Sends the current photo and this sport's verb labels to Claude.
+  Future<void> askClaudeForVerb() async {
+    if (!showPhotoVerbSuggestions) return;
+    final path = currentPath;
+    final key = _claudeKey;
+    if (path == null || key == null || !_claudeInFlight.add(key)) return;
+    _claudeErrors.remove(key);
+    notifyListeners();
+    final labels = <String>{};
+    for (final entry in verbDefinitionsByCategory.entries) {
+      if (entry.key == 'Favorites') continue;
+      for (final v in entry.value) {
+        labels.add(v.label);
+      }
+    }
+    try {
+      final pick = await ClaudeVerbPicker.pick(
+        photoPath: path,
+        sport: sport.trim().isEmpty ? 'sports' : sport.trim(),
+        verbs: labels.toList()..sort(),
+      );
+      _claudePicks[key] = pick;
+      claudeSessionTokens += pick.totalTokens;
+      claudeSessionCostUsd += pick.costUsd;
+      claudeSessionCalls++;
+    } catch (e) {
+      _claudeErrors[key] = e.toString();
+    } finally {
+      _claudeInFlight.remove(key);
+      notifyListeners();
+    }
+  }
+
+  /// Why Suggest mode has nothing for the current photo, for the empty row.
+  String photoVerbEmptyReason() {
+    final path = currentPath;
+    if (path == null) return 'No photo open';
+    final sportKey = sport.trim().toLowerCase();
+    final key = '$sportKey|$path';
+    if (_photoVerbsInFlight.contains(key)) return 'Checking this photo…';
+    final label = SportVerbCategories.displayLabel(sport);
+    final result = _photoVerbsByKey[key];
+    if (result == null || !result.available) {
+      return 'No suggestion · no $label model yet and no captioned '
+          'frames nearby';
+    }
+    if (result.guesses.isEmpty) {
+      return "No suggestion · the model couldn't read this photo";
+    }
+    final known = result.guesses
+        .where((g) => _verbIndexResolve(g.label) != null)
+        .toList();
+    if (known.isEmpty) {
+      return "No suggestion · the model's verbs aren't in this sport's list";
+    }
+    final best = known.first;
+    return 'No suggestion · not sure what this is (best guess '
+        '${_verbIndexResolve(best.label)!.label}, '
+        '${(best.confidence * 100).round()}%)';
+  }
+
+  /// What usually comes right after a verb, by label.
   static const Map<String, List<String>> _verbIndexLinks = {
-    'Scores': ['Celebrates a Goal'],
+    'Scores': ['Celebrates a Goal', 'Celebrates'],
+    'Scores a Goal': ['Celebrates a Goal'],
+    'Home Run': ['Celebrates'],
+    'Grand Slam': ['Celebrates'],
+    'Dunks': ['Celebrates'],
+    'Saves': ['Celebrates'],
   };
+
+  /// Cached model result for [path], starting the lookup when missing.
+  PhotoVerbResult? _photoVerbsFor(String path) {
+    // Admin-only: nothing cached or new is handed out otherwise.
+    if (!showPhotoVerbSuggestions) return null;
+    final sportKey = sport.trim().toLowerCase();
+    final key = '$sportKey|$path';
+    final cached = _photoVerbsByKey[key];
+    if (cached != null) return cached;
+    if (!VerbClassifierChannel.supported || sportKey.isEmpty) return null;
+    if (!_photoVerbsInFlight.add(key)) return null;
+    unawaited(() async {
+      final result =
+          await VerbClassifierChannel.classify(path: path, sport: sportKey);
+      _photoVerbsInFlight.remove(key);
+      _photoVerbsByKey[key] = result;
+      if (result.available) {
+        _photoVerbModelSports.add(sportKey);
+      } else {
+        _photoVerbModelSports.remove(sportKey);
+      }
+      if (currentPath == path) notifyListeners();
+    }());
+    return null;
+  }
 
   String _playerProvenanceTip(RosterHit row) {
     final side = row.isHome ? 'Home' : 'Away';
@@ -2343,6 +3009,9 @@ class CaptionV2Controller extends ChangeNotifier {
         return detail.isEmpty
             ? 'Text recognition · $teamBit'
             : 'Text recognition · $detail';
+      case PlayerInputSource.voice:
+        final detail = row.recognitionDetail?.trim() ?? '';
+        return detail.isEmpty ? 'Voice · $teamBit' : 'Voice · $detail';
       case PlayerInputSource.typed:
         return 'User input · Typed name';
       case PlayerInputSource.user:
@@ -4822,6 +5491,10 @@ class CaptionV2Controller extends ChangeNotifier {
     serialBylinesEnabled = await prefs.getSerialNumberBylines();
     if (!serialBylinesEnabled) _releaseSerialBylinesGate();
     burstDetectionEnabled = await prefs.getBurstDetectionEnabled();
+    photoVerbSuggestionsEnabled = await prefs.getPhotoVerbSuggestions();
+    _listenForClaudeConnector();
+    ClaudeConnectorServer.enabled.value = await prefs.getClaudeConnector();
+    await _applyClaudeConnector(ClaudeConnectorServer.enabled.value);
     resolutionWarningThreshold = await prefs.getResolutionWarningThreshold();
     await _refreshJerseyOcrEnabled();
     if (currentPath != null) unawaited(_refreshFrameIptc());
@@ -4910,6 +5583,7 @@ class CaptionV2Controller extends ChangeNotifier {
     postGame = false;
     _recentPicks.clear();
     _homeDarkVotes = 0;
+    _resetTeamColors();
     homeWearsDarkOverride = homeWearsDark;
     _homeWearsDarkAnswered = homeWearsDarkAnswered;
     rosterHistoryCanSwitch = false;
@@ -4996,12 +5670,7 @@ class CaptionV2Controller extends ChangeNotifier {
     _setLoadStageFraction(1.0);
     if (generation != sessionGeneration || !sessionLoading) return;
 
-    // 3) Sample home/away jersey colours before OCR so the first matches
-    // already know which bench is which. Don't move progress while open.
-    await _awaitJerseyColorsIfNeeded(generation);
-    if (generation != sessionGeneration || !sessionLoading) return;
-
-    // 4) Text recognition for the frame they'll see first. The rest of the
+    // 3) Text recognition for the frame they'll see first. The rest of the
     // folder keeps scanning after the session opens.
     if (jerseyOcrEnabled) {
       _beginLoadStage(0.92, 0.99);
@@ -5012,37 +5681,6 @@ class CaptionV2Controller extends ChangeNotifier {
       sessionLoadStageEnd = 0.99;
       notifyListeners();
     }
-  }
-
-  /// Shown on the loading screen when text recognition is on. Completes when
-  /// the user picks both jerseys or skips.
-  bool awaitingJerseyColors = false;
-  Completer<void>? _jerseyColorGate;
-
-  Future<void> _awaitJerseyColorsIfNeeded(int generation) async {
-    if (!jerseyOcrEnabled || singleTeamMode || imagePaths.isEmpty) return;
-    if (generation != sessionGeneration || !sessionLoading) return;
-    awaitingJerseyColors = true;
-    _setSessionLoadingLabel('Pick each team’s jersey colour to continue');
-    final gate = Completer<void>();
-    _jerseyColorGate = gate;
-    notifyListeners();
-    await gate.future;
-    if (generation != sessionGeneration) return;
-    awaitingJerseyColors = false;
-    _jerseyColorGate = null;
-  }
-
-  void finishJerseyColorGate() {
-    final gate = _jerseyColorGate;
-    if (gate != null && !gate.isCompleted) gate.complete();
-  }
-
-  /// Move the loading-screen photo without starting an OCR pass.
-  void showColorPickFrame(int index) {
-    if (imagePaths.isEmpty) return;
-    currentIndex = index.clamp(0, imagePaths.length - 1);
-    notifyListeners();
   }
 
   /// Thumbs decoded on the loading screen before the session UI opens.
@@ -5300,6 +5938,7 @@ class CaptionV2Controller extends ChangeNotifier {
     homeStaff = const [];
     awayStaff = const [];
     _clearJerseyOcrState(clearCache: true);
+    _resetTeamColors();
     singleTeamMode = false;
     captionSelectionStarted = false;
     selectedPlayers.clear();
@@ -7060,6 +7699,7 @@ class CaptionV2Controller extends ChangeNotifier {
         replaceExisting: !fillGaps,
         preserveOnLoad: true,
         fillEmptyOnly: fillGaps,
+        keepCaptionedPersonality: true,
         fieldsToClear: (!fillGaps && cleared.isNotEmpty) ? cleared : null,
       );
       if (result.success && !result.skipped) {
@@ -7129,6 +7769,7 @@ class CaptionV2Controller extends ChangeNotifier {
           replaceExisting: !fillGaps,
           preserveOnLoad: true,
           fillEmptyOnly: fillGaps,
+          keepCaptionedPersonality: true,
           fieldsToClear: (!fillGaps && cleared.isNotEmpty) ? cleared : null,
         );
         if (result.success && !result.skipped) {
@@ -7162,6 +7803,7 @@ class CaptionV2Controller extends ChangeNotifier {
         preset,
         imageIndex: index >= 0 ? index : null,
         fieldsToClear: cleared.isNotEmpty ? cleared : null,
+        keepCaptionedPersonality: true,
       );
       if (result.success) await _syncFileSig(imagePath);
       return result.success;
@@ -7185,6 +7827,7 @@ class CaptionV2Controller extends ChangeNotifier {
         preset,
         imageIndex: index >= 0 ? index : null,
         fieldsToClear: cleared.isNotEmpty ? cleared : null,
+        keepCaptionedPersonality: true,
       );
       if (result.success) await _syncFileSig(imagePath);
       return result.success;
@@ -7454,6 +8097,50 @@ class CaptionV2Controller extends ChangeNotifier {
     return cleared.length;
   }
 
+  /// Admin test helper: wipe Caption, Personality and Keywords from every
+  /// photo in the set (on disk) and mark them all Needs caption / unsaved,
+  /// so a set can be captioned again from scratch. FTP sent marks are kept.
+  /// [onProgress] gets (photos done, total) after each photo. Returns how
+  /// many photos were wiped.
+  Future<int> adminWipeAllCaptions({
+    void Function(int done, int total)? onProgress,
+  }) async {
+    final targets = List<String>.of(imagePaths);
+    if (targets.isEmpty) return 0;
+    final cleared = <String>[];
+    for (var i = 0; i < targets.length; i++) {
+      final path = targets[i];
+      try {
+        // An empty list clears IPTC Keywords and the XMP Subject aliases.
+        await IptcTemplateApplyService.applyKeywords(path, '');
+        final ok = await writeIptcPanelValues(
+          path,
+          const {},
+          fieldsToClear: const {'Caption', 'Personality'},
+        );
+        if (ok) {
+          cleared.add(path);
+          captionedImages.remove(path);
+          savedImages.remove(path);
+          _clicksByPath.remove(path);
+          _restoreClicksOnOpen.remove(path);
+        }
+      } catch (_) {}
+      onProgress?.call(i + 1, targets.length);
+    }
+    if (cleared.isNotEmpty) {
+      unawaited(FloCaptionMark.clearSaved(cleared));
+      await _persistSaved();
+    }
+    final current = currentPath;
+    if (current != null && cleared.contains(current)) {
+      clearFrameCaption();
+    } else {
+      notifyListeners();
+    }
+    return cleared.length;
+  }
+
   /// Mark As → Needs Caption: checked means uncaptioned; toggling writes the
   /// FloFile captioned mark without changing Caption / Personality text.
   Future<void> setPathsNeedsCaption(
@@ -7711,6 +8398,159 @@ class CaptionV2Controller extends ChangeNotifier {
     final total = home + away;
     if (total == 0) return 0;
     return (home - away) / total;
+  }
+
+  /// Names and verb labels the speech recognizer should favour (last names
+  /// first; Apple uses at most 100).
+  List<String> get voicePickHints {
+    // Game timing first, so it always fits under the 100-hint limit.
+    final out = <String>{
+      'pregame',
+      'postgame',
+      'overtime',
+      timingUnitNoun,
+      'first $timingUnitNoun',
+      'second $timingUnitNoun',
+      'third $timingUnitNoun',
+    };
+    final rosters = [homeRoster, if (!singleTeamMode) awayRoster];
+    for (final roster in rosters) {
+      for (final p in roster) {
+        final first = p.firstName.trim();
+        final full = p.fullName.trim();
+        final last = first.isNotEmpty && full.startsWith('$first ')
+            ? full.substring(first.length + 1).trim()
+            : full;
+        if (last.isNotEmpty) out.add(last);
+      }
+    }
+    for (final verb in _verbCatalog.byKey.values) {
+      if (verb.label.trim().isNotEmpty) out.add(verb.label.trim());
+    }
+    return out.take(100).toList();
+  }
+
+  /// Read a spoken line ("home 34 Matthews scores") against this game's
+  /// rosters and verbs.
+  VoicePickResult parseVoicePick(String transcript) {
+    return VoicePickParser.parse(
+      transcript,
+      homeRoster: homeRoster,
+      awayRoster: singleTeamMode ? const [] : awayRoster,
+      verbs: [
+        for (final v in _verbCatalog.byKey.values)
+          VoiceVerbOption(
+            key: v.key,
+            phrases: [v.label, v.singularPhrase, v.pluralPhrase, v.ingPhrase],
+          ),
+      ],
+      homeTeam: homeTeam,
+      awayTeam: awayTeam,
+      sport: sport,
+    );
+  }
+
+  /// Switch pre / in / post game or the period, inning, quarter or half.
+  /// Returns a short label for what changed, or null with a note added.
+  String? _applyVoiceTiming(VoiceTiming timing, List<String> notes) {
+    final s = sport.toLowerCase();
+    switch (timing.kind) {
+      case VoiceTimingKind.pre:
+        if (!preGame) setPre(true);
+        return 'Pre-game';
+      case VoiceTimingKind.post:
+        if (!postGame) setPost(true);
+        return 'Post-game';
+      case VoiceTimingKind.game:
+        activateInning();
+        return 'Game';
+      case VoiceTimingKind.overtime:
+        final n = s == 'baseball'
+            ? math.max(inning, timingRegulationCount) + 1
+            : timingRegulationCount + 1;
+        setInning(n.clamp(1, timingMaxInning));
+        return inningLabel;
+      case VoiceTimingKind.half:
+        final n = timing.number ?? 1;
+        if (n < 1 || n > 2) {
+          notes.add('No ${timing.heard} in this sport');
+          return null;
+        }
+        if (supportsTimingHalves) {
+          setTimingHalf('${n}H');
+          return '${n}H';
+        }
+        if (s == 'soccer') {
+          setInning(n);
+          return inningLabel;
+        }
+        notes.add('This sport has no halves');
+        return null;
+      case VoiceTimingKind.period:
+        final n = timing.number ?? 1;
+        if (n < 1 || n > timingMaxInning) {
+          notes.add('No ${timing.heard} in this game');
+          return null;
+        }
+        if (supportsTimingHalves && !timingByQuarter) {
+          setTimingByQuarter(true);
+        }
+        setInning(n);
+        return inningLabel;
+    }
+  }
+
+  /// Select what was heard. Players already selected stay selected (never
+  /// toggled off); the verb replaces the current one.
+  VoicePickResult applyVoicePick(String transcript) {
+    final result = parseVoicePick(transcript);
+    final notes = [...result.notes];
+    final timing = result.timing;
+    // Timing first: switching to pre / post game can drop a verb that
+    // doesn't fit, and the spoken verb should win.
+    final timingLabel =
+        timing == null ? null : _applyVoiceTiming(timing, notes);
+    for (final pick in result.players) {
+      if (isPlayerSelected(pick.player, isHome: pick.isHome)) continue;
+      selectPlayer(
+        pick.player,
+        isHome: pick.isHome,
+        source: PlayerInputSource.voice,
+        recognitionDetail: 'Heard ${pick.heard} in “${transcript.trim()}”',
+        advanceTab: false,
+      );
+    }
+    final verb = result.verbKey;
+    if (verb != null && selectedVerb != verb) {
+      selectVerb(verb);
+    }
+    final bits = <String>[
+      if (timingLabel != null) timingLabel,
+      for (final p in result.players)
+        '${p.player.jerseyNumber ?? ''} ${p.player.fullName}'.trim(),
+      if (verb != null) verbDefinition(verb)?.label ?? verb,
+    ];
+    final heard = transcript.trim();
+    if (heard.isEmpty) {
+      statusMessage = 'Voice: nothing heard';
+    } else if (bits.isEmpty) {
+      statusMessage = 'Voice: “$heard” — no match'
+          '${notes.isEmpty ? '' : ' (${notes.join('; ')})'}';
+    } else {
+      statusMessage = 'Voice: ${bits.join(' · ')}'
+          '${notes.isEmpty ? '' : ' (${notes.join('; ')})'}';
+    }
+    notifyListeners();
+    return VoicePickResult(
+      transcript: result.transcript,
+      players: result.players,
+      verbKey: result.verbKey,
+      verbHeard: result.verbHeard,
+      timing: timingLabel == null ? null : timing,
+      notes: notes,
+      unusedWords: result.unusedWords,
+      ambiguousNumbers: result.ambiguousNumbers,
+    );
   }
 
   /// Select from an OCR / text-recognition suggestion.
@@ -9319,6 +10159,27 @@ class CaptionV2Controller extends ChangeNotifier {
     return '$label can\'t be used $when$fits. Change the game timing first.';
   }
 
+  /// The game timing changed by hand: a picked verb that can't be used at
+  /// the new timing is taken off ("hits a double before the game").
+  void _dropVerbOffTiming() {
+    final verb = selectedVerb;
+    if (verb == null || verbFitsTiming(verb)) return;
+    final label =
+        (verbDefinition(verb) ?? _verbIndexResolve(verb))?.label ?? verb;
+    final when = switch (gamePhase) {
+      GamePhase.pre => 'before the game',
+      GamePhase.live => 'during play',
+      GamePhase.post => 'after the game',
+    };
+    selectedVerb = null;
+    celebrationType = null;
+    verbModifierSelections.clear();
+    rbi = 0;
+    selectedBase = null;
+    _syncKeywords();
+    statusMessage = '$label removed: it can\'t be used $when. Pick a verb.';
+  }
+
   void selectVerb(String verb) {
     if (consumePinModeVerb(verb)) return;
     if (!verbFitsTiming(verb)) {
@@ -9898,9 +10759,7 @@ class CaptionV2Controller extends ChangeNotifier {
     notifyListeners();
     final label = verbDefinition(verb)?.label ?? verb;
     showTopToastMessage(
-      added
-          ? 'Added “$label” to Favorites'
-          : 'Removed “$label” from Favorites',
+      added ? 'Added “$label” to Favorites' : 'Removed “$label” from Favorites',
     );
   }
 
@@ -10480,6 +11339,7 @@ class CaptionV2Controller extends ChangeNotifier {
       postGame = false;
       mlbTimestampMatchedPath = null;
     }
+    _dropVerbOffTiming();
     notifyListeners();
   }
 
@@ -10539,6 +11399,7 @@ class CaptionV2Controller extends ChangeNotifier {
     preGame = false;
     postGame = false;
     mlbTimestampMatchedPath = null;
+    _dropVerbOffTiming();
     notifyListeners();
   }
 
@@ -10560,6 +11421,7 @@ class CaptionV2Controller extends ChangeNotifier {
     preGame = false;
     postGame = false;
     mlbTimestampMatchedPath = null;
+    _dropVerbOffTiming();
     notifyListeners();
   }
 
@@ -10621,6 +11483,7 @@ class CaptionV2Controller extends ChangeNotifier {
       timingHalf = null;
     }
     mlbTimestampMatchedPath = null;
+    _dropVerbOffTiming();
     notifyListeners();
   }
 
@@ -10633,6 +11496,7 @@ class CaptionV2Controller extends ChangeNotifier {
       timingHalf = null;
     }
     mlbTimestampMatchedPath = null;
+    _dropVerbOffTiming();
     notifyListeners();
   }
 
@@ -10642,6 +11506,7 @@ class CaptionV2Controller extends ChangeNotifier {
     preGame = false;
     postGame = false;
     mlbTimestampMatchedPath = null;
+    _dropVerbOffTiming();
     notifyListeners();
   }
 
@@ -12875,6 +13740,16 @@ class CaptionV2Controller extends ChangeNotifier {
     if (!_applyCachedFrameOcr()) {
       _scheduleJerseyOcr();
     }
+    final opened = currentPath;
+    if (opened != null) {
+      // "No model" is re-checked on each visit, so a model dropped in
+      // mid-session shows up on the next photo.
+      final key = '${sport.trim().toLowerCase()}|$opened';
+      if (_photoVerbsByKey[key]?.available == false) {
+        _photoVerbsByKey.remove(key);
+      }
+      _photoVerbsFor(opened);
+    }
   }
 
   /// Stable id for the coherent burst containing [path], or null when the
@@ -13306,6 +14181,7 @@ class CaptionV2Controller extends ChangeNotifier {
       final path = key.split('|full|').first;
       final pipe = path.lastIndexOf('|');
       if (pipe > 0) _jerseyOcrByPath[path.substring(0, pipe)] = hits;
+      _refreshTeamColorChoices();
     }
     while (_jerseyOcrCache.length > _jerseyOcrCacheMax) {
       _jerseyOcrCache.remove(_jerseyOcrCache.keys.first);
@@ -13561,6 +14437,10 @@ class CaptionV2Controller extends ChangeNotifier {
     final nameHitPlayers = <String>{};
     final jerseyHitsByPlayer = <String, List<JerseyOcrHit>>{};
     final nameHitsByPlayer = <String, List<JerseyOcrHit>>{};
+    // Ordering score per player. Unlike the shown confidence it is not
+    // clamped to 1, so jersey colour and number size still separate two
+    // reads Vision was equally sure of.
+    final rankByPlayerKey = <String, double>{};
 
     double hitSpatialBoost(JerseyOcrHit hit) {
       final cx = hit.x + hit.width * 0.5;
@@ -13583,6 +14463,23 @@ class CaptionV2Controller extends ChangeNotifier {
 
     final homeDark = homeWearsDark;
     final sideLean = _recentSideLean();
+
+    // The biggest number in the frame is usually the subject. Everything
+    // else is ordered, and the tiniest reads dropped, relative to it.
+    var biggestNumberArea = 0.0;
+    for (final hit in hits) {
+      if (hit.region == 'loupe') continue;
+      final digits = hit.text.replaceFirst(RegExp(r'^#+'), '').trim();
+      if (!RegExp(r'^[1-9]\d?$').hasMatch(digits)) continue;
+      final area = hit.width * hit.height;
+      if (area > biggestNumberArea) biggestNumberArea = area;
+    }
+    double sizeRank(JerseyOcrHit hit) {
+      if (biggestNumberArea <= 0 || hit.region == 'loupe') return 0;
+      final share =
+          (hit.width * hit.height / biggestNumberArea).clamp(0.0, 1.0);
+      return 0.30 * math.sqrt(share);
+    }
 
     /// Eyedropper colours first, then dark/light. Two navy kits still separate
     /// when the user has sampled both.
@@ -13621,7 +14518,7 @@ class CaptionV2Controller extends ChangeNotifier {
       }
       final existing = bestByPlayerKey[playerKey];
       // Prefer jersey matches, then tighter name scores, then confidence.
-      final rank = kind == JerseyOcrMatchKind.jersey ? 0 : (10 + nameScore);
+      final kindRank = kind == JerseyOcrMatchKind.jersey ? 0 : (10 + nameScore);
       final existingRank = existing == null
           ? 999
           : (existing.matchKind == JerseyOcrMatchKind.jersey
@@ -13631,20 +14528,29 @@ class CaptionV2Controller extends ChangeNotifier {
                     existing.player,
                     _normalizeFirebarText(existing.matchedText),
                   ));
-      final conf = (hit.confidence +
-              confidenceBoost +
-              hitSpatialBoost(hit) +
-              toneBoost(hit, isHome: isHome) +
-              _recentPickBoost(playerKey) +
-              // Sticky bench: small nudge toward the side being worked.
-              (isHome ? sideLean : -sideLean) * 0.05)
-          .clamp(0.0, 1.0);
-      if (existing != null && existingRank < rank) return;
+      final tone = toneBoost(hit, isHome: isHome);
+      final rawScore = hit.confidence +
+          confidenceBoost +
+          hitSpatialBoost(hit) +
+          tone +
+          _recentPickBoost(playerKey) +
+          // Sticky bench: small nudge toward the side being worked.
+          (isHome ? sideLean : -sideLean) * 0.05;
+      final conf = rawScore.clamp(0.0, 1.0);
+      final digits = hit.text.replaceFirst(RegExp(r'^#+'), '').trim();
+      // Colour counts double for ordering, and a lone digit is more often a
+      // piece of a number than a whole one.
+      final rank = rawScore +
+          tone +
+          (kind == JerseyOcrMatchKind.jersey ? sizeRank(hit) : 0) +
+          (kind == JerseyOcrMatchKind.jersey && digits.length == 1 ? -0.15 : 0);
+      if (existing != null && existingRank < kindRank) return;
       if (existing != null &&
-          existingRank == rank &&
-          existing.confidence >= conf) {
+          existingRank == kindRank &&
+          (rankByPlayerKey[playerKey] ?? 0) >= rank) {
         return;
       }
+      rankByPlayerKey[playerKey] = rank;
       bestByPlayerKey[playerKey] = JerseyOcrSuggestion(
         player: player,
         isHome: isHome,
@@ -13685,7 +14591,8 @@ class CaptionV2Controller extends ChangeNotifier {
         if (digits.isNotEmpty) yield digits;
       }
       // "21O'Neill" style prefix digits.
-      final leading = RegExp(r'^(\d{1,2})([A-Za-z].+)$').firstMatch(cleaned);
+      // The name part must be a real word: "5O:" on a board is not #5.
+      final leading = RegExp(r'^(\d{1,2})([A-Za-z]{3}.*)$').firstMatch(cleaned);
       if (leading != null) {
         yield leading.group(1)!;
         final name = leading.group(2)?.trim() ?? '';
@@ -13737,9 +14644,13 @@ class CaptionV2Controller extends ChangeNotifier {
         final focused = hit.region == 'loupe';
         final aspect = hit.height > 0.0001 ? hit.width / hit.height : 1.0;
         final compactNumber = focused || hit.height <= 0.004 || aspect <= 2.6;
+        // "05" / "03" is a clock or a board, never a sweater.
+        final zeroPadded = RegExp(r'^0[1-9]$').hasMatch(bare);
         final isJerseyToken = compactNumber &&
+            !zeroPadded &&
             jerseyKey != null &&
             RegExp(r'^\d{1,2}$').hasMatch(jerseyKey);
+        final loneDigit = isJerseyToken && jerseyKey.length == 1;
 
         void scanRoster(List<Player> roster, {required bool isHome}) {
           for (final player in roster) {
@@ -13749,6 +14660,20 @@ class CaptionV2Controller extends ChangeNotifier {
               if (focused && hit.confidence < 0.42) continue;
               final playerJersey = _normalizeJerseyKey(player.jerseyNumber);
               if (playerJersey != null && playerJersey == jerseyKey) {
+                // A lone digit is usually a piece of a bigger number ("8" of
+                // "88"). Whole-frame reads only count when Vision is sure
+                // and the jersey colour does not point at the other bench.
+                // Specks next to a real number are the scoreboard, the bench
+                // or the crowd.
+                if (!focused &&
+                    hit.width * hit.height < 0.0001 &&
+                    hit.width * hit.height * 10 < biggestNumberArea) {
+                  continue;
+                }
+                if (loneDigit && !focused) {
+                  if (hit.confidence < 0.5) continue;
+                  if (toneBoost(hit, isHome: isHome) < 0) continue;
+                }
                 consider(
                   player: player,
                   isHome: isHome,
@@ -13886,8 +14811,9 @@ class CaptionV2Controller extends ChangeNotifier {
         if (aBoth != bBoth) return aBoth ? -1 : 1;
         final byKind = a.matchKind.index.compareTo(b.matchKind.index);
         if (byKind != 0) return byKind;
-        final byConf = b.confidence.compareTo(a.confidence);
-        if (byConf != 0) return byConf;
+        final byRank = (rankByPlayerKey[playerKeyOf(b)] ?? b.confidence)
+            .compareTo(rankByPlayerKey[playerKeyOf(a)] ?? a.confidence);
+        if (byRank != 0) return byRank;
         final byJersey = (int.tryParse(a.jersey) ?? 999)
             .compareTo(int.tryParse(b.jersey) ?? 999);
         if (byJersey != 0) return byJersey;
@@ -14144,6 +15070,7 @@ class CaptionV2Controller extends ChangeNotifier {
       preset,
       imageIndex: imagePaths.indexOf(path),
       fieldsToClear: cleared.isEmpty ? null : cleared,
+      keepCaptionedPersonality: true,
     );
     if (!result.success) return false;
     await _syncFileSig(path);
@@ -14187,6 +15114,7 @@ class CaptionV2Controller extends ChangeNotifier {
           replaceExisting: !fillGaps,
           preserveOnLoad: true,
           fillEmptyOnly: fillGaps,
+          keepCaptionedPersonality: true,
           fieldsToClear: (!fillGaps && cleared.isNotEmpty) ? cleared : null,
         );
         if (result.success && !result.skipped) {
@@ -15343,6 +16271,13 @@ class CaptionV2Controller extends ChangeNotifier {
             (values['IPTC:Caption-Abstract'] ?? displayedCaption).trim();
         final hash =
             written.isEmpty ? '' : CaptionFileClassifiers.sha1Exact(written);
+        // Game Story and search read this cache for photos that are not open,
+        // so it has to match what was just written.
+        if (shouldWriteCaption) {
+          for (final pth in succeeded) {
+            fileCaptionByPath[pth] = written;
+          }
+        }
         final mode = freeformMode
             ? FloCaptionMark.modeFreeform
             : FloCaptionMark.modeVerb;
@@ -17273,6 +18208,7 @@ class CaptionV2Controller extends ChangeNotifier {
 
   @override
   void dispose() {
+    ClaudeConnectorServer.enabled.removeListener(_onClaudeConnectorToggled);
     _folderWatchGeneration++;
     _stopFolderWatch();
     _sessionLoadNotifyTimer?.cancel();

@@ -90,6 +90,14 @@ class JerseyOcrPlugin: NSObject, FlutterPlugin {
       result(nil)
       return
     }
+    #if DEBUG
+    // Developer detection test only: never cancels, or is cancelled by, the
+    // app's own scans, and reports image-load time apart from detection time.
+    if call.method == "recognizeTimed" || call.method == "writeThumbnail" {
+      handleDetectionTest(call, result: result)
+      return
+    }
+    #endif
     if call.method == "faceEmbed" {
       handleFaceEmbed(call, result: result)
       return
@@ -108,6 +116,7 @@ class JerseyOcrPlugin: NSObject, FlutterPlugin {
     // Optional Vision ROI, normalized, origin bottom-left: {x,y,width,height}
     let roi = args["regionOfInterest"] as? [String: Any]
     let sport = ((args["sport"] as? String) ?? "").lowercased()
+    let engine = (args["engine"] as? String) ?? Self.defaultEngine
     let isLoupe = roi != nil
     let isPrescan = !isLoupe && ((args["prescan"] as? Bool) ?? false)
     let ticket = bumpGeneration(loupe: isLoupe, prescan: isPrescan)
@@ -124,12 +133,217 @@ class JerseyOcrPlugin: NSObject, FlutterPlugin {
         customWords: customWords,
         regionOfInterest: roi,
         sport: sport,
+        engine: engine,
         shouldContinue: { self.isCurrent(ticket) }
       )
       DispatchQueue.main.async {
         result(self.isCurrent(ticket) ? hits : [])
       }
     }
+  }
+
+  #if DEBUG
+  private let detectionTestQueue = DispatchQueue(
+    label: "caption_writer.jersey_ocr.detection_test",
+    qos: .userInitiated
+  )
+
+  private func handleDetectionTest(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard let args = call.arguments as? [String: Any],
+          let path = args["path"] as? String else {
+      result(FlutterError(code: "bad_args", message: "Expected path", details: nil))
+      return
+    }
+    let maxPx = (args["maxPixelDimension"] as? NSNumber)?.intValue ?? 2800
+    if call.method == "writeThumbnail" {
+      guard let out = args["out"] as? String else {
+        result(FlutterError(code: "bad_args", message: "Expected out", details: nil))
+        return
+      }
+      detectionTestQueue.async {
+        let ok = Self.writeThumbnail(path: path, out: out, maxPixelDimension: maxPx)
+        DispatchQueue.main.async { result(ok) }
+      }
+      return
+    }
+    let customWords = (args["customWords"] as? [String]) ?? []
+    let sport = ((args["sport"] as? String) ?? "").lowercased()
+    let engine = (args["engine"] as? String) ?? Self.defaultEngine
+    detectionTestQueue.async {
+      let timing = OcrTiming()
+      let started = CFAbsoluteTimeGetCurrent()
+      // Same full-frame call the app makes; only the cancellation ticket differs.
+      let hits = Self.recognizeText(
+        path: path,
+        maxPixelDimension: maxPx,
+        customWords: customWords,
+        regionOfInterest: nil,
+        sport: sport,
+        engine: engine,
+        timing: timing
+      )
+      let totalMs = (CFAbsoluteTimeGetCurrent() - started) * 1000
+      let payload: [String: Any] = [
+        "hits": hits,
+        "loaded": timing.loaded,
+        "loadMs": timing.loadMs,
+        "detectMs": max(0, totalMs - timing.loadMs),
+      ]
+      DispatchQueue.main.async { result(payload) }
+    }
+  }
+
+  /// Oriented JPEG preview for the detection report. Reads [path], writes [out].
+  private static func writeThumbnail(path: String, out: String, maxPixelDimension: Int) -> Bool {
+    let cap = CGFloat(max(128, min(maxPixelDimension, 4096)))
+    guard let image = loadOrientedImage(path: path, maxPixelDimension: cap) else {
+      return false
+    }
+    let rep = NSBitmapImageRep(cgImage: image)
+    guard let data = rep.representation(
+      using: .jpeg,
+      properties: [.compressionFactor: 0.8]
+    ) else { return false }
+    do {
+      try data.write(to: URL(fileURLWithPath: out), options: .atomic)
+      return true
+    } catch {
+      return false
+    }
+  }
+  #endif
+
+  // ---------------------------------------------------------------------------
+  // Tiled reader (default full-frame engine)
+  // ---------------------------------------------------------------------------
+
+  /// `tiles`: one whole-frame pass plus an overlapping grid read from the
+  /// photo's own pixels. `legacy`: the earlier person / pose multi-pass
+  /// reader, kept so the detection test can compare the two.
+  static let defaultEngine = "tiles"
+  static let legacyEngine = "legacy"
+
+  /// Tiles per side. Each tile spans half the frame and overlaps its
+  /// neighbours by half, so a number cut by one tile edge is whole in the next.
+  private static let tileGrid = 3
+  /// Long edge each tile is scaled to before Vision reads it.
+  private static let tileLongEdge: CGFloat = 2000
+  /// Largest long edge decoded for tiles (a 50 MP frame is 8640).
+  private static let tileSourceMaxEdge: CGFloat = 9000
+  /// Reads under this Vision confidence are dropped.
+  private static let tileMinConfidence = 0.30
+
+  /// Whole frame once at [full]'s size, then [tileGrid]² tiles cut from
+  /// [native]. Small numbers on distant players only resolve in the tiles;
+  /// big close-up numbers only fit in the whole-frame pass.
+  private static func readTiled(
+    full: CGImage,
+    native: CGImage,
+    shouldContinue: () -> Bool
+  ) -> [[String: Any]] {
+    var merged = runPass(
+      cgImage: full,
+      customWords: [],
+      roi: nil,
+      boxMapRoi: nil,
+      minTextHeight: 0.012,
+      confidenceBoost: 0,
+      minConfidence: tileMinConfidence,
+      useLanguageCorrection: false,
+      emitExtraCandidates: false
+    )
+
+    let n = tileGrid
+    let step = 1.0 / CGFloat(n + 1)
+    let size = step * 2
+    let nativeW = CGFloat(native.width)
+    let nativeH = CGFloat(native.height)
+    for iy in 0..<n {
+      for ix in 0..<n {
+        guard shouldContinue() else { return [] }
+        let roi = CGRect(x: CGFloat(ix) * step, y: CGFloat(iy) * step, width: size, height: size)
+        // Vision: origin bottom-left → CGImage: origin top-left.
+        let px = CGRect(
+          x: roi.minX * nativeW,
+          y: (1.0 - roi.minY - roi.height) * nativeH,
+          width: roi.width * nativeW,
+          height: roi.height * nativeH
+        ).integral.intersection(CGRect(x: 0, y: 0, width: nativeW, height: nativeH))
+        guard px.width >= 16, px.height >= 16,
+              let cut = native.cropping(to: px) else { continue }
+        let long = CGFloat(max(cut.width, cut.height))
+        let scale = tileLongEdge / long
+        let tile = abs(scale - 1) < 0.02
+          ? cut
+          : (resize(
+              cut,
+              width: max(1, Int((CGFloat(cut.width) * scale).rounded())),
+              height: max(1, Int((CGFloat(cut.height) * scale).rounded()))
+            ) ?? cut)
+        let hits = runPass(
+          cgImage: tile,
+          customWords: [],
+          roi: nil,
+          boxMapRoi: roi,
+          minTextHeight: 0.02,
+          confidenceBoost: 0,
+          minConfidence: tileMinConfidence,
+          useLanguageCorrection: false,
+          emitExtraCandidates: false
+        )
+        // Text touching an inner tile edge is probably cut in half ("8" of
+        // "88"); the neighbouring tile has it whole.
+        let margin = size * 0.012
+        for hit in hits {
+          let box = hit["boundingBox"] as? [String: Double] ?? [:]
+          let x0 = CGFloat(box["x"] ?? 0), y0 = CGFloat(box["y"] ?? 0)
+          let x1 = x0 + CGFloat(box["width"] ?? 0), y1 = y0 + CGFloat(box["height"] ?? 0)
+          let cutLeft = ix > 0 && x0 - roi.minX < margin
+          let cutRight = ix < n - 1 && roi.maxX - x1 < margin
+          let cutBottom = iy > 0 && y0 - roi.minY < margin
+          let cutTop = iy < n - 1 && roi.maxY - y1 < margin
+          if cutLeft || cutRight || cutBottom || cutTop { continue }
+          merged.append(hit)
+        }
+      }
+    }
+
+    // Fabric colour around each number, for telling home from away.
+    // One sample per spot: candidates and variants of a read share its box.
+    var toneBySpot: [String: FabricSample] = [:]
+    return merged.map { hit in
+      guard isJerseyDigits(hit["text"] as? String ?? "") else { return hit }
+      let box = hit["boundingBox"] as? [String: Double] ?? [:]
+      let w = CGFloat(box["width"] ?? 0), h = CGFloat(box["height"] ?? 0)
+      let cx = CGFloat(box["x"] ?? 0) + w / 2, cy = CGFloat(box["y"] ?? 0) + h / 2
+      let spot = "\(Int(cx * 200))|\(Int(cy * 200))|\(Int(w * 200))|\(Int(h * 200))"
+      let tone: FabricSample
+      if let known = toneBySpot[spot] {
+        tone = known
+      } else {
+        // A thin margin round the number: on a back or sleeve that is
+        // jersey, where a wide one takes in ice, boards and other players.
+        let rw = max(w * 1.4, 0.012), rh = max(h * 1.4, 0.012)
+        let around = CGRect(x: cx - rw / 2, y: cy - rh / 2, width: rw, height: rh)
+          .intersection(unitRect)
+        tone = sampleTone(full, rect: around)
+        toneBySpot[spot] = tone
+      }
+      var copy = hit
+      copy["jerseyTone"] = tone.label
+      if tone.sampled {
+        copy["jerseyRed"] = tone.red
+        copy["jerseyGreen"] = tone.green
+        copy["jerseyBlue"] = tone.blue
+      }
+      return copy
+    }
+  }
+
+  /// Image-load time for one [recognizeText] call (detection test only).
+  final class OcrTiming {
+    var loadMs: Double = 0
+    var loaded = false
   }
 
   /// Returns `[{ text, confidence, boundingBox: {x,y,width,height} }]`.
@@ -139,13 +353,33 @@ class JerseyOcrPlugin: NSObject, FlutterPlugin {
     customWords: [String],
     regionOfInterest: [String: Any]?,
     sport: String = "",
+    engine: String = defaultEngine,
+    timing: OcrTiming? = nil,
     shouldContinue: () -> Bool = { true }
   ) -> [[String: Any]] {
     guard shouldContinue() else { return [] }
     let cap = CGFloat(max(256, min(maxPixelDimension, 4096)))
-    guard let fullImage = loadOrientedImage(path: path, maxPixelDimension: cap) else {
+    let tiled = regionOfInterest == nil && engine != legacyEngine
+    let loadStarted = CFAbsoluteTimeGetCurrent()
+    // The tiled reader works from the photo's own pixels, not a downsample.
+    guard let loaded = loadOrientedImage(
+      path: path,
+      maxPixelDimension: tiled ? max(cap, tileSourceMaxEdge) : cap
+    ) else {
       return []
     }
+    var fullImage = loaded
+    let loadedLong = CGFloat(max(loaded.width, loaded.height))
+    if tiled, loadedLong > cap {
+      let scale = cap / loadedLong
+      fullImage = resize(
+        loaded,
+        width: max(1, Int((CGFloat(loaded.width) * scale).rounded())),
+        height: max(1, Int((CGFloat(loaded.height) * scale).rounded()))
+      ) ?? loaded
+    }
+    timing?.loadMs = (CFAbsoluteTimeGetCurrent() - loadStarted) * 1000
+    timing?.loaded = true
 
     var merged: [[String: Any]] = []
     let names = nameLexicon(from: customWords)
@@ -274,6 +508,9 @@ class JerseyOcrPlugin: NSObject, FlutterPlugin {
           emitExtraCandidates: true
         ))
       }
+    } else if tiled {
+      merged = readTiled(full: fullImage, native: loaded, shouldContinue: shouldContinue)
+      guard shouldContinue() else { return [] }
     } else {
       let people = detectPeople(fullImage, includeHelmet: preferHelmet)
       if !people.isEmpty {

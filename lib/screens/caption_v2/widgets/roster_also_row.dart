@@ -112,13 +112,30 @@ class RosterAlsoRow extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
       child: SizedBox(
         height: height,
-        child: Row(
-          children: [
-            for (var i = 0; i < chips.length; i++) ...[
-              if (i > 0) const SizedBox(width: _gap),
-              Expanded(child: chips[i]),
-            ],
-          ],
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            // Equal shares while every chip stays readable; with coaches on
+            // a narrow column, scroll sideways instead of crushing the names.
+            const minChip = 84.0;
+            final share = (constraints.maxWidth - _gap * (chips.length - 1)) /
+                chips.length;
+            if (share >= minChip) {
+              return Row(
+                children: [
+                  for (var i = 0; i < chips.length; i++) ...[
+                    if (i > 0) const SizedBox(width: _gap),
+                    Expanded(child: chips[i]),
+                  ],
+                ],
+              );
+            }
+            return ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: chips.length,
+              separatorBuilder: (_, __) => const SizedBox(width: _gap),
+              itemBuilder: (_, i) => SizedBox(width: minChip, child: chips[i]),
+            );
+          },
         ),
       ),
     );

@@ -3995,16 +3995,16 @@ class _DirectoryColumn extends StatelessWidget {
                     ),
                   const SizedBox(width: 6),
                   if (!verbs)
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      fontFamily: FfTokens.fontFamily,
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 1.1,
-                      color: Color(0xFFE8EEF4),
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontFamily: FfTokens.fontFamily,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1.1,
+                        color: Color(0xFFE8EEF4),
+                      ),
                     ),
-                  ),
                   const SizedBox(width: 6),
                   Text(
                     '$count',
@@ -4456,7 +4456,12 @@ class FirebarVerbList extends StatefulWidget {
     required this.onPick,
     this.onHide,
     this.showHeader = true,
+    this.accent,
   });
+
+  /// Colour of the picked verb and its flare (Firebar orange by default;
+  /// the Voice Bar uses its violet).
+  final Color? accent;
 
   /// Off when a host (the pop-up) shows the A–Z / Categories switch itself.
   final bool showHeader;
@@ -4525,6 +4530,7 @@ class _FirebarVerbListState extends State<FirebarVerbList> {
 
     Widget chip(EffectiveVerb v, {double font = 12.5}) => _VerbStripChip(
           label: v.label,
+          accent: widget.accent,
           selected: c.selectedVerb == v.key,
           used: used.contains(v.key),
           fontSize: font,
@@ -4915,7 +4921,11 @@ class _VerbStripChip extends StatefulWidget {
     required this.onTap,
     this.onHover,
     this.fontSize = 12.5,
+    this.accent,
   });
+
+  /// Lit colour; Firebar orange when null.
+  final Color? accent;
 
   final String label;
   final bool selected;
@@ -4928,12 +4938,59 @@ class _VerbStripChip extends StatefulWidget {
   State<_VerbStripChip> createState() => _VerbStripChipState();
 }
 
-class _VerbStripChipState extends State<_VerbStripChip> {
+class _VerbStripChipState extends State<_VerbStripChip>
+    with SingleTickerProviderStateMixin {
   bool _hover = false;
+
+  /// Runs once when this verb gets picked (by voice, click or key): the
+  /// chip flares up, then settles into its lit state.
+  late final AnimationController _flash = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  );
+
+  @override
+  void didUpdateWidget(covariant _VerbStripChip old) {
+    super.didUpdateWidget(old);
+    if (widget.selected && !old.selected) {
+      _flash.forward(from: 0);
+      // Bring it into view if the list is scrolled away from it.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        Scrollable.ensureVisible(
+          context,
+          alignment: 0.5,
+          duration: const Duration(milliseconds: 250),
+          alignmentPolicy: ScrollPositionAlignmentPolicy.explicit,
+        );
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _flash.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _flash,
+      builder: (context, _) => _buildChip(context),
+    );
+  }
+
+  Widget _buildChip(BuildContext context) {
     final sel = widget.selected;
+    final accent = widget.accent ?? FfTokens.firebar;
+    final ink = widget.accent == null
+        ? const Color(0xFFFFC2A8)
+        : Color.lerp(accent, Colors.white, 0.45)!;
+    // 1 at the moment of the pick, easing to 0.
+    final flare = sel && _flash.isAnimating
+        ? 1 - Curves.easeOut.transform(_flash.value)
+        : 0.0;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) {
@@ -4946,46 +5003,61 @@ class _VerbStripChipState extends State<_VerbStripChip> {
       },
       child: GestureDetector(
         onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          margin: const EdgeInsets.only(right: 2),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          // Glassy hover: a soft warm gradient with a hairline edge. The
-          // border is always there so hover never changes the chip size.
-          decoration: BoxDecoration(
-            color: sel ? FfTokens.firebar.withValues(alpha: 0.16) : null,
-            gradient: !sel && _hover
-                ? LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      FfTokens.firebar.withValues(alpha: 0.14),
-                      FfTokens.firebar.withValues(alpha: 0.04),
-                    ],
-                  )
-                : null,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: !sel && _hover
-                  ? FfTokens.firebar.withValues(alpha: 0.22)
-                  : Colors.transparent,
+        child: Transform.scale(
+          // Pops bigger on the pick, then eases back.
+          scale: 1 + 0.32 * flare,
+          alignment: Alignment.centerLeft,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            margin: const EdgeInsets.only(right: 2),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            // Glassy hover: a soft warm gradient with a hairline edge. The
+            // border is always there so hover never changes the chip size.
+            decoration: BoxDecoration(
+              color: sel ? accent.withValues(alpha: 0.16 + 0.34 * flare) : null,
+              boxShadow: [
+                if (flare > 0)
+                  BoxShadow(
+                    color: accent.withValues(alpha: 0.55 * flare),
+                    blurRadius: 16 * flare + 2,
+                    spreadRadius: 1.5 * flare,
+                  ),
+              ],
+              gradient: !sel && _hover
+                  ? LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        accent.withValues(alpha: 0.14),
+                        accent.withValues(alpha: 0.04),
+                      ],
+                    )
+                  : null,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: !sel && _hover
+                    ? accent.withValues(alpha: 0.22)
+                    : (flare > 0
+                        ? accent.withValues(alpha: 0.8 * flare)
+                        : Colors.transparent),
+              ),
             ),
-          ),
-          child: Text(
-            widget.label,
-            maxLines: 1,
-            softWrap: false,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontFamily: FfTokens.fontFamily,
-              fontSize: widget.fontSize,
-              fontWeight:
-                  sel || widget.used ? FontWeight.w600 : FontWeight.w500,
-              color: sel || _hover
-                  ? const Color(0xFFFFC2A8)
-                  : (widget.used
-                      ? const Color(0xFFC9CED3)
-                      : const Color(0xFF7D858D)),
+            child: Text(
+              widget.label,
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: widget.fontSize,
+                fontWeight:
+                    sel || widget.used ? FontWeight.w600 : FontWeight.w500,
+                color: sel || _hover
+                    ? Color.lerp(ink, Colors.white, flare)
+                    : (widget.used
+                        ? const Color(0xFFC9CED3)
+                        : const Color(0xFF7D858D)),
+              ),
             ),
           ),
         ),

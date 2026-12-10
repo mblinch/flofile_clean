@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:io';
 import 'package:timezone/data/latest.dart' as tz_data;
 
+import 'dev/detection_test/detection_test_entry.dart';
 import 'firebase_options.dart';
 import 'flo_layout_constants.dart';
 import 'theme/app_tokens.dart';
@@ -51,6 +52,11 @@ Future<void> main() async {
   _keptSemanticsHandle = SemanticsBinding.instance.ensureSemantics();
   assert(_keptSemanticsHandle != null);
   tz_data.initializeTimeZones();
+
+  // Developer detection test (debug builds only): when a test folder is given
+  // at launch, run it, print the summary and quit — before Firebase, sign-in
+  // or any network use.
+  if (kDebugMode) await maybeRunHeadlessDetectionTest();
 
   // Phone / tablet: stay in portrait — mobile caption UI is vertical-only.
   if (!kIsWeb && (Platform.isIOS || Platform.isAndroid)) {

@@ -845,7 +845,19 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
   bool _structureHintFlash = false;
 
   /// Getty caption preview: American is City, State. International is City, Country.
-  bool _gettyPreviewUnitedStates = true;
+  bool _gettyPreviewUsToggle = true;
+
+  /// Getty lists the state for a game in the USA and the country anywhere
+  /// else. With a real game on screen the preview follows that game, so it
+  /// matches the caption that will be written; the toggle is for samples.
+  bool get _gettyPreviewUnitedStates {
+    if (_isSessionStartupEmbed || _hasLiveTeamOverrides) {
+      return CaptionFormulaRenderer.isUnitedStatesGame(_captionPreviewGame);
+    }
+    return _gettyPreviewUsToggle;
+  }
+
+  set _gettyPreviewUnitedStates(bool value) => _gettyPreviewUsToggle = value;
 
   /// Structure PREVIEW: colour-code slots like Structure chips.
   bool _structurePreviewColorCode = false;
@@ -5247,16 +5259,14 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
   }
 
   Widget _positionSegments() {
-    final gettyLocked = _selectedWire == WireStyle.getty ||
-        _selectedWire == WireStyle.gettyInternational;
-    final include = gettyLocked ? false : _template.includePlayerPosition;
+    final include = _template.includePlayerPosition;
     return _optionSegmentedControl(
       options: [
         _SegOption(
           label: 'On',
           selected: include,
           onTap: () {
-            if (gettyLocked || _coreStyleLocked) return;
+            if (_coreStyleLocked) return;
             setState(() {
               _template = _template.copyWith(includePlayerPosition: true);
             });
@@ -5266,7 +5276,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
           label: 'Off',
           selected: !include,
           onTap: () {
-            if (gettyLocked || _coreStyleLocked) return;
+            if (_coreStyleLocked) return;
             setState(() {
               _template = _template.copyWith(includePlayerPosition: false);
             });
@@ -7649,9 +7659,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
   List<(String, List<(String, VoidCallback, bool)>)> _playerOutputToggleSpecs({
     required bool compact,
   }) {
-    final gettyLocked = _selectedWire == WireStyle.getty ||
-        _selectedWire == WireStyle.gettyInternational;
-    final includePos = gettyLocked ? false : _template.includePlayerPosition;
+    final includePos = _template.includePlayerPosition;
     final teamBefore =
         _template.captionTeamOrder == CaptionTeamOrder.teamBefore;
     return [
@@ -7731,7 +7739,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
           (
             'On',
             () {
-              if (gettyLocked || _coreStyleLocked) return;
+              if (_coreStyleLocked) return;
               _commitPlayerOutputTemplate(
                 _template.copyWith(includePlayerPosition: true),
                 flashKey: 'pos',
@@ -7742,7 +7750,7 @@ class CaptionLayoutBuilderDialogState extends State<CaptionLayoutBuilderDialog> 
           (
             'Off',
             () {
-              if (gettyLocked || _coreStyleLocked) return;
+              if (_coreStyleLocked) return;
               _commitPlayerOutputTemplate(
                 _template.copyWith(includePlayerPosition: false),
                 flashKey: 'pos',

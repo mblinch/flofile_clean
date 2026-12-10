@@ -538,6 +538,12 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
     return _toks.any((t) => _tokenKind(t).toLowerCase() == want);
   }
 
+  /// The number the sample photo will really get: its own Object Name
+  /// number when it has one, as on upload; else the running counter.
+  int _previewSeq(int seqOffset) =>
+      (FtpRenameTemplate.sequenceFromIptc(_previewIptc) ?? _nextSeq) +
+      seqOffset;
+
   FtpRenameContext _previewContext(int seqOffset) {
     final photo = _preview.photographer;
     final away =
@@ -551,7 +557,7 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
       homeTeam: home,
       photographer: photo,
       initials: _initials,
-      sequence: _nextSeq + seqOffset,
+      sequence: _previewSeq(seqOffset),
       sequenceWidth: _digits,
       iptc: _previewIptc,
       letterCase: _globalCase,
@@ -615,7 +621,7 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
       case FtpRenameTokens.n:
         return finish(
           FtpRenameTemplate.formatSequence(
-            _nextSeq + seqOffset,
+            _previewSeq(seqOffset),
             width: _digits,
           ),
         );

@@ -4230,7 +4230,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     raw = raw.replaceFirst(RegExp(r'^#?\d+\s+'), '').trim();
     if (raw.isEmpty) return '';
     final parts = raw.split(RegExp(r'\s+'));
-    return parts.last.toUpperCase();
+    return _surnameWithSuffix(parts).toUpperCase();
   }
 
   Widget _pairingPane() {
@@ -5256,7 +5256,6 @@ class _VerbIndexList extends StatelessWidget {
 
   /// Mac Visual: floats the picked verb's follow-up choices under its tile.
   final CaptionV2Controller? extrasController;
-
 
   /// Grid: long labels may break onto two lines when that allows a
   /// bigger font than keeping every label on one line.
@@ -6789,7 +6788,7 @@ class _VerbListOverlayState extends State<_VerbListOverlay>
   static String _surnameOf(String name) {
     final parts = name.trim().split(RegExp(r'\s+'));
     if (parts.isEmpty) return '';
-    return parts.last;
+    return _surnameWithSuffix(parts);
   }
 }
 
@@ -7370,7 +7369,7 @@ class _VerbWheelOverlayState extends State<_VerbWheelOverlay>
   static String _surnameOf(String name) {
     final parts = name.trim().split(RegExp(r'\s+'));
     if (parts.isEmpty) return '';
-    return parts.last;
+    return _surnameWithSuffix(parts);
   }
 }
 
@@ -8477,4 +8476,15 @@ class _LiftTileState extends State<_LiftTile> {
       ),
     );
   }
+}
+
+/// Surname for a tile. "Vladimir Guerrero Jr." reads "Guerrero Jr.", never
+/// just "Jr.".
+String _surnameWithSuffix(List<String> parts) {
+  if (parts.isEmpty) return '';
+  const suffixes = {'jr', 'jr.', 'sr', 'sr.', 'ii', 'iii', 'iv'};
+  if (parts.length >= 3 && suffixes.contains(parts.last.toLowerCase())) {
+    return '${parts[parts.length - 2]} ${parts.last}';
+  }
+  return parts.last;
 }

@@ -93,6 +93,10 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
       with: flutterViewController.registrar(forPlugin: "MacSpellCheckPlugin"))
     JerseyOcrPlugin.register(
       with: flutterViewController.registrar(forPlugin: "JerseyOcrPlugin"))
+    VoicePickPlugin.register(
+      with: flutterViewController.registrar(forPlugin: "VoicePickPlugin"))
+    VerbClassifierPlugin.register(
+      with: flutterViewController.registrar(forPlugin: "VerbClassifierPlugin"))
     MacAuthKeychainPlugin.register(
       with: flutterViewController.registrar(forPlugin: "MacAuthKeychainPlugin"))
 

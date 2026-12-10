@@ -1210,6 +1210,22 @@ class IptcTemplateApplyService {
     return const DartJpegCaptionWriter().writeToFile(imagePath, tags);
   }
 
+  /// The template compare read leaves the caption out, so ask for it directly.
+  static Future<bool> _fileHasCaption(String imagePath) async {
+    if (FloFileStorage.isMobilePlatform) return false;
+    try {
+      final proc = await ExiftoolHelper.run([
+        '-s3',
+        '-IPTC:Caption-Abstract',
+        '-XMP-dc:Description',
+        imagePath,
+      ]);
+      return proc.stdoutText.trim().isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Applies [template] (preset display keys) to [imagePath].
   ///
   /// When [existingMetadata] is supplied, fields that already match the template
@@ -1237,6 +1253,7 @@ class IptcTemplateApplyService {
     bool replaceExisting = false,
     bool preserveOnLoad = false,
     bool fillEmptyOnly = false,
+    bool keepCaptionedPersonality = false,
   }) async {
     if (fillEmptyOnly) {
       replaceExisting = false;
@@ -1245,6 +1262,25 @@ class IptcTemplateApplyService {
     if (replaceExisting && !preserveOnLoad) {
       skipInAppGenerated = false;
       fieldsToClear = null;
+    }
+    // A photo that already carries a caption and its own Personality keeps
+    // that Personality: it names the people in that caption, not the
+    // template's. Only a full wipe (caption included) replaces it.
+    var keepPersonality = false;
+    if (keepCaptionedPersonality && !(replaceExisting && !preserveOnLoad)) {
+      final before = existingMetadata ??
+          await IptcTemplateImportService.readMetadata(imagePath);
+      if (before != null) {
+        final onFile = IptcTemplateImportService.panelValuesFromExiftool(before);
+        keepPersonality = (onFile['Personality'] ?? '').trim().isNotEmpty &&
+            ((onFile['Caption'] ?? '').trim().isNotEmpty ||
+                await _fileHasCaption(imagePath));
+      }
+    }
+    if (keepPersonality && fieldsToClear != null) {
+      fieldsToClear = fieldsToClear
+          .where((key) => toPresetKey(key) != 'Personality')
+          .toSet();
     }
     if (preserveOnLoad) {
       skipInAppGenerated = true;
@@ -1266,6 +1302,9 @@ class IptcTemplateApplyService {
         (key, _) => preserveOnLoadPresetKeys.contains(toPresetKey(key)),
       );
     }
+    if (keepPersonality) {
+      preset.removeWhere((key, _) => toPresetKey(key) == 'Personality');
+    }
     final hasClearWork = fieldsToClear != null && fieldsToClear.isNotEmpty;
 
     if (preset.isEmpty && !hasClearWork) {
@@ -1275,6 +1314,7 @@ class IptcTemplateApplyService {
     if (replaceExisting) {
       final preserveKeys = <String>{
         if (preserveOnLoad) ...preserveOnLoadCaptionKeys,
+        if (keepPersonality) 'Personality',
       };
       final cleared = await _clearIptcForReplace(
         imagePath,

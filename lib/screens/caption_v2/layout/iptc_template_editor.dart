@@ -338,7 +338,8 @@ class IptcEditorColors {
 }
 
 class IptcEditorPalette extends InheritedWidget {
-  const IptcEditorPalette({super.key, required this.colors, required super.child});
+  const IptcEditorPalette(
+      {super.key, required this.colors, required super.child});
 
   final IptcEditorColors colors;
 
@@ -401,6 +402,7 @@ class IptcTemplateEditor extends StatelessWidget {
   final String selectedTemplateId;
   final Map<String, String> values;
   final Set<String> foundInFilesKeys;
+
   /// Storage/preset keys the template is filling or updating (teal border).
   final Set<String> templateUpdateKeys;
   final int revision;
@@ -485,604 +487,591 @@ class IptcTemplateEditor extends StatelessWidget {
         initialFocusField: initialFocusField,
         initialMissingHighlight: initialMissingHighlight,
         child: LayoutBuilder(
-        builder: (context, constraints) {
-          // Match IPTC Editor v2.html breakpoints.
-          final h = constraints.maxHeight.isFinite
-              ? constraints.maxHeight
-              : 800.0;
-          final w = constraints.maxWidth.isFinite
-              ? constraints.maxWidth
-              : 1200.0;
-          final phone = phoneLayout ||
-              w < kCaptionV2MobileBreakpoint ||
-              useCaptionV2MobileLayout(w);
-          final compact = embedded || phone || h < 820 || w < 1100;
-          // Phone: treat as narrow so each field is one row (label + value).
-          final narrow = phone || (!embedded && w < 1100);
-          // Edit IPTC.html uses label-above fields; New Session keeps label-left.
-          final editIptc = workspacePalette;
-          final fieldH = phone
-              ? 40.0
-              : embedded
-                  ? 22.0
-                  : editIptc
-                      ? (compact ? 38.0 : 34.0)
-                      : (narrow ? 36.0 : 32.0);
-          final gap = phone ? 10.0 : (embedded ? 3.0 : (compact ? 8.0 : 10.0));
-          final labelAbove = editIptc || phone;
+          builder: (context, constraints) {
+            // Match IPTC Editor v2.html breakpoints.
+            final h =
+                constraints.maxHeight.isFinite ? constraints.maxHeight : 800.0;
+            final w =
+                constraints.maxWidth.isFinite ? constraints.maxWidth : 1200.0;
+            final phone = phoneLayout ||
+                w < kCaptionV2MobileBreakpoint ||
+                useCaptionV2MobileLayout(w);
+            final compact = embedded || phone || h < 820 || w < 1100;
+            // Phone: treat as narrow so each field is one row (label + value).
+            final narrow = phone || (!embedded && w < 1100);
+            // Edit IPTC.html uses label-above fields; New Session keeps label-left.
+            final editIptc = workspacePalette;
+            final fieldH = phone
+                ? 40.0
+                : embedded
+                    ? 22.0
+                    : editIptc
+                        ? (compact ? 38.0 : 34.0)
+                        : (narrow ? 36.0 : 32.0);
+            final gap =
+                phone ? 10.0 : (embedded ? 3.0 : (compact ? 8.0 : 10.0));
+            final labelAbove = editIptc || phone;
 
-          final Widget fieldsBody;
-          // Phone New Session: stacked mini-cells in collapsible cards
-          // (Mobile IPTC.html). Phone Edit IPTC keeps the older stacked rows.
-          if (phone && embedded) {
-            fieldsBody = TapRegion(
-              groupId: _legendFocusTapGroup,
-              onTapOutside: (_) {
-                _LegendFocusScope.maybeOf(context)?.dismissFocus();
-              },
-              child: _buildPhoneSessionFields(specs),
-            );
-          } else if (editIptc && !phone) {
-            // Edit IPTC.html — stacked category rows + 6-col-style field grids.
-            fieldsBody = TapRegion(
-              groupId: _legendFocusTapGroup,
-              onTapOutside: (_) {
-                _LegendFocusScope.maybeOf(context)?.dismissFocus();
-              },
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _editIptcCat(
-                    colors: colors,
-                    icon: PhosphorIconsRegular.article,
-                    title: 'Story',
-                    compact: compact,
-                    first: true,
-                    child: Column(
-                      children: [
-                        _text(
-                          specs,
-                          'Headline',
-                          compact,
-                          fieldH,
-                          labelAbove: labelAbove,
-                        ),
-                        SizedBox(height: compact ? 6 : 12),
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: _text(
-                                specs,
-                                'Personality',
-                                compact,
-                                fieldH,
-                                labelAbove: labelAbove,
-                              ),
-                            ),
-                            SizedBox(width: compact ? 6 : 10),
-                            Expanded(
-                              child: _text(
-                                specs,
-                                'Keywords',
-                                compact,
-                                fieldH,
-                                labelAbove: labelAbove,
-                              ),
-                            ),
-                          ],
-                        ),
-                        SizedBox(height: compact ? 6 : 12),
-                        _text(
-                          specs,
-                          'Special Instructions',
-                          compact,
-                          fieldH,
-                          display: 'Instructions',
-                          labelAbove: labelAbove,
-                        ),
-                      ],
-                    ),
-                  ),
-                  _editIptcCat(
-                    colors: colors,
-                    icon: PhosphorIconsRegular.user,
-                    title: 'Credit',
-                    compact: compact,
-                    child: Column(
-                      children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: _text(
-                                specs,
-                                'Creator',
-                                compact,
-                                fieldH,
-                                labelAbove: labelAbove,
-                              ),
-                            ),
-                            SizedBox(width: compact ? 6 : 10),
-                            Expanded(
-                              child: _text(
-                                specs,
-                                'Job Title',
-                                compact,
-                                fieldH,
-                                display: 'Job title',
-                                labelAbove: labelAbove,
-                              ),
-                            ),
-                            SizedBox(width: compact ? 6 : 10),
-                            Expanded(
-                              child: _text(
-                                specs,
-                                'Description Writers',
-                                compact,
-                                fieldH,
-                                display: 'Writers',
-                                labelAbove: labelAbove,
-                              ),
-                            ),
-                          ],
-                        ),
-                        SizedBox(height: compact ? 6 : 12),
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: _text(
-                                specs,
-                                'Credit',
-                                compact,
-                                fieldH,
-                                labelAbove: labelAbove,
-                              ),
-                            ),
-                            SizedBox(width: compact ? 6 : 10),
-                            Expanded(
-                              child: _text(
-                                specs,
-                                'Source',
-                                compact,
-                                fieldH,
-                                labelAbove: labelAbove,
-                              ),
-                            ),
-                            SizedBox(width: compact ? 6 : 10),
-                            Expanded(
-                              child: _text(
-                                specs,
-                                'Copyright',
-                                compact,
-                                fieldH,
-                                labelAbove: labelAbove,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  _editIptcCat(
-                    colors: colors,
-                    icon: PhosphorIconsRegular.mapPin,
-                    title: 'Location',
-                    compact: compact,
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          flex: 2,
-                          child: _text(
+            final Widget fieldsBody;
+            // Phone New Session: stacked mini-cells in collapsible cards
+            // (Mobile IPTC.html). Phone Edit IPTC keeps the older stacked rows.
+            if (phone && embedded) {
+              fieldsBody = TapRegion(
+                groupId: _legendFocusTapGroup,
+                onTapOutside: (_) {
+                  _LegendFocusScope.maybeOf(context)?.dismissFocus();
+                },
+                child: _buildPhoneSessionFields(specs),
+              );
+            } else if (editIptc && !phone) {
+              // Edit IPTC.html — stacked category rows + 6-col-style field grids.
+              fieldsBody = TapRegion(
+                groupId: _legendFocusTapGroup,
+                onTapOutside: (_) {
+                  _LegendFocusScope.maybeOf(context)?.dismissFocus();
+                },
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _editIptcCat(
+                      colors: colors,
+                      icon: PhosphorIconsRegular.article,
+                      title: 'Story',
+                      compact: compact,
+                      first: true,
+                      child: Column(
+                        children: [
+                          _text(
                             specs,
-                            'Location',
-                            compact,
-                            fieldH,
-                            display: 'Venue',
-                            labelAbove: labelAbove,
-                          ),
-                        ),
-                        SizedBox(width: compact ? 6 : 10),
-                        Expanded(
-                          child: _text(
-                            specs,
-                            'City',
+                            'Headline',
                             compact,
                             fieldH,
                             labelAbove: labelAbove,
                           ),
-                        ),
-                        SizedBox(width: compact ? 6 : 10),
-                        Expanded(
-                          child: _text(
+                          SizedBox(height: compact ? 6 : 12),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: _text(
+                                  specs,
+                                  'Personality',
+                                  compact,
+                                  fieldH,
+                                  labelAbove: labelAbove,
+                                ),
+                              ),
+                              SizedBox(width: compact ? 6 : 10),
+                              Expanded(
+                                child: _text(
+                                  specs,
+                                  'Keywords',
+                                  compact,
+                                  fieldH,
+                                  labelAbove: labelAbove,
+                                ),
+                              ),
+                            ],
+                          ),
+                          SizedBox(height: compact ? 6 : 12),
+                          _text(
                             specs,
-                            'Province/State',
+                            'Special Instructions',
                             compact,
                             fieldH,
-                            display: 'State / Prov',
+                            display: 'Instructions',
                             labelAbove: labelAbove,
                           ),
-                        ),
-                        SizedBox(width: compact ? 6 : 10),
-                        Expanded(
-                          child: _text(
-                            specs,
-                            'Country',
-                            compact,
-                            fieldH,
-                            labelAbove: labelAbove,
-                          ),
-                        ),
-                        SizedBox(width: compact ? 6 : 10),
-                        _text(
-                          specs,
-                          'Country Code',
-                          compact,
-                          fieldH,
-                          display: 'Country Code',
-                          labelAbove: labelAbove,
-                          fieldWidth: 52,
-                        ),
-                      ],
-                    ),
-                  ),
-                  _editIptcCat(
-                    colors: colors,
-                    icon: PhosphorIconsRegular.folder,
-                    title: 'Filing',
-                    compact: compact,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              flex: 19,
-                              child: _text(
-                                specs,
-                                'Object Name',
-                                compact,
-                                fieldH,
-                                display: 'Object name',
-                                labelAbove: labelAbove,
-                              ),
-                            ),
-                            SizedBox(width: compact ? 6 : 10),
-                            Expanded(
-                              flex: 11,
-                              child: _text(
-                                specs,
-                                'MEID',
-                                compact,
-                                fieldH,
-                                labelAbove: labelAbove,
-                              ),
-                            ),
-                            SizedBox(width: compact ? 6 : 10),
-                            Expanded(
-                              flex: 8,
-                              child: _text(
-                                specs,
-                                'Category',
-                                compact,
-                                fieldH,
-                                labelAbove: labelAbove,
-                              ),
-                            ),
-                            SizedBox(width: compact ? 6 : 10),
-                            Expanded(
-                              flex: 22,
-                              child: _supp(
-                                specs,
-                                compact,
-                                fieldH,
-                                colors,
-                                labelAbove: labelAbove,
-                              ),
-                            ),
-                          ],
-                        ),
-                        SizedBox(height: compact ? 6 : 12),
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              flex: 19,
-                              child: _urgency(
-                                specs,
-                                compact,
-                                fieldH,
-                                labelAbove: labelAbove,
-                              ),
-                            ),
-                            SizedBox(width: compact ? 6 : 10),
-                            const Expanded(flex: 11, child: SizedBox.shrink()),
-                            SizedBox(width: compact ? 6 : 10),
-                            const Expanded(flex: 8, child: SizedBox.shrink()),
-                            SizedBox(width: compact ? 6 : 10),
-                            const Expanded(flex: 22, child: SizedBox.shrink()),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  // Clear all sits under Filing (last category), not in the header.
-                  if (clearEnabled && onClearTemplate != null) ...[
-                    SizedBox(height: compact ? 4 : 8),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: _ClearLink(
-                        onTap: onClearTemplate,
-                        compact: compact,
+                        ],
                       ),
                     ),
-                  ],
-                ],
-              ),
-            );
-          } else {
-            final story = _group(
-              colors: colors,
-              icon: PhosphorIconsRegular.article,
-              title: 'Story',
-              compact: compact,
-              children: [
-                _text(specs, 'Headline', narrow, fieldH, labelAbove: labelAbove),
-                _text(specs, 'Personality', narrow, fieldH, labelAbove: labelAbove),
-                _text(specs, 'Keywords', narrow, fieldH, labelAbove: labelAbove),
-                _text(
-                  specs,
-                  'Special Instructions',
-                  narrow,
-                  fieldH,
-                  display: 'Instructions',
-                  labelAbove: labelAbove,
-                ),
-              ],
-            );
-            final credit = _group(
-              colors: colors,
-              icon: PhosphorIconsRegular.user,
-              title: 'Credit',
-              compact: compact,
-              children: [
-                _text(specs, 'Creator', narrow, fieldH, labelAbove: labelAbove),
-                _text(
-                  specs,
-                  'Job Title',
-                  narrow,
-                  fieldH,
-                  display: 'Job title',
-                  labelAbove: labelAbove,
-                ),
-                _text(
-                  specs,
-                  'Description Writers',
-                  narrow,
-                  fieldH,
-                  display: 'Writers',
-                  labelAbove: labelAbove,
-                ),
-                _text(specs, 'Credit', narrow, fieldH, labelAbove: labelAbove),
-                _text(specs, 'Source', narrow, fieldH, labelAbove: labelAbove),
-                _text(specs, 'Copyright', narrow, fieldH, labelAbove: labelAbove),
-              ],
-            );
-            final location = _group(
-              colors: colors,
-              icon: PhosphorIconsRegular.mapPin,
-              title: 'Location',
-              compact: compact,
-              children: [
-                _text(
-                  specs,
-                  'Location',
-                  narrow,
-                  fieldH,
-                  display: 'Venue',
-                  labelAbove: labelAbove,
-                ),
-                _text(specs, 'City', narrow, fieldH, labelAbove: labelAbove),
-                _text(
-                  specs,
-                  'Province/State',
-                  narrow,
-                  fieldH,
-                  display: 'State/Province',
-                  labelAbove: labelAbove,
-                ),
-                _country(specs, narrow, fieldH),
-              ],
-            );
-            final filing = _group(
-              colors: colors,
-              icon: PhosphorIconsRegular.folderSimple,
-              title: 'Filing',
-              compact: compact,
-              children: [
-                _text(specs, 'MEID', narrow, fieldH, labelAbove: labelAbove),
-                _text(
-                  specs,
-                  'Object Name',
-                  narrow,
-                  fieldH,
-                  display: 'Object name',
-                  labelAbove: labelAbove,
-                ),
-                if (phone) ...[
-                  _text(
-                    specs,
-                    'Category',
-                    narrow,
-                    fieldH,
-                    labelAbove: labelAbove,
-                  ),
-                  _supp(specs, narrow, fieldH, colors),
-                ] else
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _text(
-                        specs,
-                        'Category',
-                        narrow,
-                        fieldH,
-                        fieldWidth: embedded ? 44 : 52,
-                        labelAbove: labelAbove,
+                    _editIptcCat(
+                      colors: colors,
+                      icon: PhosphorIconsRegular.user,
+                      title: 'Credit',
+                      compact: compact,
+                      child: Column(
+                        children: [
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: _text(
+                                  specs,
+                                  'Creator',
+                                  compact,
+                                  fieldH,
+                                  labelAbove: labelAbove,
+                                ),
+                              ),
+                              SizedBox(width: compact ? 6 : 10),
+                              Expanded(
+                                child: _text(
+                                  specs,
+                                  'Job Title',
+                                  compact,
+                                  fieldH,
+                                  display: 'Job title',
+                                  labelAbove: labelAbove,
+                                ),
+                              ),
+                              SizedBox(width: compact ? 6 : 10),
+                              Expanded(
+                                child: _text(
+                                  specs,
+                                  'Description Writers',
+                                  compact,
+                                  fieldH,
+                                  display: 'Writers',
+                                  labelAbove: labelAbove,
+                                ),
+                              ),
+                            ],
+                          ),
+                          SizedBox(height: compact ? 6 : 12),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: _text(
+                                  specs,
+                                  'Credit',
+                                  compact,
+                                  fieldH,
+                                  labelAbove: labelAbove,
+                                ),
+                              ),
+                              SizedBox(width: compact ? 6 : 10),
+                              Expanded(
+                                child: _text(
+                                  specs,
+                                  'Source',
+                                  compact,
+                                  fieldH,
+                                  labelAbove: labelAbove,
+                                ),
+                              ),
+                              SizedBox(width: compact ? 6 : 10),
+                              Expanded(
+                                child: _text(
+                                  specs,
+                                  'Copyright',
+                                  compact,
+                                  fieldH,
+                                  labelAbove: labelAbove,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
-                      SizedBox(width: embedded ? 8 : 12),
-                      _supp(specs, narrow, fieldH, colors),
+                    ),
+                    _editIptcCat(
+                      colors: colors,
+                      icon: PhosphorIconsRegular.mapPin,
+                      title: 'Location',
+                      compact: compact,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            flex: 2,
+                            child: _text(
+                              specs,
+                              'Location',
+                              compact,
+                              fieldH,
+                              display: 'Venue',
+                              labelAbove: labelAbove,
+                            ),
+                          ),
+                          SizedBox(width: compact ? 6 : 10),
+                          Expanded(
+                            child: _text(
+                              specs,
+                              'City',
+                              compact,
+                              fieldH,
+                              labelAbove: labelAbove,
+                            ),
+                          ),
+                          SizedBox(width: compact ? 6 : 10),
+                          Expanded(
+                            child: _text(
+                              specs,
+                              'Province/State',
+                              compact,
+                              fieldH,
+                              display: 'State / Prov',
+                              labelAbove: labelAbove,
+                            ),
+                          ),
+                          SizedBox(width: compact ? 6 : 10),
+                          Expanded(
+                            child: _text(
+                              specs,
+                              'Country',
+                              compact,
+                              fieldH,
+                              labelAbove: labelAbove,
+                            ),
+                          ),
+                          SizedBox(width: compact ? 6 : 10),
+                          _text(
+                            specs,
+                            'Country Code',
+                            compact,
+                            fieldH,
+                            display: 'Country Code',
+                            labelAbove: labelAbove,
+                            fieldWidth: 52,
+                          ),
+                        ],
+                      ),
+                    ),
+                    _editIptcCat(
+                      colors: colors,
+                      icon: PhosphorIconsRegular.folder,
+                      title: 'Filing',
+                      compact: compact,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                flex: 19,
+                                child: _text(
+                                  specs,
+                                  'Object Name',
+                                  compact,
+                                  fieldH,
+                                  display: 'Object name',
+                                  labelAbove: labelAbove,
+                                ),
+                              ),
+                              SizedBox(width: compact ? 6 : 10),
+                              Expanded(
+                                flex: 11,
+                                child: _text(
+                                  specs,
+                                  'MEID',
+                                  compact,
+                                  fieldH,
+                                  labelAbove: labelAbove,
+                                ),
+                              ),
+                              SizedBox(width: compact ? 6 : 10),
+                              Expanded(
+                                flex: 8,
+                                child: _text(
+                                  specs,
+                                  'Category',
+                                  compact,
+                                  fieldH,
+                                  labelAbove: labelAbove,
+                                ),
+                              ),
+                              SizedBox(width: compact ? 6 : 10),
+                              Expanded(
+                                flex: 22,
+                                child: _supp(
+                                  specs,
+                                  compact,
+                                  fieldH,
+                                  colors,
+                                  labelAbove: labelAbove,
+                                ),
+                              ),
+                            ],
+                          ),
+                          SizedBox(height: compact ? 6 : 12),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                flex: 19,
+                                child: _urgency(
+                                  specs,
+                                  compact,
+                                  fieldH,
+                                  labelAbove: labelAbove,
+                                ),
+                              ),
+                              SizedBox(width: compact ? 6 : 10),
+                              const Expanded(
+                                  flex: 11, child: SizedBox.shrink()),
+                              SizedBox(width: compact ? 6 : 10),
+                              const Expanded(flex: 8, child: SizedBox.shrink()),
+                              SizedBox(width: compact ? 6 : 10),
+                              const Expanded(
+                                  flex: 22, child: SizedBox.shrink()),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    // Clear all sits under Filing (last category), not in the header.
+                    if (clearEnabled && onClearTemplate != null) ...[
+                      SizedBox(height: compact ? 4 : 8),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: _ClearLink(
+                          onTap: onClearTemplate,
+                          compact: compact,
+                        ),
+                      ),
                     ],
-                  ),
-                _urgency(specs, narrow, fieldH),
-              ],
-            );
-
-            // Phone: stack groups vertically (parent scrolls). No Expanded.
-            // Desktop New Session: 2×2 cards.
-            final Widget cards;
-            if (phone) {
-              cards = Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  story,
-                  SizedBox(height: gap),
-                  credit,
-                  SizedBox(height: gap),
-                  location,
-                  SizedBox(height: gap),
-                  filing,
-                ],
+                  ],
+                ),
               );
             } else {
-              // Credit has 6 rows vs 4 elsewhere — bias height to the top row
-              // so New Session's stretched 2×2 cards don't overflow by a
-              // fractional pixel when the pane is tight.
-              cards = Column(
+              final story = _group(
+                colors: colors,
+                icon: PhosphorIconsRegular.article,
+                title: 'Story',
+                compact: compact,
                 children: [
-                  if (embedded)
-                    Expanded(
-                      flex: 3,
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                  _text(specs, 'Headline', narrow, fieldH,
+                      labelAbove: labelAbove),
+                  _text(specs, 'Personality', narrow, fieldH,
+                      labelAbove: labelAbove),
+                  _text(specs, 'Keywords', narrow, fieldH,
+                      labelAbove: labelAbove),
+                  _text(
+                    specs,
+                    'Special Instructions',
+                    narrow,
+                    fieldH,
+                    display: 'Instructions',
+                    labelAbove: labelAbove,
+                  ),
+                ],
+              );
+              final credit = _group(
+                colors: colors,
+                icon: PhosphorIconsRegular.user,
+                title: 'Credit',
+                compact: compact,
+                children: [
+                  _text(specs, 'Creator', narrow, fieldH,
+                      labelAbove: labelAbove),
+                  _text(
+                    specs,
+                    'Job Title',
+                    narrow,
+                    fieldH,
+                    display: 'Job title',
+                    labelAbove: labelAbove,
+                  ),
+                  _text(
+                    specs,
+                    'Description Writers',
+                    narrow,
+                    fieldH,
+                    display: 'Writers',
+                    labelAbove: labelAbove,
+                  ),
+                  _text(specs, 'Credit', narrow, fieldH,
+                      labelAbove: labelAbove),
+                  _text(specs, 'Source', narrow, fieldH,
+                      labelAbove: labelAbove),
+                  _text(specs, 'Copyright', narrow, fieldH,
+                      labelAbove: labelAbove),
+                ],
+              );
+              final location = _group(
+                colors: colors,
+                icon: PhosphorIconsRegular.mapPin,
+                title: 'Location',
+                compact: compact,
+                children: [
+                  _text(
+                    specs,
+                    'Location',
+                    narrow,
+                    fieldH,
+                    display: 'Venue',
+                    labelAbove: labelAbove,
+                  ),
+                  _text(specs, 'City', narrow, fieldH, labelAbove: labelAbove),
+                  _text(
+                    specs,
+                    'Province/State',
+                    narrow,
+                    fieldH,
+                    display: 'State/Province',
+                    labelAbove: labelAbove,
+                  ),
+                  _country(specs, narrow, fieldH),
+                ],
+              );
+              final filing = _group(
+                colors: colors,
+                icon: PhosphorIconsRegular.folderSimple,
+                title: 'Filing',
+                compact: compact,
+                children: [
+                  _text(specs, 'MEID', narrow, fieldH, labelAbove: labelAbove),
+                  _text(
+                    specs,
+                    'Object Name',
+                    narrow,
+                    fieldH,
+                    display: 'Object name',
+                    labelAbove: labelAbove,
+                  ),
+                  if (phone) ...[
+                    _text(
+                      specs,
+                      'Category',
+                      narrow,
+                      fieldH,
+                      labelAbove: labelAbove,
+                    ),
+                    _supp(specs, narrow, fieldH, colors),
+                  ] else
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _text(
+                          specs,
+                          'Category',
+                          narrow,
+                          fieldH,
+                          fieldWidth: embedded ? 44 : 52,
+                          labelAbove: labelAbove,
+                        ),
+                        SizedBox(width: embedded ? 8 : 12),
+                        _supp(specs, narrow, fieldH, colors),
+                      ],
+                    ),
+                  _urgency(specs, narrow, fieldH),
+                ],
+              );
+
+              // Phone: stack groups vertically (parent scrolls). No Expanded.
+              // Desktop New Session: 2×2 cards.
+              final Widget cards;
+              if (phone) {
+                cards = Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    story,
+                    SizedBox(height: gap),
+                    credit,
+                    SizedBox(height: gap),
+                    location,
+                    SizedBox(height: gap),
+                    filing,
+                  ],
+                );
+              } else {
+                // Credit has 6 rows vs 4 elsewhere — bias height to the top row
+                // so New Session's stretched 2×2 cards don't overflow by a
+                // fractional pixel when the pane is tight.
+                cards = Column(
+                  children: [
+                    if (embedded)
+                      Expanded(
+                        flex: 3,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(child: story),
+                            SizedBox(width: gap),
+                            Expanded(child: credit),
+                          ],
+                        ),
+                      )
+                    else
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Expanded(child: story),
                           SizedBox(width: gap),
                           Expanded(child: credit),
                         ],
                       ),
-                    )
-                  else
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(child: story),
-                        SizedBox(width: gap),
-                        Expanded(child: credit),
-                      ],
-                    ),
-                  SizedBox(height: gap),
-                  if (embedded)
-                    Expanded(
-                      flex: 2,
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                    SizedBox(height: gap),
+                    if (embedded)
+                      Expanded(
+                        flex: 2,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(child: location),
+                            SizedBox(width: gap),
+                            Expanded(child: filing),
+                          ],
+                        ),
+                      )
+                    else
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Expanded(child: location),
                           SizedBox(width: gap),
                           Expanded(child: filing),
                         ],
                       ),
-                    )
-                  else
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(child: location),
-                        SizedBox(width: gap),
-                        Expanded(child: filing),
-                      ],
-                    ),
-                ],
+                  ],
+                );
+              }
+              fieldsBody = TapRegion(
+                groupId: _legendFocusTapGroup,
+                onTapOutside: (_) {
+                  _LegendFocusScope.maybeOf(context)?.dismissFocus();
+                },
+                child: cards,
               );
             }
-            fieldsBody = TapRegion(
-              groupId: _legendFocusTapGroup,
-              onTapOutside: (_) {
-                _LegendFocusScope.maybeOf(context)?.dismissFocus();
-              },
-              child: cards,
-            );
-          }
 
-          final hasLeading = leading != null;
-          // Phone New Session cards own their own padding; parent ListView is 12.
-          final phoneEmbedded = phone && embedded;
-          final bodyPadL = phoneEmbedded
-              ? 0.0
-              : embedded
-                  ? 6.0
-                  : editIptc
-                      ? (hasLeading ? 0.0 : (compact ? 12.0 : 20.0))
-                      : (compact ? 12.0 : 16.0);
-          final bodyPadR = phoneEmbedded
-              ? 0.0
-              : embedded
-                  ? 6.0
-                  : editIptc
-                      ? (compact ? 16.0 : 24.0)
-                      : (compact ? 12.0 : 16.0);
-          final bodyPadT = phoneEmbedded
-              ? 0.0
-              : embedded
-                  ? 2.0
-                  : editIptc
-                      ? (compact ? 12.0 : 20.0)
-                      : (compact ? 8.0 : 14.0);
-          final bodyPadB = phoneEmbedded
-              ? 0.0
-              : embedded
-                  ? 2.0
-                  : (compact ? 8.0 : 16.0);
-          // Phone + embedded (New Session start screen) lives inside a parent
-          // ListView — never use Expanded or a nested ListView or the IPTC
-          // block collapses to zero height.
-          final body = phoneEmbedded
-              ? Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    bodyPadL,
-                    bodyPadT,
-                    bodyPadR,
-                    bodyPadB,
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (applyMode != null) ...[
-                        _ApplyWhenBar(
-                          mode: applyMode!,
-                          onChanged: onApplyModeChanged,
-                          compact: true,
-                        ),
-                        const SizedBox(height: 4),
-                      ],
-                      fieldsBody,
-                    ],
-                  ),
-                )
-              : phone
-                  ? ListView(
-                      padding: EdgeInsets.fromLTRB(
-                        bodyPadL,
-                        bodyPadT,
-                        bodyPadR,
-                        bodyPadB,
-                      ),
+            final hasLeading = leading != null;
+            // Phone New Session cards own their own padding; parent ListView is 12.
+            final phoneEmbedded = phone && embedded;
+            final bodyPadL = phoneEmbedded
+                ? 0.0
+                : embedded
+                    ? 6.0
+                    : editIptc
+                        ? (hasLeading ? 0.0 : (compact ? 12.0 : 20.0))
+                        : (compact ? 12.0 : 16.0);
+            final bodyPadR = phoneEmbedded
+                ? 0.0
+                : embedded
+                    ? 6.0
+                    : editIptc
+                        ? (compact ? 16.0 : 24.0)
+                        : (compact ? 12.0 : 16.0);
+            final bodyPadT = phoneEmbedded
+                ? 0.0
+                : embedded
+                    ? 2.0
+                    : editIptc
+                        ? (compact ? 12.0 : 20.0)
+                        : (compact ? 8.0 : 14.0);
+            final bodyPadB = phoneEmbedded
+                ? 0.0
+                : embedded
+                    ? 2.0
+                    : (compact ? 8.0 : 16.0);
+            // Phone + embedded (New Session start screen) lives inside a parent
+            // ListView — never use Expanded or a nested ListView or the IPTC
+            // block collapses to zero height.
+            final body = phoneEmbedded
+                ? Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      bodyPadL,
+                      bodyPadT,
+                      bodyPadR,
+                      bodyPadB,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         if (applyMode != null) ...[
                           _ApplyWhenBar(
@@ -1094,129 +1083,150 @@ class IptcTemplateEditor extends StatelessWidget {
                         ],
                         fieldsBody,
                       ],
-                    )
-                  : embedded
-                      ? Padding(
-                          padding: EdgeInsets.fromLTRB(
-                            bodyPadL,
-                            bodyPadT,
-                            bodyPadR,
-                            bodyPadB,
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                    ),
+                  )
+                : phone
+                    ? ListView(
+                        padding: EdgeInsets.fromLTRB(
+                          bodyPadL,
+                          bodyPadT,
+                          bodyPadR,
+                          bodyPadB,
+                        ),
+                        children: [
+                          if (applyMode != null) ...[
+                            _ApplyWhenBar(
+                              mode: applyMode!,
+                              onChanged: onApplyModeChanged,
+                              compact: true,
+                            ),
+                            const SizedBox(height: 4),
+                          ],
+                          fieldsBody,
+                        ],
+                      )
+                    : embedded
+                        ? Padding(
+                            padding: EdgeInsets.fromLTRB(
+                              bodyPadL,
+                              bodyPadT,
+                              bodyPadR,
+                              bodyPadB,
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (applyMode != null) ...[
+                                  _ApplyWhenBar(
+                                    mode: applyMode!,
+                                    onChanged: onApplyModeChanged,
+                                    compact: true,
+                                  ),
+                                  const SizedBox(height: 4),
+                                ],
+                                Expanded(child: fieldsBody),
+                              ],
+                            ),
+                          )
+                        : ListView(
+                            padding: EdgeInsets.fromLTRB(
+                              bodyPadL,
+                              bodyPadT,
+                              bodyPadR,
+                              bodyPadB,
+                            ),
                             children: [
                               if (applyMode != null) ...[
                                 _ApplyWhenBar(
                                   mode: applyMode!,
                                   onChanged: onApplyModeChanged,
-                                  compact: true,
+                                  compact: compact,
                                 ),
-                                const SizedBox(height: 4),
+                                SizedBox(height: compact ? 6 : 10),
                               ],
-                              Expanded(child: fieldsBody),
+                              fieldsBody,
                             ],
-                          ),
-                        )
-                      : ListView(
-                          padding: EdgeInsets.fromLTRB(
-                            bodyPadL,
-                            bodyPadT,
-                            bodyPadR,
-                            bodyPadB,
-                          ),
-                          children: [
-                            if (applyMode != null) ...[
-                              _ApplyWhenBar(
-                                mode: applyMode!,
-                                onChanged: onApplyModeChanged,
-                                compact: compact,
-                              ),
-                              SizedBox(height: compact ? 6 : 10),
-                            ],
-                            fieldsBody,
-                          ],
-                        );
+                          );
 
-          // New Session inline IPTC: fields only — mode chrome lives above.
-          // Keep a slim header when Import is wired (Apply IPTC Template).
-          final hideEmbeddedHeader = embedded &&
-              !showTemplateControls &&
-              !templatePageHeader &&
-              !(loadEnabled && onLoadTemplate != null);
+            // New Session inline IPTC: fields only — mode chrome lives above.
+            // Keep a slim header when Import is wired (Apply IPTC Template).
+            final hideEmbeddedHeader = embedded &&
+                !showTemplateControls &&
+                !templatePageHeader &&
+                !(loadEnabled && onLoadTemplate != null);
 
-          final header = !hideEmbeddedHeader
-              ? _Header(
-                  title: title,
-                  subtitle: subtitle,
-                  showTemplateControls: showTemplateControls,
-                  templates: templates,
-                  selectedTemplateId: selectedTemplateId,
-                  onTemplateSelected: onTemplateSelected,
-                  onDeleteTemplate: onDeleteTemplate,
-                  onLoad: loadEnabled ? onLoadTemplate : null,
-                  // Edit IPTC + New Session: Clear all lives under Filing.
-                  onClear: (editIptc || embedded)
-                      ? null
-                      : (clearEnabled ? onClearTemplate : null),
-                  onSave: fieldsEnabled ? onSaveTemplate : null,
-                  loadingTemplate: loadingTemplate,
-                  onClose: embedded ? null : onCancel,
-                  compact: compact,
-                  phone: phone,
-                  captionStyleLabel: captionStyleLabel,
-                  wireLabels: wireLabels,
-                  // Startup IPTC only — omit on in-session Edit IPTC.
-                  showCaptionNote: false,
-                  templatePageHeader: templatePageHeader,
-                )
-              : null;
+            final header = !hideEmbeddedHeader
+                ? _Header(
+                    title: title,
+                    subtitle: subtitle,
+                    showTemplateControls: showTemplateControls,
+                    templates: templates,
+                    selectedTemplateId: selectedTemplateId,
+                    onTemplateSelected: onTemplateSelected,
+                    onDeleteTemplate: onDeleteTemplate,
+                    onLoad: loadEnabled ? onLoadTemplate : null,
+                    // Edit IPTC + New Session: Clear all lives under Filing.
+                    onClear: (editIptc || embedded)
+                        ? null
+                        : (clearEnabled ? onClearTemplate : null),
+                    onSave: fieldsEnabled ? onSaveTemplate : null,
+                    loadingTemplate: loadingTemplate,
+                    onClose: embedded ? null : onCancel,
+                    compact: compact,
+                    phone: phone,
+                    captionStyleLabel: captionStyleLabel,
+                    wireLabels: wireLabels,
+                    // Startup IPTC only — omit on in-session Edit IPTC.
+                    showCaptionNote: false,
+                    templatePageHeader: templatePageHeader,
+                  )
+                : null;
 
-          if (phoneEmbedded) {
+            if (phoneEmbedded) {
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (header != null) header,
+                  body,
+                ],
+              );
+            }
+
             return Column(
-              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (header != null) header,
-                body,
+                Expanded(
+                  child: !hasLeading
+                      ? body
+                      : Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            leading!,
+                            // Edit IPTC.html `.bd` column gap.
+                            SizedBox(width: compact ? 16 : 24),
+                            Expanded(child: body),
+                          ],
+                        ),
+                ),
+                if (!embedded)
+                  _Footer(
+                    wireLabel: WireIptcSpecs.factoryWireLabel(wire),
+                    compact: compact,
+                    phone: phone,
+                    doneLabel: doneLabel,
+                    onCancel: onCancel,
+                    // Edit IPTC: Clear all is under Filing; New Session keeps footer Clear.
+                    onClear: editIptc
+                        ? null
+                        : (clearEnabled ? onClearTemplate : null),
+                    onDone: onDone,
+                    editIptcLegend: editIptc,
+                  ),
               ],
             );
-          }
-
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (header != null) header,
-              Expanded(
-                child: !hasLeading
-                    ? body
-                    : Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          leading!,
-                          // Edit IPTC.html `.bd` column gap.
-                          SizedBox(width: compact ? 16 : 24),
-                          Expanded(child: body),
-                        ],
-                      ),
-              ),
-              if (!embedded)
-                _Footer(
-                  wireLabel: WireIptcSpecs.factoryWireLabel(wire),
-                  compact: compact,
-                  phone: phone,
-                  doneLabel: doneLabel,
-                  onCancel: onCancel,
-                  // Edit IPTC: Clear all is under Filing; New Session keeps footer Clear.
-                  onClear: editIptc
-                      ? null
-                      : (clearEnabled ? onClearTemplate : null),
-                  onDone: onDone,
-                  editIptcLegend: editIptc,
-                ),
-            ],
-          );
-        },
+          },
         ),
       ),
     );
@@ -1683,16 +1693,16 @@ class IptcTemplateEditor extends StatelessWidget {
       decoration: BoxDecoration(
         color: colors.group,
         borderRadius: BorderRadius.circular(dense ? 8 : 12),
-        border: colors.workspace
-            ? Border.all(color: FfTokens.nocturneLn2)
-            : null,
+        border:
+            colors.workspace ? Border.all(color: FfTokens.nocturneLn2) : null,
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: EdgeInsets.fromLTRB(2, 0, 2, dense ? 2 : (compact ? 2 : 6)),
+            padding:
+                EdgeInsets.fromLTRB(2, 0, 2, dense ? 2 : (compact ? 2 : 6)),
             child: Row(
               children: [
                 PhosphorIcon(icon, size: dense ? 13 : 15, color: colors.t3),
@@ -1729,9 +1739,7 @@ class IptcTemplateEditor extends StatelessWidget {
     return Container(
       padding: EdgeInsets.symmetric(vertical: compact ? 8 : 14),
       decoration: BoxDecoration(
-        border: first
-            ? null
-            : Border(top: BorderSide(color: colors.line)),
+        border: first ? null : Border(top: BorderSide(color: colors.line)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1797,10 +1805,10 @@ class IptcTemplateEditor extends StatelessWidget {
       height: fieldH,
       fieldWidth: fieldWidth,
       // Edit IPTC hides the merge warning; New Session keeps it.
-      labelTip: !workspacePalette &&
-              (label == 'Personality' || label == 'Keywords')
-          ? _listMergeTip(label)
-          : null,
+      labelTip:
+          !workspacePalette && (label == 'Personality' || label == 'Keywords')
+              ? _listMergeTip(label)
+              : null,
       child: _TextInput(
         key: ValueKey('$key-$revision'),
         tabId: label,
@@ -1868,9 +1876,7 @@ class IptcTemplateEditor extends StatelessWidget {
                         fontFamily: FfTokens.fontFamily,
                         fontSize: 12,
                         fontWeight: FontWeight.w400,
-                        color: alertOn
-                            ? _alertColor(codeAlert)
-                            : colors.t2,
+                        color: alertOn ? _alertColor(codeAlert) : colors.t2,
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -1886,14 +1892,12 @@ class IptcTemplateEditor extends StatelessWidget {
                         templateUpdate:
                             _isTemplateUpdate('Country Code', codeSpec),
                         inCaptionGroup: false,
-                        inFilingGroup:
-                            _inFilingGroup('Country Code', codeSpec),
+                        inFilingGroup: _inFilingGroup('Country Code', codeSpec),
                         height: fieldH,
                         narrow: narrow,
                         maxLength: 3,
                         center: false,
-                        needsCaptionFill: () =>
-                            _captionMissing('Country Code'),
+                        needsCaptionFill: () => _captionMissing('Country Code'),
                         needsFilingFill: () =>
                             _inFilingGroup('Country Code', codeSpec) &&
                             _blank('Country Code', codeSpec),
@@ -2084,9 +2088,8 @@ class IptcTemplateEditor extends StatelessWidget {
     final spec = specs['Urgency'];
     final key = spec?.storageKey ?? 'Urgency';
     final raw = _raw('Urgency', spec).trim();
-    final value = raw.isEmpty
-        ? '5'
-        : IptcTemplateApplyService.normalizeUrgencyValue(raw);
+    final value =
+        raw.isEmpty ? '5' : IptcTemplateApplyService.normalizeUrgencyValue(raw);
     return _FieldSlot(
       label: 'Urgency',
       alert: _FieldAlert.none,
@@ -2199,9 +2202,7 @@ class _Header extends StatelessWidget {
         color: templateChrome ? FfTokens.nocturneAccentRow : null,
         border: Border(
           bottom: BorderSide(
-            color: templateChrome
-                ? FfTokens.nocturneAccentEdge
-                : colors.line,
+            color: templateChrome ? FfTokens.nocturneAccentEdge : colors.line,
           ),
         ),
       ),
@@ -2220,9 +2221,7 @@ class _Header extends StatelessWidget {
               title,
               style: TextStyle(
                 fontFamily: FfTokens.fontFamily,
-                fontSize: templateChrome
-                    ? 11
-                    : (compact ? 13 : 15),
+                fontSize: templateChrome ? 11 : (compact ? 13 : 15),
                 fontWeight: FontWeight.w700,
                 letterSpacing: templateChrome ? 0.6 : 0,
                 color: templateChrome ? FfTokens.nocturneAc : colors.tx,
@@ -2397,8 +2396,7 @@ class _ApplyWhenBar extends StatelessWidget {
                     width: 16,
                     height: 16,
                     decoration: BoxDecoration(
-                      color:
-                          onLoad ? FfTokens.sessionOn : Colors.transparent,
+                      color: onLoad ? FfTokens.sessionOn : Colors.transparent,
                       borderRadius: BorderRadius.circular(4),
                       border: onLoad
                           ? null
@@ -2712,8 +2710,7 @@ class _ClearLinkState extends State<_ClearLink> {
           onPressed: widget.onTap,
           style: TextButton.styleFrom(
             foregroundColor: color,
-            backgroundColor:
-                hot ? const Color(0x1AF07167) : Colors.transparent,
+            backgroundColor: hot ? const Color(0x1AF07167) : Colors.transparent,
             padding: const EdgeInsets.symmetric(horizontal: 10),
             minimumSize: const Size(0, 34),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -2793,9 +2790,8 @@ class _CaptionOmittedNote extends StatelessWidget {
       decoration: BoxDecoration(
         color: colors.group,
         borderRadius: BorderRadius.circular(12),
-        border: colors.workspace
-            ? Border.all(color: FfTokens.nocturneLn2)
-            : null,
+        border:
+            colors.workspace ? Border.all(color: FfTokens.nocturneLn2) : null,
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2841,18 +2837,23 @@ class _FieldSlot extends StatelessWidget {
 
   final String label;
   final _FieldAlert alert;
+
   /// Stays bright in red focus mode even after the field is filled.
   final bool inCaptionGroup;
+
   /// Stays bright in yellow focus mode even after the field is filled.
   final bool inFilingGroup;
   final bool narrow;
   final double height;
   final Widget child;
   final bool hideLabel;
+
   /// Edit IPTC.html — label stacked above the input (comfortable size).
   final bool labelAbove;
+
   /// Tooltip shown via a small warning icon beside the label.
   final String? labelTip;
+
   /// When set, input stays this wide beside the label instead of stretching.
   final double? fieldWidth;
 
@@ -2861,8 +2862,9 @@ class _FieldSlot extends StatelessWidget {
     final colors = IptcEditorPalette.of(context);
     final legendFocus =
         _LegendFocusScope.maybeOf(context)?.focus ?? _LegendFocus.none;
-    final dimOthers = (legendFocus == _LegendFocus.caption && !inCaptionGroup) ||
-        (legendFocus == _LegendFocus.filing && !inFilingGroup);
+    final dimOthers =
+        (legendFocus == _LegendFocus.caption && !inCaptionGroup) ||
+            (legendFocus == _LegendFocus.filing && !inFilingGroup);
     // Focus mode dims out-of-group fields; only blank fields keep alert paint
     // so filled Creator/City/etc. don't look "missing".
     final paintAlert = alert;
@@ -3005,8 +3007,7 @@ class _FieldSlot extends StatelessWidget {
         child: SizedBox(
           height: height,
           child: Row(
-            mainAxisSize:
-                fixedW == null ? MainAxisSize.max : MainAxisSize.min,
+            mainAxisSize: fixedW == null ? MainAxisSize.max : MainAxisSize.min,
             children: [
               SizedBox(width: 118, child: labelRow),
               const SizedBox(width: 10),
@@ -3062,6 +3063,7 @@ class _TextInput extends StatefulWidget {
   final bool Function()? needsFilingFill;
   final bool inCaptionGroup;
   final bool inFilingGroup;
+
   /// Fill Partial Gaps: template is writing this field — teal border.
   final bool templateUpdate;
   final bool mono;
@@ -3099,8 +3101,8 @@ class _TextInputState extends State<_TextInput> {
       return KeyEventResult.ignored;
     }
     final reverse = HardwareKeyboard.instance.logicalKeysPressed.contains(
-      LogicalKeyboardKey.shiftLeft,
-    ) ||
+          LogicalKeyboardKey.shiftLeft,
+        ) ||
         HardwareKeyboard.instance.logicalKeysPressed.contains(
           LogicalKeyboardKey.shiftRight,
         );
@@ -3249,7 +3251,6 @@ class _TextInputState extends State<_TextInput> {
   }
 }
 
-
 class _UrgencyInput extends StatefulWidget {
   const _UrgencyInput({
     required this.value,
@@ -3284,9 +3285,8 @@ class _UrgencyInputState extends State<_UrgencyInput> {
         decoration: BoxDecoration(
           color: _hover ? colors.hover : colors.field,
           borderRadius: BorderRadius.circular(7),
-          border: colors.workspace
-              ? Border.all(color: FfTokens.nocturneLn)
-              : null,
+          border:
+              colors.workspace ? Border.all(color: FfTokens.nocturneLn) : null,
         ),
         child: DropdownButtonHideUnderline(
           child: DropdownButton<String>(
@@ -3346,6 +3346,7 @@ class _Footer extends StatelessWidget {
   final VoidCallback onCancel;
   final VoidCallback? onClear;
   final VoidCallback onDone;
+
   /// Edit IPTC.html legend copy (“Required for captions” / “Needed for Getty”).
   final bool editIptcLegend;
 
@@ -3358,10 +3359,10 @@ class _Footer extends StatelessWidget {
     final narrow = phone || MediaQuery.sizeOf(context).width < 600;
     final filingName = wireLabel.trim().isEmpty ? 'wire' : wireLabel;
     final captionLegend =
-        narrow || editIptcLegend ? 'Captions' : 'Red - Required to build captions';
+        narrow || editIptcLegend ? 'Captions' : 'Required to build captions';
     final filingLegend = narrow || editIptcLegend
         ? 'Needed for $filingName'
-        : 'Grey - Needed for filing to $filingName';
+        : 'Needed for filing to $filingName';
     final bottomPad = MediaQuery.viewPaddingOf(context).bottom;
 
     Widget legendButton({
@@ -3393,8 +3394,7 @@ class _Footer extends StatelessWidget {
                     label: captionLegend,
                     selected: focus?.focus == _LegendFocus.caption,
                     onTap: focus?.onToggleCaption,
-                    tooltipOff:
-                        'Highlight fields required to build captions',
+                    tooltipOff: 'Highlight fields required to build captions',
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -3435,6 +3435,9 @@ class _Footer extends StatelessWidget {
     );
 
     final actions = Row(
+      // Wide: sits beside the legend in a Row, so it must hug its buttons —
+      // a Spacer there has no width to fill and breaks the whole dialog.
+      mainAxisSize: narrow ? MainAxisSize.max : MainAxisSize.min,
       children: [
         TextButton(
           onPressed: onCancel,
@@ -3467,7 +3470,7 @@ class _Footer extends StatelessWidget {
               ),
             ),
           ),
-        const Spacer(),
+        if (narrow) const Spacer() else const SizedBox(width: 8),
         if (colors.workspace)
           TealActionButton(
             label: doneLabel,
@@ -4080,17 +4083,18 @@ class _PhoneMiniTextFieldState extends State<_PhoneMiniTextField> {
   void initState() {
     super.initState();
     _controller = TextEditingController(text: widget.value);
-    _focus = FocusNode()..addListener(() {
-      if (!_focus.hasFocus) {
-        final normalize = widget.normalize;
-        if (normalize != null) {
-          final next = normalize(_controller.text);
-          if (next != _controller.text) _controller.text = next;
-          if (next != widget.value) widget.onChanged(next);
+    _focus = FocusNode()
+      ..addListener(() {
+        if (!_focus.hasFocus) {
+          final normalize = widget.normalize;
+          if (normalize != null) {
+            final next = normalize(_controller.text);
+            if (next != _controller.text) _controller.text = next;
+            if (next != widget.value) widget.onChanged(next);
+          }
         }
-      }
-      setState(() {});
-    });
+        setState(() {});
+      });
   }
 
   void _syncTabRegistration() {
@@ -4108,8 +4112,7 @@ class _PhoneMiniTextFieldState extends State<_PhoneMiniTextField> {
     if (field != null && identical(_tabScope, scope)) {
       field.needsCaptionFill =
           widget.needsCaptionFill ?? field.needsCaptionFill;
-      field.needsFilingFill =
-          widget.needsFilingFill ?? field.needsFilingFill;
+      field.needsFilingFill = widget.needsFilingFill ?? field.needsFilingFill;
       return;
     }
     _tabScope?.unregisterTabField(_focus);
@@ -4213,9 +4216,8 @@ class _PhoneMiniUrgency extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final level = IptcTemplateApplyService.urgencyValues.contains(value)
-        ? value
-        : '5';
+    final level =
+        IptcTemplateApplyService.urgencyValues.contains(value) ? value : '5';
     final label =
         '$level · ${IptcTemplateApplyService.urgencyMenuLabel(level)}';
     return SizedBox(

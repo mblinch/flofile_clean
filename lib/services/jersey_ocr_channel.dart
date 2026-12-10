@@ -1,6 +1,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+/// Most roster suggestion chips shown for one frame.
+const int kJerseyOcrMaxChips = 6;
+
 /// One text token from on-device Vision OCR (jersey digits or name-like words).
 class JerseyOcrHit {
   const JerseyOcrHit({
@@ -166,4 +169,78 @@ class JerseyOcrChannel {
       return const [];
     }
   }
+
+  /// Developer detection test: the same full-frame Vision pass as
+  /// [recognize], run on its own native lane so it neither cancels nor is
+  /// cancelled by the app's scans, with image-load time reported apart from
+  /// detection time. Debug builds only (the native side is `#if DEBUG`).
+  static Future<JerseyOcrTimedResult?> recognizeTimed({
+    required String path,
+    int maxPixelDimension = defaultMaxPixelDimension,
+    List<String> customWords = const [],
+    String sport = '',
+    String? engine,
+  }) async {
+    if (!kDebugMode || !supported || path.isEmpty) return null;
+    final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+      'recognizeTimed',
+      {
+        'path': path,
+        'maxPixelDimension': maxPixelDimension,
+        if (customWords.isNotEmpty) 'customWords': customWords,
+        if (sport.trim().isNotEmpty) 'sport': sport.trim().toLowerCase(),
+        if (engine != null && engine.isNotEmpty) 'engine': engine,
+      },
+    );
+    if (raw == null) return null;
+    final list = raw['hits'];
+    return JerseyOcrTimedResult(
+      hits: [
+        if (list is List)
+          for (final item in list)
+            if (item is Map) JerseyOcrHit.fromMap(item),
+      ],
+      loaded: raw['loaded'] == true,
+      loadMs: (raw['loadMs'] as num?)?.toDouble() ?? 0,
+      detectMs: (raw['detectMs'] as num?)?.toDouble() ?? 0,
+    );
+  }
+
+  /// Developer detection test: writes an oriented JPEG preview of [path] to
+  /// [outPath]. Never touches [path]. Debug builds only.
+  static Future<bool> writeThumbnail({
+    required String path,
+    required String outPath,
+    int maxPixelDimension = 1100,
+  }) async {
+    if (!kDebugMode || !supported) return false;
+    try {
+      return await _channel.invokeMethod<bool>('writeThumbnail', {
+            'path': path,
+            'out': outPath,
+            'maxPixelDimension': maxPixelDimension,
+          }) ??
+          false;
+    } catch (e) {
+      debugPrint('JerseyOcrChannel.writeThumbnail failed: $e');
+      return false;
+    }
+  }
+}
+
+/// One timed full-frame pass from [JerseyOcrChannel.recognizeTimed].
+class JerseyOcrTimedResult {
+  const JerseyOcrTimedResult({
+    required this.hits,
+    required this.loaded,
+    required this.loadMs,
+    required this.detectMs,
+  });
+
+  final List<JerseyOcrHit> hits;
+
+  /// False when the image could not be decoded.
+  final bool loaded;
+  final double loadMs;
+  final double detectMs;
 }

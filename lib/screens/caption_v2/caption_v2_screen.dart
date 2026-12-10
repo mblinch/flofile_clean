@@ -1,3 +1,4 @@
+import 'data/effective_verb_catalog.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
@@ -14,7 +15,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../photo_edit/photo_edit_panel.dart';
 import '../../photo_edit/photo_edit_session.dart';
+import '../../dev/detection_test/detection_test_entry.dart';
 import '../../services/admin_service.dart';
+import '../../services/verb_classifier_channel.dart';
+import '../../caption_style/sport_verb_categories.dart';
 import '../../services/incoming_files_service.dart';
 import '../../services/verb_admin_choice.dart';
 import '../../services/auth_service.dart';
@@ -66,6 +70,7 @@ import '../../services/flofile_storage_service.dart';
 import '../../services/bluetooth_remote/bluetooth_remote_client.dart';
 import '../../services/bluetooth_remote/bluetooth_remote_host.dart';
 import '../../services/bluetooth_remote/remote_protocol.dart';
+import '../../services/voice_pick_channel.dart';
 import 'mobile/mobile_bluetooth_remote.dart';
 import 'mobile/mobile_caption_workspace.dart';
 import 'mobile/mobile_camera_import_sheet.dart';
@@ -80,6 +85,8 @@ import 'mobile/mobile_design.dart';
 import 'widgets/caption_strip.dart';
 import 'widgets/frame_status_dot.dart';
 import 'widgets/freeform_pill.dart';
+import 'widgets/voice_live_panel.dart';
+import 'widgets/voice_pick_button.dart';
 import 'widgets/ftp_active_dialog.dart';
 import 'widgets/ftp_history_dialog.dart';
 import 'widgets/mobile_photo_filmstrip.dart';
@@ -99,7 +106,7 @@ class CaptionV2Screen extends StatefulWidget {
 
 /// Desktop layouts: Info (rosters + verbs), Visual (big picture) and
 /// Firebar (type-only command palette).
-enum DesktopLayoutMode { captioning, bigPicture, firebar }
+enum DesktopLayoutMode { captioning, bigPicture, firebar, voice }
 
 /// Visual-mode stages: a photo is in exactly one (sent wins over captioned).
 enum _BigPictureBrowseScope { all, toCaption, ready, sent }
@@ -450,7 +457,8 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     if (kIsWeb || !Platform.isMacOS) return;
     MacMenuBridge.ftpModeEnabled = () => _controller.ftpModeEnabled;
     MacMenuBridge.onNewSession = () => unawaited(_menuNewSession());
-    MacMenuBridge.onCloseSession = () => unawaited(_menuNewSession());
+    MacMenuBridge.onCloseSession =
+        () => unawaited(_menuNewSession(closing: true));
     MacMenuBridge.onOpenFolder = () => unawaited(_menuOpenFolder());
     MacMenuBridge.onSaveNext = () {
       if (!_controller.sessionReady || _controller.sessionLoading) return;
@@ -488,15 +496,17 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     MacMenuBridge.onSelectAll = _menuSelectAll;
   }
 
-  Future<void> _menuNewSession() async {
+  Future<void> _menuNewSession({bool closing = false}) async {
     if (!mounted) return;
     if (!_controller.sessionReady) return;
     final startNew = await showAppConfirmDialog(
       context: context,
-      title: 'New session',
-      message: 'Leave this caption session and start a new one?',
+      title: closing ? 'Close session' : 'New session',
+      message: closing
+          ? 'Close this caption session?'
+          : 'Leave this caption session and start a new one?',
       cancelLabel: 'Cancel',
-      confirmLabel: 'New session',
+      confirmLabel: closing ? 'Close session' : 'New session',
     );
     if (startNew == true && mounted) {
       _controller.resetToStartup();
@@ -566,7 +576,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     if (!mounted) return;
     final sessionReady = _controller.sessionReady;
     final sessionLoading = _controller.sessionLoading;
-    if (sessionLoading && !_controller.awaitingJerseyColors) {
+    if (sessionLoading) {
       // Continuous boot rocket: leave the corner and cruise while we load.
       // Dark shows the orbit scene instead; the boot rocket stays parked.
       if (!_sessionHadRocket && ffLightMode.value) {
@@ -1167,6 +1177,12 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
   bool get _desktopFirebarLayout =>
       !_phoneUi && _desktopLayoutModeValue == DesktopLayoutMode.firebar;
 
+  /// Voice layout: photo, mic, period picker and verbs (macOS only).
+  bool get _desktopVoiceLayout =>
+      !_phoneUi &&
+      VoicePickChannel.supported &&
+      _desktopLayoutModeValue == DesktopLayoutMode.voice;
+
   /// Photo the Firebar layout last auto-armed the palette for.
   String? _firebarAutoPath;
 
@@ -1368,6 +1384,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     if (_handleFirebarEscape(event)) return true;
     if (_searchFocus.hasFocus && _handleFirebarMenuKey(event)) return true;
     if (_handleJerseySideChoiceKey(event)) return true;
+    if (_handleVoiceHoldKey(event)) return true;
     // Tab / Space outside the Shortcuts focus tree (same pattern as save).
     if (_handleTeamColumnHardwareKey(event)) return true;
     return false;
@@ -1621,6 +1638,34 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       return true;
     }
     // Swallow digits, letters, space, etc. until H or V is chosen.
+    return true;
+  }
+
+  /// Hold V to talk (voice pick); let go to select what was heard. Only
+  /// outside text fields and the Firebar, so typing "v88" still works.
+  bool _handleVoiceHoldKey(KeyEvent event) {
+    if (!VoicePickChannel.supported) return false;
+    // The Voice layout is always listening; V is just a letter there.
+    if (_desktopVoiceLayout) return false;
+    if (event.logicalKey != LogicalKeyboardKey.keyV) return false;
+    final held = VoicePushToTalk.held;
+    if (event is KeyUpEvent) {
+      if (!held.value) return false;
+      held.value = false;
+      return true;
+    }
+    if (event is KeyRepeatEvent) return held.value;
+    if (event is! KeyDownEvent) return false;
+    final keys = HardwareKeyboard.instance;
+    if (keys.isMetaPressed ||
+        keys.isControlPressed ||
+        keys.isAltPressed ||
+        keys.isShiftPressed) {
+      return false;
+    }
+    if (captionV2FocusIsEditable() || _searchFocus.hasFocus) return false;
+    if (!_controller.sessionReady || _controller.sessionLoading) return false;
+    held.value = true;
     return true;
   }
 
@@ -1940,6 +1985,9 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     );
   }
 
+  /// The caption last copied here, shown on the Voice Bar's clipboard.
+  final ValueNotifier<String?> _copiedCaption = ValueNotifier<String?>(null);
+
   Future<void> _copySelection() async {
     final payload = CaptionTransferPayload(
       caption: _controller.displayedCaption,
@@ -1952,6 +2000,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
           : _controller.clicksForTransfer(_controller.currentPath!),
     );
     await Clipboard.setData(ClipboardData(text: payload.encode()));
+    _copiedCaption.value = payload.caption.trim();
     if (!mounted) return;
     _toastIfDesktop('Caption copied');
   }
@@ -2962,7 +3011,6 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     if (c.sessionLoading || _sessionRocketDeparting) {
       final landing = _sessionRocketDeparting;
       final startupChrome = !c.sessionReady;
-      final showJersey = c.sessionLoading && !landing && c.awaitingJerseyColors;
       // Continuous launch rocket paints under the hub — keep this pane clear
       // through the moon-land finale so the landing isn't covered by chrome.
       final sharedRocket = FloLoadingRocket.hasActive;
@@ -2978,33 +3026,31 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
             final phone = forceMobile ||
                 MediaQuery.sizeOf(context).width < kCaptionV2MobileBreakpoint;
             final loading = _withChrome(
-              showJersey
-                  ? _JerseyColorGate(controller: c, tokens: t)
-                  : _SessionLoadingPane(
-                      tokens: t,
-                      label: c.sessionLoadingLabel ?? 'Loading…',
-                      caption: _loadingCaption(c.awayTeam, c.homeTeam),
-                      progress: c.sessionLoadProgress,
-                      depart: landing,
-                      useSharedRocket: sharedRocket,
-                      onDeparted: () {
-                        if (!mounted) return;
-                        if (!ffLightMode.value) {
-                          _finishSessionLand();
-                          return;
-                        }
-                        setState(() {
-                          _sessionRocketDeparting = false;
-                          _sessionHadRocket = false;
-                        });
-                      },
-                      onStop: landing
-                          ? null
-                          : ((c.sessionLoadingLabel ?? '')
-                                  .startsWith('Reading jersey numbers')
-                              ? c.stopJerseyOcrPrescan
-                              : null),
-                    ),
+              _SessionLoadingPane(
+                tokens: t,
+                label: c.sessionLoadingLabel ?? 'Loading…',
+                caption: _loadingCaption(c.awayTeam, c.homeTeam),
+                progress: c.sessionLoadProgress,
+                depart: landing,
+                useSharedRocket: sharedRocket,
+                onDeparted: () {
+                  if (!mounted) return;
+                  if (!ffLightMode.value) {
+                    _finishSessionLand();
+                    return;
+                  }
+                  setState(() {
+                    _sessionRocketDeparting = false;
+                    _sessionHadRocket = false;
+                  });
+                },
+                onStop: landing
+                    ? null
+                    : ((c.sessionLoadingLabel ?? '')
+                            .startsWith('Reading jersey numbers')
+                        ? c.stopJerseyOcrPrescan
+                        : null),
+              ),
               title: _loadingTitle(c),
               sessionChrome: startupChrome,
               // Phone New Session owns its header (avatar menu).
@@ -3401,6 +3447,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
             builder: (context, m, __) => FfBackdrop(
               ember: !_phoneUi && m == DesktopLayoutMode.firebar,
               teal: !_phoneUi && m == DesktopLayoutMode.bigPicture,
+              violet: !_phoneUi && m == DesktopLayoutMode.voice,
               fade: const Duration(milliseconds: 200),
             ),
           ),
@@ -3466,6 +3513,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       );
     }
     if (_desktopFirebarLayout) return _buildMinimalFirebarWorkspace(c, t);
+    if (_desktopVoiceLayout) return _buildVoiceWorkspace(c, t);
     const pad = 10.0;
     const bottomPad = 10.0;
     final inner = math.max(0.0, workspaceWidth - pad * 2 - _gap);
@@ -3886,6 +3934,148 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
 
   /// Info's game-time row (from the caption card) in its own glass card,
   /// beside the Firebar.
+  /// Voice layout — a recording studio rather than a gallery: the verb rail
+  /// (with the period picker on top) down the left, the photo centre stage,
+  /// and under it a full-width "on air" bar that is always listening. Each
+  /// pause turns what you said into picks; then it asks to save ("save"
+  /// saves and moves to the next photo). Caption and Save dock below.
+  Widget _buildVoiceWorkspace(CaptionV2Controller c, FfTokens t) {
+    return ColoredBox(
+      color: Colors.transparent,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+        child: LayoutBuilder(builder: (context, box) {
+          final railW = (box.maxWidth * 0.24).clamp(300.0, 400.0).toDouble();
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                width: railW,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: FfPanel(
+                        color: ffAdapt(const Color(0xFF140F1C)),
+                        radius: 18,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(18),
+                          // Keep the letter keys and A–Z toggle off the edge.
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                            child: _VoiceVerbWheel(controller: c),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      // Photo with the thumbnails down its right side.
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(
+                            child: PhotoColumn(
+                              key: const ValueKey('photo-column-voice'),
+                              minimal: true,
+                              controller: c,
+                              editSession: _photoEdit,
+                              focused: c.columnFocus == 3,
+                              onSavePrevious: _mouseSavePrevious,
+                              onSaveNext: _mouseSaveNext,
+                              onEditMissing: () {
+                                c.noteMouseAction(ShortcutTip.iptc);
+                                unawaited(_openCaptionIptcEditor(force: true));
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          _MinimalFilmstrip(controller: c, vertical: true),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    _MinimalCaptionCard(
+                      controller: c,
+                      compact: true,
+                      showChips: false,
+                      minLines: 3,
+                      colorPicks: true,
+                    ),
+                    if (c.hasInlineSaveWarning)
+                      _IncompleteCaptionWarning(
+                        tokens: t,
+                        message: c.statusMessage ??
+                            CaptionV2Controller.incompleteCaptionWarning,
+                        onSaveAnyway: () => unawaited(
+                          _saveInDirection(next: true, allowIncomplete: true),
+                        ),
+                      ),
+                    const SizedBox(height: 12),
+                    // Period picker, then a chip per pick (× takes it out).
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        SizedBox(
+                          width: 300,
+                          child: FfPanel(
+                            color: ffAdapt(const Color(0xFF13171A)),
+                            radius: 14,
+                            child: Padding(
+                              padding: const EdgeInsets.all(5),
+                              child: Row(
+                                children: [
+                                  for (final chip
+                                      in _minimalPeriodChips(c, fill: true))
+                                    Expanded(child: chip),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: SizedBox(
+                            height: 26,
+                            child: _PickChips(controller: c),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    // The Voice Bar spans the full width.
+                    VoiceLivePanel(
+                      controller: c,
+                      onSave: () => unawaited(_saveAndNext()),
+                      onSend: c.ftpModeEnabled
+                          ? () => unawaited(_saveTransmitAndNext())
+                          : null,
+                      onClear: c.resetCurrentCaption,
+                      onSkip: () => c.nextFrame(keepSearchOpen: false),
+                      onLast: () => unawaited(_pastePreviousSelection()),
+                      onCopy: () => unawaited(_copySelection()),
+                      onPaste: () => unawaited(_pasteSelection()),
+                      clipboard: _copiedCaption,
+                    ),
+                    const SizedBox(height: 12),
+                    _buildSearchBlock(c),
+                  ],
+                ),
+              ),
+            ],
+          );
+        }),
+      ),
+    );
+  }
+
   Widget _firebarPeriodPanel(CaptionV2Controller c) {
     final row = (_buildCaptionStrip(c) as CaptionStrip).periodRow(context);
     if (row == null) return const SizedBox.shrink();
@@ -4184,10 +4374,19 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       fileCaptionLabel: c.fileCaptionLabel,
       onRevertFileCaption: c.revertToFileCaption,
       onFreeformToggle: toggleFreeform,
-      headerActions: FreeformPill(
-        on: c.freeformMode,
-        onTap: toggleFreeform,
-        height: 24,
+      headerActions: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (VoicePickChannel.supported) ...[
+            VoicePickButton(controller: c, height: 24),
+            const SizedBox(width: 8),
+          ],
+          FreeformPill(
+            on: c.freeformMode,
+            onTap: toggleFreeform,
+            height: 24,
+          ),
+        ],
       ),
       fullCaption: captionText,
       captionFrame: c.captionFrame(),
@@ -4243,8 +4442,9 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       onQuarterModeChanged: inningStepperOnly || !c.supportsTimingHalves
           ? null
           : c.setTimingByQuarter,
-      onHalfSelected:
-          inningStepperOnly || !c.supportsTimingHalves ? null : c.pickTimingHalf,
+      onHalfSelected: inningStepperOnly || !c.supportsTimingHalves
+          ? null
+          : c.pickTimingHalf,
       extraLabel: c.sport.toLowerCase() == 'soccer'
           ? 'ET'
           : (c.sport.toLowerCase() == 'baseball' ? 'X' : 'OT'),
@@ -4648,6 +4848,9 @@ class _UnifiedTitleBar extends StatelessWidget {
                     ],
                   ),
                 ),
+                _TitleTeamColorQuestion(controller: controller),
+                _TitlePrescanStatus(controller: controller),
+                _TitleSuggestModeChip(controller: controller),
                 _TitleRemoteReadyButton(controller: controller),
                 const SizedBox(width: 12),
                 _TitleLayoutToggle(
@@ -5056,6 +5259,7 @@ class _TopChrome extends StatelessWidget {
               ),
             ),
           const Expanded(child: IgnorePointer(child: TopToastSlot())),
+          if (c != null) _TitlePrescanStatus(controller: c),
           if (c?.rostersLoading == true) ...[
             SizedBox(
               width: 14,
@@ -5342,6 +5546,245 @@ class _TitleMatchup extends StatelessWidget {
 }
 
 /// Single desktop title-bar control for the phone remote.
+/// "Pre-scan 12/80 ✕" in the title bar — background OCR warming the rest of
+/// the folder. Lives up here so it never stacks on the photo's own chips.
+/// After loading, text recognition splits the jersey colours it has read into
+/// two kits. The title bar asks once which one the home team wears.
+class _TitleTeamColorQuestion extends StatelessWidget {
+  const _TitleTeamColorQuestion({required this.controller});
+
+  final CaptionV2Controller controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        final choices = controller.teamColorChoices;
+        if (!controller.showTeamColorQuestion || choices == null) {
+          return const SizedBox.shrink();
+        }
+        final team = controller.homeTeam.trim().isEmpty
+            ? 'home'
+            : controller.homeTeam.trim();
+        Widget swatch(int index) => Padding(
+              padding: const EdgeInsets.only(left: 6),
+              child: Tooltip(
+                waitDuration: const Duration(milliseconds: 350),
+                message: '$team wears this colour',
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    onTap: () => controller.answerTeamColor(index),
+                    borderRadius: BorderRadius.circular(11),
+                    child: Container(
+                      width: 22,
+                      height: 22,
+                      decoration: BoxDecoration(
+                        color: choices[index],
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: FfTokens.nocturneLn2,
+                          width: 1.5,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+        return Padding(
+          padding: const EdgeInsets.only(right: 12),
+          child: Container(
+            height: 30,
+            padding: const EdgeInsets.fromLTRB(10, 0, 4, 0),
+            decoration: BoxDecoration(
+              color: FfTokens.nocturneAccentSoft,
+              borderRadius: BorderRadius.circular(15),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 220),
+                  child: Text(
+                    'Which jersey is $team?',
+                    overflow: TextOverflow.ellipsis,
+                    style: t.metaStyle.copyWith(
+                      fontSize: 12,
+                      color: t.text,
+                    ),
+                  ),
+                ),
+                swatch(0),
+                swatch(1),
+                const SizedBox(width: 2),
+                IconButton(
+                  onPressed: controller.dismissTeamColorQuestion,
+                  tooltip: 'Not now',
+                  icon: const Icon(Icons.close_rounded),
+                  iconSize: 13,
+                  color: t.textSecondary,
+                  padding: const EdgeInsets.all(4),
+                  constraints: const BoxConstraints(),
+                  visualDensity: VisualDensity.compact,
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _TitlePrescanStatus extends StatelessWidget {
+  const _TitlePrescanStatus({required this.controller});
+
+  final CaptionV2Controller controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        if (!controller.jerseyOcrEnabled ||
+            !controller.jerseyOcrPrescanActive) {
+          return const SizedBox.shrink();
+        }
+        final style = t.metaStyle.copyWith(
+          fontSize: 11,
+          color: t.textSecondary,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        );
+        return Padding(
+          padding: const EdgeInsets.only(right: 12),
+          child: Tooltip(
+            waitDuration: const Duration(milliseconds: 350),
+            message: 'Text recognition is scanning the rest of the folder in '
+                'the background so each frame is ready when you get to it.',
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  width: 10,
+                  height: 10,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 1.5,
+                    color: t.textTertiary,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  'Pre-scan ${controller.jerseyOcrPrescanDone}/'
+                  '${controller.jerseyOcrPrescanTotal}',
+                  style: style,
+                ),
+                const SizedBox(width: 2),
+                IconButton(
+                  onPressed: controller.stopJerseyOcrPrescan,
+                  tooltip: 'Stop pre-scan',
+                  icon: const Icon(Icons.close_rounded),
+                  iconSize: 13,
+                  color: t.textSecondary,
+                  padding: const EdgeInsets.all(4),
+                  constraints: const BoxConstraints(),
+                  visualDensity: VisualDensity.compact,
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Admin-only "Suggest" mode: photo-model verb suggestions in the Verb Index.
+/// Click toggles; right-click opens the folder the verb models go in.
+class _TitleSuggestModeChip extends StatelessWidget {
+  const _TitleSuggestModeChip({required this.controller});
+
+  final CaptionV2Controller controller;
+
+  Future<void> _openModelFolder() async {
+    final folder = await VerbClassifierChannel.modelFolder();
+    if (folder != null) await Process.run('open', [folder]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        controller,
+        AdminService.previewAsNonAdmin,
+      ]),
+      builder: (context, _) {
+        if (!AdminService.isActuallyAdminSync() ||
+            AdminService.previewAsNonAdmin.value) {
+          return const SizedBox.shrink();
+        }
+        final on = controller.photoVerbSuggestionsEnabled;
+        final sport = SportVerbCategories.displayLabel(controller.sport);
+        final model = controller.photoVerbModelAvailable;
+        final status = !on
+            ? 'Suggest mode is off. Click to show verb suggestions from the '
+                'photo and nearby frames.'
+            : model
+                ? 'Suggest mode is on · $sport model loaded.'
+                : 'Suggest mode is on · no $sport model yet, so only '
+                    'nearby-frame suggestions show. Right-click to open the '
+                    'model folder.';
+        final ink = on ? t.accent : t.textSecondary;
+        return Padding(
+          padding: const EdgeInsets.only(right: 8),
+          child: Tooltip(
+            waitDuration: const Duration(milliseconds: 350),
+            message: '$status\nAdmin only.',
+            child: GestureDetector(
+              onSecondaryTap: () => unawaited(_openModelFolder()),
+              child: _TitleHoverChip(
+                onTap: () => unawaited(
+                  controller.setPhotoVerbSuggestionsEnabled(!on),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.auto_awesome_rounded, size: 13, color: ink),
+                    const SizedBox(width: 5),
+                    Text(
+                      'Suggest',
+                      style: t.metaStyle.copyWith(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: ink,
+                      ),
+                    ),
+                    if (on && !model) ...[
+                      const SizedBox(width: 5),
+                      Container(
+                        width: 5,
+                        height: 5,
+                        decoration: BoxDecoration(
+                          color: t.textTertiary,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _TitleRemoteReadyButton extends StatefulWidget {
   const _TitleRemoteReadyButton({this.controller});
 
@@ -6134,7 +6577,7 @@ class _TitleLayoutToggleState extends State<_TitleLayoutToggle> {
   static const _iconSize = 14.0;
   static const _iconGap = 6.0;
 
-  static const _items =
+  static final _items =
       <(DesktopLayoutMode, IconData, IconData, String, String)>[
     (
       DesktopLayoutMode.captioning,
@@ -6157,6 +6600,14 @@ class _TitleLayoutToggleState extends State<_TitleLayoutToggle> {
       'Firebar',
       'Firebar  ⌘K',
     ),
+    if (VoicePickChannel.supported)
+      (
+        DesktopLayoutMode.voice,
+        PhosphorIconsRegular.microphone,
+        PhosphorIconsFill.microphone,
+        'Voice Bar',
+        'Voice Bar — always listening; say “save” to save',
+      ),
   ];
 
   int? _hover;
@@ -6259,7 +6710,9 @@ class _TitleLayoutToggleState extends State<_TitleLayoutToggle> {
         builder: (context, applied, _) {
           if (_pending == applied) _pending = null;
           final mode = _pending ?? applied;
-          final index = _items.indexWhere((e) => e.$1 == mode).clamp(0, 2);
+          final index = _items
+              .indexWhere((e) => e.$1 == mode)
+              .clamp(0, _items.length - 1);
           return _track(index, widths, defaultMode);
         },
       ),
@@ -6810,6 +7263,32 @@ class _TitleAccountChipState extends State<_TitleAccountChip> {
                     showAdminFaceIdDialog(context, widget.controller!),
                   ),
                 ),
+              // Testing: reset the whole set to uncaptioned.
+              if (widget.controller != null &&
+                  widget.controller!.imagePaths.isNotEmpty)
+                menuItem(
+                  label: 'Wipe all captions in this set…',
+                  icon: PhosphorIconsRegular.eraser,
+                  onTap: () => unawaited(
+                    _confirmAdminWipe(context, widget.controller!),
+                  ),
+                ),
+              // Developer detection test — debug builds only.
+              if (kDebugMode && detectionTestAvailable) ...[
+                menuItem(
+                  label: 'Run detection test…',
+                  icon: PhosphorIconsRegular.target,
+                  onTap: () => unawaited(showDetectionTestDialog(context)),
+                ),
+                if (widget.controller != null)
+                  menuItem(
+                    label: 'Export roster for testing',
+                    icon: PhosphorIconsRegular.export,
+                    onTap: () => unawaited(
+                      exportRosterForTesting(context, widget.controller!),
+                    ),
+                  ),
+              ],
               _AccountMenuControlRow(
                 icon: PhosphorIconsRegular.deviceMobile,
                 label: 'Preview',
@@ -9388,443 +9867,6 @@ class _SessionLoadingPaneState extends State<_SessionLoadingPane> {
   }
 }
 
-/// Loading-screen colour pick: choose a photo, then sample Home and Away.
-class _JerseyColorGate extends StatefulWidget {
-  const _JerseyColorGate({required this.controller, required this.tokens});
-
-  final CaptionV2Controller controller;
-  final FfTokens tokens;
-
-  @override
-  State<_JerseyColorGate> createState() => _JerseyColorGateState();
-}
-
-class _JerseyColorGateState extends State<_JerseyColorGate> {
-  Uint8List? _bytes;
-  Size? _imageSize;
-  int _token = 0;
-  bool _pickingHome = true;
-  String? _path;
-  Offset? _dropper;
-  final ScrollController _thumbs = ScrollController();
-
-  CaptionV2Controller get c => widget.controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  @override
-  void dispose() {
-    _thumbs.dispose();
-    super.dispose();
-  }
-
-  @override
-  void didUpdateWidget(covariant _JerseyColorGate oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (c.currentPath != _path) _load();
-  }
-
-  Future<void> _load() async {
-    final path = c.currentPath;
-    final token = ++_token;
-    _path = path;
-    if (path == null) return;
-    final bytes = await OrientedImageBytes.load(
-      path,
-      maxWidth: OrientedImageBytes.previewMaxWidth,
-      priority: true,
-    );
-    if (!mounted || token != _token) return;
-    Size? size;
-    if (bytes != null) {
-      try {
-        final codec = await ui.instantiateImageCodec(bytes);
-        final frame = await codec.getNextFrame();
-        size = Size(
-          frame.image.width.toDouble(),
-          frame.image.height.toDouble(),
-        );
-        frame.image.dispose();
-        codec.dispose();
-      } catch (_) {}
-    }
-    if (!mounted || token != _token) return;
-    setState(() {
-      _bytes = bytes;
-      _imageSize = size;
-    });
-  }
-
-  Future<void> _onTap(TapUpDetails details, Size box) async {
-    final bytes = _bytes;
-    final imageSize = _imageSize;
-    if (bytes == null || imageSize == null) return;
-    final rect = _contain(box, imageSize);
-    final local = details.localPosition;
-    if (!rect.contains(local)) return;
-    final nx = ((local.dx - rect.left) / rect.width).clamp(0.0, 1.0);
-    final ny = ((local.dy - rect.top) / rect.height).clamp(0.0, 1.0);
-    final color = await _samplePatch(bytes, nx, ny);
-    if (!mounted || color == null) return;
-    c.setJerseySwatch(isHome: _pickingHome, color: color);
-    // After the first sample, offer the other bench. Stay put if both are set.
-    if (_pickingHome && c.awayJerseySwatch == null) {
-      setState(() => _pickingHome = false);
-    } else if (!_pickingHome && c.homeJerseySwatch == null) {
-      setState(() => _pickingHome = true);
-    } else {
-      setState(() {});
-    }
-  }
-
-  Future<Color?> _samplePatch(Uint8List bytes, double nx, double ny) async {
-    try {
-      final codec = await ui.instantiateImageCodec(bytes);
-      final frame = await codec.getNextFrame();
-      final image = frame.image;
-      try {
-        final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
-        if (data == null) return null;
-        final w = image.width;
-        final h = image.height;
-        final cx = (nx * (w - 1)).round();
-        final cy = (ny * (h - 1)).round();
-        const radius = 10;
-        var sr = 0, sg = 0, sb = 0, n = 0;
-        for (var y = cy - radius; y <= cy + radius; y++) {
-          if (y < 0 || y >= h) continue;
-          for (var x = cx - radius; x <= cx + radius; x++) {
-            if (x < 0 || x >= w) continue;
-            final i = (y * w + x) * 4;
-            sr += data.getUint8(i);
-            sg += data.getUint8(i + 1);
-            sb += data.getUint8(i + 2);
-            n++;
-          }
-        }
-        if (n == 0) return null;
-        return Color.fromARGB(255, sr ~/ n, sg ~/ n, sb ~/ n);
-      } finally {
-        image.dispose();
-        codec.dispose();
-      }
-    } catch (_) {
-      return null;
-    }
-  }
-
-  Rect _contain(Size box, Size image) {
-    final scale = math.min(box.width / image.width, box.height / image.height);
-    final w = image.width * scale;
-    final h = image.height * scale;
-    return Rect.fromLTWH((box.width - w) / 2, (box.height - h) / 2, w, h);
-  }
-
-  String _teamLabel(bool home) {
-    final raw = (home ? c.homeTeam : c.awayTeam).trim();
-    if (raw.isNotEmpty) return raw;
-    return home ? 'Home' : 'Away';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = widget.tokens;
-    final paths = c.imagePaths;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 12, 24, 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            'Pick jersey colours',
-            textAlign: TextAlign.center,
-            style:
-                t.labelStyle.copyWith(fontSize: t.textSizeBody, color: t.text),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Arm Home or Away, then click that jersey with the eyedropper.',
-            textAlign: TextAlign.center,
-            style: t.secondaryLabelStyle.copyWith(color: t.textSecondary),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              _TeamPick(
-                tokens: t,
-                label: 'Home eyedropper',
-                team: _teamLabel(true),
-                swatch: c.homeJerseySwatch,
-                selected: _pickingHome,
-                onTap: () => setState(() => _pickingHome = true),
-              ),
-              const SizedBox(width: 8),
-              _TeamPick(
-                tokens: t,
-                label: 'Away eyedropper',
-                team: _teamLabel(false),
-                swatch: c.awayJerseySwatch,
-                selected: !_pickingHome,
-                onTap: () => setState(() => _pickingHome = false),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final box = Size(constraints.maxWidth, constraints.maxHeight);
-                final bytes = _bytes;
-                return MouseRegion(
-                  cursor: SystemMouseCursors.none,
-                  onHover: (event) =>
-                      setState(() => _dropper = event.localPosition),
-                  onExit: (_) => setState(() => _dropper = null),
-                  child: GestureDetector(
-                    onTapUp: bytes == null ? null : (d) => _onTap(d, box),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: t.sunken,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: bytes == null
-                          ? const Center(
-                              child: SizedBox(
-                                width: 28,
-                                height: 28,
-                                child:
-                                    CircularProgressIndicator(strokeWidth: 2),
-                              ),
-                            )
-                          : Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                Image.memory(
-                                  bytes,
-                                  fit: BoxFit.contain,
-                                  gaplessPlayback: true,
-                                ),
-                                if (_dropper != null)
-                                  Positioned(
-                                    left: _dropper!.dx - 4,
-                                    top: _dropper!.dy - 26,
-                                    child: IgnorePointer(
-                                      child: Icon(
-                                        Icons.colorize,
-                                        size: 30,
-                                        color: ffAdapt(Colors.white),
-                                        shadows: [
-                                          Shadow(
-                                            color: Colors.black,
-                                            blurRadius: 3,
-                                            offset: Offset(0, 1),
-                                          ),
-                                          Shadow(
-                                            color: Colors.black87,
-                                            blurRadius: 0,
-                                            offset: Offset(1, 1),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-          const SizedBox(height: 8),
-          SizedBox(
-            height: 64,
-            child: Listener(
-              onPointerSignal: (event) {
-                if (event is! PointerScrollEvent || !_thumbs.hasClients) {
-                  return;
-                }
-                // Horizontal trackpad scrolls the list itself. A vertical
-                // mouse wheel does not, so map that onto the strip.
-                final dx = event.scrollDelta.dx;
-                final dy = event.scrollDelta.dy;
-                if (dx.abs() >= dy.abs() || dy == 0) return;
-                final position = _thumbs.position;
-                final target = (position.pixels + dy).clamp(
-                  position.minScrollExtent,
-                  position.maxScrollExtent,
-                );
-                if (target != position.pixels) position.jumpTo(target);
-              },
-              child: ScrollConfiguration(
-                behavior: ScrollConfiguration.of(context).copyWith(
-                  dragDevices: {
-                    PointerDeviceKind.touch,
-                    PointerDeviceKind.mouse,
-                    PointerDeviceKind.trackpad,
-                    PointerDeviceKind.stylus,
-                  },
-                ),
-                child: ListView.separated(
-                  controller: _thumbs,
-                  scrollDirection: Axis.horizontal,
-                  itemCount: paths.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 6),
-                  itemBuilder: (context, index) {
-                    final selected = index == c.currentIndex;
-                    return GestureDetector(
-                      onTap: () => c.showColorPickFrame(index),
-                      child: Container(
-                        width: 86,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(
-                            color: selected ? t.accent : t.divider,
-                            width: selected ? 2 : 1,
-                          ),
-                        ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(5),
-                          child: OrientedFilePreview(
-                            path: paths[index],
-                            fit: BoxFit.cover,
-                            cacheWidth: OrientedImageBytes.thumbMaxWidth,
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              _GateButton(
-                tokens: t,
-                label: 'Skip',
-                onPressed: c.finishJerseyColorGate,
-              ),
-              const SizedBox(width: 8),
-              _GateButton(
-                tokens: t,
-                label: 'Continue',
-                onPressed: c.finishJerseyColorGate,
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _TeamPick extends StatelessWidget {
-  const _TeamPick({
-    required this.tokens,
-    required this.label,
-    required this.team,
-    required this.swatch,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final FfTokens tokens;
-  final String label;
-  final String team;
-  final Color? swatch;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: selected ? FfTokens.nocturneAccentSoft : tokens.sunken,
-      borderRadius: BorderRadius.circular(8),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
-        child: Container(
-          constraints: const BoxConstraints(maxWidth: 280),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: selected ? tokens.accent : tokens.divider,
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.colorize,
-                size: 16,
-                color: selected ? tokens.accent : tokens.textSecondary,
-              ),
-              const SizedBox(width: 8),
-              Container(
-                width: 16,
-                height: 16,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: swatch ?? tokens.divider,
-                  border: Border.all(color: tokens.textTertiary),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  '$label · $team',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: tokens.metaStyle.copyWith(
-                    color: tokens.text,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _GateButton extends StatelessWidget {
-  const _GateButton({
-    required this.tokens,
-    required this.label,
-    required this.onPressed,
-  });
-
-  final FfTokens tokens;
-  final String label;
-  final VoidCallback? onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final enabled = onPressed != null;
-    return TextButton(
-      onPressed: onPressed,
-      child: Text(
-        label,
-        style: tokens.metaStyle.copyWith(
-          color: enabled ? tokens.text : tokens.textTertiary,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-    );
-  }
-}
-
 /// Fades the session workspace in once when it first mounts after the
 /// moon-land finale (after the dive into black space).
 class _LandReveal extends StatefulWidget {
@@ -9977,12 +10019,29 @@ class _RemoteVisualNoticeState extends State<_RemoteVisualNotice>
 /// Minimal Firebar: the caption as a quiet line, Firebar words in white,
 /// with faint period chips at the end. A chip only lights once your own
 /// caption carries a timing phrase.
-class _MinimalCaptionLine extends StatelessWidget {
+class _MinimalCaptionLine extends StatefulWidget {
   const _MinimalCaptionLine({
     required this.controller,
     this.stacked = false,
     this.showChips = true,
+    this.minLines,
+    this.colorPicks = false,
   });
+
+  /// Room for at least this many lines (compact form).
+  final int? minLines;
+
+  /// Players and the verb in their own colours (else Firebar picks in bold).
+  final bool colorPicks;
+
+  /// Player names in the caption (bright white).
+  static const playerColor = Color(0xFFF7F8FA);
+
+  /// Team names in the caption (white, like players).
+  static const teamColor = playerColor;
+
+  /// The verb / action phrase in the caption (Voice Bar purple).
+  static const verbColor = Color(0xFFB08CFF);
 
   final CaptionV2Controller controller;
 
@@ -9993,9 +10052,108 @@ class _MinimalCaptionLine extends StatelessWidget {
   final bool stacked;
 
   @override
+  State<_MinimalCaptionLine> createState() => _MinimalCaptionLineState();
+}
+
+/// Types in the words a pick adds (Preferences → Appearance → Typewriter
+/// effect), like the Info caption.
+class _MinimalCaptionLineState extends State<_MinimalCaptionLine>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _type = AnimationController(vsync: this);
+  String _caption = '';
+  String? _path;
+  ({int start, int end})? _typing;
+
+  /// Letters still fading in behind the typing point.
+  static const _fadeChars = 4.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _caption = widget.controller.displayedCaption.trim();
+    _path = widget.controller.currentPath;
+  }
+
+  @override
+  void dispose() {
+    _type.dispose();
+    super.dispose();
+  }
+
+  /// Start typing when this photo's caption grew from a pick.
+  void _track(String caption) {
+    final path = widget.controller.currentPath;
+    if (caption == _caption && path == _path) return;
+    final samePhoto = path == _path;
+    final before = _caption;
+    _caption = caption;
+    _path = path;
+    final range = samePhoto && ffCaptionTypewriter.value
+        ? captionTypedRange(before, caption)
+        : null;
+    _typing = range;
+    if (range == null) {
+      _type.stop();
+      return;
+    }
+    final ms = ((range.end - range.start) * 12).clamp(100, 450);
+    _type
+      ..duration = Duration(milliseconds: ms)
+      ..forward(from: 0);
+  }
+
+  /// Hides letters the typewriter hasn't reached yet (kept in the layout,
+  /// so lines don't jump), fading in the newest few.
+  List<InlineSpan> _typed(List<TextSpan> spans, Color baseColor) {
+    final typing = _typing;
+    if (typing == null || !_type.isAnimating) return spans;
+    final at =
+        typing.start + _type.value * (typing.end - typing.start + _fadeChars);
+    final out = <InlineSpan>[];
+    var offset = 0;
+    for (final span in spans) {
+      final text = span.text ?? '';
+      final color = span.style?.color ?? baseColor;
+      var i = 0;
+      while (i < text.length) {
+        final abs = offset + i;
+        if (abs < typing.start || abs >= typing.end) {
+          // Run up to the next boundary untouched.
+          final stop = abs < typing.start
+              ? math.min(text.length, typing.start - offset)
+              : text.length;
+          out.add(TextSpan(text: text.substring(i, stop), style: span.style));
+          i = stop;
+          continue;
+        }
+        final alpha = ((at - abs) / _fadeChars).clamp(0.0, 1.0);
+        out.add(TextSpan(
+          text: text[i],
+          style: (span.style ?? const TextStyle()).copyWith(
+            color: color.withValues(alpha: color.a * alpha),
+          ),
+        ));
+        i++;
+      }
+      offset += text.length;
+    }
+    return out;
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final c = controller;
+    final c = widget.controller;
     final caption = c.displayedCaption.trim();
+    _track(caption);
+    return AnimatedBuilder(
+      animation: _type,
+      builder: (context, _) => _buildLine(c, caption),
+    );
+  }
+
+  Widget _buildLine(CaptionV2Controller c, String caption) {
+    final showChips = widget.showChips;
+    final stacked = widget.stacked;
     final base = TextStyle(
       fontSize: 15,
       height: 1.4,
@@ -10008,31 +10166,51 @@ class _MinimalCaptionLine extends StatelessWidget {
         style: TextStyle(color: ffAdapt(const Color(0xFF5C636A))),
       ));
     } else {
-      final marks = c.firebarInsertedHighlights
-          .where((h) => h.trim().isNotEmpty)
-          .toList();
+      // (phrase, colour): players and verb in their own colours, or the
+      // Firebar's picks in bright white.
+      final marks = <(String, Color)>[
+        if (widget.colorPicks) ...[
+          for (final p in c.captionPlayerPhrases)
+            (p, _MinimalCaptionLine.playerColor),
+          for (final team in [c.homeTeam, if (!c.singleTeamMode) c.awayTeam])
+            if (team.trim().isNotEmpty && caption.contains(team.trim()))
+              (team.trim(), _MinimalCaptionLine.teamColor),
+          for (final v in c.captionVerbPhrases)
+            (v, _MinimalCaptionLine.verbColor),
+        ] else
+          for (final p in c.firebarInsertedHighlights)
+            (p, ffAdapt(const Color(0xFFF2F5F8))),
+      ].where((m) => m.$1.trim().isNotEmpty).toList();
       var i = 0;
       while (i < caption.length) {
         var hit = -1;
         var len = 0;
-        for (final m in marks) {
-          final at = caption.indexOf(m, i);
-          if (at >= 0 && (hit < 0 || at < hit)) {
+        Color? color;
+        for (final (phrase, c) in marks) {
+          final at = caption.indexOf(phrase, i);
+          // Earliest match; the longer phrase wins a tie.
+          if (at >= 0 &&
+              (hit < 0 || at < hit || (at == hit && phrase.length > len))) {
             hit = at;
-            len = m.length;
+            len = phrase.length;
+            color = c;
           }
         }
         if (hit < 0) {
           spans.add(TextSpan(text: caption.substring(i)));
           break;
         }
+        if (widget.colorPicks && color == _MinimalCaptionLine.playerColor) {
+          // "Jake McCabe #22 of the …": the number and "of the" go with
+          // the name.
+          final tail = RegExp(r'(\s*#\d+)?(\s+of\s+the)?')
+              .matchAsPrefix(caption, hit + len);
+          if (tail != null) len += tail.group(0)!.length;
+        }
         if (hit > i) spans.add(TextSpan(text: caption.substring(i, hit)));
         spans.add(TextSpan(
           text: caption.substring(hit, hit + len),
-          style: TextStyle(
-            color: ffAdapt(const Color(0xFFF2F5F8)),
-            fontWeight: FontWeight.w600,
-          ),
+          style: TextStyle(color: color, fontWeight: FontWeight.w600),
         ));
         i = hit + len;
       }
@@ -10054,7 +10232,7 @@ class _MinimalCaptionLine extends StatelessWidget {
                     height: 1.5,
                     color: ffAdapt(const Color(0xFFB4BBC2)),
                   ),
-                  children: spans,
+                  children: _typed(spans, ffAdapt(const Color(0xFFB4BBC2))),
                 ),
               ),
             ),
@@ -10084,10 +10262,21 @@ class _MinimalCaptionLine extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(
-          child: Text.rich(
-            TextSpan(style: base, children: spans),
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
+          child: ConstrainedBox(
+            // Room for [minLines] from the start, so it doesn't jump.
+            constraints: BoxConstraints(
+              minHeight: (widget.minLines ?? 0) *
+                  (base.fontSize ?? 15) *
+                  (base.height ?? 1.4),
+            ),
+            child: Text.rich(
+              TextSpan(
+                style: base,
+                children: _typed(spans, base.color ?? Colors.white),
+              ),
+              maxLines: widget.minLines == null ? 3 : 6,
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
         ),
         if (showChips) ...[
@@ -10392,10 +10581,18 @@ class _MinimalCaptionCard extends StatelessWidget {
     required this.controller,
     this.compact = false,
     this.showChips = true,
+    this.minLines,
+    this.colorPicks = false,
   });
 
   final CaptionV2Controller controller;
   final bool showChips;
+
+  /// Compact: room for at least this many lines, even when short.
+  final int? minLines;
+
+  /// Players and the verb in their own colours.
+  final bool colorPicks;
 
   /// Sizes to the caption (no fixed height); chips beside the text.
   final bool compact;
@@ -10416,7 +10613,12 @@ class _MinimalCaptionCard extends StatelessWidget {
               SizedBox(height: compact ? 8 : 10),
             ],
             if (compact)
-              _MinimalCaptionLine(controller: controller, showChips: showChips)
+              _MinimalCaptionLine(
+                controller: controller,
+                showChips: showChips,
+                minLines: minLines,
+                colorPicks: colorPicks,
+              )
             else
               Expanded(
                 child:
@@ -10424,6 +10626,417 @@ class _MinimalCaptionCard extends StatelessWidget {
               ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Voice Bar verbs as an old-school drum: centred names on a wheel that
+/// spins to the verb you say (or click), which sits big and violet in the
+/// middle band.
+class _VoiceVerbWheel extends StatefulWidget {
+  const _VoiceVerbWheel({required this.controller});
+
+  final CaptionV2Controller controller;
+
+  @override
+  State<_VoiceVerbWheel> createState() => _VoiceVerbWheelState();
+}
+
+class _VoiceVerbWheelState extends State<_VoiceVerbWheel> {
+  static const _violet = Color(0xFFB08CFF);
+
+  final ScrollController _scroll = ScrollController();
+  final Map<String, GlobalKey> _rowKeys = {};
+  String? _lastVerb;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// Bring the picked verb into view if the list is longer than the rail.
+  void _spinTo(String? verb) {
+    final ctx = verb == null ? null : _rowKeys[verb]?.currentContext;
+    if (ctx == null) return;
+    Scrollable.ensureVisible(
+      ctx,
+      alignment: 0.5,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.controller;
+    final seen = <String>{};
+    final verbs = [
+      for (final v in (c.verbCatalog.byKey.values.toList()
+        ..sort(
+          (a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()),
+        )))
+        // Verbs that don't fit the game timing (Pre / During / Post) hide.
+        if (c.verbFitsTiming(v.key) && seen.add(v.label.toLowerCase())) v,
+    ];
+    final selected = c.selectedVerb;
+    if (selected != _lastVerb) {
+      _lastVerb = selected;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _spinTo(selected);
+      });
+    }
+    // Which verb set is showing; click one to switch the game timing.
+    Widget tab(String label, bool on, VoidCallback onTap) => Expanded(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onTap,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              height: 30,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(8),
+                color: on ? _violet.withValues(alpha: 0.18) : null,
+                border: Border.all(
+                  color:
+                      on ? _violet.withValues(alpha: 0.45) : Colors.transparent,
+                ),
+              ),
+              child: Text(
+                label,
+                maxLines: 1,
+                style: TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: 11.5,
+                  fontWeight: on ? FontWeight.w700 : FontWeight.w500,
+                  color: on ? _violet : const Color(0xFF7D858D),
+                ),
+              ),
+            ),
+          ),
+        );
+    final tabs = Padding(
+      padding: const EdgeInsets.only(top: 2, bottom: 6),
+      child: Row(
+        children: [
+          tab('Pre-game', c.preGame, () => c.setPre(true)),
+          const SizedBox(width: 4),
+          tab('Game action', !c.preGame && !c.postGame, c.activateInning),
+          const SizedBox(width: 4),
+          tab('Post-game', c.postGame, () => c.setPost(true)),
+        ],
+      ),
+    );
+    final custom = c.customVerbPhrase.trim();
+    // Custom: spoken words used as the action, exactly as said.
+    final customRow = Tooltip(
+      message: custom.isEmpty
+          ? 'Say “custom” and then your own words'
+          : 'Click to take the custom words out',
+      child: InkWell(
+        onTap: custom.isEmpty ? null : () => c.setCustomVerbPhrase(''),
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          width: double.infinity,
+          margin: const EdgeInsets.only(bottom: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(8),
+            color: custom.isEmpty ? null : _violet.withValues(alpha: 0.16),
+            border: Border.all(
+              color: custom.isEmpty
+                  ? const Color(0x22F1ECFA)
+                  : _violet.withValues(alpha: 0.5),
+            ),
+          ),
+          child: Text(
+            custom.isEmpty ? 'Custom · say “custom …”' : 'Custom · $custom',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontFamily: FfTokens.fontFamily,
+              fontSize: 12,
+              fontWeight: custom.isEmpty ? FontWeight.w500 : FontWeight.w700,
+              color: custom.isEmpty ? const Color(0xFF7D858D) : _violet,
+            ),
+          ),
+        ),
+      ),
+    );
+    if (verbs.isEmpty) return Column(children: [tabs, customRow]);
+    return Column(children: [
+      tabs,
+      customRow,
+      Expanded(child: _listBody(c, verbs, selected)),
+    ]);
+  }
+
+  /// Every verb in one flat list, sized to fit the rail when it can.
+  Widget _listBody(
+    CaptionV2Controller c,
+    List<EffectiveVerb> verbs,
+    String? selected,
+  ) {
+    return LayoutBuilder(builder: (context, box) {
+      // Shrink rows (down to a readable floor) so the whole list shows.
+      final rowH = (box.maxHeight / verbs.length).clamp(24.0, 40.0);
+      final font = (rowH * 0.5).clamp(14.0, 19.0);
+      final total = rowH * verbs.length;
+      String letter(int k) =>
+          verbs[k].label.isEmpty ? '' : verbs[k].label[0].toUpperCase();
+      Widget rule() =>
+          Container(width: 14, height: 1, color: const Color(0x33F1ECFA));
+      final list = ListView.builder(
+        controller: _scroll,
+        itemCount: verbs.length,
+        itemExtent: rowH,
+        itemBuilder: (context, i) {
+          final v = verbs[i];
+          final on = v.key == selected;
+          final pinned = v.key == c.pinnedVerb;
+          // First verb of each letter carries the index mark.
+          final starts = i == 0 || letter(i) != letter(i - 1);
+          return GestureDetector(
+            key: _rowKeys.putIfAbsent(v.key, GlobalKey.new),
+            behavior: HitTestBehavior.opaque,
+            // ⌘-click pins (or unpins) instead of just picking.
+            onTap: () => HardwareKeyboard.instance.isMetaPressed
+                ? c.toggleVerbPin(v.key, fromMenu: true)
+                : c.selectVerb(v.key),
+            // Right-click pins (or unpins) too.
+            onSecondaryTap: () => c.toggleVerbPin(v.key, fromMenu: true),
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                if (on)
+                  Positioned.fill(
+                    child: Container(
+                      margin: const EdgeInsets.symmetric(vertical: 1),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(7),
+                        color: _violet.withValues(alpha: 0.14),
+                      ),
+                    ),
+                  ),
+                if (starts) ...[
+                  Positioned(
+                    left: 6,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          letter(i),
+                          style: const TextStyle(
+                            fontFamily: FfTokens.fontFamily,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0x99F1ECFA),
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        rule(),
+                      ],
+                    ),
+                  ),
+                  Positioned(right: 6, child: rule()),
+                ],
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 34),
+                  child: AnimatedScale(
+                    scale: on ? 1.12 : 1,
+                    duration: const Duration(milliseconds: 260),
+                    curve: Curves.easeOutBack,
+                    child: Text(
+                      pinned ? '📌 ${v.label}' : v.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontFamily: FfTokens.fontFamily,
+                        fontSize: font,
+                        fontWeight: on ? FontWeight.w700 : FontWeight.w500,
+                        color: on ? _violet : const Color(0xFFC9CED3),
+                        shadows: on
+                            ? [
+                                Shadow(
+                                  color: _violet.withValues(alpha: 0.8),
+                                  blurRadius: 12,
+                                ),
+                              ]
+                            : null,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      );
+      // A short list sits in the middle of the column, not at its top.
+      if (total >= box.maxHeight) return list;
+      return Center(child: SizedBox(height: total, child: list));
+    });
+  }
+}
+
+/// The picked players and verb as chips; × takes one out of the caption.
+class _PickChips extends StatelessWidget {
+  const _PickChips({required this.controller});
+
+  final CaptionV2Controller controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final verb = c.customVerbPhrase.trim().isNotEmpty
+        ? c.customVerbPhrase.trim()
+        : (c.selectedVerb == null
+            ? null
+            : (c.verbDefinition(c.selectedVerb!)?.label ?? c.selectedVerb!));
+    final players = List<RosterHit>.of(c.selectedPlayers);
+    if (players.isEmpty && verb == null) {
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: Text(
+          'No picks yet — say a name, number or verb',
+          style: TextStyle(
+            fontFamily: FfTokens.fontFamily,
+            fontSize: 11.5,
+            color: ffAdapt(const Color(0xFF5C636A)),
+          ),
+        ),
+      );
+    }
+    return ListView(
+      scrollDirection: Axis.horizontal,
+      children: [
+        for (final row in players) ...[
+          _PickChip(
+            label: [
+              if ((row.player.jerseyNumber ?? '').trim().isNotEmpty)
+                '#${row.player.jerseyNumber!.trim()}',
+              row.player.fullName,
+            ].join(' '),
+            color: const Color(0xFFF7F8FA),
+            tooltip: 'Take ${row.player.fullName} out',
+            onRemove: () => c.setSelectedPlayers(
+              c.selectedPlayers.where((r) => !identical(r, row)).toList(),
+            ),
+          ),
+          const SizedBox(width: 6),
+        ],
+        if (verb != null) ...[
+          _PickChip(
+            label: verb,
+            color: _MinimalCaptionLine.verbColor,
+            tooltip: 'Take the verb out',
+            onRemove: c.clearSelectedVerb,
+          ),
+          const SizedBox(width: 6),
+        ],
+        // Start this caption over (same as saying "clear caption").
+        Tooltip(
+          message: 'Clear the caption and start over — or say “clear caption”',
+          child: Center(
+            child: InkWell(
+              onTap: c.resetCurrentCaption,
+              borderRadius: BorderRadius.circular(13),
+              child: Container(
+                height: 26,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(13),
+                  border: Border.all(color: const Color(0x33F1ECFA)),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.refresh_rounded,
+                      size: 13,
+                      color: Color(0x99F1ECFA),
+                    ),
+                    SizedBox(width: 4),
+                    Text(
+                      'Clear',
+                      style: TextStyle(
+                        fontFamily: FfTokens.fontFamily,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0x99F1ECFA),
+                        height: 1.1,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PickChip extends StatelessWidget {
+  const _PickChip({
+    required this.label,
+    required this.color,
+    required this.tooltip,
+    required this.onRemove,
+  });
+
+  final String label;
+  final Color color;
+  final String tooltip;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 26,
+      padding: const EdgeInsets.only(left: 10, right: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(color: color.withValues(alpha: 0.28)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontFamily: FfTokens.fontFamily,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: color,
+              height: 1.1,
+            ),
+          ),
+          const SizedBox(width: 2),
+          Tooltip(
+            message: tooltip,
+            child: InkResponse(
+              onTap: onRemove,
+              radius: 12,
+              child: SizedBox(
+                width: 20,
+                height: 20,
+                child: Icon(
+                  Icons.close_rounded,
+                  size: 13,
+                  color: color.withValues(alpha: 0.75),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -10685,6 +11298,195 @@ class _MinimalPersonality extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Admin: confirm, then wipe Caption / Personality / Keywords from every
+/// photo in the set (for testing).
+Future<void> _confirmAdminWipe(
+  BuildContext context,
+  CaptionV2Controller controller,
+) async {
+  final count = controller.imagePaths.length;
+  final ok = await showAppConfirmDialog(
+    context: context,
+    title: 'Wipe all captions?',
+    message: 'Removes the caption, personality and keywords from all $count '
+        'photos in this set — written to the files on disk — and marks them '
+        'Needs caption. This can’t be undone.',
+    confirmLabel: 'Wipe $count photos',
+  );
+  if (ok != true || !context.mounted) return;
+  await showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    barrierColor: Colors.black.withValues(alpha: 0.35),
+    builder: (_) => _AdminWipeProgressDialog(controller: controller),
+  );
+}
+
+/// Progress bar while the wipe runs, then "Done" with the count.
+class _AdminWipeProgressDialog extends StatefulWidget {
+  const _AdminWipeProgressDialog({required this.controller});
+
+  final CaptionV2Controller controller;
+
+  @override
+  State<_AdminWipeProgressDialog> createState() =>
+      _AdminWipeProgressDialogState();
+}
+
+class _AdminWipeProgressDialogState extends State<_AdminWipeProgressDialog> {
+  late final int _total = widget.controller.imagePaths.length;
+  int _done = 0;
+  int? _wiped;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_run());
+  }
+
+  Future<void> _run() async {
+    final wiped = await widget.controller.adminWipeAllCaptions(
+      onProgress: (done, total) {
+        if (mounted) setState(() => _done = done);
+      },
+    );
+    if (mounted) setState(() => _wiped = wiped);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
+    final finished = _wiped != null;
+    final failed = finished ? _total - _wiped! : 0;
+    final progress = _total == 0 ? 1.0 : _done / _total;
+    TextStyle style(double size, Color color,
+            [FontWeight w = FontWeight.w500]) =>
+        TextStyle(
+          fontFamily: FfTokens.fontFamily,
+          fontSize: size,
+          fontWeight: w,
+          color: color,
+          height: 1.35,
+        );
+    return PopScope(
+      canPop: finished,
+      // Frosted glass — same recipe as the confirm dialog before it.
+      child: Dialog(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 400),
+          child: _wipeGlass(
+            padding: const EdgeInsets.fromLTRB(22, 20, 22, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      finished
+                          ? (failed == 0
+                              ? Icons.check_circle_rounded
+                              : Icons.error_outline_rounded)
+                          : PhosphorIconsRegular.eraser,
+                      size: 20,
+                      color: finished
+                          ? (failed == 0
+                              ? FfTokens.sessionOk
+                              : const Color(0xFFF5A524))
+                          : t.text,
+                    ),
+                    const SizedBox(width: 10),
+                    Text(
+                      finished ? 'Wipe done' : 'Wiping captions…',
+                      style: style(16, t.text, FontWeight.w700),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween(end: progress),
+                    duration: const Duration(milliseconds: 200),
+                    builder: (context, v, _) => LinearProgressIndicator(
+                      value: v,
+                      minHeight: 8,
+                      backgroundColor: t.text.withValues(alpha: 0.08),
+                      color: finished && failed == 0
+                          ? FfTokens.sessionOk
+                          : t.accent,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  finished
+                      ? (failed == 0
+                          ? 'Caption, personality and keywords wiped on all '
+                              '$_wiped photos. They’re marked Needs caption.'
+                          : 'Wiped $_wiped of $_total photos. $failed '
+                              'couldn’t be written (locked or missing).')
+                      : '$_done of $_total photos',
+                  style: style(13, t.textSecondary),
+                ),
+                if (finished) ...[
+                  const SizedBox(height: 16),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: AppDialogFfStyle(
+                      enabled: true,
+                      child: ElevatedGreyButton(
+                        label: 'OK',
+                        fontSize: 11,
+                        isPrimary: true,
+                        onPressed: () => Navigator.of(context).pop(),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _wipeGlass({required EdgeInsets padding, required Widget child}) {
+    final radius = BorderRadius.circular(16);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.35),
+            blurRadius: 24,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: radius,
+        child: BackdropFilter(
+          filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: ffAdapt(const Color(0xFF161C25)).withValues(alpha: 0.62),
+              borderRadius: radius,
+              border: Border.all(
+                color: ffAdapt(Colors.white).withValues(alpha: 0.08),
+              ),
+            ),
+            child: Padding(padding: padding, child: child),
+          ),
+        ),
+      ),
     );
   }
 }

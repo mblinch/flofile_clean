@@ -420,8 +420,14 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
           ? FtpRenameTemplate.ensureSequenceToken(_renameController.text)
           : _renameController.text.trim(),
       'duplicateFolder': _duplicateFolderController.text.trim(),
-      if (existing?['lastTestOk'] is bool)
+      if (_formTest != null && _formTest!.key == _formTestKey) ...{
+        'lastTestOk': _formTest!.ok,
+        'lastTestAt': _formTest!.at,
+      } else if (existing?['lastTestOk'] is bool) ...{
         'lastTestOk': existing!['lastTestOk'],
+        if (existing['lastTestAt'] != null)
+          'lastTestAt': existing['lastTestAt'],
+      },
     };
     await _prefs.saveRenameInitials(_initialsController.text);
     setState(() {
@@ -490,6 +496,19 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
     setState(() => _duplicateFolderController.text = picked);
   }
 
+  /// Result of the last test of the form as typed, kept so a profile that is
+  /// tested and then saved doesn't read "Not tested yet".
+  ({String key, bool ok, int at})? _formTest;
+
+  String get _formTestKey => [
+        _hostController.text.trim(),
+        _usernameController.text.trim(),
+        _portController.text.trim(),
+        _remotePathController.text.trim(),
+        _passiveMode,
+        _tls.storageValue,
+      ].join('|');
+
   Future<void> _testConnection() async {
     final host = _hostController.text.trim();
     final username = _usernameController.text.trim();
@@ -519,6 +538,11 @@ class FtpSettingsPanelState extends State<FtpSettingsPanel> {
     );
     if (!mounted) return;
     final name = _creatingNew ? null : _currentProfile;
+    _formTest = (
+      key: _formTestKey,
+      ok: result.success,
+      at: DateTime.now().millisecondsSinceEpoch,
+    );
     setState(() {
       _testing = false;
       _statusNeutral = false;

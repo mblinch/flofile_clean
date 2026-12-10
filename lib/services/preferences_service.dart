@@ -293,6 +293,10 @@ class PreferencesService {
   /// When false (default), everyone — including admin — uses `sports_tank01/...`.
   static const String _keyUseOfficialLeagueApis = 'use_official_league_apis';
 
+  /// Admin-only: show photo-model verb suggestions in the Verb Index.
+  static const String _keyPhotoVerbSuggestions = 'photo_verb_suggestions';
+  static const String _keyClaudeConnector = 'claude_connector';
+
   /// When true, jersey/name OCR may run in caption V2 (macOS).
   /// Default off — even admins must opt in.
   static const String _keyJerseyOcrEnabled = 'jersey_ocr_enabled';
@@ -656,6 +660,39 @@ class PreferencesService {
   Future<bool> getUseOfficialLeagueApis() async {
     final prefs = await _getPrefs();
     return prefs.getBool(_keyUseOfficialLeagueApis) ?? false;
+  }
+
+  Future<bool> getPhotoVerbSuggestions() async {
+    final prefs = await _getPrefs();
+    return prefs.getBool(_keyPhotoVerbSuggestions) ?? false;
+  }
+
+  Future<void> savePhotoVerbSuggestions(bool enabled) async {
+    final prefs = await _getPrefs();
+    await prefs.setBool(_keyPhotoVerbSuggestions, enabled);
+  }
+
+  /// FloFile connector for the Claude desktop app (local bridge on/off).
+  Future<bool> getClaudeConnector() async {
+    final prefs = await _getPrefs();
+    return prefs.getBool(_keyClaudeConnector) ?? false;
+  }
+
+  Future<void> saveClaudeConnector(bool enabled) async {
+    final prefs = await _getPrefs();
+    await prefs.setBool(_keyClaudeConnector, enabled);
+  }
+
+  /// Whether the Claude connector may save captions into files (off: Claude
+  /// only fills in the caption; the photographer saves).
+  Future<bool> getClaudeConnectorSave() async {
+    final prefs = await _getPrefs();
+    return prefs.getBool('claude_connector_save') ?? false;
+  }
+
+  Future<void> saveClaudeConnectorSave(bool enabled) async {
+    final prefs = await _getPrefs();
+    await prefs.setBool('claude_connector_save', enabled);
   }
 
   Future<void> saveUseOfficialLeagueApis(bool enabled) async {
@@ -4970,29 +5007,76 @@ class PreferencesService {
   String _iptcWireClearedKey(WireStyle wire) =>
       '$_keyIptcWireClearedPrefix${wire.name}';
 
+  /// Each sport keeps its own IPTC template per wire: a basketball headline,
+  /// venue and special instructions must not turn up on a baseball game.
+  Future<String> _iptcSportSuffix(String? sport) async {
+    final s = (sport ?? await getCurrentSport()).trim().toLowerCase();
+    return s.isEmpty ? '' : '__$s';
+  }
+
+  /// Fields that describe one event or league. They never carry over from the
+  /// old one-per-wire template to a different sport.
+  static const Set<String> _iptcEventPresetKeys = {
+    'Headline',
+    'Object Name',
+    'MEID',
+    'Stadium',
+    'Location',
+    'City',
+    'Province/State',
+    'Country',
+    'Country Code',
+    'Special Instructions',
+    'Keywords',
+    'Personality',
+    'Caption',
+    'Category',
+    'Supp Cat 1',
+    'Supp Cat 2',
+    'Supp Cat 3',
+  };
+
+  /// Sport a one-per-wire template was written for, read from its own words.
+  static String? _sportOfLegacyIptcPreset(Map<String, String> preset) {
+    final text = preset.values.join(' ').toLowerCase();
+    const words = {
+      'wnba': ['wnba'],
+      'basketball': ['basketball', 'nba'],
+      'baseball': ['baseball', 'mlb'],
+      'hockey': ['hockey', 'nhl'],
+      'soccer': ['soccer', 'mls'],
+    };
+    for (final entry in words.entries) {
+      for (final word in entry.value) {
+        if (RegExp('\\b$word\\b').hasMatch(text)) return entry.key;
+      }
+    }
+    return null;
+  }
+
+  /// NBA and WNBA share one basketball template to start from.
+  static bool _legacyIptcPresetIsFor(Map<String, String> preset, String sport) {
+    String family(String? s) => s == 'wnba' ? 'basketball' : (s ?? '');
+    return family(_sportOfLegacyIptcPreset(preset)) == family(sport);
+  }
+
   Future<void> saveIptcWirePreset(
     WireStyle wire, {
     required Map<String, String> preset,
     List<String> clearedFields = const [],
+    String? sport,
   }) async {
     final prefs = await _getPrefs();
-    final key = _iptcWirePresetKey(wire);
-    if (preset.isEmpty) {
-      await prefs.remove(key);
-    } else {
-      await prefs.setString(key, json.encode(preset));
-    }
-    final clearedKey = _iptcWireClearedKey(wire);
-    if (clearedFields.isEmpty) {
-      await prefs.remove(clearedKey);
-    } else {
-      await prefs.setStringList(clearedKey, clearedFields);
-    }
+    final suffix = await _iptcSportSuffix(sport);
+    final key = '${_iptcWirePresetKey(wire)}$suffix';
+    // An emptied template is stored as "{}" so the old one-per-wire template
+    // does not come back for this sport.
+    await prefs.setString(key, json.encode(preset));
+    final clearedKey = '${_iptcWireClearedKey(wire)}$suffix';
+    await prefs.setStringList(clearedKey, clearedFields);
   }
 
-  Future<Map<String, String>> getIptcWirePreset(WireStyle wire) async {
-    final prefs = await _getPrefs();
-    final raw = prefs.getString(_iptcWirePresetKey(wire));
+  Map<String, String> _decodeIptcPreset(String? raw) {
     if (raw == null || raw.isEmpty) return {};
     try {
       final decoded = json.decode(raw) as Map<String, dynamic>;
@@ -5004,15 +5088,54 @@ class PreferencesService {
     }
   }
 
-  Future<List<String>> getIptcWireClearedFields(WireStyle wire) async {
+  Future<Map<String, String>> getIptcWirePreset(
+    WireStyle wire, {
+    String? sport,
+  }) async {
     final prefs = await _getPrefs();
+    final suffix = await _iptcSportSuffix(sport);
+    final own = prefs.getString('${_iptcWirePresetKey(wire)}$suffix');
+    if (own != null) return _decodeIptcPreset(own);
+    // First use for this sport: start from the old one-per-wire template.
+    final legacy = _decodeIptcPreset(prefs.getString(_iptcWirePresetKey(wire)));
+    if (legacy.isEmpty || suffix.isEmpty) return legacy;
+    if (_legacyIptcPresetIsFor(legacy, suffix.substring(2))) return legacy;
+    // Another sport's template: keep who made the photo, drop the event.
+    return {
+      for (final entry in legacy.entries)
+        if (!_iptcEventPresetKeys.contains(
+          IptcTemplateApplyService.toPresetKey(entry.key),
+        ))
+          entry.key: entry.value,
+    };
+  }
+
+  Future<List<String>> getIptcWireClearedFields(
+    WireStyle wire, {
+    String? sport,
+  }) async {
+    final prefs = await _getPrefs();
+    final suffix = await _iptcSportSuffix(sport);
+    final own = prefs.getStringList('${_iptcWireClearedKey(wire)}$suffix');
+    if (own != null) return own;
+    if (suffix.isNotEmpty) {
+      final legacy =
+          _decodeIptcPreset(prefs.getString(_iptcWirePresetKey(wire)));
+      if (legacy.isNotEmpty &&
+          !_legacyIptcPresetIsFor(legacy, suffix.substring(2))) {
+        return const [];
+      }
+    }
     return prefs.getStringList(_iptcWireClearedKey(wire)) ?? const [];
   }
 
   /// Writes [selected_metadata_preset] for the active wire from per-wire storage.
-  Future<void> syncActiveMetadataPresetFromWire(WireStyle wire) async {
-    final preset = await getIptcWirePreset(wire);
-    final cleared = await getIptcWireClearedFields(wire);
+  Future<void> syncActiveMetadataPresetFromWire(
+    WireStyle wire, {
+    String? sport,
+  }) async {
+    final preset = await getIptcWirePreset(wire, sport: sport);
+    final cleared = await getIptcWireClearedFields(wire, sport: sport);
     final prefs = await _getPrefs();
     if (preset.isNotEmpty) {
       await prefs.setString(

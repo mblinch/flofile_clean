@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -1187,6 +1188,10 @@ class _DrumPickerState extends State<DrumPicker> {
                           player,
                           isHome: isHome,
                         ),
+                        isDetected: (player) => controller.isPlayerDetected(
+                          player,
+                          isHome: isHome,
+                        ),
                         onCommit: (player) =>
                             _commit(lane, rosterIndexOf(player)),
                         onPin: (player) => controller.togglePlayerPin(
@@ -1964,8 +1969,9 @@ class _AzQuickVerbPickerDialogState extends State<_AzQuickVerbPickerDialog> {
                   fontFamily: FfTokens.fontFamily,
                   fontSize: 13.5,
                   fontWeight: FontWeight.w500,
-                  color:
-                      lockedOut ? FfTokens.nocturneT3 : ffAdapt(const Color(0xFFE8EEF4)),
+                  color: lockedOut
+                      ? FfTokens.nocturneT3
+                      : ffAdapt(const Color(0xFFE8EEF4)),
                   decoration: TextDecoration.none,
                 ),
               ),
@@ -3455,8 +3461,9 @@ class _VerbAccordionRow extends StatelessWidget {
     }
     final pinned = controller.isVerbPinned(verb.key);
     // Faves look like every other verb — no special gold colour.
-    final labelColor =
-        selected ? ffAdapt(const Color(0xFFCFE7F3)) : ffAdapt(const Color(0xFFDDE3E8));
+    final labelColor = selected
+        ? ffAdapt(const Color(0xFFCFE7F3))
+        : ffAdapt(const Color(0xFFDDE3E8));
     final borderColor = selected
         ? FfTokens.accentHover
         : (pinned ? FfTokens.nocturneAccentEdge : null);
@@ -3717,6 +3724,57 @@ class _RosterPolish {
     if (!groupByPosition) {
       return [(title: 'All players', players: List<Player>.from(players))];
     }
+    // Baseball rosters carry positions hockey never uses (P, SS, 1B ...).
+    // Group those by baseball roles, or the catcher ("C") lands in Forwards.
+    const baseballOnly = {
+      'P',
+      'SP',
+      'RP',
+      'CP',
+      '1B',
+      '2B',
+      '3B',
+      'SS',
+      'IF',
+      'INF',
+      'LF',
+      'CF',
+      'RF',
+      'OF',
+      'DH',
+      'UT',
+      'TWP',
+    };
+    String posOf(Player player) => (player.position ?? '').toUpperCase().trim();
+    if (players.any((player) => baseballOnly.contains(posOf(player)))) {
+      final groups = <String, List<Player>>{
+        'Pitchers': [],
+        'Catchers': [],
+        'Infielders': [],
+        'Outfielders': [],
+        'Other': [],
+      };
+      for (final player in players) {
+        final pos = posOf(player);
+        final String title;
+        if (const {'P', 'SP', 'RP', 'CP', 'TWP'}.contains(pos)) {
+          title = 'Pitchers';
+        } else if (pos == 'C') {
+          title = 'Catchers';
+        } else if (const {'1B', '2B', '3B', 'SS', 'IF', 'INF'}.contains(pos)) {
+          title = 'Infielders';
+        } else if (const {'LF', 'CF', 'RF', 'OF'}.contains(pos)) {
+          title = 'Outfielders';
+        } else {
+          title = 'Other';
+        }
+        groups[title]!.add(player);
+      }
+      return [
+        for (final entry in groups.entries)
+          if (entry.value.isNotEmpty) (title: entry.key, players: entry.value),
+      ];
+    }
     final forwards = <Player>[];
     final defenseGoalies = <Player>[];
     final other = <Player>[];
@@ -3847,6 +3905,7 @@ Widget _withPinnedFooter(Widget? footer, Widget scroll) {
 
 class _PolishNumberRoster extends StatelessWidget {
   const _PolishNumberRoster({
+    this.isDetected,
     required this.players,
     required this.columns,
     required this.tileHeight,
@@ -3883,6 +3942,9 @@ class _PolishNumberRoster extends StatelessWidget {
   final List<StaffLine> staff;
   final bool Function(StaffLine line)? isStaffSelected;
   final ValueChanged<StaffLine>? onStaffTap;
+
+  /// Suggest mode: read in the photo → "Detected" tag on the tile.
+  final bool Function(Player player)? isDetected;
 
   Widget _staffGrid(int cols) => _PolishTileGrid(
         players: const [],
@@ -3943,6 +4005,7 @@ class _PolishNumberRoster extends StatelessWidget {
                   tokens: tokens,
                   isSelected: isSelected,
                   isPinned: isPinned,
+                  isDetected: isDetected,
                   favoritesMode: favoritesMode,
                   isFavorite: isFavorite,
                   onCommit: onCommit,
@@ -3987,6 +4050,7 @@ class _PolishNumberRoster extends StatelessWidget {
                 tokens: tokens,
                 isSelected: isSelected,
                 isPinned: isPinned,
+                isDetected: isDetected,
                 favoritesMode: favoritesMode,
                 isFavorite: isFavorite,
                 onCommit: onCommit,
@@ -4012,6 +4076,7 @@ class _PolishNumberRoster extends StatelessWidget {
 
 class _PolishTileGrid extends StatelessWidget {
   const _PolishTileGrid({
+    this.isDetected,
     required this.players,
     required this.columns,
     required this.tileHeight,
@@ -4036,6 +4101,7 @@ class _PolishTileGrid extends StatelessWidget {
   Color get teamColor => _teamColor ?? FfTokens.accentHover;
   final bool Function(Player player)? isLastUsed;
   final double Function(Player player)? usage;
+  final bool Function(Player player)? isDetected;
   final List<Player> players;
   final int columns;
   final double tileHeight;
@@ -4072,6 +4138,7 @@ class _PolishTileGrid extends StatelessWidget {
           teamColor: teamColor,
           lastUsed: isLastUsed?.call(player) ?? false,
           usage: usage?.call(player) ?? 0,
+          detected: isDetected?.call(player) ?? false,
           tokens: tokens,
           onTap: () => onCommit(player),
           onPin: onPin == null ? null : () => onPin!(player),
@@ -4125,6 +4192,7 @@ class _PolishTileGrid extends StatelessWidget {
 
 class _PolishGridTile extends StatefulWidget {
   const _PolishGridTile({
+    this.detected = false,
     super.key,
     required this.player,
     required this.height,
@@ -4144,6 +4212,9 @@ class _PolishGridTile extends StatefulWidget {
     this.labelOverride,
     this.coach = false,
   }) : _teamColor = teamColor;
+
+  /// Suggest mode: the jersey reader found this player in the photo.
+  final bool detected;
 
   /// Coaching-staff tile: slightly different chip colour.
   final bool coach;
@@ -4344,6 +4415,15 @@ class _PolishGridTileState extends State<_PolishGridTile> {
                 clipBehavior: Clip.none,
                 children: [
                   face,
+                  if (widget.detected)
+                    const Positioned(
+                      top: -6,
+                      left: 0,
+                      right: 0,
+                      child: IgnorePointer(
+                        child: Center(child: _DetectedTag()),
+                      ),
+                    ),
                   if (goalie)
                     // Tucked into the bottom-right corner, small and
                     // glow-free, so it sits in the gap beside the numeral
@@ -4404,6 +4484,49 @@ const ({
   tracking: -0.035,
   italic: false,
 );
+
+/// Small frosted-glass "DETECTED" tag riding the top edge of a roster tile
+/// (Suggest mode).
+class _DetectedTag extends StatelessWidget {
+  const _DetectedTag();
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = ffLightMode.value ? const Color(0xFF14202B) : Colors.white;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(6),
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 8, sigmaY: 8),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(6, 2.5, 6, 2.5),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                ink.withValues(alpha: 0.24),
+                ink.withValues(alpha: 0.12),
+              ],
+            ),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: ink.withValues(alpha: 0.38), width: 0.8),
+          ),
+          child: Text(
+            'DETECTED',
+            style: TextStyle(
+              fontFamily: FfTokens.labelFamily,
+              fontSize: 7,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.8,
+              height: 1,
+              color: ink.withValues(alpha: 0.95),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// Circular pin mark — same chrome as Big Picture remote chips.
 class _PolishPinBadge extends StatelessWidget {
@@ -4725,7 +4848,8 @@ class _PolishListRowState extends State<_PolishListRow> {
     final nameSize = 13.5 * scale;
     final favGlow = widget.favoritesMode && widget.favorite;
     final faded = widget.favoritesMode && !widget.favorite;
-    final jerseyColor = favGlow ? FfTokens.gold : ffAdapt(const Color(0xFFF2F6FA));
+    final jerseyColor =
+        favGlow ? FfTokens.gold : ffAdapt(const Color(0xFFF2F6FA));
 
     final row = MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -4747,7 +4871,9 @@ class _PolishListRowState extends State<_PolishListRow> {
               decoration: BoxDecoration(
                 color: selected
                     ? FfTokens.nocturneAccentSoft
-                    : (_hovered ? ffAdapt(const Color(0x0FE8EEF4)) : Colors.transparent),
+                    : (_hovered
+                        ? ffAdapt(const Color(0x0FE8EEF4))
+                        : Colors.transparent),
                 borderRadius: BorderRadius.circular(7),
                 border: selected
                     ? Border.all(color: FfTokens.nocturneAccentEdge)
@@ -4806,8 +4932,9 @@ class _PolishListRowState extends State<_PolishListRow> {
                               fontSize: nameSize,
                               fontWeight: FontWeight.w500,
                               height: 1,
-                              color:
-                                  selected ? ffAdapt(Colors.white) : FfTokens.nocturneTx,
+                              color: selected
+                                  ? ffAdapt(Colors.white)
+                                  : FfTokens.nocturneTx,
                             ),
                           ),
                         ],
@@ -5529,13 +5656,17 @@ class _RosterSearchCloseState extends State<_RosterSearchClose> {
           height: 18,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: _hovered ? ffAdapt(const Color(0x14E8EEF4)) : Colors.transparent,
+            color: _hovered
+                ? ffAdapt(const Color(0x14E8EEF4))
+                : Colors.transparent,
             borderRadius: BorderRadius.circular(4),
           ),
           child: PhosphorIcon(
             PhosphorIconsRegular.x,
             size: 11,
-            color: _hovered ? FfTokens.nocturneTx : ffAdapt(const Color(0xFF6A6E73)),
+            color: _hovered
+                ? FfTokens.nocturneTx
+                : ffAdapt(const Color(0xFF6A6E73)),
           ),
         ),
       ),
@@ -6696,7 +6827,9 @@ class _RosterGearActionState extends State<_RosterGearAction> {
           height: 32,
           padding: const EdgeInsets.symmetric(horizontal: 8),
           decoration: BoxDecoration(
-            color: _hovered ? ffAdapt(const Color(0xFF222C39)) : Colors.transparent,
+            color: _hovered
+                ? ffAdapt(const Color(0xFF222C39))
+                : Colors.transparent,
             borderRadius: BorderRadius.circular(8),
           ),
           child: Row(
@@ -6753,7 +6886,8 @@ class _RosterSegPills extends StatelessWidget {
         borderRadius: BorderRadius.circular(7),
         boxShadow: [
           BoxShadow(
-            color: ffAdapt(const Color(0x14E8EEF4)), // inset approx via outer stroke
+            color: ffAdapt(
+                const Color(0x14E8EEF4)), // inset approx via outer stroke
             blurRadius: 0,
             spreadRadius: 1,
           ),
@@ -6815,7 +6949,9 @@ class _RosterSegPillState extends State<_RosterSegPill> {
     final selected = widget.selected;
     final ink = selected
         ? ffAdapt(Colors.white)
-        : (_hovered ? ffAdapt(const Color(0xFFE8EEF4)) : ffAdapt(const Color(0xFF959AA0)));
+        : (_hovered
+            ? ffAdapt(const Color(0xFFE8EEF4))
+            : ffAdapt(const Color(0xFF959AA0)));
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
@@ -6829,7 +6965,9 @@ class _RosterSegPillState extends State<_RosterSegPill> {
           padding: const EdgeInsets.symmetric(horizontal: 4),
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: selected ? ffAdapt(const Color(0xFF20313C)) : Colors.transparent,
+            color: selected
+                ? ffAdapt(const Color(0xFF20313C))
+                : Colors.transparent,
             borderRadius: BorderRadius.circular(5),
             boxShadow: selected
                 ? [

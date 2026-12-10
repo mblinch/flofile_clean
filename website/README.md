@@ -1,6 +1,16 @@
 # FloFile Captions — marketing website
 
-Static site (HTML, CSS, vanilla JS) for **Namecheap shared hosting**. Upload the contents of this folder into `public_html` over SFTP. No build step.
+Static site (HTML, CSS, vanilla JS) for **Namecheap shared hosting**. Pages are built by one script, then uploaded over SSH.
+
+## Editing and publishing
+
+1. Edit page text in `src/*.html` (home, pricing, download, contact, about) or `legal/*.md` (terms, refunds, privacy). The shared header and footer are in `tool/build_site.py`.
+2. Rebuild: `python3 website/tool/build_site.py`
+3. Preview the upload: `scripts/deploy_website.sh`. Publish: `scripts/deploy_website.sh --live`
+
+Do not edit the `.html` files in this folder directly; the build overwrites them.
+
+**Screenshots:** drop images into `images/screens/` named like `01-pick-players.png` and rebuild. They appear on the home page in name order, captioned from the file name.
 
 Prepared as a functional business website for **1001746423 Ontario Inc.** (Toronto, Ontario, Canada), product **FloFile Captions**, suitable for public availability and organization verification (including Apple Developer Program).
 
@@ -16,7 +26,7 @@ Prepared as a functional business website for **1001746423 Ontario Inc.** (Toron
 | `terms.html` | Terms of Service (`/terms`) — from `legal/terms.md` |
 | `refunds.html` | Refund Policy (`/refunds`) — from `legal/refunds.md` |
 | `contact.html` | Support contact + company details |
-| `legal/` | Source markdown for legal pages (render with `tool/render_legal_pages.py`) |
+| `legal/` | Source markdown for legal pages (built by `tool/build_site.py`) |
 | `admin/` | Google Sign-In + admin roster editor / jersey issues |
 | `css/styles.css` | Site theme (matches app Cool Slate / Nocturne) |
 | `css/admin.css` | Admin console layout |

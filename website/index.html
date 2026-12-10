@@ -3,27 +3,27 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>FloFile Captions — IPTC caption software for sports photographers</title>
-  <meta name="description" content="FloFile Captions is a desktop and mobile app for professional sports photographers that writes and checks photo captions and IPTC metadata — roster codes, templates, verification, folder watching, and FTP transmit.">
-  <meta name="theme-color" content="#10141B">
+  <title>FloFile Captions — photo captions for sports photographers</title>
+  <meta name="description" content="FloFile Captions writes your sports photo captions. Pick the players, pick the action, and the caption is written into the photo, ready to send.">
+  <meta name="theme-color" content="#06080B">
   <link rel="canonical" href="https://flofilecaptions.com/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="FloFile Captions">
-  <meta property="og:title" content="FloFile Captions — IPTC caption software for sports photographers">
-  <meta property="og:description" content="Desktop and mobile captioning for sports photographers: roster codes, templates, verification, IPTC read/write, and FTP transmit.">
+  <meta property="og:title" content="FloFile Captions — photo captions for sports photographers">
+  <meta property="og:description" content="FloFile Captions writes your sports photo captions. Pick the players, pick the action, and the caption is written into the photo, ready to send.">
   <meta property="og:url" content="https://flofilecaptions.com/">
   <meta property="og:image" content="https://flofilecaptions.com/images/og-default.svg">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="FloFile Captions">
-  <meta name="twitter:description" content="Caption and IPTC tools for professional sports photographers.">
+  <meta name="twitter:title" content="FloFile Captions — photo captions for sports photographers">
+  <meta name="twitter:description" content="FloFile Captions writes your sports photo captions. Pick the players, pick the action, and the caption is written into the photo, ready to send.">
   <meta name="twitter:image" content="https://flofilecaptions.com/images/og-default.svg">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/styles.css?v=paddle-legal">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/styles.css?v=appwin-1">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -31,10 +31,8 @@
     "name": "1001746423 Ontario Inc.",
     "alternateName": "FloFile",
     "url": "https://flofilecaptions.com",
-    "brand": {
-      "@type": "Brand",
-      "name": "FloFile Captions"
-    },
+    "email": "dev@flofilecaptions.com",
+    "brand": { "@type": "Brand", "name": "FloFile Captions" },
     "address": {
       "@type": "PostalAddress",
       "addressLocality": "Toronto",
@@ -50,135 +48,123 @@
     <header class="site-header">
       <div class="wrap header-inner">
         <a class="brand" href="/">
-          <span class="brand-mark" aria-hidden="true"></span>
+          <img class="brand-logo" src="/images/logo-rocket.png" alt="" width="32" height="32">
           FloFile Captions
         </a>
         <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav">Menu</button>
         <nav id="site-nav" class="nav" aria-label="Primary">
           <a href="/#features">Features</a>
           <a href="/pricing">Pricing</a>
-          <a href="/about.html">About</a>
-          <a href="/download.html">Download</a>
           <a href="/contact.html">Contact</a>
-          <a class="nav-cta-outline" href="/admin/">Sign in</a>
-          <a class="nav-cta" href="/download.html">Get the app</a>
+          <a class="nav-cta" href="/download.html">Download</a>
         </nav>
       </div>
     </header>
 
     <main id="main">
       <section class="hero">
-        <div class="wrap hero-grid">
-          <div>
-            <p class="eyebrow">For professional sports photographers</p>
-            <div class="glow" style="--glow-w: 640px; --glow-h: 420px; --glow-color: rgba(74, 122, 150, 0.16);">
-              <h1>Caption the game as fast as you shoot it.</h1>
-            </div>
+        <div class="wrap">
+          <h1>Caption the game<br>as fast as you shoot it.</h1>
+          <div class="hero-row">
             <p class="lede">
-              FloFile Captions is a desktop and mobile app for professional sports photographers
-              that writes and checks photo captions and IPTC metadata. Use roster-based player
-              codes (for example <code>h34</code> = home #34, <code>v34</code> = visitor #34),
-              caption templates, code replacement, caption verification, ingest-folder watching,
-              and FTP transmit.
+              FloFile writes sports photo captions. Pick who is in the photo
+              and what they did. The caption is written in your agency’s
+              format, saved into the file, and sent.
             </p>
             <div class="hero-actions">
               <a class="btn btn-primary" href="/download.html">Download for Mac</a>
-              <a class="btn btn-secondary" href="/pricing">View pricing</a>
+              <a class="text-link" href="/pricing">US$12 a month, or US$100 a year</a>
             </div>
-            <p class="hero-meta">Built in Toronto · desktop and mobile</p>
           </div>
-          <div class="product-preview" aria-label="Illustration of the FloFile Captions workflow">
-            <div class="product-preview-bar" aria-hidden="true"><i></i><i></i><i></i></div>
-            <div class="product-preview-body">
-              <div class="preview-pane">
-                <p class="label">Roster</p>
-                <div class="preview-row is-active">12 · Player</div>
-                <div class="preview-row">7 · Player</div>
-                <div class="preview-row">23 · Player</div>
-                <div class="preview-row">9 · Player</div>
+
+          <div class="appwin" data-hero-demo aria-label="Example: picking a player and an action writes the caption">
+            <div class="appwin-bar">
+              <span class="appwin-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <div class="scorecap">
+                <span class="chip chip-away">AWY</span>
+                <span class="scorecap-team">Away</span>
+                <span class="scorecap-mid"><b>1ST</b>7:08 PM</span>
+                <span class="scorecap-team">Home</span>
+                <span class="chip chip-home">HME</span>
               </div>
-              <div class="preview-pane">
-                <p class="label">Live caption</p>
-                <p class="preview-caption">
-                  Home team forward <span>#12</span> celebrates after scoring
-                  against the visiting team during the first period at the arena.
-                </p>
+              <span class="synced">Synced</span>
+            </div>
+            <div class="appwin-body">
+              <div class="roster roster-away">
+                <p class="label">Away</p>
+                <div class="preview-tiles"><span class="tile">9</span><span class="tile">13</span><span class="tile">27</span><span class="tile">30</span><span class="tile">41</span><span class="tile">52</span><span class="tile">61</span><span class="tile">72</span><span class="tile">91</span></div>
+              </div>
+              <div class="appwin-mid">
+                <p class="label">Caption</p>
+                <p class="preview-caption"><span class="cap-static"><span class="dim">CHICAGO, ILLINOIS – MARCH 14: </span><mark>Alex Carter #34</mark><span> of the home team</span><span class="verb"> scores a goal</span><span> during the first period</span><span class="dim"> of the game against the visiting team at the arena. (Photo by You)</span></span></p>
+                <p class="preview-foot">✓ Saved to photo · Ready to send</p>
+                <p class="label label-gap">Action</p>
+                <div class="actions">
+                  <span class="preview-row is-active">scores a goal</span>
+                  <span class="preview-row">celebrates</span>
+                  <span class="preview-row">makes a save</span>
+                  <span class="preview-row">shoots</span>
+                  <span class="preview-row">skates</span>
+                  <span class="preview-row">looks on</span>
+                </div>
+              </div>
+              <div class="roster roster-home" data-home>
+                <p class="label">Home</p>
+                <div class="preview-tiles"><span class="tile">8</span><span class="tile">11</span><span class="tile">16</span><span class="tile">23</span><span class="tile is-active">34</span><span class="tile">44</span><span class="tile">58</span><span class="tile">88</span><span class="tile">97</span></div>
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      <section id="features" class="section">
-        <div class="wrap">
-          <div class="section-head">
-            <p class="eyebrow">Features</p>
-            <div class="glow" style="--glow-w: 520px; --glow-h: 340px;">
-              <h2>Built for the sideline workflow.</h2>
-            </div>
-            <p>Less retyping. Cleaner metadata. Captions that match how sports photographers actually work between periods and on deadline.</p>
-          </div>
-          <div class="features">
-            <article class="feature">
-              <p class="label">Codes</p>
-              <h3>Roster-based player codes</h3>
-              <p>Drop codes such as <code>h34</code> or <code>v34</code> into a caption and FloFile fills the matching home or visitor player from the roster.</p>
-            </article>
-            <article class="feature">
-              <p class="label">Templates</p>
-              <h3>Caption templates</h3>
-              <p>Keep house style and client specs in reusable templates so every frame starts from the right structure.</p>
-            </article>
-            <article class="feature">
-              <p class="label">Replacement</p>
-              <h3>Code replacement</h3>
-              <p>Replace structured codes from rosters, verbs, and game state as you work — without rewriting the sentence for every frame.</p>
-            </article>
-            <article class="feature">
-              <p class="label">Verification</p>
-              <h3>Caption verification</h3>
-              <p>Check captions before you send so names, numbers, and game context stay consistent under deadline.</p>
-            </article>
-            <article class="feature">
-              <p class="label">Ingest</p>
-              <h3>Folder watching</h3>
-              <p>Watch an ingest folder so new frames are ready to caption as they land on disk.</p>
-            </article>
-            <article class="feature">
-              <p class="label">Transmit</p>
-              <h3>FTP transmit</h3>
-              <p>Send captioned files to the destination you configure. You enter the credentials; FloFile does not claim affiliation with any wire service, league, or team.</p>
-            </article>
-          </div>
-        </div>
-      </section>
 
-      <section class="section">
+      <section id="features" class="section section-flush">
         <div class="wrap">
-          <div class="story">
+          <h2>What it does</h2>
+          <dl class="feature-list">
             <div>
-              <p class="eyebrow">Why FloFile</p>
-              <div class="glow" style="--glow-w: 520px; --glow-h: 340px;">
-                <h2>Built by a working sports photographer.</h2>
-              </div>
+              <dt>Knows the rosters</dt>
+              <dd>NHL, MLB, NBA, NFL and more are loaded for you. Type <code>h34</code> for home #34 or <code>v88</code> for visitor #88, or click the number.</dd>
             </div>
             <div>
-              <p>
-                FloFile Captions comes from nights when the final horn sounds and the captions still
-                have to go out — where accuracy and speed both matter.
-              </p>
-              <p>
-                We don’t use AI facial recognition. FloFile keeps you in control with roster picks,
-                structured captions, and verification instead.
-              </p>
-              <p>
-                We’re based in Toronto. See
-                <a href="/pricing">pricing</a>,
-                <a href="/about.html">About</a>, or
-                <a href="/contact.html">contact support</a>.
-              </p>
+              <dt>Spells every name right</dt>
+              <dd>Names and numbers come from the roster. You never type one by hand.</dd>
             </div>
-          </div>
+            <div>
+              <dt>Follows your caption format</dt>
+              <dd>Set up a template once. Every caption comes out the way your agency or client wants it.</dd>
+            </div>
+            <div>
+              <dt>Saves the caption in the photo</dt>
+              <dd>It is written into the image file as IPTC metadata, so it travels with the picture.</dd>
+            </div>
+            <div>
+              <dt>Checks before you send</dt>
+              <dd>Captions that look wrong or unfinished get flagged before they leave your computer.</dd>
+            </div>
+            <div>
+              <dt>Picks up new photos</dt>
+              <dd>Point it at a folder. Photos show up ready to caption as they arrive.</dd>
+            </div>
+            <div>
+              <dt>Sends by FTP</dt>
+              <dd>File to your agency or client without opening another app.</dd>
+            </div>
+            <div>
+              <dt>Works from the keyboard</dt>
+              <dd>Type the players and the play on one line and move to the next photo.</dd>
+            </div>
+          </dl>
+          <p class="plain-note">
+            Your photos stay on your computer. There is no face recognition.
+            FloFile is independent and is not affiliated with any agency,
+            league or team.
+          </p>
+          <p class="plain-note">
+            <a href="/download.html">Download the Mac beta</a> ·
+            <a href="/pricing">Pricing</a> ·
+            <a href="/contact.html">Ask a question</a>
+          </p>
         </div>
       </section>
     </main>
@@ -188,21 +174,23 @@
         <div class="footer-inner">
           <div class="footer-brand">
             FloFile Captions
-            <span>IPTC captioning for professional sports photographers.</span>
+            <span>Photo captions for sports photographers.</span>
           </div>
           <nav class="footer-nav" aria-label="Footer">
             <a href="/pricing">Pricing</a>
+            <a href="/about.html">About</a>
             <a href="/terms">Terms of Service</a>
             <a href="/refunds">Refund Policy</a>
             <a href="/privacy">Privacy Notice</a>
             <a href="/contact.html">Contact</a>
           </nav>
         </div>
-        <p class="footer-support">Support: [support email] · [support phone]</p>
+        <p class="footer-support">Support: <a href="mailto:dev@flofilecaptions.com">dev@flofilecaptions.com</a></p>
         <p class="footer-legal">© <span class="footer-year">2026</span> 1001746423 Ontario Inc., operating as FloFile</p>
       </div>
     </footer>
   </div>
   <script src="/js/main.js"></script>
+  <script src="/js/hero-demo.js"></script>
 </body>
 </html>

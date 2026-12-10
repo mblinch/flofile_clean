@@ -32,8 +32,12 @@ class FfBackdrop extends StatelessWidget {
     super.key,
     this.ember = false,
     this.teal = false,
+    this.violet = false,
     this.fade = const Duration(milliseconds: 500),
   });
+
+  /// Violet / magenta palette (Voice layout).
+  final bool violet;
 
   /// Orange-led palette (Firebar layout) instead of teal and blue.
   final bool ember;
@@ -54,11 +58,12 @@ class FfBackdrop extends StatelessWidget {
         duration: fade,
         transitionBuilder: ffBackdropOverlayFade,
         child: RepaintBoundary(
-          key: ValueKey((ember, teal, style, ffLightMode.value)),
+          key: ValueKey((ember, teal, violet, style, ffLightMode.value)),
           child: CustomPaint(
             painter: _BackdropPainter(
               ember: ember,
               teal: teal,
+              violet: violet,
               style: style,
               light: ffLightMode.value,
             ),
@@ -167,12 +172,14 @@ class _BackdropPainter extends CustomPainter {
   const _BackdropPainter({
     this.ember = false,
     this.teal = false,
+    this.violet = false,
     this.style = FfBackdropStyle.noir,
     this.light = false,
   });
 
   final bool ember;
   final bool teal;
+  final bool violet;
   final FfBackdropStyle style;
   final bool light;
 
@@ -251,7 +258,14 @@ class _BackdropPainter extends CustomPainter {
     var counterReach = 0.52;
     // A second wash of the main tint from the other top corner.
     var mirror = false;
-    if (ember) {
+    if (violet) {
+      // Voice: studio violet rising from low left, a magenta glow top right.
+      from = Alignment.bottomLeft;
+      tint = const Color(0xFF34175A);
+      counterFrom = Alignment.topRight;
+      counter = const Color(0xFF4A1238);
+      counterReach = 0.6;
+    } else if (ember) {
       // Firebar: smouldering amber top right, a dying red ember low left.
       from = Alignment.topRight;
       tint = const Color(0xFF5A2A0C);
@@ -363,6 +377,7 @@ class _BackdropPainter extends CustomPainter {
   bool shouldRepaint(covariant _BackdropPainter oldDelegate) =>
       oldDelegate.ember != ember ||
       oldDelegate.teal != teal ||
+      oldDelegate.violet != violet ||
       oldDelegate.style != style ||
       oldDelegate.light != light;
 }

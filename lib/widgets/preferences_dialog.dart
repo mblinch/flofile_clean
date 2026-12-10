@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -10,6 +11,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../screens/caption_v2/caption_v2_flag.dart';
 import '../services/admin_service.dart';
+import '../services/claude_verb_picker.dart';
+import '../services/claude_connector_server.dart';
+import 'package:path_provider/path_provider.dart';
 import '../services/auth_service.dart';
 import '../services/usage_analytics_service.dart';
 import 'my_usage_data_view.dart';
@@ -103,6 +107,11 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
       TextEditingController();
   final TextEditingController _resolutionController = TextEditingController();
   final TextEditingController _mlbInningTzController = TextEditingController();
+  final TextEditingController _claudeKeyController = TextEditingController();
+  bool _claudeKeySaved = false;
+  bool _claudeConnector = false;
+  bool _claudeConnectorSave = false;
+  String? _supportDir;
   String _sportForDefault = 'baseball';
   Map<String, dynamic>? _currentPreferences;
   bool _isLoading = true;
@@ -218,6 +227,7 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
     _photoshopPathController.dispose();
     _resolutionController.dispose();
     _mlbInningTzController.dispose();
+    _claudeKeyController.dispose();
     super.dispose();
   }
 
@@ -256,11 +266,25 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
     });
 
     _currentPreferences = await _preferencesService.exportAllPreferences();
-    final isAdmin = await AdminService.isCurrentUserAdmin();
+    // Real admin (ignores preview), so the Admin section stays visible
+    // to switch the regular-user preview back off.
+    final isAdmin = AdminService.isActuallyAdminSync() ||
+        await AdminService.isCurrentUserAdmin();
+    final claudeKeySaved =
+        isAdmin && await ClaudeVerbPicker.readApiKey() != null;
+    final claudeConnector = await _preferencesService.getClaudeConnector();
+    final claudeConnectorSave =
+        await _preferencesService.getClaudeConnectorSave();
+    final supportDir = (await getApplicationSupportDirectory()).path;
 
     setState(() {
       _isLoading = false;
       _isAdmin = isAdmin;
+      _claudeKeySaved = claudeKeySaved;
+      _claudeConnector = claudeConnector;
+      _claudeConnectorSave = claudeConnectorSave;
+      ClaudeConnectorServer.enabled.value = claudeConnector;
+      _supportDir = supportDir;
       _photoshopPathController.text =
           _currentPreferences?['photoshopPath']?.toString() ?? '';
       final res =
@@ -1455,6 +1479,76 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
             badge: 'Admin only',
             child: _buildPrefCard(
               rows: [
+                ValueListenableBuilder<bool>(
+                  valueListenable: AdminService.previewAsNonAdmin,
+                  builder: (context, previewing, _) => _buildPrefRow(
+                    icon: PhosphorIconsRegular.user,
+                    title: 'Preview as regular user',
+                    description:
+                        'Hides admin-only options across the app so you see '
+                        'what a regular account sees. Turn off here to get '
+                        'them back.',
+                    onTap: () =>
+                        AdminService.setPreviewAsNonAdmin(!previewing),
+                    trailing: _PrefsToggle(
+                      value: previewing,
+                      onChanged: AdminService.setPreviewAsNonAdmin,
+                    ),
+                  ),
+                ),
+                _buildPrefRow(
+                  icon: PhosphorIconsRegular.plugsConnected,
+                  title: 'Claude connector',
+                  description:
+                      'Lets the Claude desktop app see the open photo and '
+                      'pick players and the verb, on the user\'s own Claude '
+                      'plan (no API key). Takes effect when Preferences '
+                      'closes. Copy setup adds FloFile to Claude.',
+                  onTap: () => unawaited(_setClaudeConnector(!_claudeConnector)),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TextButton(
+                        onPressed: () => unawaited(_copyClaudeSetup()),
+                        child: const Text('Copy setup'),
+                      ),
+                      const SizedBox(width: 6),
+                      _PrefsToggle(
+                        value: _claudeConnector,
+                        onChanged: (on) => unawaited(_setClaudeConnector(on)),
+                      ),
+                    ],
+                  ),
+                ),
+                if (_claudeConnector)
+                  _buildPrefRow(
+                    icon: PhosphorIconsRegular.floppyDisk,
+                    title: 'Let Claude save',
+                    description:
+                        'Claude may save captions into the photo files when '
+                        'you ask it to (for batch captioning). Off: Claude '
+                        'only fills in or lists captions, and you save.',
+                    onTap: () => unawaited(
+                      _setClaudeConnectorSave(!_claudeConnectorSave),
+                    ),
+                    trailing: _PrefsToggle(
+                      value: _claudeConnectorSave,
+                      onChanged: (on) =>
+                          unawaited(_setClaudeConnectorSave(on)),
+                    ),
+                  ),
+                _buildPrefRow(
+                  icon: PhosphorIconsRegular.sparkle,
+                  title: 'Claude API key',
+                  description: _claudeKeySaved
+                      ? 'Saved in the keychain. Suggest mode → Ask Claude picks '
+                          'a verb and shows the tokens it cost. Paste a new key '
+                          'to replace it, or save empty to remove it.'
+                      : 'For the Ask Claude test in Suggest mode. Paste a key '
+                          'from console.anthropic.com and press Return. '
+                          'Kept in the keychain.',
+                  trailing: _buildClaudeKeyField(),
+                ),
                 _buildPrefRow(
                   icon: PhosphorIconsRegular.baseball,
                   title: 'MLB inning timezone',
@@ -1871,6 +1965,114 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
     );
   }
 
+  Widget _buildClaudeKeyField() {
+    return SizedBox(
+      width: 280,
+      child: TextField(
+        controller: _claudeKeyController,
+        obscureText: true,
+        autocorrect: false,
+        enableSuggestions: false,
+        style: TextStyle(
+          fontFamily: FfTokens.fontFamily,
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+          color: _t.text,
+        ),
+        decoration: InputDecoration(
+          isDense: true,
+          filled: true,
+          fillColor: _t.sunken,
+          hintText: _claudeKeySaved ? '•••••••• saved' : 'sk-ant-…',
+          suffixIcon: IconButton(
+            tooltip: 'Save key',
+            iconSize: 16,
+            visualDensity: VisualDensity.compact,
+            icon: Icon(Icons.check_rounded, color: _t.accent),
+            onPressed: () => unawaited(_saveClaudeKey()),
+          ),
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: BorderSide.none,
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: BorderSide.none,
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: BorderSide(color: _t.accent),
+          ),
+        ),
+        onSubmitted: (_) => _saveClaudeKey(),
+        // Clicking away also saves (Return was easy to miss).
+        onTapOutside: (_) {
+          if (_claudeKeyController.text.trim().isNotEmpty) {
+            unawaited(_saveClaudeKey());
+          }
+        },
+      ),
+    );
+  }
+
+  Future<void> _setClaudeConnector(bool on) async {
+    await _preferencesService.saveClaudeConnector(on);
+    ClaudeConnectorServer.enabled.value = on;
+    if (mounted) setState(() => _claudeConnector = on);
+  }
+
+  Future<void> _setClaudeConnectorSave(bool on) async {
+    await _preferencesService.saveClaudeConnectorSave(on);
+    if (mounted) setState(() => _claudeConnectorSave = on);
+  }
+
+  /// Path Claude launches; the connector program lives in the support dir.
+  String get _connectorBinary => '${_supportDir ?? ''}/flofile-mcp';
+
+  Future<void> _copyClaudeSetup() async {
+    const encoder = JsonEncoder.withIndent('  ');
+    final snippet = encoder.convert({
+      'mcpServers': {
+        'flofile': {'command': _connectorBinary, 'args': <String>[]},
+      },
+    });
+    await Clipboard.setData(ClipboardData(text: snippet));
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(
+      content: Text(
+        'Copied. In Claude: Settings → Developer → Edit Config, add the '
+        '"flofile" entry under mcpServers, then restart Claude.',
+      ),
+      duration: Duration(seconds: 6),
+    ));
+  }
+
+  Future<void> _saveClaudeKey() async {
+    final text = _claudeKeyController.text;
+    debugPrint('Prefs: save Claude key tapped (${text.trim().length} chars)');
+    if (text.trim().isEmpty && !_claudeKeySaved) return;
+    try {
+      await ClaudeVerbPicker.saveApiKey(text);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+          content: Text('Could not save the key: $e'),
+        ));
+      }
+      return;
+    }
+    _claudeKeyController.clear();
+    final saved = await ClaudeVerbPicker.readApiKey() != null;
+    if (!mounted) return;
+    setState(() => _claudeKeySaved = saved);
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+      content: Text(saved ? 'Claude API key saved' : 'Claude API key removed'),
+      duration: const Duration(seconds: 2),
+    ));
+  }
+
   Widget _buildMlbTimezoneField() {
     return SizedBox(
       width: 280,
@@ -2083,10 +2285,25 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
                           ),
                           const SizedBox(width: 8),
                           _PrefButton.icon(
-                            label: 'Pair phone',
+                            // Pairing is already listening most of the time, so
+                            // the status line doesn't move: answer the click.
+                            label: _pairPhoneAsked
+                                ? 'Enter the PIN on your phone'
+                                : 'Pair phone',
                             icon: PhosphorIconsRegular.link,
                             primary: true,
-                            onPressed: () => unawaited(host.beginPairing()),
+                            onPressed: () {
+                              unawaited(host.beginPairing());
+                              setState(() => _pairPhoneAsked = true);
+                              Future<void>.delayed(
+                                const Duration(seconds: 6),
+                                () {
+                                  if (mounted) {
+                                    setState(() => _pairPhoneAsked = false);
+                                  }
+                                },
+                              );
+                            },
                           ),
                         ],
                       ),
@@ -2142,6 +2359,8 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
       await BluetoothRemoteHost.instance.ensurePinLoaded();
     }
   }
+
+  bool _pairPhoneAsked = false;
 
   Future<void> _restartBluetoothPairing() async {
     final host = BluetoothRemoteHost.instance;

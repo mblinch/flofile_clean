@@ -1,8 +1,8 @@
 # FloFile Captions — Privacy Notice
 
-**Effective date:** November 26, 2026
+**Effective date:** November 26, 2026 · **Last updated:** December 10, 2026
 
-**1001746423 Ontario Inc., operating as FloFile, is responsible for the personal information described here.** Under the EU and UK GDPR, we are the controller of that data. Our registered address is [registered office address], Ontario, Canada. Privacy contact: [privacy email].
+**1001746423 Ontario Inc., operating as FloFile, is responsible for the personal information described here.** Under the EU and UK GDPR, we are the controller of that data. We are based in Toronto, Ontario, Canada. Privacy contact: dev@flofilecaptions.com.
 
 This notice covers the FloFile Captions apps, our website flofilecaptions.com, and support.
 
@@ -18,17 +18,18 @@ FloFile reads and writes caption metadata in image files on your own computer or
 | Subscription | Plan, status, renewal date, country, order ID from Paddle | Give you the features you paid for | Contract |
 | Synced settings | Templates, code-replacement lists, preferences you choose to sync | Keep your setup across devices | Contract |
 | Device and licence | Device type, OS and app version, device count | Enforce plan limits, fix compatibility issues | Legitimate interests |
-| Diagnostics | Crash reports, error logs, basic feature usage [confirm tools] | Fix bugs and improve the app | Legitimate interests |
+| Diagnostics | Crash reports, error logs, basic feature usage (through Sentry) | Fix bugs and improve the app | Legitimate interests |
 | Support | Emails and attachments you send us | Answer your questions | Legitimate interests |
-| Website | IP address, browser, pages viewed, cookies | Run and secure the website | Legitimate interests; consent for non-essential cookies |
+| Website | IP address, browser, pages viewed, cookies | Run and secure the website | Legitimate interests |
 
 We don't receive or store your full card number. Paddle handles payment details.
 
 ## Who we share it with
 
 - **Paddle** (Merchant of Record): processes orders, payments, taxes, invoices and refunds. Paddle is a separate controller for checkout data; see [Paddle's Privacy Notice](https://paddle.com/privacy).
-- **Google** (Firebase and Google Workspace): account login, database, diagnostics, and our business email.
-- **Apple** [if sold or distributed through the App Store]: app distribution.
+- **Google** (Firebase and Google Workspace): account login, database, and our business email.
+- **Sentry**: crash and error reports from the apps. These never include your photos, captions, file names or email.
+- **Apple and Google** (app stores): app distribution, if you install a mobile version.
 - **Professional advisers** such as our accountant and lawyer, under confidentiality.
 - **Authorities**, where the law requires it.
 
@@ -47,7 +48,7 @@ Our service providers may store data in Canada, the United States and other coun
 
 ## Your rights
 
-You can ask to access, correct or delete your personal information, and to withdraw consent where we rely on it. If you are in the EU or UK, you also have the right to restrict or object to processing and to data portability. Email [privacy email]. We'll respond within one month.
+You can ask to access, correct or delete your personal information, and to withdraw consent where we rely on it. If you are in the EU or UK, you also have the right to restrict or object to processing and to data portability. Email dev@flofilecaptions.com. We'll respond within one month.
 
 You can complain to the [Office of the Privacy Commissioner of Canada](https://www.priv.gc.ca), or, in the EU or UK, to your local data protection authority.
 
@@ -57,7 +58,7 @@ We use encrypted connections, access controls and reputable providers to protect
 
 ## Cookies
 
-Our website uses essential cookies to work. [If you add analytics:] We ask for your consent before using analytics cookies, and you can change your choice anytime.
+Our website uses only essential cookies and browser storage, such as what keeps you signed in. We don't use analytics or advertising cookies.
 
 ## Children
 
