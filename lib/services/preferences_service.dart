@@ -358,6 +358,8 @@ class PreferencesService {
   /// When true (default), FTP uploads use the profile rename template.
   static const String _keyFileRenamingEnabled = 'file_renaming_enabled';
   static const String _keyRenameOnSave = 'file_rename_on_save';
+  static const String _keyRenameWhen = 'file_rename_when';
+  static const String _keyRenamedOnSave = 'file_renamed_on_save_paths';
   static const String _keyFtpCompleteSoundPath = 'ftp_complete_sound_path';
 
   /// Master mute for all app chimes (FTP complete, burst detection, …).
@@ -958,19 +960,46 @@ class PreferencesService {
     return prefs.getBool(_keyFileRenamingEnabled) ?? true;
   }
 
-  /// When true, saving a caption renames the original file in the folder
-  /// (first save only) and FTP sends it under that name. When false
-  /// (default), only the FTP copy is renamed.
-  Future<bool> getRenameOnSave() async {
+  /// When photos are renamed: [renameWhenSave] renames the original file
+  /// in the folder on its first save, [renameWhenFtp] renames only the FTP
+  /// copy (default), [renameWhenBoth] does both (FTP renames the copy of
+  /// any photo that was not renamed on save).
+  static const renameWhenSave = 'save';
+  static const renameWhenFtp = 'ftp';
+  static const renameWhenBoth = 'both';
+
+  Future<String> getRenameWhen() async {
     final prefs = await _getPrefs();
-    return prefs.getBool(_keyRenameOnSave) ?? false;
+    final v = prefs.getString(_keyRenameWhen);
+    if (v == renameWhenSave || v == renameWhenFtp || v == renameWhenBoth) {
+      return v!;
+    }
+    // Earlier builds stored a yes/no "rename on save".
+    return (prefs.getBool(_keyRenameOnSave) ?? false)
+        ? renameWhenSave
+        : renameWhenFtp;
   }
 
-  Future<void> saveRenameOnSave(bool onSave) async {
+  Future<void> saveRenameWhen(String when) async {
     final prefs = await _getPrefs();
-    await prefs.setBool(_keyRenameOnSave, onSave);
+    await prefs.setString(_keyRenameWhen, when);
     applicationModesRevision.value = applicationModesRevision.value + 1;
     _afterLocalPreferencesChanged();
+  }
+
+  /// Files renamed in the folder on save, so FTP (in "both") does not
+  /// rename them again. Newest last, capped.
+  Future<Set<String>> getRenamedOnSavePaths() async {
+    final prefs = await _getPrefs();
+    return (prefs.getStringList(_keyRenamedOnSave) ?? const []).toSet();
+  }
+
+  Future<void> addRenamedOnSavePaths(Iterable<String> paths) async {
+    final prefs = await _getPrefs();
+    final list = prefs.getStringList(_keyRenamedOnSave) ?? <String>[];
+    list.addAll(paths);
+    final kept = list.length > 5000 ? list.sublist(list.length - 5000) : list;
+    await prefs.setStringList(_keyRenamedOnSave, kept);
   }
 
   Future<void> saveFileRenamingEnabled(bool enabled) async {
@@ -3672,7 +3701,7 @@ class PreferencesService {
       'desktopCaptionLayoutMode': await getDesktopCaptionLayoutMode(),
       'bigPictureOnRemoteConnect': await getBigPictureOnRemoteConnect(),
       'fileRenamingEnabled': await getFileRenamingEnabled(),
-      'renameOnSave': await getRenameOnSave(),
+      'renameWhen': await getRenameWhen(),
       'renameInitials': await getRenameInitials(),
       'photographerName': await getPhotographerName(),
       'ftpCompleteSoundPath': await getFtpCompleteSoundPath(),
@@ -3969,8 +3998,9 @@ class PreferencesService {
     if (preferences.containsKey('fileRenamingEnabled')) {
       await saveFileRenamingEnabled(preferences['fileRenamingEnabled'] as bool);
     }
-    if (preferences['renameOnSave'] is bool) {
-      await saveRenameOnSave(preferences['renameOnSave'] as bool);
+    final renameWhen = preferences['renameWhen'];
+    if (renameWhen is String && renameWhen.isNotEmpty) {
+      await saveRenameWhen(renameWhen);
     }
     if (preferences.containsKey('renameInitials')) {
       final raw = preferences['renameInitials'];

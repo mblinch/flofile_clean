@@ -1238,8 +1238,18 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
                           if (committed.isNotEmpty ||
                               fromCaption.isNotEmpty) ...[
                             ConstrainedBox(
-                              constraints:
-                                  BoxConstraints(maxWidth: box.maxWidth * 0.8),
+                              // The word being typed (or its chip) keeps
+                              // its room; finished chips scroll. Matters on
+                              // a phone-width bar.
+                              constraints: BoxConstraints(
+                                maxWidth: math.max(
+                                  0.0,
+                                  math.min(
+                                    box.maxWidth * 0.8,
+                                    box.maxWidth - 10 - _typedWidth(controller),
+                                  ),
+                                ),
+                              ),
                               child: SingleChildScrollView(
                                 scrollDirection: Axis.horizontal,
                                 reverse: true,

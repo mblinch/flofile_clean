@@ -350,6 +350,21 @@ class CrashReportingService {
     );
   }
 
+  /// A USB camera opened but listed no JPEGs. [details] is what
+  /// ImageCaptureCore reported (counts, file types, catalog %); no paths.
+  static Future<void> reportCameraEmpty(Map<String, dynamic> details) async {
+    if (!_enabled || !_initialized) return;
+    await Sentry.captureMessage(
+      'Camera import: no JPEGs listed (${details['camera'] ?? '?'})',
+      level: SentryLevel.warning,
+      withScope: (scope) {
+        _applyTagsToScope(scope);
+        scope.setTag('camera_model', '${details['camera'] ?? '?'}');
+        scope.setContexts('camera_listing', details);
+      },
+    );
+  }
+
   /// Capture an unexpected exception (already scrubbed via beforeSend).
   static Future<void> captureException(
     Object error, {

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -7,6 +8,7 @@ import 'package:path/path.dart' as p;
 import '../metadata/jpeg/jpeg_pick_flags.dart';
 import '../utils/camera_ingest_bridge.dart';
 import '../utils/native_file_picker.dart';
+import 'crash_reporting_service.dart';
 
 /// Result of a filtered SD/USB card ingest into the session folder.
 class CardIngestResult {
@@ -368,6 +370,11 @@ class CardIngestService {
         thumbnail: CameraIngestBridge.thumbnail,
       );
     } on PlatformException catch (e) {
+      if (e.code == 'empty' && e.details is Map) {
+        unawaited(CrashReportingService.reportCameraEmpty(
+          Map<String, dynamic>.from(e.details as Map),
+        ));
+      }
       return CardIngestResult(
         scanned: 0,
         matched: 0,

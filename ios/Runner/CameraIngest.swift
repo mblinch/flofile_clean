@@ -30,6 +30,8 @@ final class CameraIngest: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDeleg
   private var openWaiters: [String: [(String?) -> Void]] = [:]
   private var catalogWaiters: [String: [() -> Void]] = [:]
   private var catalogReady = Set<String>()
+  private var closeWaiters: [String: [() -> Void]] = [:]
+  private var fileWaiters: [String: [() -> Void]] = [:]
   /// `camera://…` key → file from the last listing.
   private var filesByKey: [String: ICCameraFile] = [:]
   /// Cameras already announced via `cameraAttached` (cleared on unplug).
@@ -263,28 +265,124 @@ final class CameraIngest: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDeleg
       result(FlutterError(code: "gone", message: "Camera disconnected", details: nil))
       return
     }
-    let key = id
     camera.delegate = self
-    let afterOpen: (String?) -> Void = { [weak self] error in
+    openSession(camera, key: id) { [weak self] error in
       guard let self else { return }
       if let error {
         result(FlutterError(code: "session", message: error, details: nil))
         return
       }
-      self.waitForCatalog(camera, key: key) {
-        result(self.jpegEntries(camera, key: key))
+      self.collect(camera, key: id, reconnected: false, result: result)
+    }
+  }
+
+  /// Waits for the catalog, then for files to actually arrive. If the list
+  /// is still empty, closes the session and opens a fresh one once (what
+  /// Photos effectively does: a Sony a1 II often shows its files only on
+  /// the second session).
+  private func collect(
+    _ camera: ICCameraDevice,
+    key: String,
+    reconnected: Bool,
+    result: @escaping FlutterResult
+  ) {
+    waitForCatalog(camera, key: key) {
+      self.waitForFiles(camera, key: key, seconds: reconnected ? 8 : 4) {
+        let entries = self.jpegEntries(camera, key: key)
+        if !entries.isEmpty {
+          result(entries)
+          return
+        }
+        if reconnected {
+          result(FlutterError(
+            code: "empty",
+            message: self.emptyReason(camera),
+            details: self.emptyDetails(camera, reconnected: true)
+          ))
+          return
+        }
+        NSLog("CameraIngest: \(camera.name ?? "camera") empty on first session; reconnecting")
+        self.reconnect(camera, key: key) { error in
+          if let error {
+            result(FlutterError(code: "session", message: error, details: nil))
+            return
+          }
+          self.collect(camera, key: key, reconnected: true, result: result)
+        }
       }
     }
+  }
+
+  /// Opens a session (or reuses an open one). Times out after 20 s.
+  private func openSession(
+    _ camera: ICCameraDevice,
+    key: String,
+    _ done: @escaping (String?) -> Void
+  ) {
     if camera.hasOpenSession {
-      afterOpen(nil)
+      done(nil)
       return
     }
-    openWaiters[key, default: []].append(afterOpen)
+    var fired = false
+    let once: (String?) -> Void = { error in
+      guard !fired else { return }
+      fired = true
+      done(error)
+    }
+    openWaiters[key, default: []].append(once)
     camera.requestOpenSession()
     // Camera asleep or busy: don't hang the ingest screen forever.
-    DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
-      self?.finishOpen(key: key, error: "Camera did not respond. Wake it and try again.")
+    DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
+      once("Camera did not respond. Wake it and try again.")
     }
+  }
+
+  /// Closes the session, then opens a new one.
+  private func reconnect(
+    _ camera: ICCameraDevice,
+    key: String,
+    _ done: @escaping (String?) -> Void
+  ) {
+    catalogReady.remove(key)
+    filesByKey.removeAll()
+    var fired = false
+    let reopen: () -> Void = { [weak self] in
+      guard let self, !fired else { return }
+      fired = true
+      // Give the camera a moment between sessions.
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+        self.openSession(camera, key: key, done)
+      }
+    }
+    guard camera.hasOpenSession else {
+      reopen()
+      return
+    }
+    closeWaiters[key, default: []].append(reopen)
+    camera.requestCloseSession()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: reopen)
+  }
+
+  /// Returns once the camera has listed files, or after [seconds].
+  private func waitForFiles(
+    _ camera: ICCameraDevice,
+    key: String,
+    seconds: Double,
+    _ done: @escaping () -> Void
+  ) {
+    if !allFiles(camera).isEmpty {
+      done()
+      return
+    }
+    var fired = false
+    let once: () -> Void = {
+      guard !fired else { return }
+      fired = true
+      // Let the rest of a burst of additions land.
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: done)
+    }
+    fileWaiters[key, default: []].append(once)
+    DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: once)
   }
 
   private func waitForCatalog(_ camera: ICCameraDevice, key: String, _ done: @escaping () -> Void) {
@@ -303,12 +401,28 @@ final class CameraIngest: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDeleg
     DispatchQueue.main.asyncAfter(deadline: .now() + 90, execute: once)
   }
 
+  /// Every file the camera has listed: the flat `mediaFiles` list plus a
+  /// walk of the folder tree, in case a body only fills in one of them.
+  private func allFiles(_ camera: ICCameraDevice) -> [ICCameraFile] {
+    var seen = Set<ObjectIdentifier>()
+    var out: [ICCameraFile] = []
+    func add(_ item: ICCameraItem) {
+      if let file = item as? ICCameraFile {
+        if seen.insert(ObjectIdentifier(file)).inserted { out.append(file) }
+      } else if let folder = item as? ICCameraFolder {
+        folder.contents?.forEach(add)
+      }
+    }
+    camera.mediaFiles?.forEach(add)
+    camera.contents?.forEach(add)
+    return out
+  }
+
   private func jpegEntries(_ camera: ICCameraDevice, key: String) -> [[String: Any]] {
     filesByKey.removeAll()
     var out: [[String: Any]] = []
-    let items = camera.mediaFiles ?? []
-    for (index, item) in items.enumerated() {
-      guard let file = item as? ICCameraFile, let name = file.name else { continue }
+    for (index, file) in allFiles(camera).enumerated() {
+      guard let name = file.name else { continue }
       let ext = (name as NSString).pathExtension.lowercased()
       guard ext == "jpg" || ext == "jpeg" else { continue }
       let path = "camera://\(key)/\(index)/\(name)"
@@ -321,6 +435,44 @@ final class CameraIngest: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDeleg
     }
     NSLog("CameraIngest: \(camera.name ?? "camera") \(out.count) JPEGs, \(out.filter { $0["locked"] as? Bool == true }.count) locked")
     return out
+  }
+
+  /// What the camera reported, for the crash/diagnostics report.
+  private func emptyDetails(_ camera: ICCameraDevice, reconnected: Bool) -> [String: Any] {
+    let files = allFiles(camera)
+    let exts = Set(files.compactMap { $0.name }.map {
+      ($0 as NSString).pathExtension.uppercased()
+    }).sorted()
+    let topFolders = (camera.contents ?? []).filter { $0 is ICCameraFolder }.count
+    return [
+      "camera": camera.name ?? "?",
+      "files": files.count,
+      "mediaFiles": camera.mediaFiles?.count ?? -1,
+      "topLevelItems": camera.contents?.count ?? -1,
+      "topLevelFolders": topFolders,
+      "types": exts.joined(separator: ","),
+      "catalogPercent": camera.contentCatalogPercentCompleted,
+      "reconnected": reconnected,
+      "hasOpenSession": camera.hasOpenSession,
+      "capabilities": camera.capabilities.count,
+    ]
+  }
+
+  /// Why a camera listing found no JPEGs, worded for the photographer.
+  private func emptyReason(_ camera: ICCameraDevice) -> String {
+    let name = camera.name ?? "The camera"
+    let files = allFiles(camera).compactMap { $0.name }
+    let exts = Set(files.map { ($0 as NSString).pathExtension.uppercased() }).sorted()
+    NSLog("CameraIngest: \(name) no JPEGs; \(files.count) files, types \(exts), catalog \(camera.contentCatalogPercentCompleted)%")
+    if files.isEmpty {
+      let sony = name.lowercased().contains("ilce") || name.lowercased().contains("sony")
+      if sony {
+        return "\(name) isn't sharing any photos with the iPhone. Check USB Connection Mode is MTP, USB Power Supply is Off and PC Remote is Off, then unplug and plug back in. Still stuck? Set USB Connection Mode to Mass Storage and pick the camera in Files."
+      }
+      return "\(name) isn't sharing any photos with the iPhone. Set the camera's USB mode to MTP/PTP, make sure a card is in, then unplug and plug back in."
+    }
+    let list = exts.filter { !$0.isEmpty }.joined(separator: ", ")
+    return "Found \(files.count) files on \(name) (\(list)) but no JPEGs. Flo File imports JPEGs: set the camera's file format to JPEG or RAW+JPEG."
   }
 
   // MARK: - Import
@@ -462,7 +614,12 @@ final class CameraIngest: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDeleg
   }
 
   func device(_ device: ICDevice, didCloseSessionWithError error: Error?) {
-    DispatchQueue.main.async { self.catalogReady.remove(self.key(for: device)) }
+    DispatchQueue.main.async {
+      let key = self.key(for: device)
+      self.catalogReady.remove(key)
+      let waiters = self.closeWaiters.removeValue(forKey: key) ?? []
+      waiters.forEach { $0() }
+    }
   }
 
   func didRemove(_ device: ICDevice) {
@@ -484,7 +641,13 @@ final class CameraIngest: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDeleg
     }
   }
 
-  func cameraDevice(_ camera: ICCameraDevice, didAdd items: [ICCameraItem]) {}
+  func cameraDevice(_ camera: ICCameraDevice, didAdd items: [ICCameraItem]) {
+    DispatchQueue.main.async {
+      guard items.contains(where: { $0 is ICCameraFile }) else { return }
+      let waiters = self.fileWaiters.removeValue(forKey: self.key(for: camera)) ?? []
+      waiters.forEach { $0() }
+    }
+  }
   func cameraDevice(_ camera: ICCameraDevice, didRemove items: [ICCameraItem]) {}
   func cameraDevice(
     _ camera: ICCameraDevice,

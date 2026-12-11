@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../../services/card_ingest_service.dart';
+import '../../../theme/ff_backdrop.dart';
 import 'mobile_design.dart';
+import 'mobile_glass.dart';
 
 /// Review step before a card/camera import: import every new locked photo,
 /// or pick some. New photos left out are declined and not offered again;
@@ -95,123 +97,121 @@ class _MobileCardReviewPageState extends State<MobileCardReviewPage> {
     final visible = _visible;
     return Scaffold(
       backgroundColor: MobileDesign.bg,
-      body: Column(
+      body: Stack(
+        fit: StackFit.expand,
         children: [
-          MobileSafeHeader(
-            height: 48,
-            background: MobileDesign.bg,
-            child: Row(
-              children: [
-                IconButton(
-                  tooltip: 'Cancel',
-                  onPressed: () => Navigator.of(context).pop(),
-                  icon: const Icon(
-                    PhosphorIconsRegular.x,
-                    color: MobileDesign.text,
-                    size: 22,
-                  ),
-                ),
-                Expanded(
-                  child: Text(
-                    'Locked photos',
-                    style: MobileDesign.textStyle(
-                      size: 16,
-                      weight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                if (visible.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 16),
-                    child: Text(
-                      '${_selectedIn(visible)} of ${visible.length}',
-                      style: MobileDesign.textStyle(
-                        size: 13,
-                        weight: FontWeight.w600,
-                        color: MobileDesign.textSecondary,
+          const Positioned.fill(child: FfBackdrop()),
+          Column(
+            children: [
+              MobileSafeHeader(
+                height: 48,
+                child: Row(
+                  children: [
+                    IconButton(
+                      tooltip: 'Cancel',
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: const Icon(
+                        PhosphorIconsRegular.x,
+                        color: MobileDesign.text,
+                        size: 22,
                       ),
                     ),
-                  ),
-              ],
-            ),
-          ),
-          if (request.declined.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: SizedBox(
-                width: double.infinity,
-                child: SegmentedButton<bool>(
-                  showSelectedIcon: false,
-                  segments: [
-                    ButtonSegment(
-                      value: false,
-                      label: Text('New (${request.fresh.length})'),
+                    Expanded(
+                      child: Text(
+                        'Locked photos',
+                        style: MobileDesign.textStyle(
+                          size: 16,
+                          weight: FontWeight.w700,
+                        ),
+                      ),
                     ),
-                    ButtonSegment(
-                      value: true,
-                      label: Text('Declined (${request.declined.length})'),
-                    ),
+                    if (visible.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 16),
+                        child: Text(
+                          '${_selectedIn(visible)} of ${visible.length}',
+                          style: MobileDesign.textStyle(
+                            size: 13,
+                            weight: FontWeight.w600,
+                            color: MobileDesign.textSecondary,
+                          ),
+                        ),
+                      ),
                   ],
-                  selected: {_showDeclined},
-                  onSelectionChanged: (value) =>
-                      setState(() => _showDeclined = value.first),
                 ),
               ),
-            ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: Text(
-              _showDeclined
-                  ? 'You skipped these before. Tap any you want, then $_verb.'
-                  : 'Tap a photo to leave it out. Photos you don\'t $_verbLower are declined and won\'t be offered again (you can still find them under Declined).',
-              style: MobileDesign.textStyle(
-                size: 12.5,
-                weight: FontWeight.w500,
-                color: MobileDesign.textSecondary,
-                height: 1.35,
-              ),
-            ),
-          ),
-          Expanded(
-            child: visible.isEmpty
-                ? Center(
-                    child: Text(
-                      _showDeclined
-                          ? 'No declined photos'
-                          : 'No new locked photos',
-                      style: MobileDesign.textStyle(
-                        size: 14,
-                        weight: FontWeight.w600,
-                        color: MobileDesign.textMuted,
-                      ),
+              if (request.declined.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: MobileGlassSegments<bool>(
+                      options: {
+                        false: 'New (${request.fresh.length})',
+                        true: 'Declined (${request.declined.length})',
+                      },
+                      selected: _showDeclined,
+                      onChanged: (value) =>
+                          setState(() => _showDeclined = value),
                     ),
-                  )
-                : GridView.builder(
-                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 3,
-                      mainAxisSpacing: 6,
-                      crossAxisSpacing: 6,
-                    ),
-                    itemCount: visible.length,
-                    itemBuilder: (context, index) {
-                      final photo = visible[index];
-                      return _ReviewTile(
-                        photo: photo,
-                        selected: _selected.contains(photo.sourcePath),
-                        thumb: _thumbFor(photo),
-                        onTap: () => _toggle(photo),
-                      );
-                    },
                   ),
-          ),
-          SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-              child: _buttons(),
-            ),
+                ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: Text(
+                  _showDeclined
+                      ? 'You skipped these before. Tap any you want, then $_verb.'
+                      : 'Tap a photo to leave it out. Photos you don\'t $_verbLower are declined and won\'t be offered again (you can still find them under Declined).',
+                  style: MobileDesign.textStyle(
+                    size: 12.5,
+                    weight: FontWeight.w500,
+                    color: MobileDesign.textSecondary,
+                    height: 1.35,
+                  ),
+                ),
+              ),
+              Expanded(
+                child: visible.isEmpty
+                    ? Center(
+                        child: Text(
+                          _showDeclined
+                              ? 'No declined photos'
+                              : 'No new locked photos',
+                          style: MobileDesign.textStyle(
+                            size: 14,
+                            weight: FontWeight.w600,
+                            color: MobileDesign.textMuted,
+                          ),
+                        ),
+                      )
+                    : GridView.builder(
+                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 3,
+                          mainAxisSpacing: 6,
+                          crossAxisSpacing: 6,
+                        ),
+                        itemCount: visible.length,
+                        itemBuilder: (context, index) {
+                          final photo = visible[index];
+                          return _ReviewTile(
+                            photo: photo,
+                            selected: _selected.contains(photo.sourcePath),
+                            thumb: _thumbFor(photo),
+                            onTap: () => _toggle(photo),
+                          );
+                        },
+                      ),
+              ),
+              SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                  child: _buttons(),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -291,7 +291,7 @@ class _ReviewTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const placeholder = ColoredBox(
-      color: MobileDesign.input,
+      color: Color(0x14FFFFFF),
       child: Center(
         child: Icon(
           PhosphorIconsRegular.image,
@@ -395,10 +395,11 @@ class _ReviewTile extends StatelessWidget {
   }
 }
 
-/// Bottom-bar button in the app's sheet style: chip-grey secondary, or the
-/// blue gradient primary used by the photo grid's confirmations.
+/// Bottom-bar button: frosted glass secondary, or the teal action
+/// gradient for primary ([MobileSheetButton]).
 class MobileBarButton extends StatelessWidget {
   const MobileBarButton({
+    super.key,
     required this.label,
     required this.onTap,
     this.primary = false,
@@ -409,70 +410,11 @@ class MobileBarButton extends StatelessWidget {
   final bool primary;
 
   @override
-  Widget build(BuildContext context) {
-    final enabled = onTap != null;
-    final radius = BorderRadius.circular(14);
-    final Color textColor;
-    if (!enabled) {
-      textColor = MobileDesign.textMuted;
-    } else if (primary) {
-      textColor = Colors.white;
-    } else {
-      textColor = MobileDesign.text;
-    }
-    return SizedBox(
-      height: 52,
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: radius,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: radius,
-          child: Ink(
-            decoration: BoxDecoration(
-              borderRadius: radius,
-              color: primary && enabled ? null : MobileDesign.chip,
-              gradient: primary && enabled
-                  ? const LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Color(0xFF243848),
-                        Color(0xFF15242E),
-                        Color(0xFF0E181F),
-                      ],
-                      stops: [0, 0.6, 1],
-                    )
-                  : null,
-              border: Border.all(
-                color: primary && enabled
-                    ? const Color(0xF24A7A96)
-                    : MobileDesign.line2,
-              ),
-              boxShadow: primary && enabled
-                  ? const [BoxShadow(color: Color(0x404A7A96), blurRadius: 18)]
-                  : null,
-            ),
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    style: MobileDesign.textStyle(
-                      size: 15,
-                      weight: FontWeight.w600,
-                      color: textColor,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => MobileSheetButton(
+        label: label,
+        onTap: onTap,
+        kind: primary
+            ? MobileSheetButtonKind.primary
+            : MobileSheetButtonKind.plain,
+      );
 }

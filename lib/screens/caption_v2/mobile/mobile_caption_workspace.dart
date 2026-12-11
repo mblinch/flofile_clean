@@ -37,6 +37,7 @@ import '../widgets/ftp_history_dialog.dart';
 import 'mobile_bluetooth_remote.dart';
 import 'mobile_card_ingest_page.dart';
 import 'mobile_design.dart';
+import 'mobile_glass.dart';
 import 'mobile_ftp_sheet.dart';
 import 'mobile_phone_frame.dart';
 import 'mobile_photos.dart';
@@ -248,121 +249,190 @@ class _MobileLayoutBodyState extends State<_MobileLayoutBody> {
     }
   }
 
+  /// Header and photo keep their state when typing moves them into the
+  /// scroll view and back.
+  final _headerKey = GlobalKey();
+  final _photoKey = GlobalKey();
+
+  /// Rosters / verbs pager: hidden while typing but kept alive, so it comes
+  /// back on the same page.
+  final _swipeKey = GlobalKey();
+
+  /// The pager's height when last shown; it keeps it while hidden.
+  double _swipeHeight = 400;
+
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
+    return ListenableBuilder(
+      listenable: c,
+      builder: (context, _) => _buildBody(
+        context,
+        // Typing in the Firebar (tapping it brings up the keyboard): the
+        // dock steps aside (the bar saves) and the photo and caption scroll,
+        // with the caption kept just above the bar. (The Scaffold hides the
+        // keyboard's height from us, so this goes by the bar being open.)
+        typing: c.searchOpen && widget.voiceBar != null,
+      ),
+    );
+  }
+
+  Widget _buildBody(BuildContext context, {required bool typing}) {
+    final c = widget.controller;
+    final header = MobileCaptionHeader(
+      key: _headerKey,
+      controller: c,
+      editSession: widget.editSession,
+      onSettings: widget.onSettings,
+      onNewSession: widget.onNewSession,
+      onGameInfo: widget.onGameInfo,
+      onViewThumbs: (scrollToPath) => _openPhotoGrid(
+        context,
+        controller: c,
+        onEdit: widget.onEditPhoto,
+        onOpenPhotos: widget.onOpenPhotos,
+        scrollToPath: scrollToPath,
+      ),
+    );
+    final photo = MobilePhotoCaptionSection(
+      key: _photoKey,
+      controller: c,
+      editSession: widget.editSession,
+      onOpen: () => _MobileFullscreenViewer.open(
+        context,
+        controller: c,
+        editSession: widget.editSession,
+      ),
+      onEdit: widget.onEditPhoto,
+      onViewIptc: widget.onViewIptc,
+      onViewThumbs: _viewThumbs,
+      onViewNew: () => _openCardIngestNew(
+        context,
+        controller: c,
+        onViewThumbs: (scrollToPath) => _openPhotoGrid(
+          context,
+          controller: c,
+          onEdit: widget.onEditPhoto,
+          onOpenPhotos: widget.onOpenPhotos,
+          scrollToPath: scrollToPath,
+        ),
+      ),
+      captionMaxLines: _captionMaxLines,
+      hidePersonality: _hidePersonality,
+      captionExpanded: _captionExpanded,
+      onToggleCaptionExpand: () {
+        setState(() => _captionExpanded = !_captionExpanded);
+      },
+    );
+    final swipe = MobileSwipeBody(
+      key: _swipeKey,
+      controller: c,
+      pageController: widget.pageController,
+      onPageChanged: widget.onPageChanged,
+      onEditRosters: widget.onEditRosters,
+      onEditVerbs: widget.onEditVerbs,
+      onNeedsMoreRoom: _requestMoreRoom,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        MobileCaptionHeader(
-          controller: c,
-          editSession: widget.editSession,
-          onSettings: widget.onSettings,
-          onNewSession: widget.onNewSession,
-          onGameInfo: widget.onGameInfo,
-          onViewThumbs: (scrollToPath) => _openPhotoGrid(
-            context,
-            controller: c,
-            onEdit: widget.onEditPhoto,
-            onOpenPhotos: widget.onOpenPhotos,
-            scrollToPath: scrollToPath,
-          ),
-        ),
-        MobilePhotoCaptionSection(
-          controller: c,
-          editSession: widget.editSession,
-          onOpen: () => _MobileFullscreenViewer.open(
-            context,
-            controller: c,
-            editSession: widget.editSession,
-          ),
-          onEdit: widget.onEditPhoto,
-          onViewIptc: widget.onViewIptc,
-          onViewThumbs: _viewThumbs,
-          onViewNew: () => _openCardIngestNew(
-            context,
-            controller: c,
-            onViewThumbs: (scrollToPath) => _openPhotoGrid(
-              context,
-              controller: c,
-              onEdit: widget.onEditPhoto,
-              onOpenPhotos: widget.onOpenPhotos,
-              scrollToPath: scrollToPath,
-            ),
-          ),
-          captionMaxLines: _captionMaxLines,
-          hidePersonality: _hidePersonality,
-          captionExpanded: _captionExpanded,
-          onToggleCaptionExpand: () {
-            setState(() => _captionExpanded = !_captionExpanded);
-          },
-        ),
         Expanded(
-          child: MobileSwipeBody(
-            controller: c,
-            pageController: widget.pageController,
-            onPageChanged: widget.onPageChanged,
-            onEditRosters: widget.onEditRosters,
-            onEditVerbs: widget.onEditVerbs,
-            onNeedsMoreRoom: _requestMoreRoom,
-          ),
+          key: const ValueKey('mobile-top'),
+          child: typing
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: SingleChildScrollView(
+                        // Not the shared controller: the pages' scrollbars
+                        // already use it.
+                        primary: false,
+                        reverse: true,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [header, photo],
+                        ),
+                      ),
+                    ),
+                    Offstage(
+                      child: SizedBox(height: _swipeHeight, child: swipe),
+                    ),
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    header,
+                    photo,
+                    Expanded(
+                      child: LayoutBuilder(builder: (context, box) {
+                        _swipeHeight = box.maxHeight;
+                        return swipe;
+                      }),
+                    ),
+                  ],
+                ),
         ),
-        // Voice bar (when the phone can listen), just above the dock.
+        // Type-or-talk bar (when the phone can listen), just above the dock.
         if (widget.voiceBar != null)
           Padding(
-            padding: const EdgeInsets.fromLTRB(6, 4, 6, 0),
+            key: const ValueKey('mobile-voice-bar'),
+            padding: EdgeInsets.fromLTRB(6, 4, 6, typing ? 6 : 0),
             child: widget.voiceBar!,
           ),
         // Same dock as the desktop Info layout, sitting just above the home
         // bar rather than a full safe-area inset away from it.
-        Padding(
-          padding: EdgeInsets.only(
-            bottom: math.max(
-              6.0,
-              MediaQuery.viewPaddingOf(context).bottom - 16,
+        if (!typing)
+          Padding(
+            key: const ValueKey('mobile-dock'),
+            padding: EdgeInsets.only(
+              bottom: math.max(
+                6.0,
+                MediaQuery.viewPaddingOf(context).bottom - 16,
+              ),
             ),
-          ),
-          child: ListenableBuilder(
-            listenable: c,
-            builder: (context, _) => Padding(
-              padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
-              child: CaptionDock(
-                oneRow: true,
-                onSavePrevious: widget.onSavePrevious,
-                onSaveNext: widget.onSaveNext,
-                onCopy: widget.onCopy,
-                onPaste: widget.onPaste,
-                onPasteLast: widget.onPasteLast,
-                captionHistory: widget.captionHistory,
-                onCaptionHistorySelect: widget.onCaptionHistorySelect,
-                showTransmit: widget.onFtp != null,
-                transmitLabel: widget.ftpLabel,
-                onTransmit: widget.onFtp,
-                onFtpHistory: () => showFtpHistoryDialog(context, c),
-                ftpInfo: widget.onFtp == null
-                    ? null
-                    : FtpInfoSummary(
-                        profile: c.ftpProfileName ?? '',
-                        sent: c.sentCount,
-                        toSend: c.savedNotSentCount,
-                        failed: c.ftpUnresolvedFailedPaths.length,
-                        onTap: () => showFtpHistoryDialog(context, c),
-                        justSentCount: c.ftpJustSentCount,
-                        justSentAt: c.ftpJustSentAt,
-                        justSentPath: c.ftpJustSentPath,
-                        justSentElapsed: c.ftpJustSentElapsed,
-                      ),
-                ftpActive: c.transmitting,
-                ftpProgress: c.transmitProgress,
-                ftpBatchIndex: c.ftpBatchIndex,
-                ftpBatchTotal: c.ftpBatchTotal,
-                ftpStopping: c.ftpStopping,
-                ftpThumbPath: c.ftpPreviewPath,
-                onFtpCancel: c.transmitting ? c.cancelFtp : null,
+            child: ListenableBuilder(
+              listenable: c,
+              builder: (context, _) => Padding(
+                padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
+                child: CaptionDock(
+                  oneRow: true,
+                  onSavePrevious: widget.onSavePrevious,
+                  onSaveNext: widget.onSaveNext,
+                  onCopy: widget.onCopy,
+                  onPaste: widget.onPaste,
+                  onPasteLast: widget.onPasteLast,
+                  captionHistory: widget.captionHistory,
+                  onCaptionHistorySelect: widget.onCaptionHistorySelect,
+                  showTransmit: widget.onFtp != null,
+                  transmitLabel: widget.ftpLabel,
+                  onTransmit: widget.onFtp,
+                  onFtpHistory: () => showFtpHistoryDialog(context, c),
+                  ftpInfo: widget.onFtp == null
+                      ? null
+                      : FtpInfoSummary(
+                          profile: c.ftpProfileName ?? '',
+                          sent: c.sentCount,
+                          toSend: c.savedNotSentCount,
+                          failed: c.ftpUnresolvedFailedPaths.length,
+                          onTap: () => showFtpHistoryDialog(context, c),
+                          justSentCount: c.ftpJustSentCount,
+                          justSentAt: c.ftpJustSentAt,
+                          justSentPath: c.ftpJustSentPath,
+                          justSentElapsed: c.ftpJustSentElapsed,
+                        ),
+                  ftpActive: c.transmitting,
+                  ftpProgress: c.transmitProgress,
+                  ftpBatchIndex: c.ftpBatchIndex,
+                  ftpBatchTotal: c.ftpBatchTotal,
+                  ftpStopping: c.ftpStopping,
+                  ftpThumbPath: c.ftpPreviewPath,
+                  onFtpCancel: c.transmitting ? c.cancelFtp : null,
+                ),
               ),
             ),
           ),
-        ),
       ],
     );
   }
@@ -4255,142 +4325,113 @@ Future<void> _showFtpFailedSheet(
 ) async {
   final failed = List<String>.from(controller.ftpUnresolvedFailedPaths);
   if (failed.isEmpty) return;
-  final names = [
-    for (final path in failed) path.split(RegExp(r'[/\\]')).last,
-  ];
+  String nameOf(String path) => path.split(RegExp(r'[/\\]')).last;
+  final reasons = {
+    for (final path in failed) path: controller.ftpFailureReason(path),
+  };
+  final distinct = {
+    for (final reason in reasons.values)
+      if (reason != null && reason.isNotEmpty) reason,
+  };
+  // One reason for all: say it once. Several: each photo shows its own.
+  final shared = distinct.length == 1 &&
+          reasons.values.every((reason) => reason == distinct.first)
+      ? distinct.first
+      : null;
   final n = failed.length;
+  const shown = 8;
   final action = await showModalBottomSheet<String>(
     context: context,
     backgroundColor: Colors.transparent,
-    builder: (sheetContext) {
-      return SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 0, 10, 40),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: MobileDesign.chip,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: MobileDesign.line2),
-                ),
-                child: Column(
-                  children: [
-                    Text(
-                      '$n failed',
-                      textAlign: TextAlign.center,
-                      style: MobileDesign.textStyle(
-                        size: 16,
-                        weight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    ...names.take(8).map(
-                          (name) => Padding(
-                            padding: const EdgeInsets.only(top: 4),
-                            child: Text(
-                              name,
-                              textAlign: TextAlign.center,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: MobileDesign.textStyle(
-                                size: 13,
-                                height: 18 / 13,
-                                color: MobileDesign.textSecondary,
-                              ),
+    barrierColor: MobileGlass.barrier,
+    isScrollControlled: true,
+    builder: (sheetContext) => MobileGlassActionSheet(
+      icon: PhosphorIconsRegular.warningCircle,
+      iconColor: MobileDesign.danger,
+      title: n == 1 ? '1 photo didn\'t send' : '$n photos didn\'t send',
+      body: [
+        if (shared != null) ...[
+          const SizedBox(height: 12),
+          MobileGlassNotice(
+            message: shared,
+            tone: MobileNoticeTone.error,
+          ),
+        ],
+        const SizedBox(height: 10),
+        ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.4,
+          ),
+          child: MobileGlassTile(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final path in failed.take(shown))
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Column(
+                        crossAxisAlignment: shared == null
+                            ? CrossAxisAlignment.start
+                            : CrossAxisAlignment.center,
+                        children: [
+                          Text(
+                            nameOf(path),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: MobileDesign.textStyle(
+                              size: 13,
+                              weight: FontWeight.w600,
+                              height: 18 / 13,
+                              color: shared == null
+                                  ? MobileDesign.text
+                                  : MobileDesign.textSecondary,
                             ),
                           ),
-                        ),
-                    if (names.length > 8)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: Text(
-                          '+${names.length - 8} more',
-                          style: MobileDesign.textStyle(
-                            size: 12,
-                            color: MobileDesign.textMuted,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                height: 52,
-                child: Material(
-                  color: Colors.transparent,
-                  borderRadius: BorderRadius.circular(14),
-                  child: InkWell(
-                    onTap: () => Navigator.of(sheetContext).pop('retry'),
-                    borderRadius: BorderRadius.circular(14),
-                    child: Ink(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(14),
-                        gradient: const LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            Color(0xFF243848),
-                            Color(0xFF15242E),
-                            Color(0xFF0E181F),
-                          ],
-                          stops: [0, 0.6, 1],
-                        ),
-                        border: Border.all(color: const Color(0xF24A7A96)),
-                        boxShadow: const [
-                          BoxShadow(
-                            color: Color(0x404A7A96),
-                            blurRadius: 18,
-                          ),
+                          if (shared == null)
+                            Text(
+                              reasons[path] ?? 'No reason was given.',
+                              style: MobileDesign.textStyle(
+                                size: 12,
+                                height: 16 / 12,
+                                color: MobileDesign.errorFg,
+                              ),
+                            ),
                         ],
                       ),
-                      child: Center(
-                        child: Text(
-                          'Retry $n',
-                          style: MobileDesign.textStyle(
-                            size: 16,
-                            weight: FontWeight.w600,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
                     ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                height: 52,
-                child: Material(
-                  color: MobileDesign.chip,
-                  borderRadius: BorderRadius.circular(14),
-                  child: InkWell(
-                    onTap: () => Navigator.of(sheetContext).pop('dismiss'),
-                    borderRadius: BorderRadius.circular(14),
-                    child: Center(
+                  if (n > shown)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
                       child: Text(
-                        'Dismiss',
+                        '+${n - shown} more',
+                        textAlign: TextAlign.center,
                         style: MobileDesign.textStyle(
-                          size: 16,
-                          weight: FontWeight.w600,
-                          color: MobileDesign.textSecondary,
+                          size: 12,
+                          color: MobileDesign.textMuted,
                         ),
                       ),
                     ),
-                  ),
-                ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
-      );
-    },
+      ],
+      actions: [
+        MobileSheetButton(
+          label: 'Retry $n',
+          kind: MobileSheetButtonKind.primary,
+          onTap: () => Navigator.of(sheetContext).pop('retry'),
+        ),
+        MobileSheetButton(
+          label: 'Dismiss',
+          muted: true,
+          onTap: () => Navigator.of(sheetContext).pop('dismiss'),
+        ),
+      ],
+    ),
   );
   if (!context.mounted || action == null) return;
   if (action == 'dismiss') {

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../metadata/jpeg/dart_jpeg_metadata_reader.dart';
+import '../metadata/xmp_sidecar_reader.dart';
 import 'flofile_storage_service.dart';
 import '../utils/exiftool_helper.dart';
 
@@ -81,7 +82,18 @@ class IptcTemplateImportService {
       );
     }
 
-    final meta = await _readMetadataViaExiftool(filePath);
+    // iOS/Android have no ExifTool: read XMP sidecars and JPEGs in Dart.
+    // On desktop, fall back to the Dart reader if ExifTool fails.
+    Map<String, dynamic>? meta;
+    if (!FloFileStorage.isMobilePlatform) {
+      meta = await _readMetadataViaExiftool(filePath);
+    }
+    if (meta == null || meta.isEmpty) {
+      final dartMeta = ext == 'xmp'
+          ? await XmpSidecarReader.readFile(filePath)
+          : await DartJpegMetadataReader.readFile(filePath);
+      if (dartMeta != null && dartMeta.isNotEmpty) meta = dartMeta;
+    }
     if (meta == null) {
       throw Exception('Could not read metadata from file.');
     }

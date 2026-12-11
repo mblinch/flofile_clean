@@ -1,3 +1,4 @@
+import 'dart:math' show min;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -6,6 +7,7 @@ import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'claude_connector_server.dart';
@@ -151,12 +153,9 @@ class AiCaptionerSettings {
   );
 
   static Future<AiCaptionerSettings> load() async {
-    final prefs = await SharedPreferences.getInstance();
-    final name = prefs.getString(_keyProvider);
-    final provider = AiProvider.values.firstWhere(
-      (p) => p.name == name,
-      orElse: () => AiProvider.flofile,
-    );
+    // FloFile AI only: users never give FloFile an API key. Their own AI
+    // connects through the Claude connector instead.
+    const provider = AiProvider.flofile;
     return AiCaptionerSettings(
       provider: provider,
       model: await modelFor(provider),
@@ -209,8 +208,12 @@ class AiCaptionerSettings {
 }
 
 class AiCaptionerError implements Exception {
-  AiCaptionerError(this.message);
+  AiCaptionerError(this.message, {this.transient = false});
   final String message;
+
+  /// A hiccup worth retrying (service busy, slow, dropped connection), not
+  /// a setting that will fail every time.
+  final bool transient;
   @override
   String toString() => message;
 }
@@ -398,13 +401,22 @@ class AiChat {
             .cast<String, dynamic>();
       }
     } on FirebaseFunctionsException catch (e) {
-      throw AiCaptionerError(switch (e.code) {
-        'unauthenticated' => 'Sign in to FloFile to use AI captioning.',
-        'not-found' => 'FloFile\'s AI service is not set up yet (the '
-            'aiCaption function is not deployed).',
-        'deadline-exceeded' => 'FloFile\'s AI service took too long.',
-        _ => e.message ?? 'FloFile\'s AI service failed (${e.code}).',
-      });
+      const retry = {
+        'unavailable',
+        'internal',
+        'deadline-exceeded',
+        'aborted',
+        'unknown',
+      };
+      throw AiCaptionerError(
+          transient: retry.contains(e.code),
+          switch (e.code) {
+            'unauthenticated' => 'Sign in to FloFile to use AI captioning.',
+            'not-found' => 'FloFile\'s AI service is not set up yet (the '
+                'aiCaption function is not deployed).',
+            'deadline-exceeded' => 'FloFile\'s AI service took too long.',
+            _ => e.message ?? 'FloFile\'s AI service failed (${e.code}).',
+          });
     }
     final content = (json['content'] as List?) ?? const [];
     _messages.add({'role': 'assistant', 'content': content});
@@ -440,9 +452,15 @@ class AiChat {
           )
           .timeout(_timeout);
     } on SocketException {
-      throw AiCaptionerError('No connection to ${provider.label}.');
+      throw AiCaptionerError(
+        'No connection to ${provider.label}.',
+        transient: true,
+      );
     } on TimeoutException {
-      throw AiCaptionerError('${provider.label} took too long to answer.');
+      throw AiCaptionerError(
+        '${provider.label} took too long to answer.',
+        transient: true,
+      );
     }
     Map<String, dynamic>? json;
     try {
@@ -610,6 +628,73 @@ class AiCaptionRunner extends ChangeNotifier {
 
   static const _maxZooms = 2;
 
+  /// Debug log line, also appended to ai-run.log in the app support
+  /// folder (debug builds only) so a run can be read afterwards.
+  static void _note(String line) {
+    debugPrint('AiCaptioner: $line');
+    if (!kDebugMode) return;
+    unawaited(() async {
+      try {
+        final dir = await getApplicationSupportDirectory();
+        await File('${dir.path}/ai-run.log').writeAsString(
+          '${DateTime.now().toIso8601String()} $line\n',
+          mode: FileMode.append,
+        );
+      } catch (_) {}
+    }());
+  }
+
+  /// Wait before retry [attempt] (0 first). Tests shorten it.
+  @visibleForTesting
+  static Duration Function(int attempt) retryDelay =
+      (attempt) => Duration(seconds: 2 + attempt * 4);
+
+  /// Photos in a row the AI service failed on, after retries.
+  int _failedInARow = 0;
+
+  /// Photos in a row FloFile couldn't finish the caption for.
+  int _unfinishedInARow = 0;
+
+  /// Photos this run has captioned or skipped, by file name.
+  final Set<String> _seen = {};
+
+  /// Photos with the AI at once. The AI's thinking is most of the wait,
+  /// so three in flight make a folder about three times faster.
+  @visibleForTesting
+  static int parallel = 3;
+
+  /// Frames shot closer together than this are one burst: the AI captions
+  /// the first and the rest get the same caption, marked to check.
+  static const burstGapMs = 1000;
+  static const maxBurst = 6;
+
+  /// Photos in this run's plan (0 when captioning only the open photo).
+  int total = 0;
+
+  /// FloFile shows one photo at a time: opening a photo and writing its
+  /// caption happen one after another, while the AI works on several.
+  Future<void> _tail = Future.value();
+  Future<T> _locked<T>(Future<T> Function() body) {
+    final run = _tail.then((_) => body());
+    _tail = run.then((_) {}, onError: (_) {});
+    return run;
+  }
+
+  /// Retries a busy or slow service twice, waiting a little longer each
+  /// time, before giving up on the request.
+  Future<AiReply> _sendWithRetry(AiChat chat) async {
+    for (var attempt = 0;; attempt++) {
+      try {
+        return await chat.send();
+      } on AiCaptionerError catch (e) {
+        if (!e.transient || attempt >= 2 || _stop) rethrow;
+        log.add('AI service hiccup, retrying: ${e.message}');
+        _note('retrying: ${e.message}');
+        await Future<void>.delayed(retryDelay(attempt));
+      }
+    }
+  }
+
   static String systemPrompt({
     required String roster,
     required String verbs,
@@ -642,6 +727,12 @@ Answer with one JSON object and nothing else:
   of equipment, fans). Put one sentence in text, e.g. "A detail view of a
   Toronto Maple Leafs helmet". FloFile adds the dateline, venue and byline.
 - skip: no number is readable or the action is unclear. Say why in reason.
+
+numbers_read, when given, is what FloFile's own jersey reader found in the
+photo. It is a hint and can be wrong: a helmet or glove number, an ad board,
+a half-hidden digit, the wrong team. Use a number only if you can see it on
+a player in the photo yourself. If it disagrees with what you see, trust the
+photo; if you can't tell, zoom. A player it missed still counts.
 
 Identify players only from what is visible: jersey numbers, names on
 jerseys, team colours and context. Never identify anyone from their face.
@@ -698,6 +789,11 @@ $verbs${instructions == null || instructions.trim().isEmpty ? '' : '\n\nFrom the
     running = true;
     _stop = false;
     captioned = skipped = inputTokens = outputTokens = requests = 0;
+    _failedInARow = 0;
+    _unfinishedInARow = 0;
+    _seen.clear();
+    total = 0;
+    _tail = Future.value();
     error = null;
     log.clear();
     notifyListeners();
@@ -720,8 +816,14 @@ $verbs${instructions == null || instructions.trim().isEmpty ? '' : '\n\nFrom the
         verbs: verbs.text,
         instructions: instructions,
       );
-      // "This photo" captions the open one even when it has a caption;
-      // otherwise start from the first photo without one.
+      if (!_onlyOpen) {
+        await _runAll(handler, s, key, system, maxPhotos);
+        _note(_stop
+            ? 'stopped by the photographer ($summary)'
+            : 'no uncaptioned photos left ($summary)');
+        return;
+      }
+      // "This photo" captions the open one even when it has a caption.
       var next = await handler(
         _onlyOpen ? 'get_current_photo' : 'next_uncaptioned',
         const {},
@@ -744,6 +846,10 @@ $verbs${instructions == null || instructions.trim().isEmpty ? '' : '\n\nFrom the
         }
         first = false;
         if (maxPhotos != null && photos >= maxPhotos) break;
+        // Never the same photo twice in one run: back at one already done
+        // means every photo has had its turn.
+        if (!_onlyOpen && !_seen.add(photoState['photo'].toString())) break;
+        final started = DateTime.now();
         next = await _captionOne(
           handler,
           s,
@@ -752,12 +858,20 @@ $verbs${instructions == null || instructions.trim().isEmpty ? '' : '\n\nFrom the
           photoState,
           next.jpeg,
         );
+        final secs = DateTime.now().difference(started).inMilliseconds / 1000;
+        _note('${photoState['photo']} took '
+            '${secs.toStringAsFixed(1)}s ($summary)');
         notifyListeners();
       }
+      _note(_stop
+          ? 'stopped by the photographer ($summary)'
+          : 'no uncaptioned photos left ($summary)');
     } on AiCaptionerError catch (e) {
       error = e.message;
+      _note('run ended: ${e.message} ($summary)');
     } catch (e) {
       error = 'AI captioning stopped: $e';
+      _note('run ended: $e ($summary)');
     } finally {
       running = false;
       _stop = false;
@@ -773,9 +887,25 @@ $verbs${instructions == null || instructions.trim().isEmpty ? '' : '\n\nFrom the
     String key,
     String system,
     Map<String, dynamic> state,
-    List<int>? preview,
-  ) async {
+    List<int>? preview, {
+    int? number,
+    void Function(Map<String, dynamic> answer)? onCaptioned,
+  }) async {
     final name = state['photo'].toString();
+    // [number]: a photo of the plan, not necessarily the open one. Open it
+    // just before a change, one change at a time.
+    Future<ConnectorToolResult> act(
+      String tool,
+      Map<String, dynamic> args,
+    ) {
+      if (number == null) return handler(tool, args);
+      return _locked(() async {
+        final o = await handler('go_to_photo', {'number': number});
+        if (o.isError) return o;
+        return handler(tool, {...args, 'advance': false});
+      });
+    }
+
     var jpeg = preview;
     if (jpeg == null) {
       final r = await handler('get_current_photo', const {});
@@ -793,7 +923,7 @@ $verbs${instructions == null || instructions.trim().isEmpty ? '' : '\n\nFrom the
     Future<ConnectorToolResult> skip(String reason) async {
       skipped++;
       log.add('$name: skipped: $reason');
-      return handler('skip_photo', {'reason': reason});
+      return act('skip_photo', {'reason': reason});
     }
 
     try {
@@ -805,7 +935,17 @@ $verbs${instructions == null || instructions.trim().isEmpty ? '' : '\n\nFrom the
       var zooms = 0;
       var corrections = 0;
       while (true) {
-        final reply = await chat.send();
+        final AiReply reply;
+        try {
+          reply = await _sendWithRetry(chat);
+        } on AiCaptionerError catch (e) {
+          if (!e.transient) rethrow;
+          // Still failing after the retries: pass this photo and go on.
+          // Three photos in a row means the service is down: stop.
+          if (++_failedInARow >= 3) rethrow;
+          return await skip('AI service: ${e.message}');
+        }
+        _failedInARow = 0;
         requests++;
         inputTokens += reply.inputTokens;
         outputTokens += reply.outputTokens;
@@ -830,7 +970,9 @@ $verbs${instructions == null || instructions.trim().isEmpty ? '' : '\n\nFrom the
               continue;
             }
             zooms++;
-            final r = await handler('get_current_photo', {'crop': crop});
+            final r = number == null
+                ? await handler('get_current_photo', {'crop': crop})
+                : await handler('peek_photo', {'number': number, 'crop': crop});
             if (r.isError || r.jpeg == null) {
               chat.addUser('${r.text} Give x, y, w, h as fractions from 0 '
                   'to 1 that stay inside the photo, or answer without '
@@ -846,11 +988,11 @@ $verbs${instructions == null || instructions.trim().isEmpty ? '' : '\n\nFrom the
             final custom = a['action'] == 'custom';
             final timing = (a['timing'] ?? '').toString().trim();
             final r = custom
-                ? await handler('set_custom_caption', {
+                ? await act('set_custom_caption', {
                     'text': (a['text'] ?? '').toString(),
                     if (timing.isNotEmpty) 'timing': timing,
                   })
-                : await handler('caption_photo', {
+                : await act('caption_photo', {
                     'players': a['players'] ?? const [],
                     'verb': (a['verb'] ?? '').toString(),
                     'verb_applies_to':
@@ -859,12 +1001,18 @@ $verbs${instructions == null || instructions.trim().isEmpty ? '' : '\n\nFrom the
                     if (_onlyOpen) 'advance': false,
                   });
             if (r.isError && _stateOf(r.text, 'captioned') != null) {
-              // Filled in but not written (no city or venue, a file that
-              // can't be saved): the next photo would fail the same way.
+              // FloFile took part of the answer but couldn't finish the
+              // caption (a verb that doesn't fit, a file it can't save).
+              // Pass this photo; three in a row means every photo will
+              // fail the same way (no city or venue): stop.
               final notes = _stateOf(r.text, 'captioned')!['notes'];
-              throw AiCaptionerError(
-                '$name: ${notes is List ? notes.join(' ') : 'not saved.'}',
-              );
+              final why = notes is List && notes.isNotEmpty
+                  ? notes.join(' ')
+                  : 'not saved.';
+              if (++_unfinishedInARow >= 3) {
+                throw AiCaptionerError('$name: $why');
+              }
+              return await skip(why);
             }
             if (r.isError) {
               // FloFile changed nothing (unknown number, verb or timing):
@@ -878,10 +1026,12 @@ $verbs${instructions == null || instructions.trim().isEmpty ? '' : '\n\nFrom the
               continue;
             }
             captioned++;
+            _unfinishedInARow = 0;
+            onCaptioned?.call(a);
             log.add('$name: ${custom ? a['text'] : '${a['verb']}'}'
                 '${reason.isEmpty ? '' : ' ($reason)'}');
             // set_custom_caption stays on the photo: move on from it.
-            if (custom && !_onlyOpen) {
+            if (custom && !_onlyOpen && number == null) {
               return await handler('next_uncaptioned', const {});
             }
             return r;
@@ -894,5 +1044,154 @@ $verbs${instructions == null || instructions.trim().isEmpty ? '' : '\n\nFrom the
     } finally {
       chat.close();
     }
+  }
+
+  /// Captions every photo FloFile lists as uncaptioned, [parallel] at a
+  /// time, bursts once each.
+  Future<void> _runAll(
+    ConnectorToolHandler handler,
+    AiCaptionerSettings s,
+    String key,
+    String system,
+    int? maxPhotos,
+  ) async {
+    final listed = await handler('uncaptioned_photos', const {});
+    if (listed.isError) throw AiCaptionerError(listed.text);
+    final plan = ((parseAnswer(listed.text)?['photos'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((m) => m.cast<String, dynamic>())
+        .toList();
+    if (plan.isEmpty) {
+      throw AiCaptionerError(
+          'No uncaptioned photos from here on: nothing to caption.');
+    }
+    total = maxPhotos == null ? plan.length : min(plan.length, maxPhotos);
+    notifyListeners();
+    final groups = burstsOf(plan);
+    var nextGroup = 0;
+    Object? failure;
+    Future<void> worker() async {
+      while (!_stop && failure == null) {
+        if (maxPhotos != null && photos >= maxPhotos) return;
+        if (nextGroup >= groups.length) return;
+        final group = groups[nextGroup++];
+        try {
+          await _captionGroup(handler, s, key, system, group);
+        } catch (e) {
+          failure ??= e;
+          return;
+        }
+      }
+    }
+
+    await Future.wait([for (var i = 0; i < parallel; i++) worker()]);
+    if (failure != null) {
+      throw failure is AiCaptionerError
+          ? failure!
+          : AiCaptionerError('AI captioning stopped: $failure');
+    }
+  }
+
+  /// [plan] in runs of frames shot under [burstGapMs] apart, next to each
+  /// other in the folder, at most [maxBurst] long.
+  @visibleForTesting
+  static List<List<Map<String, dynamic>>> burstsOf(
+    List<Map<String, dynamic>> plan,
+  ) {
+    final groups = <List<Map<String, dynamic>>>[];
+    for (final p in plan) {
+      final last = groups.isEmpty ? null : groups.last;
+      final prev = last?.last;
+      final t = p['captured_ms'] as int?;
+      final pt = prev?['captured_ms'] as int?;
+      final together = last != null &&
+          t != null &&
+          pt != null &&
+          (t - pt).abs() < burstGapMs &&
+          p['number'] == (prev!['number'] as int) + 1 &&
+          last.length < maxBurst;
+      if (together) {
+        last.add(p);
+      } else {
+        groups.add([p]);
+      }
+    }
+    return groups;
+  }
+
+  /// The AI captions the first frame of [group]; the rest of the burst
+  /// get the same caption. A frame that won't take it, or a burst whose
+  /// first frame was skipped, goes to the AI frame by frame.
+  Future<void> _captionGroup(
+    ConnectorToolHandler handler,
+    AiCaptionerSettings s,
+    String key,
+    String system,
+    List<Map<String, dynamic>> group,
+  ) async {
+    Future<Map<String, dynamic>?> one(Map<String, dynamic> p) async {
+      if (_stop) return null;
+      final number = p['number'] as int;
+      final started = DateTime.now();
+      final peek = await handler('peek_photo', {'number': number});
+      if (peek.isError) {
+        // One photo FloFile can't read: pass it, the run goes on.
+        skipped++;
+        log.add('${p['photo']}: skipped: ${peek.text}');
+        _note('${p['photo']} skipped: ${peek.text} ($summary)');
+        notifyListeners();
+        return null;
+      }
+      final state = parseAnswer(peek.text) ?? {'photo': p['photo']};
+      Map<String, dynamic>? answer;
+      await _captionOne(handler, s, key, system, state, peek.jpeg,
+          number: number, onCaptioned: (a) => answer = a);
+      final secs = DateTime.now().difference(started).inMilliseconds / 1000;
+      _note('${p['photo']} took ${secs.toStringAsFixed(1)}s ($summary)');
+      notifyListeners();
+      return answer;
+    }
+
+    var answer = await one(group.first);
+    for (final p in group.skip(1)) {
+      if (_stop) return;
+      final a = answer;
+      if (a != null && await _copyAnswer(handler, p, a)) continue;
+      answer = await one(p);
+    }
+  }
+
+  /// Gives burst frame [p] the caption [a] the AI wrote for the frame
+  /// before it. False when FloFile can't use it for this frame.
+  Future<bool> _copyAnswer(
+    ConnectorToolHandler handler,
+    Map<String, dynamic> p,
+    Map<String, dynamic> a,
+  ) async {
+    final custom = a['action'] == 'custom';
+    final timing = (a['timing'] ?? '').toString().trim();
+    final r = await _locked(() async {
+      final o = await handler('go_to_photo', {'number': p['number']});
+      if (o.isError) return o;
+      return custom
+          ? handler('set_custom_caption', {
+              'text': (a['text'] ?? '').toString(),
+              if (timing.isNotEmpty) 'timing': timing,
+            })
+          : handler('caption_photo', {
+              'players': a['players'] ?? const [],
+              'verb': (a['verb'] ?? '').toString(),
+              'verb_applies_to':
+                  a['verb_applies_to'] == 'first' ? 'first' : 'all',
+              if (timing.isNotEmpty) 'timing': timing,
+              'advance': false,
+            });
+    });
+    if (r.isError) return false;
+    captioned++;
+    log.add('${p['photo']}: same as the burst before it');
+    _note('${p['photo']} same as the burst ($summary)');
+    notifyListeners();
+    return true;
   }
 }

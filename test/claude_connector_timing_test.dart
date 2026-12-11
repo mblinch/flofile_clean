@@ -231,4 +231,80 @@ void main() {
     );
     expect(bad.isError, isTrue);
   });
+
+  test('a pre-game-only verb wins over a period the AI gave', () async {
+    final c = hockey(_FakeWriter());
+    final r = await c.handleConnectorTool('caption_photo', {
+      'players': [
+        {'team': 'home', 'number': '34'},
+      ],
+      'verb': 'National Anthem',
+      'timing': '1st',
+      'advance': false,
+    });
+    expect(r.isError, isFalse, reason: r.text);
+    expect(c.selectedVerb, 'National Anthem');
+    expect(c.connectorTimingValue, 'pre-game');
+  });
+
+  test('an in-game verb on a photo left at pre-game asks for the timing',
+      () async {
+    final c = hockey(_FakeWriter());
+    final players = [
+      {'team': 'home', 'number': '34'},
+    ];
+    await c.handleConnectorTool('caption_photo', {
+      'players': players,
+      'verb': 'National Anthem',
+      'advance': false,
+    });
+    expect(c.connectorTimingValue, 'pre-game');
+
+    final refused = await c.handleConnectorTool('caption_photo', {
+      'players': players,
+      'verb': 'Pitches',
+      'advance': false,
+    });
+    expect(refused.isError, isTrue);
+    expect(refused.text, contains('Send the caption again with the timing'));
+    expect(refused.text, isNot(contains('"captioned"')));
+
+    final fixed = await c.handleConnectorTool('caption_photo', {
+      'players': players,
+      'verb': 'Pitches',
+      'timing': '2nd',
+      'advance': false,
+    });
+    expect(fixed.isError, isFalse, reason: fixed.text);
+    expect(c.connectorTimingValue, '2nd');
+  });
+
+  test('a whole written caption counts as captioned for the next search',
+      () async {
+    final c = hockey(_FakeWriter(), photos: 2);
+    final r = await c.handleConnectorTool('set_custom_caption', {
+      'text': 'A detail view of a goalie mask.',
+    });
+    expect(r.isError, isFalse, reason: r.text);
+    final next = await c.handleConnectorTool('next_uncaptioned', const {});
+    expect(_state(next.text)['next']?['photo'], 'p2.jpg');
+    // Done with p2 too: nothing is left, p1 doesn't come round again.
+    final after = await c.handleConnectorTool('skip_photo', {'reason': 'x'});
+    expect(_state(after.text)['next'], isNull);
+  });
+
+  test('peek_photo reads a photo given pre-game earlier, unopened', () async {
+    final c = hockey(_FakeWriter());
+    await c.handleConnectorTool('caption_photo', {
+      'players': [
+        {'team': 'home', 'number': '34'},
+      ],
+      'verb': 'National Anthem',
+      'advance': false,
+    });
+    await c.handleConnectorTool('go_to_photo', {'number': 2});
+    final r = await c.handleConnectorTool('peek_photo', {'number': 1});
+    // No real file to preview here; the state must still come back.
+    expect(r.text, isNot(contains('FormatException')));
+  });
 }

@@ -1,21 +1,31 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../services/ai_captioner.dart';
+import '../../../services/preferences_service.dart';
 import '../../../theme/ff_panel.dart';
 import '../../../theme/ff_tokens.dart';
+import '../../../widgets/teal_action_button.dart';
 
 /// Extra text size for the New Session card and the windows it opens.
 const double kSetupTextScale = 1.12;
 
 /// Options for the setup page's "AI-caption whole folder" run.
 ///
-/// Provider and model are the same settings as Preferences → Admin (the
-/// API key stays there). The photo limit and extra instructions are only
-/// for the whole-folder run.
+/// Two sources, neither asks the user for an API key: FloFile AI (FloFile's
+/// own service) or the user's own AI connected through the Claude
+/// connector, which runs on their own Claude plan. The photo limit and
+/// extra instructions are for FloFile AI runs.
 class AiFolderOptions {
-  const AiFolderOptions({this.maxPhotos, this.instructions});
+  const AiFolderOptions({
+    this.maxPhotos,
+    this.instructions,
+    this.connect = false,
+  });
+
+  /// True: the user's own AI captions through the connector, so FloFile
+  /// does not run its own AI when the folder opens.
+  final bool connect;
 
   /// Null: every uncaptioned photo.
   final int? maxPhotos;
@@ -25,6 +35,7 @@ class AiFolderOptions {
 
   static const keyMaxPhotos = 'ai_folder_max_photos';
   static const keyInstructions = 'ai_folder_instructions';
+  static const keySource = 'ai_folder_source';
 
   static Future<AiFolderOptions> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -33,11 +44,17 @@ class AiFolderOptions {
     return AiFolderOptions(
       maxPhotos: max > 0 ? max : null,
       instructions: text.isEmpty ? null : text,
+      connect: prefs.getString(keySource) == 'connect',
     );
   }
 
-  static Future<void> save({int? maxPhotos, String? instructions}) async {
+  static Future<void> save({
+    int? maxPhotos,
+    String? instructions,
+    bool connect = false,
+  }) async {
     final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(keySource, connect ? 'connect' : 'flofile');
     if (maxPhotos == null || maxPhotos <= 0) {
       await prefs.remove(keyMaxPhotos);
     } else {
@@ -53,16 +70,21 @@ class AiFolderOptions {
 }
 
 /// Returns true when the options were saved.
-Future<bool> showAiFolderOptionsDialog(BuildContext context) async {
+Future<bool> showAiFolderOptionsDialog(
+  BuildContext context, {
+  Future<void> Function(AiMode mode)? onAiModeChanged,
+}) async {
   final saved = await showDialog<bool>(
     context: context,
-    builder: (_) => const _AiFolderOptionsDialog(),
+    builder: (_) => _AiFolderOptionsDialog(onAiModeChanged: onAiModeChanged),
   );
   return saved ?? false;
 }
 
 class _AiFolderOptionsDialog extends StatefulWidget {
-  const _AiFolderOptionsDialog();
+  const _AiFolderOptionsDialog({this.onAiModeChanged});
+
+  final Future<void> Function(AiMode mode)? onAiModeChanged;
 
   @override
   State<_AiFolderOptionsDialog> createState() => _AiFolderOptionsDialogState();
@@ -70,10 +92,8 @@ class _AiFolderOptionsDialog extends StatefulWidget {
 
 class _AiFolderOptionsDialogState extends State<_AiFolderOptionsDialog> {
   bool _loading = true;
-  AiProvider _provider = AiProvider.flofile;
-  bool _hasKey = true;
-  final _model = TextEditingController();
-  final _max = TextEditingController();
+  bool _connect = false;
+  bool _letClaudeSave = false;
   final _instructions = TextEditingController();
 
   @override
@@ -84,43 +104,38 @@ class _AiFolderOptionsDialogState extends State<_AiFolderOptionsDialog> {
 
   @override
   void dispose() {
-    _model.dispose();
-    _max.dispose();
     _instructions.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
-    final settings = await AiCaptionerSettings.load();
     final options = await AiFolderOptions.load();
-    if (!mounted) return;
-    _model.text = settings.model;
-    _max.text = options.maxPhotos?.toString() ?? '';
-    _instructions.text = options.instructions ?? '';
-    await _pickProvider(settings.provider, keepModel: true);
-    if (!mounted) return;
-    setState(() => _loading = false);
-  }
-
-  Future<void> _pickProvider(AiProvider p, {bool keepModel = false}) async {
-    final key = p.needsKey ? await AiCaptionerSettings.readKey(p) : '';
-    final model = keepModel ? null : await AiCaptionerSettings.modelFor(p);
+    final prefs = await PreferencesService.getInstance();
+    final letSave = await prefs.getClaudeConnectorSave();
     if (!mounted) return;
     setState(() {
-      _provider = p;
-      _hasKey = key != null;
-      if (model != null) _model.text = model;
+      _connect = options.connect;
+      _letClaudeSave = letSave;
+      _instructions.text = options.instructions ?? '';
+      _loading = false;
     });
   }
 
   Future<void> _save() async {
-    await AiCaptionerSettings.saveProvider(_provider);
-    if (_provider.needsKey) {
-      await AiCaptionerSettings.saveModel(_provider, _model.text);
+    final prefs = await PreferencesService.getInstance();
+    if (_connect) {
+      await prefs.saveClaudeConnectorSave(_letClaudeSave);
+    } else {
+      await AiCaptionerSettings.saveProvider(AiProvider.flofile);
     }
+    // One AI mode at a time: the connector, or FloFile calling its AI.
+    await widget.onAiModeChanged?.call(
+      _connect ? AiMode.connector : AiMode.api,
+    );
     await AiFolderOptions.save(
-      maxPhotos: int.tryParse(_max.text.trim()),
+      maxPhotos: null,
       instructions: _instructions.text,
+      connect: _connect,
     );
     if (!mounted) return;
     Navigator.of(context).pop(true);
@@ -181,108 +196,187 @@ class _AiFolderOptionsDialogState extends State<_AiFolderOptionsDialog> {
     );
   }
 
+  Widget _choice({
+    required IconData icon,
+    required String title,
+    required String body,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: selected
+          ? Colors.white.withValues(alpha: 0.07)
+          : Colors.black.withValues(alpha: 0.18),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(
+          color: selected
+              ? FfTokens.sessionTx.withValues(alpha: 0.55)
+              : FfTokens.sessionLn,
+        ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 11, 12, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    icon,
+                    size: 16,
+                    color: selected ? FfTokens.sessionTx : FfTokens.sessionT3,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: TextStyle(
+                        fontFamily: FfTokens.fontFamily,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: FfTokens.sessionTx,
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    selected
+                        ? Icons.radio_button_checked_rounded
+                        : Icons.radio_button_off_rounded,
+                    size: 16,
+                    color: selected ? FfTokens.sessionTx : FfTokens.sessionT3,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 5),
+              Text(body, style: _note),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _step(int n, String text) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 20,
+            child: Text(
+              '$n.',
+              style: _note.copyWith(color: FfTokens.sessionT2),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              text,
+              style: _note.copyWith(color: FfTokens.sessionT2),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildBody() {
-    final p = _provider;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _section(
-          'AI service',
-          DropdownButtonFormField<AiProvider>(
-            initialValue: p,
-            isDense: true,
-            dropdownColor: FfTokens.sessionPanel,
-            style: _field,
-            decoration: _deco(''),
-            items: [
-              for (final v in AiProvider.values)
-                DropdownMenuItem(value: v, child: Text(v.label)),
-            ],
-            onChanged: (v) {
-              if (v != null) _pickProvider(v);
-            },
-          ),
-          note: !p.needsKey
-              ? null
-              : _hasKey
-                  ? 'Uses your ${p.label} key from Preferences → Admin.'
-                  : 'No ${p.label} key yet. Add it in Preferences → Admin.',
-        ),
-        _section(
-          'Model',
-          p.needsKey
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    TextField(
-                      controller: _model,
-                      style: _field,
-                      decoration: _deco(p.defaultModel),
-                    ),
-                    if (p.models.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: [
-                          for (final m in p.models)
-                            ChoiceChip(
-                              label: Text(m),
-                              selected: _model.text.trim() == m,
-                              onSelected: (_) =>
-                                  setState(() => _model.text = m),
-                              labelStyle: TextStyle(
-                                fontFamily: FfTokens.fontFamily,
-                                fontSize: 12,
-                                color: FfTokens.sessionTx,
-                              ),
-                              visualDensity: VisualDensity.compact,
-                            ),
-                        ],
-                      ),
-                    ],
-                  ],
-                )
-              : Text('FloFile picks the model.', style: _note),
-        ),
-        _section(
-          'Stop after',
-          Row(
-            children: [
-              SizedBox(
-                width: 90,
-                child: TextField(
-                  controller: _max,
-                  style: _field,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [
-                    FilteringTextInputFormatter.digitsOnly,
-                    LengthLimitingTextInputFormatter(5),
-                  ],
-                  decoration: _deco('All'),
+          'Which AI writes the captions',
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: _choice(
+                    icon: Icons.auto_awesome_rounded,
+                    title: 'Use FloFile AI',
+                    body: 'Nothing to set up. FloFile captions the folder '
+                        'when it opens.',
+                    selected: !_connect,
+                    onTap: () => setState(() => _connect = false),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Text('photos', style: _note),
-            ],
-          ),
-          note: 'Leave blank to caption every photo without a caption.',
-        ),
-        _section(
-          'Extra instructions',
-          TextField(
-            controller: _instructions,
-            style: _field,
-            minLines: 3,
-            maxLines: 6,
-            decoration: _deco(
-              'For example: Leafs are home. Skip photos with no readable '
-              'jersey number.',
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _choice(
+                    icon: Icons.link_rounded,
+                    title: 'Connect your own AI',
+                    body: 'Your own Claude captions the folder, on your '
+                        'Claude plan, through the FloFile connector.',
+                    selected: _connect,
+                    onTap: () => setState(() => _connect = true),
+                  ),
+                ),
+              ],
             ),
           ),
-          note: 'Added to what the AI is told for this run.',
         ),
+        if (_connect) ...[
+          _section(
+            'How it works',
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _step(1, 'Open the folder in FloFile with Go time.'),
+                _step(
+                  2,
+                  'In the Claude app, ask Claude to caption the photos in '
+                  'FloFile.',
+                ),
+                _step(
+                  3,
+                  'Claude fills in each caption. Check them as you go.',
+                ),
+              ],
+            ),
+          ),
+          _section(
+            'Saving',
+            Row(
+              children: [
+                Switch(
+                  activeThumbColor: FfTokens.sessionBg,
+                  activeTrackColor: FfTokens.sessionTx,
+                  value: _letClaudeSave,
+                  onChanged: (v) => setState(() => _letClaudeSave = v),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _letClaudeSave
+                        ? 'Claude saves each caption into the photo.'
+                        : 'Claude fills in captions. You save them.',
+                    style: _field,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ] else ...[
+          _section(
+            'Extra instructions',
+            TextField(
+              controller: _instructions,
+              style: _field,
+              minLines: 3,
+              maxLines: 6,
+              decoration: _deco(
+                'For example: Leafs are home. Skip photos with no readable '
+                'jersey number.',
+              ),
+            ),
+            note: 'Added to what the AI is told for this run.',
+          ),
+        ],
       ],
     );
   }
@@ -322,7 +416,7 @@ class _AiFolderOptionsDialogState extends State<_AiFolderOptionsDialog> {
                               Icon(
                                 Icons.auto_awesome_rounded,
                                 size: 16,
-                                color: FfTokens.accentHover,
+                                color: FfTokens.sessionT2,
                               ),
                               const SizedBox(width: 8),
                               Text(
@@ -338,8 +432,7 @@ class _AiFolderOptionsDialogState extends State<_AiFolderOptionsDialog> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'Runs when the folder opens. Each caption is marked '
-                            'for you to check.',
+                            'Each AI caption is marked for you to check.',
                             style: _note,
                           ),
                           const SizedBox(height: 16),
@@ -362,9 +455,14 @@ class _AiFolderOptionsDialogState extends State<_AiFolderOptionsDialog> {
                                 ),
                               ),
                               const SizedBox(width: 8),
-                              FilledButton(
+                              TealActionButton(
+                                label: 'Save',
+                                icon: const Icon(
+                                  Icons.check_rounded,
+                                  size: 16,
+                                  color: Colors.white,
+                                ),
                                 onPressed: _save,
-                                child: const Text('Save'),
                               ),
                             ],
                           ),

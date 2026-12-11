@@ -85,6 +85,7 @@ import 'mobile/mobile_phone_frame.dart';
 import 'mobile/mobile_settings.dart';
 import 'mobile/mobile_start_screen.dart';
 import 'mobile/mobile_design.dart';
+import 'mobile/mobile_glass.dart';
 import 'widgets/caption_strip.dart';
 import 'widgets/frame_status_dot.dart';
 import 'widgets/freeform_pill.dart';
@@ -325,6 +326,19 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     _controller.confirmRetransmit = (alreadySent) async {
       if (!mounted || alreadySent.isEmpty) return false;
       final single = alreadySent.length == 1;
+      if (_isPhoneLayout) {
+        return showMobileGlassConfirm(
+          context: context,
+          icon: PhosphorIconsRegular.arrowsClockwise,
+          iconColor: MobileDesign.gold,
+          title: 'Already uploaded',
+          message: single
+              ? 'This photo was already FTP’d. Send it again?'
+              : '${alreadySent.length} of these were already FTP’d. '
+                  'Send them again?',
+          confirmLabel: 'Upload again',
+        );
+      }
       final ok = await showAppConfirmDialog(
         context: context,
         title: 'Already uploaded',
@@ -345,6 +359,34 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       final folder = remoteDir.trim();
       final destination =
           folder.isEmpty || folder == '/' ? host : '$host\n$folder';
+      if (_isPhoneLayout) {
+        return showMobileGlassConfirm(
+          context: context,
+          icon: PhosphorIconsRegular.paperPlaneTilt,
+          title: 'Send to “$profileName”?',
+          body: [
+            MobileGlassTile(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: 10,
+              ),
+              child: SizedBox(
+                width: double.infinity,
+                child: Text(
+                  destination,
+                  textAlign: TextAlign.center,
+                  style: MobileDesign.textStyle(
+                    size: 14,
+                    height: 20 / 14,
+                    color: MobileDesign.textMuted,
+                  ),
+                ),
+              ),
+            ),
+          ],
+          confirmLabel: 'FTP',
+        );
+      }
       final ok = await showAppConfirmDialog(
         context: context,
         title: 'Confirm FTP',
@@ -483,10 +525,38 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     final c = _controller;
     final options = await AiFolderOptions.load();
     if (!mounted) return;
+    // While it runs: progress and a Stop button that stays up.
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideTopSnackBar()
+      ..showTopSnackBar(
+        SnackBar(
+          content: ListenableBuilder(
+            listenable: c.aiCaptioner,
+            builder: (context, _) {
+              final ai = c.aiCaptioner;
+              return Text(
+                ai.stopping
+                    ? 'Stopping after this photo…'
+                    : 'AI is captioning the folder · ${ai.summary}',
+              );
+            },
+          ),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(days: 1),
+          action: SnackBarAction(
+            label: 'Stop',
+            onPressed: c.stopAiCaptioning,
+          ),
+        ),
+      );
     await c.startAiCaptioning(
       wholeFolder: true,
-      maxPhotos: options.maxPhotos,
-      instructions: options.instructions,
+      // Whole folder: no photo limit for now.
+      maxPhotos: null,
+      instructions: [
+        if (options.instructions != null) options.instructions!,
+        if (c.aiFolderTimeline != null) c.aiFolderTimeline!,
+      ].join('\n\n'),
     );
     if (!mounted) return;
     final ai = c.aiCaptioner;
@@ -750,7 +820,25 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       final admin = AdminService.isActuallyAdminSync() &&
           !AdminService.previewAsNonAdmin.value;
       if (admin) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
+        WidgetsBinding.instance.addPostFrameCallback((_) async {
+          if (!mounted) return;
+          // Own AI connected: Claude captions through the connector, so
+          // FloFile does not run its own AI on this folder.
+          if ((await AiFolderOptions.load()).connect) {
+            if (!mounted) return;
+            ScaffoldMessenger.maybeOf(context)
+              ?..hideTopSnackBar()
+              ..showTopSnackBar(
+                const SnackBar(
+                  content: Text(
+                    'Folder is ready. Ask Claude to caption the photos in '
+                    'FloFile.',
+                  ),
+                  behavior: SnackBarBehavior.floating,
+                ),
+              );
+            return;
+          }
           if (!mounted) return;
           if (_controller.aiFolderAutoStart) {
             unawaited(_runAiFolderCaptioning());
@@ -3182,10 +3270,12 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
                 },
                 onStop: landing
                     ? null
-                    : ((c.sessionLoadingLabel ?? '')
-                            .startsWith('Reading jersey numbers')
-                        ? c.stopJerseyOcrPrescan
-                        : null),
+                    : c.aiCaptioner.running
+                        ? (c.aiCaptioner.stopping ? null : c.stopAiCaptioning)
+                        : ((c.sessionLoadingLabel ?? '')
+                                .startsWith('Reading jersey numbers')
+                            ? c.stopJerseyOcrPrescan
+                            : null),
               ),
               title: _loadingTitle(c),
               sessionChrome: startupChrome,
@@ -3229,8 +3319,9 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
                 // loading colours aren't covered by flat black before hub exit.
                 final bootRocket = FloLoadingRocket.hasActive &&
                     !FloLoadingRocket.departed.value;
-                final clearBg =
-                    (overStarfield || bootRocket) && (phoneHub || desktopHub);
+                final desktopSetup = !phone && _desktopCaptionSetup;
+                final clearBg = (overStarfield || bootRocket) &&
+                    (phoneHub || desktopHub || desktopSetup);
                 Widget body;
                 if (phoneHub) {
                   Widget hub = MobileStartScreen(
@@ -3301,6 +3392,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
                 } else {
                   Widget setup = CaptionV2StartupScreen(
                     onComplete: _onStartupComplete,
+                    onAiModeChanged: _controller.setAiMode,
                   );
                   if (phone && _mobileCaptionSetup) {
                     setup = Column(
@@ -3351,7 +3443,10 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
                     setup = Stack(
                       fit: StackFit.expand,
                       children: [
-                        const Positioned.fill(child: FfBackdrop()),
+                        // Same stars as the welcome screen when they are
+                        // running behind; otherwise the plain backdrop.
+                        if (!clearBg)
+                          const Positioned.fill(child: FfBackdrop()),
                         Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
@@ -3359,30 +3454,59 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
                               color: Colors.transparent,
                               child: SizedBox(
                                 height: 40,
-                                child: Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: Padding(
-                                    padding: const EdgeInsets.only(left: 12),
-                                    child: TextButton.icon(
-                                      onPressed: () {
-                                        setState(
-                                          () => _desktopCaptionSetup = false,
-                                        );
-                                      },
-                                      icon: Icon(
-                                        PhosphorIconsRegular.caretLeft,
-                                        size: 18,
-                                        color: FfTokens.sessionTx,
-                                      ),
-                                      label: Text(
-                                        'Past games',
-                                        style: TextStyle(
-                                          fontFamily: FfTokens.fontFamily,
-                                          fontWeight: FontWeight.w600,
+                                child: Padding(
+                                  padding: const EdgeInsets.only(
+                                    left: 12,
+                                    right: 12,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      TextButton.icon(
+                                        onPressed: () {
+                                          setState(
+                                            () => _desktopCaptionSetup = false,
+                                          );
+                                        },
+                                        icon: Icon(
+                                          PhosphorIconsRegular.caretLeft,
+                                          size: 18,
                                           color: FfTokens.sessionTx,
                                         ),
+                                        label: Text(
+                                          'Welcome screen',
+                                          style: TextStyle(
+                                            fontFamily: FfTokens.fontFamily,
+                                            fontWeight: FontWeight.w600,
+                                            color: FfTokens.sessionTx,
+                                          ),
+                                        ),
                                       ),
-                                    ),
+                                      const Spacer(),
+                                      TextButton.icon(
+                                        onPressed: () => unawaited(
+                                          showPastGamesDialog(
+                                            context,
+                                            onOpen: (result) => unawaited(
+                                              _onStartupComplete(result),
+                                            ),
+                                          ),
+                                        ),
+                                        icon: Icon(
+                                          PhosphorIconsRegular
+                                              .clockCounterClockwise,
+                                          size: 16,
+                                          color: FfTokens.sessionTx,
+                                        ),
+                                        label: Text(
+                                          'Past games',
+                                          style: TextStyle(
+                                            fontFamily: FfTokens.fontFamily,
+                                            fontWeight: FontWeight.w600,
+                                            color: FfTokens.sessionTx,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ),
@@ -4319,6 +4443,25 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     );
   }
 
+  /// Phone Firebar, drawn bare inside the type-or-talk bar. Tapping it
+  /// opens the keyboard; matches pop up just above where you type.
+  Widget _mobileFirebar(CaptionV2Controller c) {
+    return CaptionV2SearchBar(
+      key: const ValueKey('firebar-mobile'),
+      bare: true,
+      controller: c,
+      focusNode: _searchFocus,
+      textController: _searchText,
+      onActivate: _openSearch,
+      onExit: _closeSearch,
+      onSave: () => unawaited(_saveAndNext()),
+      onTransmit: () => unawaited(_saveTransmitAndNext()),
+      palette: true,
+      minimal: true,
+      listTapGroup: _minimalBarLink,
+    );
+  }
+
   Widget _buildMobileWorkspace(CaptionV2Controller c) {
     final pageController = _pageController;
     if (pageController == null) return const SizedBox.shrink();
@@ -4343,18 +4486,30 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
         ),
       ),
       voiceBar: VoicePickChannel.supportedOnPhone
-          ? VoiceLivePanel(
-              compact: true,
-              controller: c,
-              onSave: () => unawaited(_saveAndNext()),
-              onSend: c.ftpModeEnabled
-                  ? () => unawaited(_saveTransmitAndNext())
-                  : null,
-              onClear: c.resetCurrentCaption,
-              onSkip: () => c.nextFrame(keepSearchOpen: false),
-              onLast: () => unawaited(_pastePreviousSelection()),
-              onCopy: () => unawaited(_copySelection()),
-              onPaste: () => unawaited(_pasteSelection()),
+          // A tap outside the bar (and its matches) closes the Firebar and
+          // the keyboard; picks already made stay on the caption.
+          ? TapRegion(
+              groupId: _minimalBarLink,
+              onTapOutside: (_) {
+                if (_controller.searchOpen) _closeSearch();
+              },
+              child: VoiceLivePanel(
+                key: const ValueKey('mobile-type-or-talk-bar'),
+                compact: true,
+                controller: c,
+                // Firebar: one bar to type or talk into, like the desktop.
+                typing: _mobileFirebar(c),
+                typingActive: c.searchOpen,
+                onSave: () => unawaited(_saveAndNext()),
+                onSend: c.ftpModeEnabled
+                    ? () => unawaited(_saveTransmitAndNext())
+                    : null,
+                onClear: c.resetCurrentCaption,
+                onSkip: () => c.nextFrame(keepSearchOpen: false),
+                onLast: () => unawaited(_pastePreviousSelection()),
+                onCopy: () => unawaited(_copySelection()),
+                onPaste: () => unawaited(_pasteSelection()),
+              ),
             )
           : null,
       onNewSession: c.resetToStartup,
@@ -6117,20 +6272,19 @@ class _TitleAiCaptionChip extends StatelessWidget {
         }
         final ai = c.aiCaptioner;
         final running = ai.running;
-        final ink = running ? FfTokens.accentHover : t.textSecondary;
+        final ink = running ? t.text : t.textSecondary;
         final label = running
-            ? (ai.stopping ? 'Stopping…' : 'AI · ${ai.summary}')
+            ? (ai.stopping ? 'Stopping…' : 'Stop AI · ${ai.summary}')
             : 'AI caption';
         final tip = [
           if (running)
-            'Captioning with ${ai.model} on your API key. Click to stop '
-                'after this photo.'
+            'FloFile AI is captioning. Click to stop after this photo.'
           else
             'Caption the photos that have none, from the open one on, with '
-                'the AI model and API key set in Preferences → Admin.',
+                'FloFile AI.',
           if (!running && ai.error != null) 'Last run stopped: ${ai.error}',
           if (!running && ai.error == null && ai.photos > 0)
-            'Last run: ${ai.summary} (${ai.model}).',
+            'Last run: ${ai.summary}.',
           if (ai.log.isNotEmpty) ...[
             '',
             ...ai.log.reversed.take(6),
@@ -6142,12 +6296,12 @@ class _TitleAiCaptionChip extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 8),
           decoration: BoxDecoration(
             color: running
-                ? FfTokens.accentHover.withValues(alpha: 0.16)
+                ? Colors.white.withValues(alpha: 0.08)
                 : FfTokens.flatFill,
             borderRadius: BorderRadius.circular(7),
             border: Border.all(
               color: running
-                  ? FfTokens.accentHover.withValues(alpha: 0.6)
+                  ? Colors.white.withValues(alpha: 0.45)
                   : FfTokens.flatEdge,
             ),
           ),

@@ -6,7 +6,9 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../../widgets/oriented_file_preview.dart';
 import '../data/caption_v2_controller.dart';
+import '../../../theme/ff_panel.dart';
 import 'mobile_design.dart';
+import 'mobile_glass.dart';
 import '../../../widgets/top_toast.dart';
 
 /// Phone-only FTP batch sheet. Closing (Hide / ✕ / drag) does not cancel sends.
@@ -116,6 +118,11 @@ class _MobileFtpSheet extends StatelessWidget {
             !stoppedView &&
             batch.isNotEmpty &&
             sentFromRows >= batch.length;
+        // Finished, but some photos failed: offer Retry, not Stop.
+        final failed = transmitting || stoppedView
+            ? const <String>[]
+            : controller.ftpUnresolvedFailedPaths;
+        final failedView = failed.isNotEmpty;
 
         return SafeArea(
           top: false,
@@ -125,255 +132,257 @@ class _MobileFtpSheet extends StatelessWidget {
               constraints: BoxConstraints(
                 maxHeight: MediaQuery.sizeOf(context).height * 0.86,
               ),
-              child: Material(
-                color: MobileDesign.chip,
-                borderRadius: const BorderRadius.vertical(
-                  top: Radius.circular(18),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const SizedBox(height: 8),
-                    Center(
-                      child: Container(
-                        width: 36,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: MobileDesign.line2,
-                          borderRadius: BorderRadius.circular(2),
+              // Floating frosted-glass card, like the start screen panels.
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                child: FfPanel(
+                  color: MobileGlass.tint,
+                  radius: 22,
+                  child: Material(
+                    color: Colors.transparent,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const SizedBox(height: 8),
+                        Center(
+                          child: Container(
+                            width: 36,
+                            height: 4,
+                            decoration: BoxDecoration(
+                              color: MobileDesign.line2,
+                              borderRadius: BorderRadius.circular(2),
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  stoppedView
-                                      ? 'Stopped · $profile'
-                                      : completeView
-                                          ? 'Sent to $profile'
-                                          : 'Sending to $profile',
-                                  style: MobileDesign.textStyle(
-                                    size: 16,
-                                    weight: FontWeight.w700,
-                                  ),
+                        const SizedBox(height: 10),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      stoppedView
+                                          ? 'Stopped · $profile'
+                                          : failedView
+                                              ? 'Didn\'t send · $profile'
+                                              : completeView
+                                                  ? 'Sent to $profile'
+                                                  : 'Sending to $profile',
+                                      style: MobileDesign.textStyle(
+                                        size: 16,
+                                        weight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    if (host.isNotEmpty) ...[
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        host,
+                                        style: MobileDesign.textStyle(
+                                          size: 12,
+                                          color: MobileDesign.textSecondary,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
                                 ),
-                                if (host.isNotEmpty) ...[
-                                  const SizedBox(height: 2),
+                              ),
+                              MobileGlassIconButton(
+                                icon: PhosphorIconsBold.x,
+                                tooltip: 'Close',
+                                onTap: () => Navigator.of(context).maybePop(),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                          child: Column(
+                            children: [
+                              Row(
+                                children: [
+                                  Text.rich(
+                                    TextSpan(
+                                      children: [
+                                        TextSpan(
+                                          text: '$sentCount of $totalCount',
+                                          style: MobileDesign.textStyle(
+                                            size: 12,
+                                            weight: FontWeight.w700,
+                                            color: MobileDesign.text,
+                                          ),
+                                        ),
+                                        TextSpan(
+                                          text: ' sent',
+                                          style: MobileDesign.textStyle(
+                                            size: 12,
+                                            weight: FontWeight.w600,
+                                            color: MobileDesign.textSecondary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const Spacer(),
                                   Text(
-                                    host,
+                                    '$toGo to go',
                                     style: MobileDesign.textStyle(
                                       size: 12,
+                                      weight: FontWeight.w600,
                                       color: MobileDesign.textSecondary,
                                     ),
                                   ),
                                 ],
-                              ],
-                            ),
-                          ),
-                          Material(
-                            color: MobileDesign.hover,
-                            shape: const CircleBorder(),
-                            child: InkWell(
-                              customBorder: const CircleBorder(),
-                              onTap: () => Navigator.of(context).maybePop(),
-                              child: const SizedBox(
-                                width: 30,
-                                height: 30,
-                                child: Center(
-                                  child: Icon(
-                                    PhosphorIconsBold.x,
-                                    size: 14,
-                                    color: MobileDesign.textSecondary,
+                              ),
+                              const SizedBox(height: 6),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(2),
+                                child: SizedBox(
+                                  height: 4,
+                                  child: Stack(
+                                    children: [
+                                      const ColoredBox(
+                                        color: MobileGlass.track,
+                                        child: SizedBox.expand(),
+                                      ),
+                                      FractionallySizedBox(
+                                        widthFactor: progress,
+                                        child: const ColoredBox(
+                                          color: MobileDesign.accentBright,
+                                          child: SizedBox.expand(),
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                      child: Column(
-                        children: [
-                          Row(
-                            children: [
-                              Text.rich(
-                                TextSpan(
-                                  children: [
-                                    TextSpan(
-                                      text: '$sentCount of $totalCount',
-                                      style: MobileDesign.textStyle(
-                                        size: 12,
-                                        weight: FontWeight.w700,
-                                        color: MobileDesign.text,
-                                      ),
-                                    ),
-                                    TextSpan(
-                                      text: ' sent',
-                                      style: MobileDesign.textStyle(
-                                        size: 12,
-                                        weight: FontWeight.w600,
-                                        color: MobileDesign.textSecondary,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const Spacer(),
-                              Text(
-                                '$toGo to go',
-                                style: MobileDesign.textStyle(
-                                  size: 12,
-                                  weight: FontWeight.w600,
-                                  color: MobileDesign.textSecondary,
                                 ),
                               ),
                             ],
                           ),
-                          const SizedBox(height: 6),
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(2),
-                            child: SizedBox(
-                              height: 4,
-                              child: Stack(
-                                children: [
-                                  const ColoredBox(
-                                    color: MobileDesign.input,
-                                    child: SizedBox.expand(),
-                                  ),
-                                  FractionallySizedBox(
-                                    widthFactor: progress,
-                                    child: const ColoredBox(
-                                      color: MobileDesign.accentBright,
-                                      child: SizedBox.expand(),
+                        ),
+                        Flexible(
+                          child: rows.isEmpty
+                              ? Padding(
+                                  padding: const EdgeInsets.all(24),
+                                  child: Text(
+                                    transmitting
+                                        ? 'Nothing sending.'
+                                        : 'No files in this batch.',
+                                    style: MobileDesign.textStyle(
+                                      size: 13,
+                                      color: MobileDesign.textSecondary,
                                     ),
                                   ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Flexible(
-                      child: rows.isEmpty
-                          ? Padding(
-                              padding: const EdgeInsets.all(24),
-                              child: Text(
-                                transmitting
-                                    ? 'Nothing sending.'
-                                    : 'No files in this batch.',
-                                style: MobileDesign.textStyle(
-                                  size: 13,
-                                  color: MobileDesign.textSecondary,
-                                ),
-                              ),
-                            )
-                          : ListView.builder(
-                              shrinkWrap: true,
-                              padding: EdgeInsets.zero,
-                              itemCount: rows.length,
-                              itemBuilder: (context, index) {
-                                final row = rows[index];
-                                return _FtpFileRow(
-                                  controller: controller,
-                                  data: row,
-                                  progress: row.kind == _FtpRowKind.sending
-                                      ? (controller
-                                              .ftpActiveProgress[row.path] ??
-                                          controller.ftpFileProgress)
-                                      : 0,
-                                  showDivider: index < rows.length - 1,
-                                  onRemove: transmitting &&
-                                          row.kind == _FtpRowKind.waiting
-                                      ? () => _removeWaiting(
-                                            context,
-                                            controller,
-                                            row.path,
-                                          )
-                                      : null,
-                                );
-                              },
-                            ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: stoppedView
-                                ? _PrimaryButton(
-                                    label: 'Send remaining ${remaining.length}',
-                                    onTap: () {
-                                      Navigator.of(context).maybePop();
-                                      unawaited(
-                                        controller.transmitPaths(remaining),
-                                      );
-                                    },
-                                  )
-                                : _StopOutlineButton(
-                                    onTap: transmitting
-                                        ? () => unawaited(
-                                              _confirmStop(
+                                )
+                              : ListView.builder(
+                                  shrinkWrap: true,
+                                  padding: EdgeInsets.zero,
+                                  itemCount: rows.length,
+                                  itemBuilder: (context, index) {
+                                    final row = rows[index];
+                                    return _FtpFileRow(
+                                      controller: controller,
+                                      data: row,
+                                      progress: row.kind == _FtpRowKind.sending
+                                          ? (controller.ftpActiveProgress[
+                                                  row.path] ??
+                                              controller.ftpFileProgress)
+                                          : 0,
+                                      showDivider: index < rows.length - 1,
+                                      onRemove: transmitting &&
+                                              row.kind == _FtpRowKind.waiting
+                                          ? () => _removeWaiting(
                                                 context,
                                                 controller,
-                                              ),
-                                            )
-                                        : null,
-                                  ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: SizedBox(
-                              height: 48,
-                              child: Material(
-                                color: MobileDesign.hover,
-                                borderRadius: BorderRadius.circular(12),
-                                child: InkWell(
+                                                row.path,
+                                              )
+                                          : null,
+                                    );
+                                  },
+                                ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: failedView
+                                    ? MobileSheetButton(
+                                        height: 48,
+                                        kind: MobileSheetButtonKind.primary,
+                                        label: 'Retry ${failed.length}',
+                                        onTap: () {
+                                          final paths =
+                                              List<String>.from(failed);
+                                          Navigator.of(context).maybePop();
+                                          controller.dismissFtpFailures();
+                                          unawaited(
+                                            controller.transmitPaths(paths),
+                                          );
+                                        },
+                                      )
+                                    : stoppedView
+                                        ? MobileSheetButton(
+                                            height: 48,
+                                            kind: MobileSheetButtonKind.primary,
+                                            label:
+                                                'Send remaining ${remaining.length}',
+                                            onTap: () {
+                                              Navigator.of(context).maybePop();
+                                              unawaited(
+                                                controller
+                                                    .transmitPaths(remaining),
+                                              );
+                                            },
+                                          )
+                                        : MobileSheetButton(
+                                            height: 48,
+                                            kind: MobileSheetButtonKind.danger,
+                                            icon: PhosphorIconsFill.stopCircle,
+                                            label: 'Stop sending',
+                                            onTap: transmitting
+                                                ? () => unawaited(
+                                                      _confirmStop(
+                                                        context,
+                                                        controller,
+                                                      ),
+                                                    )
+                                                : null,
+                                          ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: MobileSheetButton(
+                                  height: 48,
+                                  label: 'Hide',
                                   onTap: () => Navigator.of(context).maybePop(),
-                                  borderRadius: BorderRadius.circular(12),
-                                  child: Center(
-                                    child: Text(
-                                      'Hide',
-                                      style: MobileDesign.textStyle(
-                                        size: 15,
-                                        weight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
                                 ),
                               ),
+                            ],
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                          child: Text(
+                            transmitting
+                                ? 'Hiding keeps it sending. Tap ✕ to pull a photo that hasn\'t gone yet.'
+                                : (stoppedView
+                                    ? 'Send remaining re-queues the photos that never reached the server.'
+                                    : failedView
+                                        ? 'Fix the problem above, then Retry sends them again.'
+                                        : ''),
+                            style: MobileDesign.textStyle(
+                              size: 11,
+                              height: 15 / 11,
+                              color: MobileDesign.textMuted,
                             ),
                           ),
-                        ],
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                      child: Text(
-                        transmitting
-                            ? 'Hiding keeps it sending. Tap ✕ to pull a photo that hasn\'t gone yet.'
-                            : (stoppedView
-                                ? 'Send remaining re-queues the photos that never reached the server.'
-                                : ''),
-                        style: MobileDesign.textStyle(
-                          size: 11,
-                          height: 15 / 11,
-                          color: MobileDesign.textMuted,
                         ),
-                      ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -431,6 +440,10 @@ class _FtpFileRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final line = controller.ftpCaptionLineFor(data.path);
     final name = p.basenameWithoutExtension(data.path);
+    // Why it didn't send, once the photo has actually failed.
+    final reason = data.kind == _FtpRowKind.waiting && onRemove == null
+        ? controller.ftpFailureReason(data.path)
+        : null;
     final pct = (progress.clamp(0.0, 1.0) * 100).round();
     final tint = data.kind == _FtpRowKind.sending
         ? MobileDesign.accent.withValues(alpha: 0.08)
@@ -481,7 +494,19 @@ class _FtpFileRow extends StatelessWidget {
                           weight: FontWeight.w600,
                         ),
                       ),
-                      if (line.body.isNotEmpty) ...[
+                      if (reason != null) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          reason,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: MobileDesign.textStyle(
+                            size: 11,
+                            height: 15 / 11,
+                            color: MobileDesign.errorFg,
+                          ),
+                        ),
+                      ] else if (line.body.isNotEmpty) ...[
                         const SizedBox(height: 2),
                         Text.rich(
                           _captionSpan(line.body, line.verb),
@@ -534,7 +559,7 @@ class _FtpFileRow extends StatelessWidget {
                               child: Stack(
                                 children: [
                                   const ColoredBox(
-                                    color: MobileDesign.input,
+                                    color: MobileGlass.track,
                                     child: SizedBox.expand(),
                                   ),
                                   FractionallySizedBox(
@@ -555,33 +580,25 @@ class _FtpFileRow extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          onRemove == null ? 'Not sent' : 'Waiting',
+                          reason != null
+                              ? 'Failed'
+                              : (onRemove == null ? 'Not sent' : 'Waiting'),
                           style: MobileDesign.textStyle(
                             size: 11,
                             weight: FontWeight.w600,
-                            color: MobileDesign.textMuted,
+                            color: reason != null
+                                ? MobileDesign.danger
+                                : MobileDesign.textMuted,
                           ),
                         ),
                         if (onRemove != null) ...[
                           const SizedBox(width: 8),
-                          Material(
-                            color: MobileDesign.hover,
-                            borderRadius: BorderRadius.circular(8),
-                            child: InkWell(
-                              onTap: onRemove,
-                              borderRadius: BorderRadius.circular(8),
-                              child: const SizedBox(
-                                width: 30,
-                                height: 30,
-                                child: Center(
-                                  child: Icon(
-                                    PhosphorIconsBold.x,
-                                    size: 13,
-                                    color: MobileDesign.textSecondary,
-                                  ),
-                                ),
-                              ),
-                            ),
+                          MobileGlassIconButton(
+                            icon: PhosphorIconsBold.x,
+                            iconSize: 13,
+                            circle: false,
+                            tooltip: 'Remove from queue',
+                            onTap: onRemove,
                           ),
                         ],
                       ],
@@ -617,107 +634,6 @@ class _FtpFileRow extends StatelessWidget {
   }
 }
 
-class _StopOutlineButton extends StatelessWidget {
-  const _StopOutlineButton({this.onTap});
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 48,
-      child: Material(
-        color: MobileDesign.danger.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(12),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(12),
-          child: Ink(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: MobileDesign.danger.withValues(alpha: 0.45),
-              ),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  PhosphorIconsFill.stopCircle,
-                  size: 16,
-                  color: onTap == null
-                      ? MobileDesign.textMuted
-                      : MobileDesign.danger,
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  'Stop sending',
-                  style: MobileDesign.textStyle(
-                    size: 15,
-                    weight: FontWeight.w600,
-                    color: onTap == null
-                        ? MobileDesign.textMuted
-                        : MobileDesign.danger,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _PrimaryButton extends StatelessWidget {
-  const _PrimaryButton({required this.label, required this.onTap});
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 48,
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(12),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(12),
-          child: Ink(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
-              gradient: const LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  Color(0xFF243848),
-                  Color(0xFF15242E),
-                  Color(0xFF0E181F),
-                ],
-                stops: [0, 0.6, 1],
-              ),
-              border: Border.all(color: const Color(0xF24A7A96)),
-              boxShadow: const [
-                BoxShadow(color: Color(0x404A7A96), blurRadius: 18),
-              ],
-            ),
-            child: Center(
-              child: Text(
-                label,
-                style: MobileDesign.textStyle(
-                  size: 15,
-                  weight: FontWeight.w600,
-                  color: Colors.white,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 Future<void> _confirmStop(
   BuildContext context,
   CaptionV2Controller controller,
@@ -737,123 +653,55 @@ Future<void> _confirmStop(
   final action = await showModalBottomSheet<String>(
     context: context,
     backgroundColor: Colors.transparent,
-    barrierColor: const Color(0xB8050708), // rgba(5,7,8,.72)
-    builder: (sheetContext) {
-      return SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 0, 10, 40),
+    barrierColor: MobileGlass.barrier,
+    builder: (sheetContext) => MobileGlassActionSheet(
+      icon: PhosphorIconsFill.stopCircle,
+      iconColor: MobileDesign.danger,
+      title: 'Stop sending?',
+      message: notReached == 1
+          ? '1 photo hasn\'t reached Getty yet.'
+          : '$notReached photos haven\'t reached Getty yet.',
+      body: [
+        const SizedBox(height: 10),
+        MobileGlassTile(
+          padding: const EdgeInsets.fromLTRB(12, 5, 12, 10),
           child: Column(
-            mainAxisSize: MainAxisSize.min,
             children: [
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: MobileDesign.chip,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: MobileDesign.line2),
-                ),
-                child: Column(
-                  children: [
-                    Text(
-                      'Stop sending?',
-                      textAlign: TextAlign.center,
-                      style: MobileDesign.textStyle(
-                        size: 16,
-                        weight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      '$notReached photos haven\'t reached Getty yet.',
-                      textAlign: TextAlign.center,
-                      style: MobileDesign.textStyle(
-                        size: 13,
-                        height: 18 / 13,
-                        color: MobileDesign.textSecondary,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    _ConfirmBullet(
-                      icon: PhosphorIconsBold.check,
-                      iconColor: MobileDesign.ok,
-                      text: '$succeeded already sent stay sent',
-                    ),
-                    if (onWire)
-                      _ConfirmBullet(
-                        icon: PhosphorIconsBold.scissors,
-                        iconColor: MobileDesign.gold,
-                        text:
-                            '${_lastSixDigits(active)} is cut off mid-upload, not delivered',
-                      ),
-                    _ConfirmBullet(
-                      icon: PhosphorIconsBold.x,
-                      iconColor: MobileDesign.textSecondary,
-                      text: waiting == 1
-                          ? '1 waiting won\'t be sent'
-                          : '$waiting waiting won\'t be sent',
-                    ),
-                  ],
-                ),
+              _ConfirmBullet(
+                icon: PhosphorIconsBold.check,
+                iconColor: MobileDesign.ok,
+                text: '$succeeded already sent stay sent',
               ),
-              const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                height: 52,
-                child: Material(
-                  color: const Color(0xFF3A1D1F),
-                  borderRadius: BorderRadius.circular(14),
-                  child: InkWell(
-                    onTap: () => Navigator.of(sheetContext).pop('stop'),
-                    borderRadius: BorderRadius.circular(14),
-                    child: Ink(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: MobileDesign.danger.withValues(alpha: 0.50),
-                        ),
-                      ),
-                      child: Center(
-                        child: Text(
-                          'Stop sending',
-                          style: MobileDesign.textStyle(
-                            size: 16,
-                            weight: FontWeight.w600,
-                            color: MobileDesign.danger,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
+              if (onWire)
+                _ConfirmBullet(
+                  icon: PhosphorIconsBold.scissors,
+                  iconColor: MobileDesign.gold,
+                  text:
+                      '${_lastSixDigits(active)} is cut off mid-upload, not delivered',
                 ),
-              ),
-              const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                height: 52,
-                child: Material(
-                  color: MobileDesign.chip,
-                  borderRadius: BorderRadius.circular(14),
-                  child: InkWell(
-                    onTap: () => Navigator.of(sheetContext).pop('keep'),
-                    borderRadius: BorderRadius.circular(14),
-                    child: Center(
-                      child: Text(
-                        'Keep sending',
-                        style: MobileDesign.textStyle(
-                          size: 16,
-                          weight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
+              _ConfirmBullet(
+                icon: PhosphorIconsBold.x,
+                iconColor: MobileDesign.textSecondary,
+                text: waiting == 1
+                    ? '1 waiting won\'t be sent'
+                    : '$waiting waiting won\'t be sent',
               ),
             ],
           ),
         ),
-      );
-    },
+      ],
+      actions: [
+        MobileSheetButton(
+          label: 'Stop sending',
+          kind: MobileSheetButtonKind.danger,
+          onTap: () => Navigator.of(sheetContext).pop('stop'),
+        ),
+        MobileSheetButton(
+          label: 'Keep sending',
+          onTap: () => Navigator.of(sheetContext).pop('keep'),
+        ),
+      ],
+    ),
   );
 
   if (!context.mounted || action != 'stop') return;

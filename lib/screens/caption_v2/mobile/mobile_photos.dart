@@ -11,6 +11,7 @@ import '../../../widgets/oriented_file_preview.dart';
 import '../data/caption_v2_controller.dart';
 import '../layout/caption_v2_photo_actions.dart';
 import 'mobile_design.dart';
+import 'mobile_glass.dart';
 import '../../../widgets/top_toast.dart';
 
 enum _PhotoView { notSent, sent, all }
@@ -269,7 +270,7 @@ class _MobilePhotosPageState extends State<MobilePhotosPage> {
     final ok = await showModalBottomSheet<bool>(
       context: context,
       backgroundColor: Colors.transparent,
-      barrierColor: const Color(0x99050708),
+      barrierColor: MobileGlass.barrier,
       isScrollControlled: true,
       builder: (sheetContext) {
         return _ConfirmSheet(
@@ -282,6 +283,11 @@ class _MobilePhotosPageState extends State<MobilePhotosPage> {
           confirmFg: confirmFg,
           confirmBorder: confirmBorder,
           danger: danger,
+          icon: switch (action) {
+            _ConfirmAction.ftp => PhosphorIconsRegular.paperPlaneTilt,
+            _ConfirmAction.delete => PhosphorIconsRegular.trash,
+            _ConfirmAction.share => PhosphorIconsRegular.export,
+          },
         );
       },
     );
@@ -1516,36 +1522,11 @@ class _FtpCaptionWarning extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final verb = count == 1 ? 'has' : 'have';
-    return Container(
-      margin: const EdgeInsets.only(top: 6),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: BoxDecoration(
-        color: const Color(0x14E8C547),
-        borderRadius: BorderRadius.circular(9),
-        border: Border.all(color: const Color(0x47E8C547)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Padding(
-            padding: EdgeInsets.only(top: 2),
-            child: Icon(
-              PhosphorIconsFill.warning,
-              size: 14,
-              color: MobileDesign.gold,
-            ),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              '$count $verb no caption yet and will go out with the template only.',
-              style: MobileDesign.textStyle(
-                size: 13,
-                height: 18 / 13,
-              ),
-            ),
-          ),
-        ],
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: MobileGlassNotice(
+        message:
+            '$count $verb no caption yet and will go out with the template only.',
       ),
     );
   }
@@ -1562,8 +1543,10 @@ class _ConfirmSheet extends StatelessWidget {
     this.confirmFg,
     this.confirmBorder,
     this.danger = false,
+    this.icon,
   });
 
+  final IconData? icon;
   final String title;
   final String message;
   final String confirmLabel;
@@ -1576,118 +1559,32 @@ class _ConfirmSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(10, 0, 10, 40),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: MobileDesign.chip,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: MobileDesign.line2),
-              ),
-              child: Column(
-                children: [
-                  Text(
-                    title,
-                    textAlign: TextAlign.center,
-                    style: MobileDesign.textStyle(
-                      size: 16,
-                      weight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    message,
-                    textAlign: TextAlign.center,
-                    style: MobileDesign.textStyle(
-                      size: 13,
-                      height: 18 / 13,
-                      color: MobileDesign.textSecondary,
-                    ),
-                  ),
-                  if (warning != null) warning!,
-                ],
-              ),
-            ),
-            const SizedBox(height: 8),
-            SizedBox(
-              width: double.infinity,
-              height: 52,
-              child: Material(
-                color: Colors.transparent,
-                borderRadius: BorderRadius.circular(14),
-                child: InkWell(
-                  onTap: () => Navigator.of(context).pop(true),
-                  borderRadius: BorderRadius.circular(14),
-                  child: Ink(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(14),
-                      color: confirmBg,
-                      gradient: confirmGradient == null
-                          ? null
-                          : LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: confirmGradient!,
-                              stops: const [0, 0.6, 1],
-                            ),
-                      border: confirmBorder == null
-                          ? null
-                          : Border.all(color: confirmBorder!),
-                      boxShadow: danger || confirmGradient == null
-                          ? null
-                          : const [
-                              BoxShadow(
-                                color: Color(0x404A7A96),
-                                blurRadius: 18,
-                              ),
-                            ],
-                    ),
-                    child: Center(
-                      child: Text(
-                        confirmLabel,
-                        style: MobileDesign.textStyle(
-                          size: 16,
-                          weight: FontWeight.w600,
-                          color: confirmFg ?? MobileDesign.text,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 8),
-            SizedBox(
-              width: double.infinity,
-              height: 52,
-              child: Material(
-                color: MobileDesign.chip,
-                borderRadius: BorderRadius.circular(14),
-                child: InkWell(
-                  onTap: () => Navigator.of(context).pop(false),
-                  borderRadius: BorderRadius.circular(14),
-                  child: Center(
-                    child: Text(
-                      'Cancel',
-                      style: MobileDesign.textStyle(
-                        size: 16,
-                        weight: FontWeight.w600,
-                        color: MobileDesign.textSecondary,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
+    final MobileSheetButtonKind kind;
+    if (danger) {
+      kind = MobileSheetButtonKind.danger;
+    } else if (confirmGradient != null) {
+      kind = MobileSheetButtonKind.primary;
+    } else {
+      kind = MobileSheetButtonKind.plain;
+    }
+    return MobileGlassActionSheet(
+      icon: icon,
+      iconColor: danger ? MobileDesign.danger : null,
+      title: title,
+      message: message,
+      body: [if (warning != null) warning!],
+      actions: [
+        MobileSheetButton(
+          label: confirmLabel,
+          kind: kind,
+          onTap: () => Navigator.of(context).pop(true),
         ),
-      ),
+        MobileSheetButton(
+          label: 'Cancel',
+          muted: true,
+          onTap: () => Navigator.of(context).pop(false),
+        ),
+      ],
     );
   }
 }

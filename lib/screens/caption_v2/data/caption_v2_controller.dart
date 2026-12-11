@@ -47,6 +47,7 @@ import '../../../services/flo_caption_mark.dart';
 import '../../../services/iptc_template_apply_service.dart';
 import '../../../services/iptc_template_import_service.dart';
 import '../../../services/jersey_ocr_channel.dart';
+import '../layout/ai_folder_options_dialog.dart' show AiFolderOptions;
 import '../../../services/ai_captioner.dart';
 import '../../../services/training_print_service.dart';
 import '../../../services/claude_connector_server.dart';
@@ -2687,7 +2688,125 @@ class CaptionV2Controller extends ChangeNotifier {
         if (inferredTimingTag(path) case final tag?)
           'likely_timing':
               _connectorTimingValueForTag(_connectorTagFromPhotoTag(tag)),
+      if (path != null && _connectorNumbersRead(path).isNotEmpty)
+        'numbers_read': _connectorNumbersRead(path),
       'caption': displayedCaption,
+    };
+  }
+
+  /// Roster players FloFile's own jersey reader found in [path] (the
+  /// background pre-scan), best first: a hint, so the AI rarely has to
+  /// zoom. Empty when the photo hasn't been scanned.
+  List<Map<String, Object?>> _connectorNumbersRead(String path) {
+    final hits = _cachedFullFrameOcr(path);
+    if (hits == null || hits.isEmpty) return const [];
+    final out = <Map<String, Object?>>[];
+    for (final s in _matchJerseyOcrHits(hits)) {
+      if (s.confidence < 0.5) continue;
+      final number = (s.player.jerseyNumber ?? '').trim();
+      if (number.isEmpty) continue;
+      out.add({
+        'number': number,
+        'team': s.isHome ? 'home' : 'away',
+        'name': s.player.fullName,
+        'confidence': double.parse(s.confidence.toStringAsFixed(2)),
+      });
+      if (out.length >= 4) break;
+    }
+    return out;
+  }
+
+  /// Runs FloFile's jersey reader on [path] if the pre-scan hasn't, so
+  /// the AI gets the numbers as a hint. Gives up after a few seconds.
+  Future<void> _connectorReadNumbers(String path) {
+    if (!jerseyOcrEnabled || _cachedFullFrameOcr(path) != null) {
+      return Future.value();
+    }
+    // The head start and the AI can ask for the same photo: read it once.
+    return _connectorReading[path] ??= _connectorReadNumbersNow(path)
+        .whenComplete(() => _connectorReading.remove(path));
+  }
+
+  final Map<String, Future<void>> _connectorReading = {};
+
+  /// Reads the numbers of the photos the AI is about to caption, in its
+  /// order, from the moment the folder opens: by the time the AI reaches a
+  /// photo its numbers are usually ready.
+  Future<void> _aiReadNumbersAhead(int generation) async {
+    final todo = <String>[
+      for (var k = 0; k < imagePaths.length; k++)
+        if (_connectorNeedsCaption((currentIndex + k) % imagePaths.length))
+          imagePaths[(currentIndex + k) % imagePaths.length],
+    ];
+    var next = 0;
+    // Four readers in step with the native batch lane's four slots.
+    Future<void> reader() async {
+      while (next < todo.length) {
+        if (generation != _folderWatchGeneration) return;
+        if (!aiCaptioner.running && !_aiRunOnLoad && !sessionLoading) return;
+        await _connectorReadNumbers(todo[next++]);
+      }
+    }
+
+    await Future.wait([for (var i = 0; i < 4; i++) reader()]);
+  }
+
+  Future<void> _connectorReadNumbersNow(String path) async {
+    try {
+      final mtimeMs = (await File(path).lastModified()).millisecondsSinceEpoch;
+      final customWords = _ocrCustomWords();
+      final sportKey = sport.trim().toLowerCase();
+      final key = _jerseyOcrCacheKey(
+        path: path,
+        mtimeMs: mtimeMs,
+        roiKey: 'full',
+        sportKey: sportKey,
+        customWords: customWords,
+      );
+      if (_jerseyOcrCache.containsKey(key)) return;
+      final hits = await JerseyOcrChannel.recognize(
+        path: path,
+        customWords: customWords,
+        sport: sportKey,
+        batch: true,
+      ).timeout(const Duration(seconds: 6));
+      // Nothing read can also mean the read was cut short: don't keep it,
+      // so the pre-scan tries this photo again.
+      if (hits.isEmpty) return;
+      _putJerseyOcrCache(key, hits);
+      _jerseyOcrPrescanned.add(path);
+    } catch (_) {
+      // No hint for this photo: the AI reads it alone.
+    }
+  }
+
+  /// State of photo [i] without opening it: what the AI needs to caption
+  /// it (teams, capture time, timing, numbers read).
+  Map<String, Object?> _connectorPeekState(int i) {
+    if (i == currentIndex) return _connectorState();
+    final path = imagePaths[i];
+    // Planned timings are kept in set_timing's words ("pre-game", "2nd");
+    // a photo's own tag ('PRE', '2') needs turning into them.
+    final tag = photoTimingTag(path);
+    final planned = _connectorPlannedTiming[path] ??
+        (tag == null
+            ? null
+            : _connectorTimingValueForTag(_connectorTagFromPhotoTag(tag)));
+    final inferred = inferredTimingTag(path);
+    final numbers = _connectorNumbersRead(path);
+    return {
+      'photo': path.split('/').last,
+      if (_connectorTime(path) != null) 'captured': _connectorTime(path),
+      'index': i + 1,
+      'count': imagePaths.length,
+      'sport': sport,
+      'home_team': homeTeam,
+      'away_team': awayTeam,
+      'selected_timing': planned,
+      if (planned == null && inferred != null)
+        'likely_timing':
+            _connectorTimingValueForTag(_connectorTagFromPhotoTag(inferred)),
+      if (numbers.isNotEmpty) 'numbers_read': numbers,
     };
   }
 
@@ -2966,6 +3085,11 @@ class CaptionV2Controller extends ChangeNotifier {
     for (var i = math.max(0, from); i < imagePaths.length; i++) {
       if (_connectorNeedsCaption(i)) return i;
     }
+    // Wrap round: photos before [from] still count (the photographer may
+    // have moved ahead while the AI worked).
+    for (var i = 0; i < math.min(from, imagePaths.length); i++) {
+      if (_connectorNeedsCaption(i)) return i;
+    }
     return null;
   }
 
@@ -2978,6 +3102,9 @@ class CaptionV2Controller extends ChangeNotifier {
       return !_connectorHasCaption(p);
     }
     if (_connectorHasCaption(p) || _connectorSaved(p)) return false;
+    // A caption written whole (detail shots, the arena): done, even with
+    // no players or verb picked.
+    if (_connectorCustomBody.containsKey(p)) return false;
     // Filled in but not saved (saving off): already done.
     if (_clicksByPath[p]?.hasButtons ?? false) return false;
     return true;
@@ -3001,7 +3128,10 @@ class CaptionV2Controller extends ChangeNotifier {
     required bool timingGiven,
   }) {
     String? note;
-    if (!verbFitsTiming(verb.key) && !timingGiven) {
+    // A pre- or post-game-only verb (National Anthem, Warm Ups, Handshake)
+    // decides the timing, even over a period that was given or carried.
+    final phaseOnly = !verb.fitsPhase(GamePhase.live);
+    if (!verbFitsTiming(verb.key) && (!timingGiven || phaseOnly)) {
       final tag = verb.fitsPhase(GamePhase.pre)
           ? 'PRE'
           : verb.fitsPhase(GamePhase.post)
@@ -3013,6 +3143,20 @@ class CaptionV2Controller extends ChangeNotifier {
         if (path != null) _connectorRememberTiming(path);
         note = 'Timing set to ${_connectorTimingValueForTag(tag)}: '
             '${verb.label} is only used then.';
+      } else if (!timingGiven && (preGame || postGame)) {
+        // An in-game verb on a photo still set to pre- or post-game (the
+        // last photo's timing carried over): use the period the photos
+        // around it agree on.
+        final path = currentPath;
+        final inferred = path == null ? null : inferredTimingTag(path);
+        final guess =
+            inferred == null ? null : _connectorTagFromPhotoTag(inferred);
+        if (guess != null && guess != 'PRE' && guess != 'POST') {
+          _connectorPressTiming(guess);
+          if (path != null) _connectorRememberTiming(path);
+          note = 'Timing set to ${_connectorTimingValueForTag(guess)} from '
+              'the photos shot before and after it.';
+        }
       }
     }
     // A verb pick armed for pinning in the UI must not eat Claude's pick.
@@ -3211,8 +3355,17 @@ class CaptionV2Controller extends ChangeNotifier {
     notifyListeners();
     final saveNote = await _connectorAfterChange();
     if (saveNote != null) notes.add(saveNote);
+    if (!verbPick.ok) {
+      // Fixable by the caller: say which timing to give, and change
+      // nothing it has to undo.
+      return ConnectorToolResult(
+        '${verbPick.note} Send the caption again with the timing '
+        '(one of: $_connectorTimingChoices).',
+        isError: true,
+      );
+    }
     final row = _connectorDoneRow(notes: notes);
-    if (!verbPick.ok || saveNote != null) {
+    if (saveNote != null) {
       return ConnectorToolResult(json({'captioned': row, 'next': null}),
           isError: true);
     }
@@ -3814,6 +3967,12 @@ class CaptionV2Controller extends ChangeNotifier {
         }
         final reason = (args['reason'] ?? '').toString().trim();
         _connectorSkipped[path] = reason;
+        if (args['advance'] == false) {
+          return ConnectorToolResult(
+              const JsonEncoder.withIndent('  ').convert({
+            'skipped': {'photo': path.split('/').last, 'reason': reason},
+          }));
+        }
         return _connectorThenNext({
           'skipped': {
             'photo': path.split('/').last,
@@ -3892,6 +4051,58 @@ class CaptionV2Controller extends ChangeNotifier {
         _connectorCustomBody[path] = text[0].toUpperCase() + text.substring(1);
         captionSelectionStarted = true;
         return changed(customNotes);
+      case 'uncaptioned_photos':
+        // Every photo an AI run would caption, from the open one on and
+        // round to the start: the whole plan up front.
+        final order = <Map<String, Object?>>[];
+        for (var k = 0; k < imagePaths.length; k++) {
+          final i = (currentIndex + k) % imagePaths.length;
+          if (!_connectorNeedsCaption(i)) continue;
+          final p = imagePaths[i];
+          order.add({
+            'number': i + 1,
+            'photo': p.split('/').last,
+            if (captureByPath[p] != null)
+              'captured_ms': captureByPath[p]!.millisecondsSinceEpoch,
+          });
+        }
+        return ConnectorToolResult(
+            const JsonEncoder.withIndent('  ').convert({'photos': order}));
+      case 'peek_photo':
+        // A photo's state and preview (or a crop) without opening it, so
+        // several can be with the AI at once.
+        final n = (args['number'] as num?)?.toInt();
+        if (n == null || n < 1 || n > imagePaths.length) {
+          return ConnectorToolResult(
+            'No photo there (1–${imagePaths.length}).',
+            isError: true,
+          );
+        }
+        final path = imagePaths[n - 1];
+        final crop = args['crop'];
+        if (crop is! Map) await _connectorReadNumbers(path);
+        try {
+          if (crop is Map) {
+            return ConnectorToolResult(
+              'Crop of ${path.split('/').last}.',
+              jpeg: await ClaudeConnectorServer.jpegCrop(
+                path,
+                x: (crop['x'] as num?)?.toDouble() ?? 0,
+                y: (crop['y'] as num?)?.toDouble() ?? 0,
+                w: (crop['w'] as num?)?.toDouble() ?? 1,
+                h: (crop['h'] as num?)?.toDouble() ?? 1,
+              ),
+            );
+          }
+          return ConnectorToolResult(
+            const JsonEncoder.withIndent('  ')
+                .convert(_connectorPeekState(n - 1)),
+            jpeg: await ClaudeConnectorServer.jpegFor(path),
+          );
+        } catch (e) {
+          return ConnectorToolResult('Could not read the photo: $e',
+              isError: true);
+        }
       case 'go_to_photo':
         if (imagePaths.isEmpty) {
           return const ConnectorToolResult('No photos open.', isError: true);
@@ -4341,6 +4552,14 @@ class CaptionV2Controller extends ChangeNotifier {
 
   /// Failed paths from the last FTP batch; stays until retry or dismiss.
   List<String> ftpUnresolvedFailedPaths = [];
+
+  /// Why each failed photo didn't send, in plain words (from
+  /// [ftpFailureFrom]); kept while the photo is still unsent.
+  final Map<String, String> ftpFailureReasons = {};
+
+  /// The reason [path] last failed to FTP, or null.
+  String? ftpFailureReason(String path) =>
+      sentImages.contains(path) ? null : ftpFailureReasons[path];
 
   /// Count shown on the "Sent N · just now" pill; cleared after ~5s or new send.
   int ftpJustSentCount = 0;
@@ -6699,6 +6918,7 @@ class CaptionV2Controller extends ChangeNotifier {
     await _refreshJerseyOcrEnabled();
     await _preloadSessionDuringLoad();
     await applyDatedRosterHistory(chooseOlderRoster: chooseOlderRoster);
+    await _aiCaptionDuringLoad();
 
     UserPreferencesFirestoreService.holdUploadsFor(
       const Duration(seconds: 4),
@@ -7345,6 +7565,9 @@ class CaptionV2Controller extends ChangeNotifier {
 
   void dismissFtpFailures() {
     if (ftpUnresolvedFailedPaths.isEmpty) return;
+    for (final path in ftpUnresolvedFailedPaths) {
+      ftpFailureReasons.remove(path);
+    }
     ftpUnresolvedFailedPaths = [];
     notifyListeners();
   }
@@ -8065,9 +8288,24 @@ class CaptionV2Controller extends ChangeNotifier {
     _applyOpenFrameCaptionPolicy();
     // Offer to AI-caption the folder's uncaptioned photos (the screen shows
     // it to admins).
+    aiFolderTimeline = null;
     if (aiMode == AiMode.api && !aiCaptioner.running) {
       final n = uncaptionedCount();
-      if (n > 0) {
+      if (n > 0 && aiCaptionFolderOnOpen) {
+        // Quick scan before the AI starts: no AI calls, only what the files
+        // already say (captions and capture times).
+        final scan = aiQuickScan();
+        aiFolderTimeline = scan.timeline;
+        _setSessionLoadingLabel(scan.summary);
+        await Future<void>.delayed(const Duration(milliseconds: 1200));
+        if (generation != _folderWatchGeneration) return;
+      }
+      if (n > 0 && aiCaptionFolderOnOpen && sessionLoading) {
+        // Captioned on the loading screen before the workspace opens
+        // ([_aiCaptionDuringLoad]). Jersey numbers get a head start.
+        _aiRunOnLoad = true;
+        unawaited(_aiReadNumbersAhead(generation));
+      } else if (n > 0) {
         aiFolderOfferCount = n;
         aiFolderAutoStart = aiCaptionFolderOnOpen;
         aiFolderOfferId++;
@@ -8077,9 +8315,109 @@ class CaptionV2Controller extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Shooting timeline from the quick scan, handed to the AI with the
+  /// photographer's instructions. Null when no scan ran.
+  String? aiFolderTimeline;
+
+  /// Gap between shots that starts a new shooting block (intermission,
+  /// halftime, a break).
+  static const aiScanBlockGap = Duration(minutes: 10);
+
+  /// Counts captioned photos and splits the shoot into blocks by capture
+  /// time. Reads nothing new: captions and capture times are already loaded.
+  ({String summary, String? timeline}) aiQuickScan() {
+    final total = imagePaths.length;
+    final todo = uncaptionedCount();
+    final timed = [
+      for (final p in imagePaths)
+        if (captureByPath[p] != null) p,
+    ]..sort((a, b) => captureByPath[a]!.compareTo(captureByPath[b]!));
+    final blocks = <List<String>>[];
+    for (final p in timed) {
+      if (blocks.isEmpty ||
+          captureByPath[p]!.difference(captureByPath[blocks.last.last]!) >=
+              aiScanBlockGap) {
+        blocks.add([p]);
+      } else {
+        blocks.last.add(p);
+      }
+    }
+    String hm(DateTime t) =>
+        '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+    String photos(int n) => n == 1 ? '1 photo' : '$n photos';
+    final summary = [
+      photos(total),
+      if (total - todo > 0) '${total - todo} already captioned',
+      if (blocks.length > 1) '${blocks.length} shooting blocks',
+      'AI starting on $todo',
+    ].join(' · ');
+    if (blocks.isEmpty) return (summary: summary, timeline: null);
+    final lines = <String>[];
+    for (var i = 0; i < blocks.length; i++) {
+      final b = blocks[i];
+      if (i > 0) {
+        final gap = captureByPath[b.first]!
+            .difference(captureByPath[blocks[i - 1].last]!)
+            .inMinutes;
+        lines.add('  ($gap minute gap)');
+      }
+      final open = b.where((p) => !_connectorSaved(p)).length;
+      lines.add(
+        '- Block ${i + 1}: ${hm(captureByPath[b.first]!)}–'
+        '${hm(captureByPath[b.last]!)}, ${photos(b.length)} '
+        '(${p.basename(b.first)} to ${p.basename(b.last)})'
+        '${open < b.length ? ', ${b.length - open} saved' : ''}',
+      );
+    }
+    final timeline = 'Shooting timeline from capture times, in time order:\n'
+        '${lines.join('\n')}\n'
+        'Gaps of ${aiScanBlockGap.inMinutes} minutes or more are usually '
+        'intermissions or breaks: photos in one block share a period, and '
+        'the next block is the next period. A block well before the rest is '
+        'often warm-ups (pre-game). Check the photo itself before setting a '
+        'timing from this.';
+    return (summary: summary, timeline: timeline);
+  }
+
   /// Bumped when a folder opens with photos to AI-caption; the screen
   /// offers a whole-folder run once per bump.
   int aiFolderOfferId = 0;
+
+  /// The folder's AI pass runs on the loading screen once it is ready.
+  bool _aiRunOnLoad = false;
+
+  /// The whole AI pass while the loading screen is up: the photographer
+  /// comes in to captions to check. Stop keeps what's done and opens.
+  Future<void> _aiCaptionDuringLoad() async {
+    if (!_aiRunOnLoad) return;
+    _aiRunOnLoad = false;
+    final options = await AiFolderOptions.load();
+    if (options.connect || aiMode != AiMode.api) return;
+    void progress() {
+      final ai = aiCaptioner;
+      if (!ai.running) return;
+      _setSessionLoadingLabel(ai.stopping
+          ? 'Stopping the AI…'
+          : 'AI captioning · ${ai.photos} of ${ai.total} · ${ai.summary}');
+    }
+
+    _setSessionLoadingLabel('AI captioning · starting…');
+    aiCaptioner.addListener(progress);
+    try {
+      await startAiCaptioning(
+        wholeFolder: true,
+        instructions: [
+          if (options.instructions != null) options.instructions!,
+          if (aiFolderTimeline != null) aiFolderTimeline!,
+        ].join('\n\n'),
+      );
+    } finally {
+      aiCaptioner.removeListener(progress);
+    }
+    // Open on the first photo of the folder, captions ready to check.
+    if (imagePaths.isNotEmpty) goToIndex(0);
+  }
+
   int aiFolderOfferCount = 0;
 
   /// The latest offer is to run straight away: the photographer ticked
@@ -16381,7 +16719,9 @@ class CaptionV2Controller extends ChangeNotifier {
     if (paths.isEmpty) return const {};
     final prefs = await PreferencesService.getInstance();
     if (!await prefs.getFileRenamingEnabled()) return const {};
-    if (!await prefs.getRenameOnSave()) return const {};
+    if (await prefs.getRenameWhen() == PreferencesService.renameWhenFtp) {
+      return const {};
+    }
     final renameAs = await _currentRenamePattern();
     if (renameAs.trim().isEmpty) return const {};
     try {
@@ -16398,6 +16738,7 @@ class CaptionV2Controller extends ChangeNotifier {
         failed++;
       }
     }
+    if (out.isNotEmpty) await prefs.addRenamedOnSavePaths(out.values);
     if (failed > 0) {
       statusMessage = failed == 1
           ? 'Saved, but could not rename the file (that name is taken)'
@@ -18273,7 +18614,13 @@ class CaptionV2Controller extends ChangeNotifier {
       return ftpTransferFileName(path, '');
     }
     // Renamed in the folder on save: send it under that name.
-    if (await (await PreferencesService.getInstance()).getRenameOnSave()) {
+    final prefs = await PreferencesService.getInstance();
+    final when = await prefs.getRenameWhen();
+    if (when == PreferencesService.renameWhenSave) {
+      return ftpTransferFileName(path, '');
+    }
+    if (when == PreferencesService.renameWhenBoth &&
+        (await prefs.getRenamedOnSavePaths()).contains(path)) {
       return ftpTransferFileName(path, '');
     }
     return _renamedFileName(path, renameAs);
@@ -18349,6 +18696,7 @@ class CaptionV2Controller extends ChangeNotifier {
         error = 'IPTC template apply failed before FTP';
         _ftpSessionError = error;
         _ftpSessionFailedPaths.add(path);
+        ftpFailureReasons[path] = error;
         await _recordFtpHistory(
           FtpHistoryEntry(
             at: DateTime.now(),
@@ -18407,11 +18755,13 @@ class CaptionV2Controller extends ChangeNotifier {
         }
         sentImages.add(path);
         savedImages.add(path);
+        ftpFailureReasons.remove(path);
         _shareTrainingPrint(path);
       } else if (!cancelled) {
         error = result.details ?? result.error ?? 'Upload failed';
         _ftpSessionError = error;
         _ftpSessionFailedPaths.add(path);
+        ftpFailureReasons[path] = error;
       } else {
         error = 'Cancelled';
       }
@@ -18487,6 +18837,12 @@ class CaptionV2Controller extends ChangeNotifier {
     final copyError = _ftpCopyError;
     final duplicateFolder = _ftpSessionDuplicateFolder;
     final failedPaths = List<String>.from(_ftpSessionFailedPaths);
+    // Keep reasons only for photos that are still failed.
+    ftpFailureReasons.removeWhere(
+      (path, _) =>
+          !failedPaths.contains(path) &&
+          !ftpUnresolvedFailedPaths.contains(path),
+    );
     final batchPaths = List<String>.from(_ftpSessionBatchPaths);
     final succeeded = List<String>.from(_ftpSessionSucceededPaths);
     // Paths that never made it (waiting + cut mid-upload + prior failures).

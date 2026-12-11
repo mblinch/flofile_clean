@@ -2797,7 +2797,6 @@ class _EffectsPainter extends CustomPainter {
     canvas.restore();
   }
 
-  final Paint _starGlowPaint = Paint()..style = PaintingStyle.fill;
 
   /// Real-sky star colours — mostly cool white/blue, a few warm giants.
   static const List<Color> _starTints = [
@@ -2812,9 +2811,6 @@ class _EffectsPainter extends CustomPainter {
     Color(0xFFFFE2C2),
     Color(0xFFFFD0A8),
   ];
-
-  static const double _dx = -0.7071;
-  static const double _dy = 0.7071;
 
   Offset _lastGlowCenter = Offset.zero;
   double _lastGlowR = -1;
@@ -3104,7 +3100,6 @@ class _EffectsPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final t = anim.t;
     final space = anim.space;
-    final speed = anim.speed;
     final light = ffLightMode.value;
     if (light && ffLightLoader.value == FfLightLoader.floodlight) {
       // Light + Floodlights: plain ground and the beams, no ship.
@@ -3155,16 +3150,7 @@ class _EffectsPainter extends CustomPainter {
     }
 
     // Stars come in quickly after lift-off — right into space.
-    // Streaks only while flying; ease to round pinpoints for the hub menu.
     final starVis = _clamp01((space - 0.2) / 0.55);
-    final idleSpeed =
-        FloLoadingRocket._cruiseSpeed * FloLoadingRocket._idleSpeedFrac;
-    final streakK = _clamp01(
-      (speed - idleSpeed) /
-          (FloLoadingRocket._cruiseSpeed - idleSpeed).clamp(0.01, 2.0),
-    );
-    // Square the factor so elongation drops fast as soon as we slow down.
-    final streakAmt = streakK * streakK;
     if (light) {
       // Daytime: just the sun and the ship — no stars, no clouds.
     } else if (starVis > 0.01) {
@@ -3180,29 +3166,13 @@ class _EffectsPainter extends CustomPainter {
         if (a <= 0.01) continue;
         final tint = _starTints[((s.tw * 997).floor()) % _starTints.length];
         final color = tint.withValues(alpha: a);
-        final len = streakAmt * (2 + speed * s.z * s.z * 20);
-        if (len < 2.4) {
-          final c = Offset(s.x, s.y);
-          if (s.z > 0.8) {
-            _starGlowPaint.color = tint.withValues(alpha: a * 0.14);
-            canvas.drawCircle(c, s.z * 4.5, _starGlowPaint);
-          }
-          _starDotPaint.color = color;
-          canvas.drawCircle(
-            c,
-            math.max(0.85, s.z * 1.15),
-            _starDotPaint,
-          );
-        } else {
-          _starPaint
-            ..color = color
-            ..strokeWidth = s.z * 2;
-          canvas.drawLine(
-            Offset(s.x, s.y),
-            Offset(s.x - _dx * len, s.y - _dy * len),
-            _starPaint,
-          );
-        }
+        // Plain round dots only: no halo, no streak tails.
+        _starDotPaint.color = color;
+        canvas.drawCircle(
+          Offset(s.x, s.y),
+          math.max(0.85, s.z * 1.15),
+          _starDotPaint,
+        );
       }
     }
 

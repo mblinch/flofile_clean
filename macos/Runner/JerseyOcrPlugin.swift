@@ -28,6 +28,17 @@ class JerseyOcrPlugin: NSObject, FlutterPlugin {
     label: "caption_writer.jersey_ocr.prescan",
     qos: .utility
   )
+  /// Batch lane — the AI pass reading a folder's numbers ahead: several
+  /// photos at once, at normal priority, never cancelled by (or
+  /// cancelling) the other lanes.
+  private let batchQueue = DispatchQueue(
+    label: "caption_writer.jersey_ocr.batch",
+    qos: .userInitiated,
+    attributes: .concurrent
+  )
+  private let batchSlots = DispatchSemaphore(
+    value: max(2, min(4, ProcessInfo.processInfo.activeProcessorCount / 2))
+  )
   private let generationLock = NSLock()
   private var generation = 0
   private var loupeGeneration = 0
@@ -119,6 +130,27 @@ class JerseyOcrPlugin: NSObject, FlutterPlugin {
     let engine = (args["engine"] as? String) ?? Self.defaultEngine
     let isLoupe = roi != nil
     let isPrescan = !isLoupe && ((args["prescan"] as? Bool) ?? false)
+    if !isLoupe && ((args["batch"] as? Bool) ?? false) {
+      batchQueue.async { [weak self] in
+        guard let self else {
+          DispatchQueue.main.async { result([]) }
+          return
+        }
+        self.batchSlots.wait()
+        defer { self.batchSlots.signal() }
+        let hits = Self.recognizeText(
+          path: path,
+          maxPixelDimension: maxPx,
+          customWords: customWords,
+          regionOfInterest: nil,
+          sport: sport,
+          engine: engine,
+          shouldContinue: { true }
+        )
+        DispatchQueue.main.async { result(hits) }
+      }
+      return
+    }
     let ticket = bumpGeneration(loupe: isLoupe, prescan: isPrescan)
     let queue = isPrescan ? prescanQueue : (isLoupe ? loupeQueue : scanQueue)
 

@@ -10,7 +10,9 @@ import '../../../utils/camera_ingest_bridge.dart';
 import '../data/caption_v2_controller.dart';
 import 'mobile_card_ingest_widgets.dart';
 import 'mobile_card_review_page.dart';
+import '../../../theme/ff_backdrop.dart';
 import 'mobile_design.dart';
+import 'mobile_glass.dart';
 
 /// Card ingest: Files instructions, then a live list of locked photos.
 class MobileCardIngestPage extends StatefulWidget {
@@ -115,35 +117,40 @@ class _MobileCardIngestPageState extends State<MobileCardIngestPage> {
       canPop: !_running,
       child: Scaffold(
         backgroundColor: MobileDesign.bg,
-        body: Column(
+        body: Stack(
+          fit: StackFit.expand,
           children: [
-            MobileSafeHeader(
-              height: 48,
-              background: MobileDesign.bg,
-              child: Row(
-                children: [
-                  IconButton(
-                    onPressed: _running ? null : _close,
-                    icon: const Icon(
-                      PhosphorIconsRegular.caretLeft,
-                      color: MobileDesign.text,
-                      size: 22,
-                    ),
-                  ),
-                  Expanded(
-                    child: Text(
-                      showImport ? 'Importing' : 'Camera or card',
-                      style: MobileDesign.textStyle(
-                        size: 16,
-                        weight: FontWeight.w700,
+            const Positioned.fill(child: FfBackdrop()),
+            Column(
+              children: [
+                MobileSafeHeader(
+                  height: 48,
+                  child: Row(
+                    children: [
+                      IconButton(
+                        onPressed: _running ? null : _close,
+                        icon: const Icon(
+                          PhosphorIconsRegular.caretLeft,
+                          color: MobileDesign.text,
+                          size: 22,
+                        ),
                       ),
-                    ),
+                      Expanded(
+                        child: Text(
+                          showImport ? 'Importing' : 'Camera or card',
+                          style: MobileDesign.textStyle(
+                            size: 16,
+                            weight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: showImport ? _importBody() : _instructions(),
+                ),
+                Expanded(
+                  child: showImport ? _importBody() : _instructions(),
+                ),
+              ],
             ),
           ],
         ),
@@ -184,14 +191,9 @@ class _MobileCardIngestPageState extends State<MobileCardIngestPage> {
                 ),
                 if (error != null && error.isNotEmpty) ...[
                   const SizedBox(height: 16),
-                  Text(
-                    error,
-                    style: MobileDesign.textStyle(
-                      size: 13,
-                      weight: FontWeight.w600,
-                      color: MobileDesign.danger,
-                      height: 1.35,
-                    ),
+                  MobileGlassNotice(
+                    message: error,
+                    tone: MobileNoticeTone.error,
                   ),
                 ],
                 if (_ios)
@@ -380,7 +382,7 @@ class _IngestRow extends StatelessWidget {
 
   Widget _thumbnail(String? path) {
     const placeholder = ColoredBox(
-      color: MobileDesign.input,
+      color: Color(0x14FFFFFF),
       child: Icon(
         PhosphorIconsRegular.image,
         size: 18,
@@ -435,13 +437,11 @@ class _IngestRow extends StatelessWidget {
         color = MobileDesign.textMuted;
     }
 
-    return Container(
+    return MobileGlassTile(
       padding: const EdgeInsets.all(8),
-      decoration: BoxDecoration(
-        color: MobileDesign.chip,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: MobileDesign.line),
-      ),
+      glow: phase == CardIngestItemPhase.copying
+          ? MobileDesign.accentBright
+          : null,
       child: Row(
         children: [
           ClipRRect(

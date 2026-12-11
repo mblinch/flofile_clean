@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../../services/admin_service.dart';
+import '../../../utils/app_version.dart';
 import '../../../services/auth_service.dart';
 import '../../../services/crash_reporting_service.dart';
 import '../../../services/preferences_service.dart';
@@ -575,6 +576,21 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
                     ),
                   ),
                 ),
+                const SizedBox(height: 18),
+                FutureBuilder<AppVersion>(
+                  future: AppVersion.load(),
+                  builder: (context, snap) {
+                    final v = snap.data;
+                    return _section('ABOUT', [
+                      _info('Version', v?.version ?? '…'),
+                      _info(
+                        'Build',
+                        v == null ? '…' : (v.build.isEmpty ? '—' : v.build),
+                      ),
+                      _info('Platform', AppVersion.platformLabel),
+                    ]);
+                  },
+                ),
               ],
             ),
           ),
@@ -712,6 +728,37 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
               onChanged: (v) => onChanged(v ?? false),
               activeColor: MobileDesign.statusCaptioned,
               side: const BorderSide(color: MobileDesign.otherBorder),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _info(String label, String value) {
+    return SizedBox(
+      height: 50,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                style: const TextStyle(
+                  fontFamily: MobileDesign.font,
+                  fontSize: 15,
+                  color: MobileDesign.text,
+                ),
+              ),
+            ),
+            SelectableText(
+              value,
+              style: const TextStyle(
+                fontFamily: MobileDesign.font,
+                fontSize: 13,
+                color: MobileDesign.textSecondary,
+              ),
             ),
           ],
         ),

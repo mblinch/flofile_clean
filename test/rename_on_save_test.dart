@@ -65,7 +65,11 @@ Future<void> _prefs({required bool onSave}) async {
   };
   SharedPreferences.setMockInitialValues(values);
   final prefs = await PreferencesService.getInstance();
-  await prefs.saveRenameOnSave(onSave);
+  await prefs.saveRenameWhen(
+    onSave
+        ? PreferencesService.renameWhenSave
+        : PreferencesService.renameWhenFtp,
+  );
 }
 
 Future<CaptionV2Controller> _controller(List<String> paths) async {

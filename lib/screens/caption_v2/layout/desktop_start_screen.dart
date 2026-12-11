@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -118,110 +119,20 @@ class _DesktopStartScreenState extends State<DesktopStartScreen>
 
   Future<void> _load() async {
     setState(() => _loading = true);
-    try {
-      final prefs = await PreferencesService.getInstance();
-      final remembered = await prefs.getRecentGameSessions();
-      final rows = <_HubGameRow>[];
-      final seen = <String>{};
-
-      for (final session in remembered) {
-        final path = p.normalize(session.folderPath.trim());
-        if (path.isEmpty || !seen.add(path)) continue;
-        final exists = await Directory(path).exists();
-        if (!exists) {
-          unawaited(prefs.removeRecentGameSession(path));
-          continue;
-        }
-        final count = session.photoCount ??
-            await FloFileStorage.countImagesInFolder(path);
-        rows.add(
-          _HubGameRow(
-            folderPath: path,
-            sport: session.sport,
-            homeTeam: session.homeTeam,
-            awayTeam: session.awayTeam,
-            openedAt: session.openedAt,
-            photoCount: count,
-            fromFolderName: false,
-          ),
-        );
-      }
-
-      // Also surface FloFile/games folders that aren't already remembered.
-      try {
-        final flo = await FloFileStorage.listGameFolders();
-        for (final folder in flo) {
-          final path = p.normalize(folder.path);
-          if (path.isEmpty || !seen.add(path)) continue;
-          final parsed = FloFileStorage.parseGameFolderName(folder.name);
-          rows.add(
-            _HubGameRow(
-              folderPath: path,
-              sport: '',
-              homeTeam: parsed.homeTeam?.trim() ?? '',
-              awayTeam: parsed.awayTeam?.trim() ?? '',
-              openedAt: folder.modified,
-              photoCount: folder.photoCount,
-              fromFolderName: true,
-              folderDateStamp: parsed.dateStamp,
-            ),
-          );
-        }
-      } catch (_) {}
-
-      rows.sort((a, b) => b.openedAt.compareTo(a.openedAt));
-      if (!mounted) return;
-      setState(() {
-        _rows = rows;
-        _loading = false;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _rows = const [];
-        _loading = false;
-      });
-    }
+    final rows = await loadPastGameRows();
+    if (!mounted) return;
+    setState(() {
+      _rows = rows;
+      _loading = false;
+    });
   }
 
   Future<void> _openRow(_HubGameRow row) async {
     if (_openingPath != null) return;
     setState(() => _openingPath = row.folderPath);
-
-    final prefs = await PreferencesService.getInstance();
-    var sport = row.sport.trim();
-    if (sport.isEmpty) {
-      sport = (await prefs.getCurrentSport()).trim();
-      if (sport.isEmpty) sport = 'hockey';
-    }
-
-    var home = row.homeTeam.trim();
-    var away = row.awayTeam.trim();
-    if (home.isEmpty && away.isEmpty) {
-      final parsed =
-          FloFileStorage.parseGameFolderName(p.basename(row.folderPath));
-      home = parsed.homeTeam?.trim() ?? '';
-      away = parsed.awayTeam?.trim() ?? '';
-    }
-    // Assignment folders (non-FloFile names) often have no matchup in the
-    // path; fall back to the last teams used for this sport so rosters load.
-    if (home.isEmpty && away.isEmpty) {
-      final last = await prefs.getStartupLastTeams(sport: sport);
-      home = last.key?.trim() ?? '';
-      away = last.value?.trim() ?? '';
-    }
-
+    final result = await _startupResultFor(row);
     if (!mounted) return;
-    widget.onOpenSession(
-      CaptionV2StartupResult(
-        sport: sport,
-        folderPath: row.folderPath,
-        homeTeam: home,
-        awayTeam: away,
-        singleTeamMode: home.isNotEmpty && away.isEmpty,
-        homeWearsDark: defaultHomeWearsDark(sport),
-      ),
-    );
+    widget.onOpenSession(result);
   }
 
   @override
@@ -845,5 +756,223 @@ class _GameRowTile extends StatelessWidget {
     final s = sport.trim().toLowerCase();
     if (s.isEmpty) return '';
     return s[0].toUpperCase() + s.substring(1);
+  }
+}
+
+/// Past games for the welcome screen and the New Session pop-up: games
+/// FloFile remembers, plus FloFile/games folders, newest first.
+Future<List<_HubGameRow>> loadPastGameRows() async {
+  try {
+    final prefs = await PreferencesService.getInstance();
+    final remembered = await prefs.getRecentGameSessions();
+    final rows = <_HubGameRow>[];
+    final seen = <String>{};
+
+    for (final session in remembered) {
+      final path = p.normalize(session.folderPath.trim());
+      if (path.isEmpty || !seen.add(path)) continue;
+      final exists = await Directory(path).exists();
+      if (!exists) {
+        unawaited(prefs.removeRecentGameSession(path));
+        continue;
+      }
+      final count =
+          session.photoCount ?? await FloFileStorage.countImagesInFolder(path);
+      rows.add(
+        _HubGameRow(
+          folderPath: path,
+          sport: session.sport,
+          homeTeam: session.homeTeam,
+          awayTeam: session.awayTeam,
+          openedAt: session.openedAt,
+          photoCount: count,
+          fromFolderName: false,
+        ),
+      );
+    }
+
+    // Also surface FloFile/games folders that aren't already remembered.
+    try {
+      final flo = await FloFileStorage.listGameFolders();
+      for (final folder in flo) {
+        final path = p.normalize(folder.path);
+        if (path.isEmpty || !seen.add(path)) continue;
+        final parsed = FloFileStorage.parseGameFolderName(folder.name);
+        rows.add(
+          _HubGameRow(
+            folderPath: path,
+            sport: '',
+            homeTeam: parsed.homeTeam?.trim() ?? '',
+            awayTeam: parsed.awayTeam?.trim() ?? '',
+            openedAt: folder.modified,
+            photoCount: folder.photoCount,
+            fromFolderName: true,
+            folderDateStamp: parsed.dateStamp,
+          ),
+        );
+      }
+    } catch (_) {}
+
+    rows.sort((a, b) => b.openedAt.compareTo(a.openedAt));
+    return rows;
+  } catch (_) {
+    return const [];
+  }
+}
+
+Future<CaptionV2StartupResult> _startupResultFor(_HubGameRow row) async {
+  final prefs = await PreferencesService.getInstance();
+  var sport = row.sport.trim();
+  if (sport.isEmpty) {
+    sport = (await prefs.getCurrentSport()).trim();
+    if (sport.isEmpty) sport = 'hockey';
+  }
+
+  var home = row.homeTeam.trim();
+  var away = row.awayTeam.trim();
+  if (home.isEmpty && away.isEmpty) {
+    final parsed =
+        FloFileStorage.parseGameFolderName(p.basename(row.folderPath));
+    home = parsed.homeTeam?.trim() ?? '';
+    away = parsed.awayTeam?.trim() ?? '';
+  }
+  // Assignment folders (non-FloFile names) often have no matchup in the
+  // path; fall back to the last teams used for this sport so rosters load.
+  if (home.isEmpty && away.isEmpty) {
+    final last = await prefs.getStartupLastTeams(sport: sport);
+    home = last.key?.trim() ?? '';
+    away = last.value?.trim() ?? '';
+  }
+  return CaptionV2StartupResult(
+    sport: sport,
+    folderPath: row.folderPath,
+    homeTeam: home,
+    awayTeam: away,
+    singleTeamMode: home.isNotEmpty && away.isEmpty,
+    homeWearsDark: defaultHomeWearsDark(sport),
+  );
+}
+
+/// Past games in a glass pop-up (New Session). Picking one closes the
+/// pop-up and calls [onOpen].
+Future<void> showPastGamesDialog(
+  BuildContext context, {
+  required ValueChanged<CaptionV2StartupResult> onOpen,
+}) {
+  return showDialog<void>(
+    context: context,
+    barrierColor: Colors.black.withValues(alpha: 0.45),
+    builder: (ctx) => _PastGamesDialog(onOpen: onOpen),
+  );
+}
+
+class _PastGamesDialog extends StatefulWidget {
+  const _PastGamesDialog({required this.onOpen});
+
+  final ValueChanged<CaptionV2StartupResult> onOpen;
+
+  @override
+  State<_PastGamesDialog> createState() => _PastGamesDialogState();
+}
+
+class _PastGamesDialogState extends State<_PastGamesDialog> {
+  List<_HubGameRow>? _rows;
+  String? _openingPath;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    final rows = await loadPastGameRows();
+    if (mounted) setState(() => _rows = rows);
+  }
+
+  Future<void> _open(_HubGameRow row) async {
+    if (_openingPath != null) return;
+    setState(() => _openingPath = row.folderPath);
+    final result = await _startupResultFor(row);
+    if (!mounted) return;
+    Navigator.of(context).pop();
+    widget.onOpen(result);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = _rows;
+    final size = MediaQuery.sizeOf(context);
+    return Center(
+      child: SizedBox(
+        width: math.min(560.0, size.width - 64),
+        height: math.min(560.0, size.height - 96),
+        child: Material(
+          type: MaterialType.transparency,
+          child: FfPanel(
+            color: ffAdapt(const Color(0xFF0C0F12)),
+            radius: FfTokens.radiusCard,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  height: 44,
+                  padding: const EdgeInsets.fromLTRB(16, 0, 6, 0),
+                  decoration: BoxDecoration(
+                    border: Border(
+                      bottom: BorderSide(color: FfTokens.sessionLn),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Text(
+                        'PAST GAMES',
+                        style: FfTokens.railLabel.copyWith(
+                          color: FfTokens.sessionTx.withValues(alpha: 0.78),
+                        ),
+                      ),
+                      const Spacer(),
+                      IconButton(
+                        tooltip: 'Close',
+                        onPressed: () => Navigator.of(context).pop(),
+                        icon: PhosphorIcon(
+                          PhosphorIconsRegular.x,
+                          size: 16,
+                          color: FfTokens.sessionT3,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: rows == null
+                        ? Center(
+                            child: SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: FfTokens.sessionOn,
+                              ),
+                            ),
+                          )
+                        : rows.isEmpty
+                            ? const _EmptyPastGames()
+                            : _PastGamesList(
+                                rows: rows,
+                                today: DateTime.now(),
+                                openingPath: _openingPath,
+                                onOpen: (row) => unawaited(_open(row)),
+                              ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

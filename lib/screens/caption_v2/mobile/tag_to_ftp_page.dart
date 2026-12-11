@@ -10,7 +10,6 @@ import '../../../services/card_ingest_service.dart';
 import '../../../services/cloud_folder_service.dart';
 import '../../../services/tag_to_ftp_storage.dart';
 import '../../../theme/ff_backdrop.dart';
-import '../../../theme/ff_glass_sheen.dart';
 import '../../../theme/ff_panel.dart';
 import '../../../utils/camera_ingest_bridge.dart';
 import '../../../utils/live_activity_bridge.dart';
@@ -20,6 +19,7 @@ import 'mobile_camera_usb_guide.dart';
 import 'mobile_card_ingest_widgets.dart';
 import 'mobile_card_review_page.dart';
 import 'mobile_design.dart';
+import 'mobile_glass.dart';
 
 /// Tag → FTP: copy only locked (tagged) photos off a camera / card and FTP
 /// each one as soon as the copy finishes — no caption session needed.
@@ -349,36 +349,20 @@ class _TagToFtpPageState extends State<TagToFtpPage> {
       );
 
   /// Tint the frosted panels on this page pick up.
-  static const _glassTint = Color(0xFF1C3242);
+  static const _glassTint = MobileGlass.tint;
 
-  /// Small see-through tile (no blur of its own, so long lists stay cheap):
-  /// a milky fill with the frosted sheen and rim painted over it.
   Widget _glassTile({
     required Widget child,
     Color? glow,
     EdgeInsetsGeometry? padding,
     double radius = 12,
-  }) {
-    return Container(
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: glow == null
-            ? Colors.white.withValues(alpha: 0.06)
-            : Color.alphaBlend(
-                glow.withValues(alpha: 0.14),
-                Colors.white.withValues(alpha: 0.05),
-              ),
-        borderRadius: BorderRadius.circular(radius),
-        border: glow == null
-            ? null
-            : Border.all(color: glow.withValues(alpha: 0.5)),
-      ),
-      child: CustomPaint(
-        foregroundPainter: glow == null ? FfGlassSheen(radius: radius) : null,
-        child: Padding(padding: padding ?? EdgeInsets.zero, child: child),
-      ),
-    );
-  }
+  }) =>
+      MobileGlassTile(
+        glow: glow,
+        padding: padding,
+        radius: radius,
+        child: child,
+      );
 
   Widget _instructions() {
     final error = _error;
@@ -408,92 +392,68 @@ class _TagToFtpPageState extends State<TagToFtpPage> {
       );
     }
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, box) => _noBar(
-                context,
-                SingleChildScrollView(
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(minHeight: box.maxHeight),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        FfPanel(
-                          color: _glassTint,
-                          radius: 24,
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(12, 14, 12, 22),
-                            child: hero,
+    return SafeArea(
+      top: false,
+      minimum: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, box) => _noBar(
+                  context,
+                  SingleChildScrollView(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(minHeight: box.maxHeight),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          FfPanel(
+                            color: _glassTint,
+                            radius: 24,
+                            child: Padding(
+                              padding:
+                                  const EdgeInsets.fromLTRB(12, 14, 12, 22),
+                              child: hero,
+                            ),
                           ),
-                        ),
-                        if (error != null && error.isNotEmpty) ...[
-                          const SizedBox(height: 20),
-                          _errorBox(error),
+                          if (error != null && error.isNotEmpty) ...[
+                            const SizedBox(height: 20),
+                            _errorBox(error),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
-          _cloudSetting(),
-          const SizedBox(height: 12),
-          if (_ios)
-            ValueListenableBuilder<ConnectedCamera?>(
-              valueListenable: CameraIngestBridge.connected,
-              builder: (context, camera, _) => _primaryButton(
-                label: camera == null ? 'Ingest & FTP' : 'Start Ingest & FTP',
+            _cloudSetting(),
+            const SizedBox(height: 12),
+            if (_ios)
+              ValueListenableBuilder<ConnectedCamera?>(
+                valueListenable: CameraIngestBridge.connected,
+                builder: (context, camera, _) => _primaryButton(
+                  label: camera == null ? 'Ingest & FTP' : 'Start Ingest & FTP',
+                  onPressed: _busy ? null : () => unawaited(_start()),
+                ),
+              )
+            else
+              _primaryButton(
+                label: _phone ? 'Ingest & FTP' : 'Choose folder & start',
                 onPressed: _busy ? null : () => unawaited(_start()),
               ),
-            )
-          else
-            _primaryButton(
-              label: _phone ? 'Ingest & FTP' : 'Choose folder & start',
-              onPressed: _busy ? null : () => unawaited(_start()),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
 
-  Widget _errorBox(String error) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: MobileDesign.errorBg,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Icon(
-            PhosphorIconsRegular.warningCircle,
-            size: 18,
-            color: MobileDesign.errorFg,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              error,
-              style: MobileDesign.textStyle(
-                size: 13,
-                weight: FontWeight.w600,
-                color: MobileDesign.errorFg,
-                height: 1.35,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget _errorBox(String error) =>
+      MobileGlassNotice(message: error, tone: MobileNoticeTone.error);
 
   Widget _progressBody() {
     final items = controller.cardIngestItems
@@ -632,15 +592,8 @@ class _TagToFtpPageState extends State<TagToFtpPage> {
             builder: (context, problem, _) => problem == null
                 ? const SizedBox.shrink()
                 : Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                    child: Text(
-                      problem,
-                      style: MobileDesign.textStyle(
-                        size: 11.5,
-                        weight: FontWeight.w600,
-                        color: MobileDesign.warm,
-                      ),
-                    ),
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                    child: MobileGlassNotice(message: problem),
                   ),
           ),
           if (_cloudName != null && (copied.isNotEmpty || _cloudBusy))
@@ -825,7 +778,7 @@ class _TagToFtpPageState extends State<TagToFtpPage> {
             builder: (context, value, _) => LinearProgressIndicator(
               value: value,
               minHeight: 6,
-              backgroundColor: MobileDesign.line,
+              backgroundColor: MobileGlass.track,
               color: failed > 0 && sending == 0
                   ? MobileDesign.danger
                   : (sending == 0 && total > 0
@@ -885,11 +838,13 @@ class _TagToFtpPageState extends State<TagToFtpPage> {
                   ),
                 ),
                 TextButton(
+                  style: _linkStyle,
                   onPressed: _busy ? null : () => unawaited(_pickCloud()),
                   child: Text(name == null ? 'Choose' : 'Change'),
                 ),
                 if (name != null)
                   TextButton(
+                    style: _linkStyle,
                     onPressed: _busy ? null : () => unawaited(_clearCloud()),
                     child: const Text('Off'),
                   ),
@@ -909,13 +864,12 @@ class _TagToFtpPageState extends State<TagToFtpPage> {
               ),
             ],
             if (_cloudError != null) ...[
-              const SizedBox(height: 6),
-              Text(
-                _cloudError!,
-                style: MobileDesign.textStyle(
-                  size: 12,
-                  weight: FontWeight.w600,
-                  color: MobileDesign.danger,
+              const SizedBox(height: 8),
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: MobileGlassNotice(
+                  message: _cloudError!,
+                  tone: MobileNoticeTone.error,
                 ),
               ),
             ],
@@ -924,6 +878,11 @@ class _TagToFtpPageState extends State<TagToFtpPage> {
       ),
     );
   }
+
+  static final _linkStyle = TextButton.styleFrom(
+    foregroundColor: MobileDesign.accentBright,
+    textStyle: MobileDesign.textStyle(size: 13.5, weight: FontWeight.w600),
+  );
 
   String _providerWord(String name) {
     final lower = name.toLowerCase();
@@ -974,6 +933,7 @@ class _TagToFtpPageState extends State<TagToFtpPage> {
         ),
         if (!_cloudBusy && failed.isNotEmpty)
           TextButton(
+            style: _linkStyle,
             onPressed: () => unawaited(_mirrorToCloud(failed.keys.toList())),
             child: const Text('Retry'),
           ),
@@ -1042,7 +1002,16 @@ class _TagToFtpPageState extends State<TagToFtpPage> {
           ),
           Padding(
             padding: const EdgeInsets.all(8),
-            child: _rowContent(item, label: label, color: color),
+            child: _rowContent(
+              item,
+              label: label,
+              color: color,
+              ftpReason: path != null &&
+                      color == MobileDesign.danger &&
+                      item.phase == CardIngestItemPhase.copied
+                  ? controller.ftpFailureReason(path)
+                  : null,
+            ),
           ),
         ],
       ),
@@ -1053,6 +1022,7 @@ class _TagToFtpPageState extends State<TagToFtpPage> {
     CardIngestItem item, {
     required String label,
     required Color color,
+    String? ftpReason,
   }) {
     return Row(
       children: [
@@ -1096,6 +1066,19 @@ class _TagToFtpPageState extends State<TagToFtpPage> {
                   ),
                 ),
               ],
+              if (ftpReason != null && ftpReason.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                SelectableText(
+                  ftpReason,
+                  maxLines: 4,
+                  style: MobileDesign.textStyle(
+                    size: 11,
+                    weight: FontWeight.w500,
+                    color: MobileDesign.errorFg,
+                    height: 1.3,
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -1115,7 +1098,7 @@ class _TagToFtpPageState extends State<TagToFtpPage> {
   /// The copied file once it lands, else the review step's preview.
   Widget _thumbnail(CardIngestItem item) {
     const placeholder = ColoredBox(
-      color: MobileDesign.input,
+      color: Color(0x14FFFFFF),
       child: Icon(
         PhosphorIconsRegular.image,
         size: 18,
@@ -1154,13 +1137,17 @@ class _TagToFtpPageState extends State<TagToFtpPage> {
     required String label,
     required VoidCallback? onPressed,
   }) =>
-      MobileBarButton(label: label, primary: true, onTap: onPressed);
+      MobileSheetButton(
+        label: label,
+        kind: MobileSheetButtonKind.primary,
+        onTap: onPressed,
+      );
 
   Widget _secondaryButton({
     required String label,
     required VoidCallback? onPressed,
   }) =>
-      MobileBarButton(label: label, onTap: onPressed);
+      MobileSheetButton(label: label, onTap: onPressed);
 }
 
 /// The start screen's centerpiece: a big camera mark that breathes while

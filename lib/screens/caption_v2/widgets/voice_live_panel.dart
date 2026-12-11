@@ -1208,7 +1208,8 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
                             ),
                           ),
                   ),
-                  if (fusedPrompt != null) ...[
+                  // Phone: the question gets its own line (no room here).
+                  if (fusedPrompt != null && !widget.compact) ...[
                     const SizedBox(width: 8),
                     fusedPrompt,
                   ],
@@ -1231,6 +1232,23 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
                   const SizedBox(width: 8),
                 ],
               ),
+              if (widget.compact)
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 200),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topCenter,
+                  child: fusedPrompt == null
+                      ? const SizedBox(width: double.infinity)
+                      : Padding(
+                          padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+                          child: Center(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: fusedPrompt,
+                            ),
+                          ),
+                        ),
+                ),
               AnimatedSize(
                 duration: const Duration(milliseconds: 180),
                 curve: Curves.easeOutCubic,
@@ -1238,7 +1256,9 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
                 child: !showLine
                     ? const SizedBox(width: double.infinity)
                     : Padding(
-                        padding: const EdgeInsets.fromLTRB(53, 0, 6, 8),
+                        padding: widget.compact
+                            ? const EdgeInsets.fromLTRB(14, 0, 8, 6)
+                            : const EdgeInsets.fromLTRB(53, 0, 6, 8),
                         child: SizedBox(
                           height: 22,
                           child: Row(

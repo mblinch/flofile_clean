@@ -147,6 +147,7 @@ class JerseyOcrChannel {
     JerseyOcrRegion? regionOfInterest,
     String sport = '',
     bool prescan = false,
+    bool batch = false,
   }) async {
     if (!supported || path.isEmpty) return const [];
     try {
@@ -158,6 +159,8 @@ class JerseyOcrChannel {
           'regionOfInterest': regionOfInterest.toMap(),
         if (sport.trim().isNotEmpty) 'sport': sport.trim().toLowerCase(),
         if (prescan) 'prescan': true,
+        // Own lane, several at once, never cancelled (AI read-ahead).
+        if (batch) 'batch': true,
       });
       if (raw == null || raw.isEmpty) return const [];
       return [

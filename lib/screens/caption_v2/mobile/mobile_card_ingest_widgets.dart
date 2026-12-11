@@ -5,6 +5,7 @@ import '../../../services/card_ingest_service.dart';
 import '../../../utils/camera_ingest_bridge.dart';
 import 'mobile_camera_usb_guide.dart';
 import 'mobile_design.dart';
+import 'mobile_glass.dart';
 
 /// Opens the camera setup guide in its own page. Show it only while no
 /// camera is connected.
@@ -13,56 +14,53 @@ class CameraSetupGuideRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: MobileDesign.chip,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: () => MobileCameraUsbGuidePage.open(context),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: MobileDesign.line2),
-          ),
-          child: Row(
-            children: [
-              const Icon(
-                PhosphorIconsRegular.camera,
-                size: 20,
-                color: MobileDesign.accentBright,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Camera setup guide',
-                      style: MobileDesign.textStyle(
-                        size: 15,
-                        weight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      'Camera not showing up? USB settings for Sony, Canon, Nikon and more.',
-                      style: MobileDesign.textStyle(
-                        size: 12,
-                        weight: FontWeight.w500,
-                        color: MobileDesign.textMuted,
-                        height: 1.3,
-                      ),
-                    ),
-                  ],
+    return MobileGlassTile(
+      radius: 14,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: () => MobileCameraUsbGuidePage.open(context),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+            child: Row(
+              children: [
+                const Icon(
+                  PhosphorIconsRegular.camera,
+                  size: 20,
+                  color: MobileDesign.accentBright,
                 ),
-              ),
-              const Icon(
-                PhosphorIconsRegular.caretRight,
-                size: 16,
-                color: MobileDesign.textSecondary,
-              ),
-            ],
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Camera setup guide',
+                        style: MobileDesign.textStyle(
+                          size: 15,
+                          weight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Camera not showing up? USB settings for Sony, Canon, Nikon and more.',
+                        style: MobileDesign.textStyle(
+                          size: 12,
+                          weight: FontWeight.w500,
+                          color: MobileDesign.textMuted,
+                          height: 1.3,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Icon(
+                  PhosphorIconsRegular.caretRight,
+                  size: 16,
+                  color: MobileDesign.textSecondary,
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -110,24 +108,29 @@ class CardIngestResultCard extends StatelessWidget {
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-        child: Container(
-          width: double.infinity,
+        child: MobileGlassCard(
+          radius: 22,
+          rimColor: result.error != null
+              ? MobileDesign.danger.withValues(alpha: 0.55)
+              : null,
           padding: const EdgeInsets.fromLTRB(20, 28, 20, 20),
-          decoration: BoxDecoration(
-            color: MobileDesign.chip,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: MobileDesign.line2),
-          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              const SizedBox(width: double.infinity),
               Container(
                 width: 64,
                 height: 64,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: tint.withValues(alpha: 0.12),
-                  border: Border.all(color: tint.withValues(alpha: 0.45)),
+                  color: tint.withValues(alpha: 0.14),
+                  border: Border.all(color: tint.withValues(alpha: 0.5)),
+                  boxShadow: [
+                    BoxShadow(
+                      color: tint.withValues(alpha: 0.2),
+                      blurRadius: 20,
+                    ),
+                  ],
                 ),
                 child: Icon(icon, size: 32, color: tint),
               ),
@@ -251,7 +254,7 @@ class _CameraStatusPillState extends State<CameraStatusPill>
       decoration: BoxDecoration(
         color: connected
             ? MobileDesign.ok.withValues(alpha: 0.08)
-            : MobileDesign.input,
+            : Colors.white.withValues(alpha: 0.06),
         borderRadius: BorderRadius.circular(999),
         border: Border.all(
           color: connected

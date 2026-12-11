@@ -25,7 +25,11 @@ import '../../../services/auth_service.dart';
 import '../../../services/current_user_service.dart';
 import '../../../services/flofile_storage_service.dart';
 import '../../../services/iptc_template_apply_service.dart';
+import '../../../services/ai_captioner.dart';
+import '../../../services/ftp_rename_template.dart';
+import '../../../services/ftpclient_service.dart';
 import '../../../services/iptc_template_import_service.dart';
+import '../../../services/number_sequence_service.dart';
 import '../../../services/jersey_ocr_channel.dart';
 import '../../../services/mlb_api_service.dart';
 import '../../../services/preferences_service.dart';
@@ -34,6 +38,7 @@ import '../../../theme/ff_panel.dart';
 import '../../../theme/ff_tokens.dart';
 import '../../../utils/native_file_picker.dart';
 import '../../../services/camera_serial_service.dart';
+import '../../../widgets/teal_action_button.dart';
 import '../../../widgets/app_styled_dialogs.dart';
 import '../../../widgets/camera_serial_dialog.dart';
 import '../../../widgets/ff_menu.dart';
@@ -118,9 +123,13 @@ class CaptionV2StartupScreen extends StatefulWidget {
   const CaptionV2StartupScreen({
     super.key,
     required this.onComplete,
+    this.onAiModeChanged,
   });
 
   final ValueChanged<CaptionV2StartupResult> onComplete;
+
+  /// Switches the workspace's AI mode (FloFile AI or the connector).
+  final Future<void> Function(AiMode mode)? onAiModeChanged;
 
   @override
   State<CaptionV2StartupScreen> createState() => _CaptionV2StartupScreenState();
@@ -190,6 +199,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
   /// "AI-caption whole folder" by Go time: shown to admins in API mode.
   bool _aiFolderAvailable = false;
   bool _aiFolderOnOpen = false;
+  bool _aiConnect = false;
   bool _usingCustomRosters = false;
   String? _error;
 
@@ -248,8 +258,12 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
 
   bool _ftpModeEnabled = true;
   bool _fileRenamingEnabled = true;
-  bool _renameOnSave = false;
+  String _renameWhen = PreferencesService.renameWhenFtp;
   String _fileRenameTemplate = '';
+
+  /// Example rename for the Rename photos row: (original, renamed).
+  (String, String)? _renameExample;
+  String? _renameExampleKey;
   String? _ftpProfileName;
   List<String> _ftpProfileNames = const [];
 
@@ -512,11 +526,13 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     super.initState();
     _bootstrap();
     unawaited(_loadAiFolderOption());
+    unawaited(_loadAiConnect());
   }
 
   Future<void> _loadAiFolderOption() async {
     final prefs = await SharedPreferences.getInstance();
-    final api = prefs.getString('ai_mode') == 'api';
+    final mode = prefs.getString('ai_mode');
+    final api = mode == 'api' || mode == 'connector';
     final admin = AdminService.isCurrentUserAdminSync() &&
         !AdminService.previewAsNonAdmin.value;
     if (!mounted) return;
@@ -648,7 +664,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       _iptcStatus = await _iptcStatusFromPrefs();
       _ftpModeEnabled = await _prefs!.getFtpModeEnabled();
       _fileRenamingEnabled = await _prefs!.getFileRenamingEnabled();
-      _renameOnSave = await _prefs!.getRenameOnSave();
+      _renameWhen = await _prefs!.getRenameWhen();
       await _loadFtpProfiles();
       await _refreshFileRenameTemplate();
       _hideFirebar = await _prefs!.getHideFirebar();
@@ -2001,6 +2017,55 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     setState(() => _fileRenamingEnabled = enabled);
   }
 
+  /// Works out what the first photo in the folder would be renamed to,
+  /// without using up a sequence number.
+  void _maybeRefreshRenameExample() {
+    final key = '$_fileRenameTemplate|$_folderPath|$_awayTeam|$_homeTeam';
+    if (key == _renameExampleKey) return;
+    _renameExampleKey = key;
+    unawaited(_refreshRenameExample(key));
+  }
+
+  Future<void> _refreshRenameExample(String key) async {
+    final pattern = _fileRenameTemplate.trim();
+    (String, String)? example;
+    try {
+      final preview = await FileRenameDialog.previewDataFromFolder(
+        _folderPath,
+        awayTeam: _awayFilled ? mlbTeamAbbreviation(_awayTeam!) : '',
+        homeTeam: _homeFilled ? mlbTeamAbbreviation(_homeTeam!) : '',
+      );
+      final source = preview?.sourcePath ?? 'IMG_4821.jpg';
+      final template = FtpRenameTemplate.ensureSequenceToken(pattern);
+      final seq = NumberSequenceService.instance;
+      final prefs = await PreferencesService.getInstance();
+      final profiles = await prefs.getFtpProfiles();
+      final profileName = await prefs.getCurrentFtpProfile();
+      final profile = profileName != null ? profiles[profileName] : null;
+      final renamed = ftpTransferFileName(
+        source,
+        template,
+        context: FtpRenameContext(
+          sourcePath: source,
+          date: preview?.date ?? DateTime.now(),
+          awayTeam: preview?.awayTeam ?? '',
+          homeTeam: preview?.homeTeam ?? '',
+          photographer: preview?.photographer ?? '',
+          initials: await prefs.getRenameInitials(),
+          sequence: await seq.next(),
+          sequenceWidth: await seq.digits(),
+          iptc: preview?.iptc ?? const {},
+          letterCase: FtpRenameCaseFormats.normalize(
+            profile?['renameLetterCase']?.toString(),
+          ),
+        ),
+      );
+      if (renamed.trim().isNotEmpty) example = (p.basename(source), renamed);
+    } catch (_) {}
+    if (!mounted || key != _renameExampleKey) return;
+    setState(() => _renameExample = example);
+  }
+
   Future<void> _openFileRename() async {
     final preview = await FileRenameDialog.previewDataFromFolder(
       _folderPath,
@@ -2013,6 +2078,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       preview: preview,
     );
     if (!mounted) return;
+    _renameExampleKey = null;
     await _refreshFileRenameTemplate();
     if (saved != null && !_fileRenamingEnabled) {
       await _setFileRenaming(true);
@@ -2237,6 +2303,8 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
   Future<void> _selectStyle(String token) async {
     final catalog = _styleCatalog;
     if (catalog == null) return;
+    // Picking a wire is the go-ahead for the options step.
+    if (!_wireConfirmed) setState(() => _wireConfirmed = true);
     if (token == _selectedStyleToken) {
       // Same wire re-tapped on the Caption step — open IPTC if still missing.
       await _refreshIptcCaptionWarning();
@@ -2863,7 +2931,13 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
   // the part before them is set.
   // ---------------------------------------------------------------------------
 
-  static const double _v7CardWidth = 820;
+  static const double _v7CardWidth = 1180;
+
+  /// The photographer has OK'd the wire (picked one, or "Looks good" on
+  /// the remembered one): Options and AI captioning come in.
+  bool _wireConfirmed = false;
+
+  static const _v7Move = Duration(milliseconds: 520);
 
   static final _kV7Word = TextStyle(
     fontFamily: FfTokens.fontFamily,
@@ -2875,40 +2949,205 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
 
   Widget _buildV7SetupPanel() {
     final afterWire = _iptcUnlocked;
-    return Align(
-      alignment: const Alignment(0, -0.4),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: _v7CardWidth),
-        child: MediaQuery.withClampedTextScaling(
-          minScaleFactor: kSetupTextScale,
-          maxScaleFactor: 3,
-          child: FfPanel(
-            color: FfTokens.sessionPanel,
-            radius: 16,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+    final game = _v7InfoPanel(
+      title: 'Game',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildV7FolderRow(),
+          _v7Divider(),
+          _buildV7Sentence(),
+        ],
+      ),
+    );
+    final example = _v7InfoPanel(
+      title: 'Example caption',
+      note: 'Made up to show the format',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildV7Sentence(wireRow: true),
+          _v7Divider(),
+          _setupGate(unlocked: afterWire, child: _buildV7CaptionExample()),
+        ],
+      ),
+    );
+    final options = _v7InfoPanel(
+      title: 'Options',
+      fill: true,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildV7IptcRow(),
+          _v7Divider(),
+          _buildV7RenameRow(),
+        ],
+      ),
+    );
+    // One step at a time: the Game box alone in the middle; the wire comes
+    // in under it once the game is set; once the wire is OK'd the boxes
+    // move over and Options and AI captioning come in beside them.
+    final showExample = _wireUnlocked;
+    final showRight = afterWire && _wireConfirmed;
+    const gap = 12.0;
+    final left = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        game,
+        AnimatedSize(
+          duration: _v7Move,
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: showExample
+              ? _v7FadeIn(
+                  key: const ValueKey('example'),
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: gap),
+                    child: example,
+                  ),
+                )
+              : const SizedBox(width: double.infinity),
+        ),
+      ],
+    );
+    final right = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: options),
+        if (_aiFolderAvailable) ...[
+          const SizedBox(height: gap),
+          _v7InfoPanel(title: 'AI captioning', child: _buildV7AiRow()),
+        ],
+      ],
+    );
+    return AnimatedAlign(
+      duration: _v7Move,
+      curve: Curves.easeOutCubic,
+      alignment: Alignment(0, showRight ? -0.3 : 0),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: LayoutBuilder(
+          builder: (context, box) {
+            final total = math.min(box.maxWidth, _v7CardWidth);
+            final leftW = (total - gap) * 11 / 20;
+            final rightW = total - gap - leftW;
+            return MediaQuery.withClampedTextScaling(
+              minScaleFactor: kSetupTextScale,
+              maxScaleFactor: 3,
+              child: AnimatedContainer(
+                duration: _v7Move,
+                curve: Curves.easeOutCubic,
+                width: showRight ? total : leftW,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Laid out at full size and clipped while the box
+                    // widens, so nothing squashes on the way.
+                    UnconstrainedBox(
+                      alignment: Alignment.topLeft,
+                      constrainedAxis: Axis.vertical,
+                      clipBehavior: Clip.hardEdge,
+                      child: IntrinsicHeight(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            SizedBox(width: leftW, child: left),
+                            if (showRight) ...[
+                              const SizedBox(width: gap),
+                              SizedBox(
+                                width: rightW,
+                                child: _v7FadeIn(
+                                  key: const ValueKey('right'),
+                                  child: right,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    _buildV7Footer(),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  /// Fades [child] in the first time it is built.
+  Widget _v7FadeIn({required Key key, required Widget child}) {
+    return TweenAnimationBuilder<double>(
+      key: key,
+      tween: Tween(begin: 0, end: 1),
+      duration: _v7Move,
+      curve: Curves.easeOut,
+      builder: (context, v, child) => Opacity(
+        opacity: v,
+        child: Transform.translate(
+          offset: Offset(0, (1 - v) * 8),
+          child: child,
+        ),
+      ),
+      child: child,
+    );
+  }
+
+  /// A panel in the caption workspace's Info layout style: near-black,
+  /// rounded, with a 40px header bar (small caps label, divider below).
+  Widget _v7InfoPanel({
+    required String title,
+    required Widget child,
+    String? note,
+    bool fill = false,
+  }) {
+    final t = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
+    return FfPanel(
+      color: ffAdapt(const Color(0xFF0C0F12)),
+      radius: FfTokens.radiusCard,
+      elevated: false,
+      child: Column(
+        mainAxisSize: fill ? MainAxisSize.max : MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            height: 40,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: t.divider)),
+            ),
+            child: Row(
               children: [
-                _buildV7FolderRow(),
-                _v7Divider(),
-                _buildV7Sentence(),
-                _v7Divider(),
-                _setupGate(
-                    unlocked: afterWire, child: _buildV7CaptionExample()),
-                _v7Divider(),
-                _setupGate(unlocked: afterWire, child: _buildV7IptcRow()),
-                if (_aiFolderAvailable) ...[
-                  _v7Divider(),
-                  _setupGate(unlocked: afterWire, child: _buildV7AiRow()),
+                Text(
+                  title.toUpperCase(),
+                  style: FfTokens.railLabel.copyWith(
+                    color: t.text.withValues(alpha: 0.78),
+                  ),
+                ),
+                if (note != null) ...[
+                  const SizedBox(width: 10),
+                  Text(
+                    note,
+                    style: TextStyle(
+                      fontFamily: FfTokens.fontFamily,
+                      fontSize: 11,
+                      color: FfTokens.sessionT3,
+                    ),
+                  ),
                 ],
-                _v7Divider(),
-                _setupGate(unlocked: afterWire, child: _buildV7RenameRow()),
-                _v7Divider(),
-                _buildV7Footer(),
               ],
             ),
           ),
-        ),
+          child,
+        ],
       ),
     );
   }
@@ -3066,7 +3305,8 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     );
   }
 
-  Widget _buildV7Sentence() {
+  /// League and teams; with [wireRow], the Wire and caption template row.
+  Widget _buildV7Sentence({bool wireRow = false}) {
     Widget gate(bool on, Widget child) =>
         _setupGate(unlocked: on, child: child);
     Widget team({required bool home}) {
@@ -3160,6 +3400,29 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
         );
     const leftColumn = 132.0;
 
+    if (wireRow) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            gate(
+              _wireUnlocked,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('Wire', style: _kV7Word),
+                  const SizedBox(width: 10),
+                  SizedBox(width: leftColumn, child: wire),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(child: gate(_iptcUnlocked, template)),
+          ],
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       child: Column(
@@ -3186,26 +3449,6 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
               ),
               Expanded(
                 child: gate(_teamsUnlocked, labelled('Home', team(home: true))),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              SizedBox(
-                width: leftColumn,
-                child: gate(_wireUnlocked, labelled('Wire', wire)),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: gate(
-                  _iptcUnlocked,
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 1),
-                    child: template,
-                  ),
-                ),
               ),
             ],
           ),
@@ -3258,30 +3501,11 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: PhosphorIcon(
-              PhosphorIconsRegular.quotes,
-              size: 15,
-              color: FfTokens.sessionT3,
-            ),
-          ),
-          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  'Example caption · made up to show the format',
-                  style: TextStyle(
-                    fontFamily: FfTokens.fontFamily,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: FfTokens.sessionT3,
-                  ),
-                ),
-                const SizedBox(height: 4),
                 _CaptionPreviewLive(
                   sport: _sport,
                   awayTeam: _awayTeam,
@@ -3292,7 +3516,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                   template: _captionTemplateForGame(game) ?? _captionTemplate,
                   gettyNbaeNote: _gettyNoteIsNbae,
                   fontSize: 12.5,
-                  maxLines: 3,
+                  maxLines: 5,
                 ),
               ],
             ),
@@ -3468,6 +3692,21 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
 
   /// AI-caption whole folder: on/off here; service, model, limit and
   /// instructions live in its pop-up.
+  Future<void> _loadAiConnect() async {
+    final connect = (await AiFolderOptions.load()).connect;
+    if (mounted && connect != _aiConnect) {
+      setState(() => _aiConnect = connect);
+    }
+  }
+
+  Future<void> _openAiFolderOptions() async {
+    await showAiFolderOptionsDialog(
+      context,
+      onAiModeChanged: widget.onAiModeChanged,
+    );
+    await _loadAiConnect();
+  }
+
   Widget _buildV7AiRow() {
     final on = _aiFolderOnOpen;
     return Padding(
@@ -3496,10 +3735,15 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  on
-                      ? 'When the folder opens, every photo without a caption '
-                          'gets an AI caption, marked for you to check.'
-                      : 'You caption the photos yourself.',
+                  !on
+                      ? 'You caption the photos yourself.'
+                      : _aiConnect
+                          ? 'Your own AI, connected through Claude, captions '
+                              'the folder. Each caption is marked for you to '
+                              'check.'
+                          : 'FloFile AI captions every photo without a '
+                              'caption when the folder opens, marked for you '
+                              'to check.',
                   style: TextStyle(
                     fontFamily: FfTokens.fontFamily,
                     fontSize: 12,
@@ -3514,19 +3758,23 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
           _v7GhostButton(
             icon: PhosphorIconsRegular.slidersHorizontal,
             label: 'Options',
-            onPressed: _going
-                ? null
-                : () => unawaited(showAiFolderOptionsDialog(context)),
+            onPressed: _going ? null : () => unawaited(_openAiFolderOptions()),
           ),
         ],
       ),
     );
   }
 
-  Future<void> _setRenameOnSave(bool onSave) async {
-    if (onSave == _renameOnSave) return;
-    setState(() => _renameOnSave = onSave);
-    await _prefs?.saveRenameOnSave(onSave);
+  static const _renameWhenOptions = [
+    PreferencesService.renameWhenSave,
+    PreferencesService.renameWhenFtp,
+    PreferencesService.renameWhenBoth,
+  ];
+
+  Future<void> _setRenameWhen(String when) async {
+    if (when == _renameWhen) return;
+    setState(() => _renameWhen = when);
+    await _prefs?.saveRenameWhen(when);
   }
 
   Widget _v7Segment({
@@ -3578,6 +3826,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
   Widget _buildV7RenameRow() {
     final on = _fileRenamingEnabled;
     final pattern = _fileRenameTemplate;
+    if (on && pattern.isNotEmpty) _maybeRefreshRenameExample();
     final style = TextStyle(
       fontFamily: FfTokens.fontFamily,
       fontSize: 12,
@@ -3593,27 +3842,43 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
         style: style,
       );
     } else {
-      status = Text.rich(
-        TextSpan(
-          style: style,
-          children: [
-            TextSpan(
-              text: _renameOnSave
-                  ? 'Renamed in the folder when first saved, as '
-                  : 'Renamed on FTP upload as ',
-            ),
-            TextSpan(
-              text: pattern,
-              style: TextStyle(
-                fontFamily: FfTokens.monoFamily,
-                fontSize: 11.5,
-                color: FfTokens.sessionT2,
+      final when = switch (_renameWhen) {
+        PreferencesService.renameWhenSave =>
+          'Renamed in the folder when first saved.',
+        PreferencesService.renameWhenBoth =>
+          'Renamed when saved, or on FTP if not saved yet.',
+        _ => 'Renamed on FTP upload.',
+      };
+      final example = _renameExample;
+      final mono = TextStyle(
+        fontFamily: FfTokens.monoFamily,
+        fontSize: 11.5,
+        color: FfTokens.sessionT2,
+      );
+      status = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(when, style: style),
+          if (example != null) ...[
+            const SizedBox(height: 3),
+            Text.rich(
+              TextSpan(
+                style: style,
+                children: [
+                  TextSpan(text: example.$1, style: mono),
+                  const TextSpan(text: '  →  '),
+                  TextSpan(
+                    text: example.$2,
+                    style: mono.copyWith(color: FfTokens.sessionTx),
+                  ),
+                ],
               ),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
             ),
           ],
-        ),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
+        ],
       );
     }
     return Padding(
@@ -3635,23 +3900,20 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    _v7SwitchLine(
-                      label: 'Rename photos',
-                      value: on,
-                      onChanged: (next) => unawaited(_setFileRenaming(next)),
-                    ),
-                    if (on) ...[
-                      const SizedBox(width: 14),
-                      _v7Segment(
-                        options: const ['When saved', 'On FTP upload'],
-                        selected: _renameOnSave ? 0 : 1,
-                        onSelected: (i) => unawaited(_setRenameOnSave(i == 0)),
-                      ),
-                    ],
-                  ],
+                _v7SwitchLine(
+                  label: 'Rename photos',
+                  value: on,
+                  onChanged: (next) => unawaited(_setFileRenaming(next)),
                 ),
+                if (on) ...[
+                  const SizedBox(height: 8),
+                  _v7Segment(
+                    options: const ['On save', 'On FTP', 'Both'],
+                    selected: _renameWhenOptions.indexOf(_renameWhen),
+                    onSelected: (i) =>
+                        unawaited(_setRenameWhen(_renameWhenOptions[i])),
+                  ),
+                ],
                 const SizedBox(height: 6),
                 status,
               ],
@@ -3857,13 +4119,19 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
 
   Widget _buildV7Footer() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 10, 12, 12),
+      padding: const EdgeInsets.fromLTRB(4, 4, 0, 0),
       child: Row(
         children: [
           Expanded(child: _buildV6Status()),
-          _setupGate(
-            unlocked: _iptcUnlocked,
-            child: Row(
+          // The wire's OK comes first, where Go time then appears.
+          if (_iptcUnlocked && !_wireConfirmed)
+            TealActionButton(
+              label: 'Looks good',
+              icon: const Icon(Icons.arrow_forward_rounded, size: 16),
+              onPressed: () => setState(() => _wireConfirmed = true),
+            ),
+          if (_iptcUnlocked && _wireConfirmed)
+            Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 _GoTimeButton(
@@ -3876,7 +4144,6 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                 ),
               ],
             ),
-          ),
         ],
       ),
     );

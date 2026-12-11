@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
+import '../../../theme/ff_backdrop.dart';
 import 'mobile_design.dart';
+import 'mobile_glass.dart';
 
 /// One camera brand's USB setup for importing to an iPhone.
 class _BrandGuide {
@@ -16,6 +18,8 @@ const _guides = [
   _BrandGuide('Sony', 'α1 II, α9 III, α7 / α7R / α7S', [
     'Use MTP mode. The quickest way: plug the camera in, and when it pops up asking how to connect, choose MTP.',
     'To skip that pop-up every time, set it once in the menu: MENU → Setup → USB → USB Connection Mode → MTP.',
+    'Make sure PC Remote is off (MENU → Network → PC Remote Function). In PC Remote mode the camera connects but shares no photos.',
+    'Flo File imports JPEGs, so set File Format to JPEG or RAW+J, not RAW or HEIF only.',
     'Flo File then finds the camera on its own and offers to import.',
     'If the camera says "Check connected device", turn USB Power Supply off on the same menu page, and make sure the cable is a USB-C data cable.',
   ]),
@@ -67,43 +71,48 @@ class MobileCameraUsbGuidePage extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: MobileDesign.bg,
-      body: Column(
+      body: Stack(
+        fit: StackFit.expand,
         children: [
-          MobileSafeHeader(
-            height: 48,
-            background: MobileDesign.bg,
-            child: Row(
-              children: [
-                IconButton(
-                  onPressed: () => Navigator.of(context).maybePop(),
-                  icon: const Icon(
-                    PhosphorIconsRegular.caretLeft,
-                    color: MobileDesign.text,
-                    size: 22,
-                  ),
-                ),
-                Expanded(
-                  child: Text(
-                    'Camera setup guide',
-                    style: MobileDesign.textStyle(
-                      size: 16,
-                      weight: FontWeight.w700,
+          const Positioned.fill(child: FfBackdrop()),
+          Column(
+            children: [
+              MobileSafeHeader(
+                height: 48,
+                child: Row(
+                  children: [
+                    IconButton(
+                      onPressed: () => Navigator.of(context).maybePop(),
+                      icon: const Icon(
+                        PhosphorIconsRegular.caretLeft,
+                        color: MobileDesign.text,
+                        size: 22,
+                      ),
                     ),
-                  ),
+                    Expanded(
+                      child: Text(
+                        'Camera setup guide',
+                        style: MobileDesign.textStyle(
+                          size: 16,
+                          weight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: ListView(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                12,
-                20,
-                24 + MediaQuery.paddingOf(context).bottom,
               ),
-              children: const [MobileCameraUsbGuide()],
-            ),
+              Expanded(
+                child: ListView(
+                  padding: EdgeInsets.fromLTRB(
+                    20,
+                    12,
+                    20,
+                    24 + MediaQuery.paddingOf(context).bottom,
+                  ),
+                  children: const [MobileCameraUsbGuide()],
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -136,12 +145,9 @@ class _MobileCameraUsbGuideState extends State<MobileCameraUsbGuide> {
           ),
         ),
         const SizedBox(height: 8),
-        Container(
-          decoration: BoxDecoration(
-            color: MobileDesign.chip,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: MobileDesign.line2),
-          ),
+        MobileGlassCard(
+          radius: 16,
+          padding: EdgeInsets.zero,
           child: Column(
             children: [
               for (var i = 0; i < _guides.length; i++) ...[
@@ -154,7 +160,15 @@ class _MobileCameraUsbGuideState extends State<MobileCameraUsbGuide> {
           ),
         ),
         const SizedBox(height: 14),
-        for (final tip in _tips) _bullet(tip, MobileDesign.textSecondary),
+        MobileGlassCard(
+          radius: 16,
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
+          child: Column(
+            children: [
+              for (final tip in _tips) _bullet(tip, MobileDesign.textSecondary),
+            ],
+          ),
+        ),
         const SizedBox(height: 6),
         Text(
           'Menu names can differ by model and firmware.',
@@ -237,8 +251,10 @@ class _MobileCameraUsbGuideState extends State<MobileCameraUsbGuide> {
             alignment: Alignment.center,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: MobileDesign.accentSoft,
-              border: Border.all(color: MobileDesign.accentEdge),
+              color: MobileDesign.accent.withValues(alpha: 0.22),
+              border: Border.all(
+                color: MobileDesign.accentBright.withValues(alpha: 0.45),
+              ),
             ),
             child: Text(
               '$number',

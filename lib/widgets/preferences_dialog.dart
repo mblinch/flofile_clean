@@ -12,8 +12,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../screens/caption_v2/caption_v2_flag.dart';
 import '../services/training_print_service.dart';
 import '../services/admin_service.dart';
-import '../services/claude_verb_picker.dart';
-import '../services/ai_captioner.dart';
 import '../services/claude_connector_server.dart';
 import 'package:path_provider/path_provider.dart';
 import '../services/auth_service.dart';
@@ -27,6 +25,7 @@ import '../theme/ff_backdrop.dart';
 import '../services/preferences_service.dart';
 import '../services/bluetooth_remote/bluetooth_remote_host.dart';
 import '../theme/ff_tokens.dart';
+import '../utils/app_version.dart';
 import '../utils/native_file_picker.dart';
 import 'account_billing_panel.dart';
 import 'bug_report_dialog.dart';
@@ -99,6 +98,7 @@ enum _PrefsCategory {
   ftp,
   verbs,
   caption,
+  about,
 }
 
 class _PreferencesDialogState extends State<PreferencesDialog> {
@@ -109,16 +109,10 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
       TextEditingController();
   final TextEditingController _resolutionController = TextEditingController();
   final TextEditingController _mlbInningTzController = TextEditingController();
-  final TextEditingController _claudeKeyController = TextEditingController();
-  bool _claudeKeySaved = false;
-  AiProvider _aiProvider = AiProvider.flofile;
 
   /// Chosen contributors only (see TrainingPrintService).
   bool _trainingContributor = false;
   bool _trainingPrints = true;
-  final TextEditingController _aiModelController = TextEditingController();
-  final TextEditingController _aiKeyController = TextEditingController();
-  bool _aiKeySaved = false;
   bool _claudeConnector = false;
   bool _claudeConnectorSave = false;
   String? _supportDir;
@@ -158,6 +152,8 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
         return 'Verbs';
       case _PrefsCategory.caption:
         return 'Caption';
+      case _PrefsCategory.about:
+        return 'About';
     }
   }
 
@@ -183,6 +179,8 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
         return PhosphorIconsRegular.listBullets;
       case _PrefsCategory.caption:
         return PhosphorIconsRegular.textAa;
+      case _PrefsCategory.about:
+        return PhosphorIconsRegular.info;
     }
   }
 
@@ -209,6 +207,7 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
           _PrefsCategory.verbs,
           _PrefsCategory.caption,
         ],
+        const [_PrefsCategory.about],
       ];
 
   @override
@@ -237,9 +236,6 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
     _photoshopPathController.dispose();
     _resolutionController.dispose();
     _mlbInningTzController.dispose();
-    _claudeKeyController.dispose();
-    _aiModelController.dispose();
-    _aiKeyController.dispose();
     super.dispose();
   }
 
@@ -282,11 +278,6 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
     // to switch the regular-user preview back off.
     final isAdmin = AdminService.isActuallyAdminSync() ||
         await AdminService.isCurrentUserAdmin();
-    final claudeKeySaved =
-        isAdmin && await ClaudeVerbPicker.readApiKey() != null;
-    final ai = await AiCaptionerSettings.load();
-    final aiKeySaved =
-        isAdmin && await AiCaptionerSettings.readKey(ai.provider) != null;
     final claudeConnector = await _preferencesService.getClaudeConnector();
     final claudeConnectorSave =
         await _preferencesService.getClaudeConnectorSave();
@@ -301,10 +292,6 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
       _trainingPrints = trainingPrints;
       _isLoading = false;
       _isAdmin = isAdmin;
-      _claudeKeySaved = claudeKeySaved;
-      _aiProvider = ai.provider;
-      _aiModelController.text = ai.model;
-      _aiKeySaved = aiKeySaved;
       _claudeConnector = claudeConnector;
       _claudeConnectorSave = claudeConnectorSave;
       ClaudeConnectorServer.enabled.value = claudeConnector;
@@ -720,11 +707,90 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
         return _buildRemoteContent();
       case _PrefsCategory.advanced:
         return _buildAdvancedContent();
+      case _PrefsCategory.about:
+        return _buildAboutContent();
       case _PrefsCategory.ftp:
       case _PrefsCategory.verbs:
       case _PrefsCategory.caption:
         return const SizedBox.shrink();
     }
+  }
+
+  Widget _buildAboutContent() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        PreferencesPageHeader(
+          title: 'About',
+          description: 'The version of FloFile you are running.',
+          trailing: AppcastUpdateService.shouldUseDartChecker
+              ? _PrefButton(
+                  label: 'Check for updates…',
+                  onPressed: () => AppUpdateCoordinator.checkNow(context),
+                )
+              : null,
+        ),
+        const SizedBox(height: 26),
+        FutureBuilder<AppVersion>(
+          future: AppVersion.load(),
+          builder: (context, snap) {
+            final v = snap.data;
+            final valueStyle = TextStyle(
+              fontFamily: FfTokens.fontFamily,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: _t.text,
+            );
+            return _buildPrefSection(
+              label: 'FloFile',
+              child: _buildPrefCard(
+                rows: [
+                  _buildPrefRow(
+                    icon: PhosphorIconsRegular.tag,
+                    title: 'Version',
+                    description: 'Click to copy.',
+                    onTap: v == null
+                        ? null
+                        : () {
+                            final text =
+                                'FloFile ${v.label} (${AppVersion.platformLabel})';
+                            unawaited(
+                              Clipboard.setData(ClipboardData(text: text)),
+                            );
+                            ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                              SnackBar(content: Text('Copied “$text”')),
+                            );
+                          },
+                    trailing: SelectableText(
+                      v?.version ?? '…',
+                      style: valueStyle,
+                    ),
+                  ),
+                  _buildPrefRow(
+                    icon: PhosphorIconsRegular.hash,
+                    title: 'Build',
+                    description: 'Build number of this install.',
+                    trailing: SelectableText(
+                      v == null ? '…' : (v.build.isEmpty ? '—' : v.build),
+                      style: valueStyle,
+                    ),
+                  ),
+                  _buildPrefRow(
+                    icon: PhosphorIconsRegular.desktop,
+                    title: 'Platform',
+                    description: 'Where this copy is running.',
+                    trailing: Text(
+                      AppVersion.platformLabel,
+                      style: valueStyle,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ],
+    );
   }
 
   Widget _buildSoundsContent() {
@@ -1564,43 +1630,18 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
                   ),
                 ),
                 _buildPrefRow(
-                  icon: PhosphorIconsRegular.lightning,
-                  title: 'AI captioning (API key)',
-                  description: 'Captions photos inside FloFile, no Claude app '
-                      'needed: the AI caption button in the title bar '
-                      'sends each uncaptioned photo to the model. FloFile '
-                      'uses its own key on the server. The other providers '
-                      'are for testing a model with your own key. '
-                      '${!_aiProvider.needsKey ? '' : _aiKeySaved ? 'Key saved in the keychain.' : 'No key saved yet.'}',
-                  trailing: _buildAiCaptionerFields(),
-                ),
-                if (_claudeConnector || _aiKeySaved || !_aiProvider.needsKey)
-                  _buildPrefRow(
-                    icon: PhosphorIconsRegular.floppyDisk,
-                    title: 'Let AI save',
-                    description:
-                        'Claude (connector) and AI captioning may save '
-                        'captions into the photo files. Off: they only '
-                        'fill in the caption, and you save.',
-                    onTap: () => unawaited(
-                      _setClaudeConnectorSave(!_claudeConnectorSave),
-                    ),
-                    trailing: _PrefsToggle(
-                      value: _claudeConnectorSave,
-                      onChanged: (on) => unawaited(_setClaudeConnectorSave(on)),
-                    ),
+                  icon: PhosphorIconsRegular.floppyDisk,
+                  title: 'Let AI save',
+                  description: 'Claude (connector) and AI captioning may save '
+                      'captions into the photo files. Off: they only '
+                      'fill in the caption, and you save.',
+                  onTap: () => unawaited(
+                    _setClaudeConnectorSave(!_claudeConnectorSave),
                   ),
-                _buildPrefRow(
-                  icon: PhosphorIconsRegular.sparkle,
-                  title: 'Claude API key',
-                  description: _claudeKeySaved
-                      ? 'Saved in the keychain. Suggest mode → Ask Claude picks '
-                          'a verb and shows the tokens it cost. Paste a new key '
-                          'to replace it, or save empty to remove it.'
-                      : 'For the Ask Claude test in Suggest mode. Paste a key '
-                          'from console.anthropic.com and press Return. '
-                          'Kept in the keychain.',
-                  trailing: _buildClaudeKeyField(),
+                  trailing: _PrefsToggle(
+                    value: _claudeConnectorSave,
+                    onChanged: (on) => unawaited(_setClaudeConnectorSave(on)),
+                  ),
                 ),
                 _buildPrefRow(
                   icon: PhosphorIconsRegular.baseball,
@@ -2018,217 +2059,6 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
     );
   }
 
-  InputDecoration _aiFieldDecoration({String? hint, Widget? suffix}) =>
-      InputDecoration(
-        isDense: true,
-        filled: true,
-        fillColor: _t.sunken,
-        hintText: hint,
-        suffixIcon: suffix,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
-          borderSide: BorderSide.none,
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
-          borderSide: BorderSide.none,
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
-          borderSide: BorderSide(color: _t.accent),
-        ),
-      );
-
-  Widget _buildAiCaptionerFields() {
-    final style = TextStyle(
-      fontFamily: FfTokens.fontFamily,
-      fontSize: 13,
-      fontWeight: FontWeight.w500,
-      color: _t.text,
-    );
-    return SizedBox(
-      width: 280,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          DropdownButtonFormField<AiProvider>(
-            initialValue: _aiProvider,
-            isDense: true,
-            isExpanded: true,
-            style: style,
-            dropdownColor: _t.sunken,
-            decoration: _aiFieldDecoration(),
-            items: [
-              for (final p in AiProvider.values)
-                DropdownMenuItem(value: p, child: Text(p.label)),
-            ],
-            onChanged: (p) {
-              if (p != null) unawaited(_setAiProvider(p));
-            },
-          ),
-          if (_aiProvider.needsKey) ...[
-            const SizedBox(height: 6),
-            TextField(
-              controller: _aiModelController,
-              autocorrect: false,
-              enableSuggestions: false,
-              style: style,
-              decoration: _aiFieldDecoration(
-                hint: _aiProvider.defaultModel,
-                suffix: _aiProvider.models.isEmpty
-                    ? null
-                    : PopupMenuButton<String>(
-                        tooltip: 'Models',
-                        iconSize: 16,
-                        padding: EdgeInsets.zero,
-                        icon: Icon(Icons.expand_more_rounded, color: _t.accent),
-                        onSelected: (m) {
-                          _aiModelController.text = m;
-                          unawaited(_saveAiModel());
-                        },
-                        itemBuilder: (context) => [
-                          for (final m in _aiProvider.models)
-                            PopupMenuItem(value: m, child: Text(m)),
-                        ],
-                      ),
-              ),
-              onSubmitted: (_) => unawaited(_saveAiModel()),
-              onTapOutside: (_) => unawaited(_saveAiModel()),
-            ),
-            const SizedBox(height: 6),
-            TextField(
-              controller: _aiKeyController,
-              obscureText: true,
-              autocorrect: false,
-              enableSuggestions: false,
-              style: style,
-              decoration: _aiFieldDecoration(
-                hint: _aiKeySaved ? '•••••••• saved' : _aiProvider.keyHint,
-                suffix: IconButton(
-                  tooltip: 'Save key',
-                  iconSize: 16,
-                  visualDensity: VisualDensity.compact,
-                  icon: Icon(Icons.check_rounded, color: _t.accent),
-                  onPressed: () => unawaited(_saveAiKey()),
-                ),
-              ),
-              onSubmitted: (_) => unawaited(_saveAiKey()),
-              onTapOutside: (_) {
-                if (_aiKeyController.text.trim().isNotEmpty) {
-                  unawaited(_saveAiKey());
-                }
-              },
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Future<void> _setAiProvider(AiProvider provider) async {
-    await AiCaptionerSettings.saveProvider(provider);
-    final model = await AiCaptionerSettings.modelFor(provider);
-    final saved = await AiCaptionerSettings.readKey(provider) != null;
-    if (!mounted) return;
-    setState(() {
-      _aiProvider = provider;
-      _aiModelController.text = model;
-      _aiKeyController.clear();
-      _aiKeySaved = saved;
-    });
-  }
-
-  Future<void> _saveAiModel() async {
-    await AiCaptionerSettings.saveModel(_aiProvider, _aiModelController.text);
-    if (_aiModelController.text.trim().isEmpty && mounted) {
-      _aiModelController.text = _aiProvider.defaultModel;
-    }
-  }
-
-  /// Saves the pasted key; an empty field with a key saved removes it.
-  Future<void> _saveAiKey() async {
-    final text = _aiKeyController.text;
-    if (text.trim().isEmpty && !_aiKeySaved) return;
-    final provider = _aiProvider;
-    try {
-      await AiCaptionerSettings.saveKey(provider, text);
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
-          content: Text('Could not save the key: $e'),
-        ));
-      }
-      return;
-    }
-    _aiKeyController.clear();
-    final saved = await AiCaptionerSettings.readKey(provider) != null;
-    if (!mounted) return;
-    setState(() {
-      _aiKeySaved = saved;
-      // Claude's key is shared with the Ask Claude test.
-      if (provider == AiProvider.anthropic) _claudeKeySaved = saved;
-    });
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
-      content: Text(saved
-          ? '${provider.label} API key saved'
-          : '${provider.label} API key removed'),
-      duration: const Duration(seconds: 2),
-    ));
-  }
-
-  Widget _buildClaudeKeyField() {
-    return SizedBox(
-      width: 280,
-      child: TextField(
-        controller: _claudeKeyController,
-        obscureText: true,
-        autocorrect: false,
-        enableSuggestions: false,
-        style: TextStyle(
-          fontFamily: FfTokens.fontFamily,
-          fontSize: 13,
-          fontWeight: FontWeight.w500,
-          color: _t.text,
-        ),
-        decoration: InputDecoration(
-          isDense: true,
-          filled: true,
-          fillColor: _t.sunken,
-          hintText: _claudeKeySaved ? '•••••••• saved' : 'sk-ant-…',
-          suffixIcon: IconButton(
-            tooltip: 'Save key',
-            iconSize: 16,
-            visualDensity: VisualDensity.compact,
-            icon: Icon(Icons.check_rounded, color: _t.accent),
-            onPressed: () => unawaited(_saveClaudeKey()),
-          ),
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(8),
-            borderSide: BorderSide.none,
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(8),
-            borderSide: BorderSide.none,
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(8),
-            borderSide: BorderSide(color: _t.accent),
-          ),
-        ),
-        onSubmitted: (_) => _saveClaudeKey(),
-        // Clicking away also saves (Return was easy to miss).
-        onTapOutside: (_) {
-          if (_claudeKeyController.text.trim().isNotEmpty) {
-            unawaited(_saveClaudeKey());
-          }
-        },
-      ),
-    );
-  }
-
   Future<void> _setClaudeConnector(bool on) async {
     await _preferencesService.saveClaudeConnector(on);
     ClaudeConnectorServer.enabled.value = on;
@@ -2258,30 +2088,6 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
         '"flofile" entry under mcpServers, then restart Claude.',
       ),
       duration: Duration(seconds: 6),
-    ));
-  }
-
-  Future<void> _saveClaudeKey() async {
-    final text = _claudeKeyController.text;
-    debugPrint('Prefs: save Claude key tapped (${text.trim().length} chars)');
-    if (text.trim().isEmpty && !_claudeKeySaved) return;
-    try {
-      await ClaudeVerbPicker.saveApiKey(text);
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
-          content: Text('Could not save the key: $e'),
-        ));
-      }
-      return;
-    }
-    _claudeKeyController.clear();
-    final saved = await ClaudeVerbPicker.readApiKey() != null;
-    if (!mounted) return;
-    setState(() => _claudeKeySaved = saved);
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
-      content: Text(saved ? 'Claude API key saved' : 'Claude API key removed'),
-      duration: const Duration(seconds: 2),
     ));
   }
 
