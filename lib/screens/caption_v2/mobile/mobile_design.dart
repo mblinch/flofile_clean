@@ -63,16 +63,19 @@ abstract final class MobileDesign {
   static const captionBoxH = 72.0;
   static const tabH = 38.0;
   static const playerH = 50.0;
+
   /// Max roster tile height when stretching to fill (final mobile captioning).
   static const playerHMax = 64.0;
   static const otherH = 44.0;
   static const actionRowH = 36.0;
   static const searchH = 40.0;
+
   /// Dock / action-row control height (also used by the top caption header).
   static const dockH = 36.0;
   static const playerGap = 5.0;
   static const playerRadius = 9.0;
   static const dockRadius = 11.0;
+
   /// Portrait thumb width (was 160 in the HTML mock).
   static const verticalPhotoW = 128.0;
 

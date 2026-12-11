@@ -14,13 +14,17 @@
 // copy (sips), which keeps the training set small and training fast.
 //
 // Also writes labels.csv (what went where and why) and skipped.csv.
+//
+// Captions an AI wrote (AI captioning or the Claude connector) that the
+// photographer has not checked yet are left out, so a wrong verb from the
+// AI is never learned. Checked AI captions and the photographer's own are
+// used. --include-unchecked-ai keeps the unchecked ones too.
 
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
-import 'package:quick_cap/caption_style/sport_verb_categories.dart';
-import 'package:quick_cap/caption_style/verb_caption_wording.dart';
+import 'package:quick_cap/caption_style/verb_label_from_caption.dart';
 
 const _usage = '''
 Usage: dart run tool/export_verb_training_set.dart --sport <sport> --source <dir> --out <dir> [options]
@@ -34,6 +38,9 @@ Usage: dart run tool/export_verb_training_set.dart --sport <sport> --source <dir
   --folders <a,b,...>   only scan subfolders with these names (any depth up to 3,
                         case ignored), e.g. Edits,ToLeafs,Secondedit
   --flo-only            only photos whose caption was saved by FloFile in verb mode
+  --include-unchecked-ai
+                        also use AI-written captions the photographer has not
+                        checked yet (left out by default)
   --dry-run             report counts only; copy nothing
 ''';
 
@@ -45,12 +52,8 @@ Future<void> main(List<String> argv) async {
     return;
   }
 
-  final verbs = _verbPhrases(args.sport);
-  final sportVerbs = {
-    for (final list in SportVerbCategories.forSport(args.sport).values)
-      ...list.where((v) => v.trim().isNotEmpty),
-  };
-  if (verbs.isEmpty) {
+  final labeler = VerbCaptionLabeler(args.sport);
+  if (!labeler.hasVerbs) {
     stderr.writeln('No verbs known for sport "${args.sport}".');
     exitCode = 64;
     return;
@@ -84,41 +87,28 @@ Future<void> main(List<String> argv) async {
   final byVerb = <String, List<_Labelled>>{};
   final skipped = <List<String>>[];
   for (final r in records) {
+    if (!args.includeUncheckedAi && r.review == 'ai') {
+      skipped.add([r.path, 'AI caption not checked yet', r.caption]);
+      continue;
+    }
     if (args.floOnly && r.floMode != 'verb') {
       skipped.add([r.path, 'not a FloFile verb caption', r.caption]);
       continue;
     }
-    final body = _captionBody(r.caption);
-    if (body.isEmpty) {
-      skipped.add([r.path, 'no caption', r.caption]);
-      continue;
-    }
-    // Archive drives mix sports; the caption has to name this one.
-    final captionSport = _sportOf(r.caption.toLowerCase());
-    if (captionSport != _sportGroup(args.sport)) {
-      skipped.add([
-        r.path,
-        captionSport == null ? 'sport unclear' : 'another sport ($captionSport)',
-        r.caption,
-      ]);
-      continue;
-    }
-    final match = _matchVerb(body, verbs);
-    if (match == null) {
-      skipped.add([r.path, 'no verb phrase found', r.caption]);
-      continue;
-    }
-    var verb = match.verb;
-    if (match.phrase.startsWith('celebrat')) {
-      final resolved = _resolveCelebration(body, sportVerbs);
-      if (resolved == null) {
-        skipped.add([r.path, 'celebration of unclear kind', r.caption]);
-        continue;
+    final result = labeler.label(r.caption);
+    final label = result.label;
+    if (label == null) {
+      var reason = result.skip!.reason;
+      if (result.skip == VerbLabelSkip.sportUnclear) {
+        // Archive drives mix sports; say which one it named.
+        final named = VerbCaptionLabeler.sportOf(r.caption.toLowerCase());
+        if (named != null) reason = 'another sport ($named)';
       }
-      verb = resolved;
+      skipped.add([r.path, reason, r.caption]);
+      continue;
     }
-    byVerb.putIfAbsent(verb, () => []).add(
-          _Labelled(r, verb, match.phrase),
+    byVerb.putIfAbsent(label.verb, () => []).add(
+          _Labelled(r, label.verb, label.phrase),
         );
   }
 
@@ -182,136 +172,16 @@ Future<void> main(List<String> argv) async {
 }
 
 // ---------------------------------------------------------------------------
-// Verb phrases
-
-class _Phrase {
-  _Phrase(this.verb, this.text, this.pattern);
-  final String verb;
-  final String text;
-  final RegExp pattern;
-}
-
-/// Every default phrase (singular, plural, -ing) for each verb of [sport].
-List<_Phrase> _verbPhrases(String sport) {
-  final out = <_Phrase>[];
-  final seen = <String>{};
-  for (final list in SportVerbCategories.forSport(sport).values) {
-    for (final verb in list) {
-      if (verb.trim().isEmpty || !seen.add(verb)) continue;
-      final singular = VerbCaptionWording.defaultWording(verb, sport: sport);
-      final phrases = {
-        singular,
-        VerbCaptionWording.defaultPluralWording(verb, singular, sport: sport),
-        VerbCaptionWording.defaultIngWording(verb, singular, sport: sport),
-      };
-      for (final p in phrases) {
-        final text = p.trim().toLowerCase();
-        if (text.isEmpty) continue;
-        final escaped = RegExp.escape(text).replaceAll(r'\ ', r'\s+');
-        out.add(_Phrase(verb, text, RegExp('(?<![a-z])$escaped(?![a-z])')));
-      }
-    }
-  }
-  for (final (pattern, verb) in _aliases[sport] ?? const <(String, String)>[]) {
-    if (!seen.contains(verb)) continue;
-    out.add(_Phrase(verb, pattern, RegExp('(?<![a-z])$pattern(?![a-z])')));
-  }
-  return out;
-}
-
-/// Real-world phrasings that differ from FloFile's default wording.
-final Map<String, List<(String, String)>> _aliases = {
-  'hockey': [
-    (r'plays the puck', 'Handles the Puck'),
-    (r'makes an? (pad |glove |blocker |stick |kick )?save', 'Saves'),
-    (r'warms?[- ]?ups?', 'Warm Ups'),
-    (r'(home opener |pre-?game )?introductions', 'Player Introductions'),
-    (r'clears (his|her|the) (net|zone)', 'Clears'),
-  ],
-};
-
-/// Words that name each sport in a caption (teams, leagues, venues, timing).
-final Map<String, RegExp> _sportMarkers = {
-  'hockey': RegExp(
-    r'\b(period|nhl|ahl|pwhl|maple leafs|marlies|puck|goaltender|hockey)\b',
-  ),
-  'baseball': RegExp(
-    r'\b(inning|innings|mlb|blue jays|baseball|rogers centre)\b',
-  ),
-  'basketball': RegExp(
-    r'\b(nba|wnba|raptors|tempo|basketball|coca-cola coliseum)\b',
-  ),
-  'soccer': RegExp(
-    r'\b(mls|toronto fc|cf montreal|soccer|fifa|world cup|bmo field)\b',
-  ),
-};
-
-String _sportGroup(String sport) => sport == 'wnba' ? 'basketball' : sport;
-
-/// The one sport [caption] names, or null when it names none or several.
-String? _sportOf(String caption) {
-  String? found;
-  for (final entry in _sportMarkers.entries) {
-    if (!entry.value.hasMatch(caption)) continue;
-    if (found != null) return null;
-    found = entry.key;
-  }
-  return found;
-}
-
-/// Caption text between the dateline and the photo credit.
-String _captionBody(String caption) {
-  var text = caption.trim();
-  final colon = text.indexOf(': ');
-  if (colon >= 0 && colon < 80) text = text.substring(colon + 2);
-  final credit = text.toLowerCase().indexOf('(photo by');
-  if (credit >= 0) text = text.substring(0, credit);
-  return text.trim().toLowerCase();
-}
-
-/// Earliest phrase in [body]; at the same position the longest phrase wins
-/// ("looks on during the national anthem" over "looks on").
-({String verb, String phrase})? _matchVerb(String body, List<_Phrase> phrases) {
-  _Phrase? best;
-  var bestStart = 1 << 30;
-  var bestLen = 0;
-  for (final p in phrases) {
-    final m = p.pattern.firstMatch(body);
-    if (m == null) continue;
-    final len = m.end - m.start;
-    if (m.start < bestStart || (m.start == bestStart && len > bestLen)) {
-      best = p;
-      bestStart = m.start;
-      bestLen = len;
-    }
-  }
-  return best == null ? null : (verb: best.verb, phrase: best.text);
-}
-
-/// "celebrates" is the default wording of both Celebrates and Post Game Win,
-/// and hockey has only Celebrates a Goal. Decide from the rest of the caption.
-String? _resolveCelebration(String body, Set<String> sportVerbs) {
-  final postGame = RegExp(
-    r'\b(after the game|after the win|win(s|ning)? (over|against)|'
-    r'victory|defeat(ing|ed)?|following the game|end of the game|postgame|'
-    r'post-game)\b',
-  ).hasMatch(body);
-  final goal = RegExp(r'\b(goal|scor(es|ed|ing))\b').hasMatch(body);
-  if (postGame && sportVerbs.contains('Post Game Win')) return 'Post Game Win';
-  if (goal && sportVerbs.contains('Celebrates a Goal')) {
-    return 'Celebrates a Goal';
-  }
-  if (sportVerbs.contains('Celebrates')) return 'Celebrates';
-  return null;
-}
-
-// ---------------------------------------------------------------------------
 // Reading captions
 
 class _Record {
-  _Record(this.path, this.caption, this.floMode);
+  _Record(this.path, this.caption, this.floMode, [this.review = '']);
   final String path;
   final String caption;
+
+  /// XMP-flofile:CaptionReview: 'ai' (AI-written, not checked yet),
+  /// 'verified' (checked by the photographer) or '' (no AI involved).
+  final String review;
   final String? floMode;
 }
 
@@ -333,7 +203,7 @@ const _floConfig = r'''
     NAMESPACE => { 'flofile' => 'http://ns.flofilecaptions.com/flofile/1.0/' },
     WRITABLE => 'string',
     CaptionSaved => { }, CaptionHash => { }, CaptionMode => { },
-    CaptionLead => { }, CaptionPeriod => { },
+    CaptionLead => { }, CaptionPeriod => { }, CaptionReview => { },
 );
 1;
 ''';
@@ -377,7 +247,7 @@ Future<List<_Record>> _readCaptions(List<String> sources) async {
       '-j', '-r', '-fast2', '-charset', 'iptc=UTF8',
       '-ext', 'jpg', '-ext', 'jpeg',
       '-XMP-dc:Description', '-IPTC:Caption-Abstract',
-      '-XMP-flofile:CaptionMode',
+      '-XMP-flofile:CaptionMode', '-XMP-flofile:CaptionReview',
       ...sources,
     ],
     stdoutEncoding: utf8,
@@ -394,6 +264,7 @@ Future<List<_Record>> _readCaptions(List<String> sources) async {
         row['SourceFile'] as String,
         (row['Description'] ?? row['Caption-Abstract'] ?? '').toString(),
         row['CaptionMode']?.toString(),
+        row['CaptionReview']?.toString().trim() ?? '',
       ),
   ];
 }
@@ -493,6 +364,7 @@ class _Args {
     required this.maxPx,
     required this.folders,
     required this.floOnly,
+    required this.includeUncheckedAi,
     required this.dryRun,
   });
   final String sport;
@@ -503,6 +375,7 @@ class _Args {
   final int maxPx;
   final List<String> folders;
   final bool floOnly;
+  final bool includeUncheckedAi;
   final bool dryRun;
 }
 
@@ -511,7 +384,9 @@ _Args? _parseArgs(List<String> argv) {
   final flags = <String>{};
   for (var i = 0; i < argv.length; i++) {
     final a = argv[i];
-    if (a == '--flo-only' || a == '--dry-run') {
+    if (a == '--flo-only' ||
+        a == '--dry-run' ||
+        a == '--include-unchecked-ai') {
       flags.add(a);
     } else if (a.startsWith('--') && i + 1 < argv.length) {
       values[a] = argv[++i];
@@ -543,6 +418,7 @@ _Args? _parseArgs(List<String> argv) {
         if (f.trim().isNotEmpty) f.trim(),
     ],
     floOnly: flags.contains('--flo-only'),
+    includeUncheckedAi: flags.contains('--include-unchecked-ai'),
     dryRun: dryRun,
   );
 }

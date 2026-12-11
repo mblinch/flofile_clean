@@ -48,7 +48,8 @@ class FrameStatusDot extends StatelessWidget {
         );
       case FrameState.saved:
       case FrameState.sent:
-        return PhosphorIcon(PhosphorIconsRegular.floppyDisk,
+        return PhosphorIcon(
+          PhosphorIconsRegular.floppyDisk,
           size: size + 2,
           color: FrameStatusColors.saved,
         );
@@ -91,7 +92,8 @@ class FrameStatusBadges extends StatelessWidget {
       children: [
         if (saved)
           _circle(
-            child: PhosphorIcon(PhosphorIconsRegular.floppyDisk,
+            child: PhosphorIcon(
+              PhosphorIconsRegular.floppyDisk,
               size: iconSize,
               color: FrameStatusColors.saved,
             ),
@@ -99,7 +101,8 @@ class FrameStatusBadges extends StatelessWidget {
         if (saved && sent) const SizedBox(width: 3),
         if (sent)
           _circle(
-            child: PhosphorIcon(PhosphorIconsRegular.cloudArrowUp,
+            child: PhosphorIcon(
+              PhosphorIconsRegular.cloudArrowUp,
               size: iconSize,
               color: t.textSecondary,
             ),

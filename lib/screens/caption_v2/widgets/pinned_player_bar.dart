@@ -44,9 +44,8 @@ class _PinnedPlayerBarState extends State<PinnedPlayerBar> {
   Widget build(BuildContext context) {
     final tokens = widget.tokens;
     final pinned = widget.controller.pinnedPlayer;
-    final player = pinned != null && pinned.isHome == widget.isHome
-        ? pinned.player
-        : null;
+    final player =
+        pinned != null && pinned.isHome == widget.isHome ? pinned.player : null;
     final hasPlayer = player != null;
     final selected = hasPlayer &&
         widget.controller.isPlayerSelected(player, isHome: widget.isHome);

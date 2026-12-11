@@ -48,8 +48,7 @@ class AaTextSizeControl extends StatelessWidget {
   Widget build(BuildContext context) {
     final buttonSize = height - _pad * 2;
     // Compact hit targets — keep readable, cut unused side padding.
-    final buttonWidth =
-        segmentWidth ?? (buttonSize - 4).clamp(16.0, 20.0);
+    final buttonWidth = segmentWidth ?? (buttonSize - 4).clamp(16.0, 20.0);
     final dividerInset = (buttonSize * 0.22).clamp(2.0, 4.0);
     final smallA = height <= 24 ? 8.0 : 9.0;
     final bigA = height <= 24 ? 12.0 : 13.0;

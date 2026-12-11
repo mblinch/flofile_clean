@@ -201,7 +201,10 @@ class CaptionV2CaptionDomain {
   /// so Pre/Post should not append a second "before/after the game".
   static bool ownsGameTiming(String action) {
     final lower = action.toLowerCase();
-    if (lower.contains('before the game') || lower.contains('after the game')) {
+    if (lower.contains('before the game') ||
+        lower.contains('after the game') ||
+        lower.contains('before playing') ||
+        lower.contains('after playing')) {
       return true;
     }
     if (keepsAuthoredTheirTeam(action)) return true;
@@ -213,11 +216,11 @@ class CaptionV2CaptionDomain {
 
   /// Pre + opposing team (no named opposing player) folds timing into this
   /// connector so captions do not stack a second "before the game".
-  static const preGameOpponentJoiner = 'before the game against';
+  static const preGameOpponentJoiner = 'before playing against';
 
   /// Post + opposing team (no named opposing player) folds timing into this
   /// connector so captions do not stack a second "after the game".
-  static const postGameOpponentJoiner = 'after the game against';
+  static const postGameOpponentJoiner = 'after playing against';
 
   /// When every entry in [captions] is the same non-empty string and there are
   /// at least two photos, that string is folder-wide template boilerplate

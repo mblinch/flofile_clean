@@ -10,8 +10,10 @@ import 'package:dropdown_flutter/custom_dropdown.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../screens/caption_v2/caption_v2_flag.dart';
+import '../services/training_print_service.dart';
 import '../services/admin_service.dart';
 import '../services/claude_verb_picker.dart';
+import '../services/ai_captioner.dart';
 import '../services/claude_connector_server.dart';
 import 'package:path_provider/path_provider.dart';
 import '../services/auth_service.dart';
@@ -109,6 +111,14 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
   final TextEditingController _mlbInningTzController = TextEditingController();
   final TextEditingController _claudeKeyController = TextEditingController();
   bool _claudeKeySaved = false;
+  AiProvider _aiProvider = AiProvider.flofile;
+
+  /// Chosen contributors only (see TrainingPrintService).
+  bool _trainingContributor = false;
+  bool _trainingPrints = true;
+  final TextEditingController _aiModelController = TextEditingController();
+  final TextEditingController _aiKeyController = TextEditingController();
+  bool _aiKeySaved = false;
   bool _claudeConnector = false;
   bool _claudeConnectorSave = false;
   String? _supportDir;
@@ -228,6 +238,8 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
     _resolutionController.dispose();
     _mlbInningTzController.dispose();
     _claudeKeyController.dispose();
+    _aiModelController.dispose();
+    _aiKeyController.dispose();
     super.dispose();
   }
 
@@ -272,15 +284,27 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
         await AdminService.isCurrentUserAdmin();
     final claudeKeySaved =
         isAdmin && await ClaudeVerbPicker.readApiKey() != null;
+    final ai = await AiCaptionerSettings.load();
+    final aiKeySaved =
+        isAdmin && await AiCaptionerSettings.readKey(ai.provider) != null;
     final claudeConnector = await _preferencesService.getClaudeConnector();
     final claudeConnectorSave =
         await _preferencesService.getClaudeConnectorSave();
     final supportDir = (await getApplicationSupportDirectory()).path;
+    final trainingContributor =
+        await TrainingPrintService.instance.isContributor();
+    final trainingPrints = await TrainingPrintService.instance.sharingEnabled();
+    if (!mounted) return;
 
     setState(() {
+      _trainingContributor = trainingContributor;
+      _trainingPrints = trainingPrints;
       _isLoading = false;
       _isAdmin = isAdmin;
       _claudeKeySaved = claudeKeySaved;
+      _aiProvider = ai.provider;
+      _aiModelController.text = ai.model;
+      _aiKeySaved = aiKeySaved;
       _claudeConnector = claudeConnector;
       _claudeConnectorSave = claudeConnectorSave;
       ClaudeConnectorServer.enabled.value = claudeConnector;
@@ -296,6 +320,11 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
       final sport = _currentPreferences?['currentSport']?.toString();
       _sportForDefault = (sport == null || sport.isEmpty) ? '' : sport;
     });
+  }
+
+  Future<void> _setTrainingPrints(bool on) async {
+    setState(() => _trainingPrints = on);
+    await TrainingPrintService.instance.setSharingEnabled(on);
   }
 
   Future<void> _leaveOrPop() async {
@@ -1445,6 +1474,20 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
                       unawaited(_toggleUsageStats(shareUsageStats)),
                 ),
               ),
+              if (_trainingContributor)
+                _buildPrefRow(
+                  icon: PhosphorIconsRegular.graduationCap,
+                  title: 'Help train verb suggestions',
+                  description: 'When you send a photo, FloFile shares its '
+                      'verb and a list of numbers describing the picture. '
+                      'Never the photo, the caption or player names.',
+                  isOn: _trainingPrints,
+                  onTap: () => unawaited(_setTrainingPrints(!_trainingPrints)),
+                  trailing: _PrefsToggle(
+                    value: _trainingPrints,
+                    onChanged: (on) => unawaited(_setTrainingPrints(on)),
+                  ),
+                ),
               _buildPrefRow(
                 icon: PhosphorIconsRegular.eye,
                 title: 'Your usage data',
@@ -1488,8 +1531,7 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
                         'Hides admin-only options across the app so you see '
                         'what a regular account sees. Turn off here to get '
                         'them back.',
-                    onTap: () =>
-                        AdminService.setPreviewAsNonAdmin(!previewing),
+                    onTap: () => AdminService.setPreviewAsNonAdmin(!previewing),
                     trailing: _PrefsToggle(
                       value: previewing,
                       onChanged: AdminService.setPreviewAsNonAdmin,
@@ -1504,7 +1546,8 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
                       'pick players and the verb, on the user\'s own Claude '
                       'plan (no API key). Takes effect when Preferences '
                       'closes. Copy setup adds FloFile to Claude.',
-                  onTap: () => unawaited(_setClaudeConnector(!_claudeConnector)),
+                  onTap: () =>
+                      unawaited(_setClaudeConnector(!_claudeConnector)),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -1520,21 +1563,31 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
                     ],
                   ),
                 ),
-                if (_claudeConnector)
+                _buildPrefRow(
+                  icon: PhosphorIconsRegular.lightning,
+                  title: 'AI captioning (API key)',
+                  description: 'Captions photos inside FloFile, no Claude app '
+                      'needed: the AI caption button in the title bar '
+                      'sends each uncaptioned photo to the model. FloFile '
+                      'uses its own key on the server. The other providers '
+                      'are for testing a model with your own key. '
+                      '${!_aiProvider.needsKey ? '' : _aiKeySaved ? 'Key saved in the keychain.' : 'No key saved yet.'}',
+                  trailing: _buildAiCaptionerFields(),
+                ),
+                if (_claudeConnector || _aiKeySaved || !_aiProvider.needsKey)
                   _buildPrefRow(
                     icon: PhosphorIconsRegular.floppyDisk,
-                    title: 'Let Claude save',
+                    title: 'Let AI save',
                     description:
-                        'Claude may save captions into the photo files when '
-                        'you ask it to (for batch captioning). Off: Claude '
-                        'only fills in or lists captions, and you save.',
+                        'Claude (connector) and AI captioning may save '
+                        'captions into the photo files. Off: they only '
+                        'fill in the caption, and you save.',
                     onTap: () => unawaited(
                       _setClaudeConnectorSave(!_claudeConnectorSave),
                     ),
                     trailing: _PrefsToggle(
                       value: _claudeConnectorSave,
-                      onChanged: (on) =>
-                          unawaited(_setClaudeConnectorSave(on)),
+                      onChanged: (on) => unawaited(_setClaudeConnectorSave(on)),
                     ),
                   ),
                 _buildPrefRow(
@@ -1963,6 +2016,165 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
         },
       ),
     );
+  }
+
+  InputDecoration _aiFieldDecoration({String? hint, Widget? suffix}) =>
+      InputDecoration(
+        isDense: true,
+        filled: true,
+        fillColor: _t.sunken,
+        hintText: hint,
+        suffixIcon: suffix,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(8),
+          borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(8),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(8),
+          borderSide: BorderSide(color: _t.accent),
+        ),
+      );
+
+  Widget _buildAiCaptionerFields() {
+    final style = TextStyle(
+      fontFamily: FfTokens.fontFamily,
+      fontSize: 13,
+      fontWeight: FontWeight.w500,
+      color: _t.text,
+    );
+    return SizedBox(
+      width: 280,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          DropdownButtonFormField<AiProvider>(
+            initialValue: _aiProvider,
+            isDense: true,
+            isExpanded: true,
+            style: style,
+            dropdownColor: _t.sunken,
+            decoration: _aiFieldDecoration(),
+            items: [
+              for (final p in AiProvider.values)
+                DropdownMenuItem(value: p, child: Text(p.label)),
+            ],
+            onChanged: (p) {
+              if (p != null) unawaited(_setAiProvider(p));
+            },
+          ),
+          if (_aiProvider.needsKey) ...[
+            const SizedBox(height: 6),
+            TextField(
+              controller: _aiModelController,
+              autocorrect: false,
+              enableSuggestions: false,
+              style: style,
+              decoration: _aiFieldDecoration(
+                hint: _aiProvider.defaultModel,
+                suffix: _aiProvider.models.isEmpty
+                    ? null
+                    : PopupMenuButton<String>(
+                        tooltip: 'Models',
+                        iconSize: 16,
+                        padding: EdgeInsets.zero,
+                        icon: Icon(Icons.expand_more_rounded, color: _t.accent),
+                        onSelected: (m) {
+                          _aiModelController.text = m;
+                          unawaited(_saveAiModel());
+                        },
+                        itemBuilder: (context) => [
+                          for (final m in _aiProvider.models)
+                            PopupMenuItem(value: m, child: Text(m)),
+                        ],
+                      ),
+              ),
+              onSubmitted: (_) => unawaited(_saveAiModel()),
+              onTapOutside: (_) => unawaited(_saveAiModel()),
+            ),
+            const SizedBox(height: 6),
+            TextField(
+              controller: _aiKeyController,
+              obscureText: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              style: style,
+              decoration: _aiFieldDecoration(
+                hint: _aiKeySaved ? '•••••••• saved' : _aiProvider.keyHint,
+                suffix: IconButton(
+                  tooltip: 'Save key',
+                  iconSize: 16,
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(Icons.check_rounded, color: _t.accent),
+                  onPressed: () => unawaited(_saveAiKey()),
+                ),
+              ),
+              onSubmitted: (_) => unawaited(_saveAiKey()),
+              onTapOutside: (_) {
+                if (_aiKeyController.text.trim().isNotEmpty) {
+                  unawaited(_saveAiKey());
+                }
+              },
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Future<void> _setAiProvider(AiProvider provider) async {
+    await AiCaptionerSettings.saveProvider(provider);
+    final model = await AiCaptionerSettings.modelFor(provider);
+    final saved = await AiCaptionerSettings.readKey(provider) != null;
+    if (!mounted) return;
+    setState(() {
+      _aiProvider = provider;
+      _aiModelController.text = model;
+      _aiKeyController.clear();
+      _aiKeySaved = saved;
+    });
+  }
+
+  Future<void> _saveAiModel() async {
+    await AiCaptionerSettings.saveModel(_aiProvider, _aiModelController.text);
+    if (_aiModelController.text.trim().isEmpty && mounted) {
+      _aiModelController.text = _aiProvider.defaultModel;
+    }
+  }
+
+  /// Saves the pasted key; an empty field with a key saved removes it.
+  Future<void> _saveAiKey() async {
+    final text = _aiKeyController.text;
+    if (text.trim().isEmpty && !_aiKeySaved) return;
+    final provider = _aiProvider;
+    try {
+      await AiCaptionerSettings.saveKey(provider, text);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+          content: Text('Could not save the key: $e'),
+        ));
+      }
+      return;
+    }
+    _aiKeyController.clear();
+    final saved = await AiCaptionerSettings.readKey(provider) != null;
+    if (!mounted) return;
+    setState(() {
+      _aiKeySaved = saved;
+      // Claude's key is shared with the Ask Claude test.
+      if (provider == AiProvider.anthropic) _claudeKeySaved = saved;
+    });
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+      content: Text(saved
+          ? '${provider.label} API key saved'
+          : '${provider.label} API key removed'),
+      duration: const Duration(seconds: 2),
+    ));
   }
 
   Widget _buildClaudeKeyField() {

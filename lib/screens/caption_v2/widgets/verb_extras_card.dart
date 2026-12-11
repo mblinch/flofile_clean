@@ -133,75 +133,76 @@ class VerbExtrasCard extends StatelessWidget {
           child: BackdropFilter(
             filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
             child: Container(
-        padding: const EdgeInsets.fromLTRB(10, 9, 10, 10),
-        // Frosted glass: a see-through fill lit from the top, with a rim
-        // that is brighter along the top edge.
-        foregroundDecoration: BoxDecoration(
-          borderRadius: radius,
-          border: Border.all(
-            color: light ? const Color(0x2418212B) : const Color(0x38FFFFFF),
-          ),
-        ),
-        decoration: BoxDecoration(
-          borderRadius: radius,
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: light
-                ? const [Color(0xE6FFFFFF), Color(0xCCF3F6F9)]
-                : const [Color(0x8C2A3948), Color(0x99101821)],
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 3,
-                  height: 12,
-                  decoration: BoxDecoration(
-                    color: t.accent,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
+              padding: const EdgeInsets.fromLTRB(10, 9, 10, 10),
+              // Frosted glass: a see-through fill lit from the top, with a rim
+              // that is brighter along the top edge.
+              foregroundDecoration: BoxDecoration(
+                borderRadius: radius,
+                border: Border.all(
+                  color:
+                      light ? const Color(0x2418212B) : const Color(0x38FFFFFF),
                 ),
-                const SizedBox(width: 7),
-                Flexible(
-                  child: Text(
-                    label.toUpperCase(),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontFamily: FfTokens.fontFamily,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.9,
-                      color: t.text,
-                      height: 1,
-                    ),
-                  ),
+              ),
+              decoration: BoxDecoration(
+                borderRadius: radius,
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: light
+                      ? const [Color(0xE6FFFFFF), Color(0xCCF3F6F9)]
+                      : const [Color(0x8C2A3948), Color(0x99101821)],
                 ),
-                const SizedBox(width: 7),
-                Text(
-                  'DETAILS',
-                  style: TextStyle(
-                    fontFamily: FfTokens.fontFamily,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 0.9,
-                    color: t.textTertiary,
-                    height: 1,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 3,
+                        height: 12,
+                        decoration: BoxDecoration(
+                          color: t.accent,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                      const SizedBox(width: 7),
+                      Flexible(
+                        child: Text(
+                          label.toUpperCase(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: FfTokens.fontFamily,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.9,
+                            color: t.text,
+                            height: 1,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 7),
+                      Text(
+                        'DETAILS',
+                        style: TextStyle(
+                          fontFamily: FfTokens.fontFamily,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.9,
+                          color: t.textTertiary,
+                          height: 1,
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-              ],
-            ),
-            for (final row in rows) ...[
-              const SizedBox(height: 8),
-              row,
-            ],
-          ],
-        ),
+                  for (final row in rows) ...[
+                    const SizedBox(height: 8),
+                    row,
+                  ],
+                ],
+              ),
             ),
           ),
         ),
@@ -268,11 +269,10 @@ class _VerbExtrasAnchorState extends State<VerbExtrasAnchor> {
     );
     final area = overlay.size;
     final room = (area.width - _edge * 2).clamp(120.0, 4000.0);
-    final w = (widget.matchWidth
-            ? target.width.clamp(190.0, 4000.0)
-            : widget.width)
-        .clamp(120.0, room)
-        .toDouble();
+    final w =
+        (widget.matchWidth ? target.width.clamp(190.0, 4000.0) : widget.width)
+            .clamp(120.0, room)
+            .toDouble();
     final h = VerbExtrasCard.heightFor(
       widget.controller,
       narrow: widget.matchWidth,
@@ -486,9 +486,7 @@ class _ChoiceState extends State<_Choice> {
                       : t.text.withValues(alpha: 0.04)),
               borderRadius: BorderRadius.circular(7),
               border: Border.all(
-                color: selected
-                    ? t.accent.withValues(alpha: 0.85)
-                    : t.divider,
+                color: selected ? t.accent.withValues(alpha: 0.85) : t.divider,
                 width: selected ? 1.5 : 1,
               ),
             ),

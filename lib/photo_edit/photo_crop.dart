@@ -13,11 +13,12 @@ Rect rotatedAabb(Rect rect, double radians) {
   final sin = math.sin(radians);
   Offset map(Offset p) {
     final d = p - c;
-    return Offset(c.dx + d.dx * cos - d.dy * sin, c.dy + d.dx * sin + d.dy * cos);
+    return Offset(
+        c.dx + d.dx * cos - d.dy * sin, c.dy + d.dx * sin + d.dy * cos);
   }
 
-  final corners = [rect.topLeft, rect.topRight, rect.bottomLeft, rect.bottomRight]
-      .map(map);
+  final corners =
+      [rect.topLeft, rect.topRight, rect.bottomLeft, rect.bottomRight].map(map);
   var minX = double.infinity;
   var minY = double.infinity;
   var maxX = -double.infinity;
@@ -403,7 +404,8 @@ PhotoCrop safeCropForStraighten({
   final aabbH = w * s + h * c;
   var innerW = w * c - h * s;
   var innerH = h * c - w * s;
-  if (innerW < PhotoCrop.minSize * aabbW || innerH < PhotoCrop.minSize * aabbH) {
+  if (innerW < PhotoCrop.minSize * aabbW ||
+      innerH < PhotoCrop.minSize * aabbH) {
     innerW = aabbW * 0.72;
     innerH = aabbH * 0.72;
   }
@@ -451,10 +453,7 @@ class PhotoCrop {
   double get bottom => top + height;
 
   bool get isFull =>
-      left <= 0.0005 &&
-      top <= 0.0005 &&
-      width >= 0.999 &&
-      height >= 0.999;
+      left <= 0.0005 && top <= 0.0005 && width >= 0.999 && height >= 0.999;
 
   /// Largest centered crop whose normalized width/height is [normAspect].
   static PhotoCrop largest(double normAspect) {
@@ -493,6 +492,7 @@ enum CropHandle {
   topRight,
   bottomLeft,
   bottomRight,
+
   /// Outside the frame (esp. near corners): drag to straighten / rotate.
   rotate,
 }
@@ -578,8 +578,10 @@ PhotoCrop dragCrop({
     final yOnly = raw(0, dy);
     final xOk = ok(xOnly);
     final yOk = ok(yOnly);
-    if (xOk && !yOk) return finish(_freeFill(xOnly, (t) => raw(dx, dy * t), ok));
-    if (yOk && !xOk) return finish(_freeFill(yOnly, (t) => raw(dx * t, dy), ok));
+    if (xOk && !yOk)
+      return finish(_freeFill(xOnly, (t) => raw(dx, dy * t), ok));
+    if (yOk && !xOk)
+      return finish(_freeFill(yOnly, (t) => raw(dx * t, dy), ok));
   }
 
   // Opposite corner stays pinned; grow until the dragged side meets the photo.
@@ -905,9 +907,7 @@ PhotoCrop _aspectDrag(
   }
 
   final maxW = sx > 0 ? (1 - ax) : (sx < 0 ? ax : double.infinity);
-  final maxH = sy > 0
-      ? (1 - ay)
-      : (sy < 0 ? ay : mathMin(ay, 1 - ay) * 2);
+  final maxH = sy > 0 ? (1 - ay) : (sy < 0 ? ay : mathMin(ay, 1 - ay) * 2);
   w = w.clamp(min, maxW.isFinite ? maxW : 1);
   h = h.clamp(min, maxH.isFinite ? maxH : 1);
   if (w / h > normAspect) {
@@ -991,14 +991,19 @@ Map<CropHandle, Offset> cropRotateHandleCenters(Rect crop) {
 /// Corner resize first, then the permanent rotate handles (and a short
 /// diagonal band around them). Edge/move next. Everything else outside the
 /// box rotates, however far away.
-CropHandle? cropHandleAt(Offset local, Rect crop, {double slop = 26}) {
+CropHandle? cropHandleAt(
+  Offset local,
+  Rect crop, {
+  double slop = 26,
+  double cornerSlop = 16,
+}) {
   final tl = crop.topLeft;
   final tr = crop.topRight;
   final bl = crop.bottomLeft;
   final br = crop.bottomRight;
 
   // Corner resize — leave room so rotate handles can start sooner.
-  const cornerSlop = 16.0;
+  // Callers pass a larger [cornerSlop] for touch (fingertips, not cursors).
   // Soft band around the permanent handles (handles themselves are primary).
   const rotateMin = 16.0;
   const rotateMax = 48.0;
@@ -1044,7 +1049,8 @@ CropHandle? cropHandleAt(Offset local, Rect crop, {double slop = 26}) {
   if ((local.dx - crop.left).abs() <= slop && insideY) return CropHandle.left;
   if ((local.dx - crop.right).abs() <= slop && insideY) return CropHandle.right;
   if ((local.dy - crop.top).abs() <= slop && insideX) return CropHandle.top;
-  if ((local.dy - crop.bottom).abs() <= slop && insideX) return CropHandle.bottom;
+  if ((local.dy - crop.bottom).abs() <= slop && insideX)
+    return CropHandle.bottom;
   // Inside the frame, or on the dimmed picture outside it: pan the photo.
   // Rotate stays on the dedicated corner handles / diagonal bands above.
   return CropHandle.move;

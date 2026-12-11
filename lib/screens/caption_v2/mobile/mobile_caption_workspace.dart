@@ -73,6 +73,7 @@ class MobileCaptionWorkspace extends StatelessWidget {
     required this.onPasteLast,
     required this.onSaveNext,
     required this.onFtp,
+    this.voiceBar,
     this.captionHistory = const [],
     this.onCaptionHistorySelect,
     this.onEditRosters,
@@ -98,6 +99,7 @@ class MobileCaptionWorkspace extends StatelessWidget {
   final VoidCallback onPasteLast;
   final VoidCallback onSaveNext;
   final VoidCallback? onFtp;
+  final Widget? voiceBar;
   final List<CaptionHistoryEntry> captionHistory;
   final ValueChanged<CaptionHistoryEntry>? onCaptionHistorySelect;
   final VoidCallback? onEditRosters;
@@ -134,6 +136,7 @@ class MobileCaptionWorkspace extends StatelessWidget {
               onPasteLast: onPasteLast,
               onSaveNext: onSaveNext,
               onFtp: showFtp ? onFtp : null,
+              voiceBar: voiceBar,
               captionHistory: captionHistory,
               onCaptionHistorySelect: onCaptionHistorySelect,
               onEditRosters: onEditRosters,
@@ -173,6 +176,7 @@ class _MobileLayoutBody extends StatefulWidget {
     required this.onPasteLast,
     required this.onSaveNext,
     required this.onFtp,
+    this.voiceBar,
     required this.captionHistory,
     required this.onCaptionHistorySelect,
     required this.onEditRosters,
@@ -197,6 +201,7 @@ class _MobileLayoutBody extends StatefulWidget {
   final VoidCallback onPasteLast;
   final VoidCallback onSaveNext;
   final VoidCallback? onFtp;
+  final Widget? voiceBar;
   final List<CaptionHistoryEntry> captionHistory;
   final ValueChanged<CaptionHistoryEntry>? onCaptionHistorySelect;
   final VoidCallback? onEditRosters;
@@ -302,6 +307,12 @@ class _MobileLayoutBodyState extends State<_MobileLayoutBody> {
             onNeedsMoreRoom: _requestMoreRoom,
           ),
         ),
+        // Voice bar (when the phone can listen), just above the dock.
+        if (widget.voiceBar != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(6, 4, 6, 0),
+            child: widget.voiceBar!,
+          ),
         // Same dock as the desktop Info layout, sitting just above the home
         // bar rather than a full safe-area inset away from it.
         Padding(
@@ -2092,10 +2103,9 @@ class _TypingCaptionState extends State<_TypingCaption>
     final path = widget.controller.currentPath;
     if (_last != null && text != _last) {
       // A caption already in the photo just appears; only picks type in.
-      final range =
-          path == _lastPath && !widget.controller.showsFileCaption
-              ? captionTypedRange(_last!, text)
-              : null;
+      final range = path == _lastPath && !widget.controller.showsFileCaption
+          ? captionTypedRange(_last!, text)
+          : null;
       _range = range;
       if (range != null) {
         final ms = ((range.end - range.start) * 26).clamp(180, 1000);

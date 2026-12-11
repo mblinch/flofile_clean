@@ -160,8 +160,8 @@ class _CaptionV2IptcDialogState extends State<CaptionV2IptcDialog> {
       }
     }
 
-    final panelWire = selected?.wireStyle ??
-        _panelWireForCaption(captionTemplate.wireStyle);
+    final panelWire =
+        selected?.wireStyle ?? _panelWireForCaption(captionTemplate.wireStyle);
     setState(() {
       _mode = mode;
       _visibleTemplates = catalog;
@@ -365,8 +365,7 @@ class _CaptionV2IptcDialogState extends State<CaptionV2IptcDialog> {
     setState(() {
       _visibleTemplates = catalog;
       if (wasSelected) {
-        _selectedTemplateId =
-            catalog.isNotEmpty ? catalog.first.id : '';
+        _selectedTemplateId = catalog.isNotEmpty ? catalog.first.id : '';
       }
     });
     await _prefs.setSelectedIptcTemplateId(_selectedTemplateId);
@@ -608,8 +607,7 @@ class _CaptionV2IptcDialogState extends State<CaptionV2IptcDialog> {
       final files = await _imageFilesInFolder(folder);
       if (files.isEmpty || !mounted) return;
       final sample = files.take(8).toList();
-      final batch =
-          await IptcTemplateImportService.readMetadataBatch(sample);
+      final batch = await IptcTemplateImportService.readMetadataBatch(sample);
       final mergedRaw = <String, String>{};
       for (final meta in batch.values) {
         final panel = IptcTemplateImportService.panelValuesFromExiftool(meta);
@@ -620,7 +618,8 @@ class _CaptionV2IptcDialogState extends State<CaptionV2IptcDialog> {
       }
       // Fields present on the photos. Caption is omitted from the pad — it is
       // never written on load and stays on each photo until the session.
-      final fromFiles = IptcTemplateApplyService.panelValuesFromImportedTemplate(
+      final fromFiles =
+          IptcTemplateApplyService.panelValuesFromImportedTemplate(
         mergedRaw,
         _wire,
       );
@@ -889,8 +888,7 @@ class _CaptionV2IptcDialogState extends State<CaptionV2IptcDialog> {
                   clearEnabled: !_loadingExternal,
                   loadingTemplate: _loadingExternal,
                   applyMode: _mode,
-                  onApplyModeChanged: (mode) =>
-                      unawaited(_onModeChanged(mode)),
+                  onApplyModeChanged: (mode) => unawaited(_onModeChanged(mode)),
                   captionTemplate: _captionTemplate,
                   captionStyleLabel: _captionStyleLabel,
                   wireLabels: Map<WireStyle, String>.from(_wireLabels),
@@ -904,7 +902,26 @@ class _CaptionV2IptcDialogState extends State<CaptionV2IptcDialog> {
       ),
     );
   }
+}
 
+/// Asks for a new saved IPTC template's name ("Getty - Leafs home").
+/// Returns the name typed after the wire prefix, or null when cancelled.
+Future<String?> showSaveIptcTemplateNameDialog(
+  BuildContext context, {
+  required String wireName,
+  required Set<String> takenNames,
+}) async {
+  final result = await showDialog<({String name, bool asNew})>(
+    context: context,
+    builder: (dialogContext) => _SaveIptcTemplateNameDialog(
+      title: 'Save $wireName IPTC template',
+      prefix: '$wireName - ',
+      initialSuffix: '',
+      canUpdate: false,
+      takenNames: takenNames,
+    ),
+  );
+  return result?.name;
 }
 
 /// Owns the name field controller so it isn’t disposed while the route is
@@ -923,8 +940,10 @@ class _SaveIptcTemplateNameDialog extends StatefulWidget {
   final String prefix;
   final String initialSuffix;
   final bool canUpdate;
+
   /// Lowercased full names already in use for this wire.
   final Set<String> takenNames;
+
   /// When updating, this name may be kept (Save only — not Save as new).
   final String? allowedUpdateName;
 
@@ -1063,17 +1082,18 @@ class _SaveIptcTemplateNameDialogState
                     ),
                   ),
                   const Spacer(),
-                  TextButton(
-                    onPressed: () => _pop(asNew: true),
-                    child: Text(
-                      'Save as new',
-                      style: TextStyle(
-                        fontFamily: FfTokens.fontFamily,
-                        color: FfTokens.sessionT2,
-                        fontWeight: FontWeight.w600,
+                  if (widget.canUpdate)
+                    TextButton(
+                      onPressed: () => _pop(asNew: true),
+                      child: Text(
+                        'Save as new',
+                        style: TextStyle(
+                          fontFamily: FfTokens.fontFamily,
+                          color: FfTokens.sessionT2,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
-                  ),
                   const SizedBox(width: 8),
                   FilledButton(
                     onPressed: () => _pop(asNew: false),

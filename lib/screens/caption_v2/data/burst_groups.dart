@@ -19,9 +19,8 @@ List<List<String>> groupFramesIntoBursts(
     final next = orderedPaths[i];
     final tPrev = captureByPath[prev];
     final tNext = captureByPath[next];
-    final split = tPrev == null ||
-        tNext == null ||
-        tNext.difference(tPrev) > maxGap;
+    final split =
+        tPrev == null || tNext == null || tNext.difference(tPrev) > maxGap;
     if (split) {
       groups.add(current);
       current = <String>[next];

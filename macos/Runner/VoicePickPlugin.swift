@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreAudio
 import FlutterMacOS
 import Speech
 
@@ -97,7 +98,7 @@ class VoicePickPlugin: NSObject, FlutterPlugin {
       result(nil)
     case "inputName":
       // The Mac's current microphone (what the bar listens on).
-      result(AVCaptureDevice.default(for: .audio)?.localizedName)
+      result(Self.defaultInputName())
     case "openSoundSettings":
       if let url = URL(string: "x-apple.systempreferences:com.apple.Sound-Settings.extension?input") {
         NSWorkspace.shared.open(url)
@@ -208,6 +209,29 @@ class VoicePickPlugin: NSObject, FlutterPlugin {
       return
     }
     result(["onDevice": recognizer.supportsOnDeviceRecognition])
+  }
+
+  /// Name of the Mac's default input, read from Core Audio's device list.
+  /// This only reads a label: it never opens a microphone, so it can't
+  /// bring up a permission prompt (the capture-device API can).
+  private static func defaultInputName() -> String? {
+    var device = AudioDeviceID(0)
+    var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+    var address = AudioObjectPropertyAddress(
+      mSelector: kAudioHardwarePropertyDefaultInputDevice,
+      mScope: kAudioObjectPropertyScopeGlobal,
+      mElement: kAudioObjectPropertyElementMain)
+    guard AudioObjectGetPropertyData(
+      AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device) == noErr,
+      device != 0
+    else { return nil }
+    var name: Unmanaged<CFString>?
+    size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+    address.mSelector = kAudioObjectPropertyName
+    guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &name) == noErr,
+      let name
+    else { return nil }
+    return name.takeRetainedValue() as String
   }
 
   /// Taps the current input in its current format and starts the engine.

@@ -70,6 +70,10 @@
 		<string>_dartVmService._tcp</string>
 		<string>_dartobservatory._tcp</string>
 	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Flo File listens so you can say a player, number or action to select it. Your voice is processed only on this device and is never sent anywhere.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Flo File turns what you say into player, number and action picks for the caption. Recognition runs only on this device; no audio or voice data is ever sent.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Flo File needs camera access to import photos from a Canon, Nikon or Sony camera you connect to your iPhone with a USB cable. It does not take photos.</string>
 	<key>NSLocalNetworkUsageDescription</key>

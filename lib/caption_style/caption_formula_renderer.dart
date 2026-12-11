@@ -1414,7 +1414,7 @@ class CaptionFormulaRenderer {
         r'(?:(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|'
         r'tenth|eleventh|twelfth|[\w-]+)\s+)?'
         r'(?:inning|innings|period|periods|quarter|quarters|half|overtime|'
-        r'extra time|game|national anthem prior to play))\b',
+        r'shootout|extra time|game|national anthem prior to play))\b',
         caseSensitive: false,
       ),
       (m) => m.group(0)!.toUpperCase(),
@@ -1429,7 +1429,7 @@ class CaptionFormulaRenderer {
         r'(?:(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|'
         r'tenth|eleventh|twelfth|[\w-]+)\s+)?'
         r'(?:inning|innings|period|periods|quarter|quarters|half|overtime|'
-        r'extra time|game|national anthem prior to play))\b',
+        r'shootout|extra time|game|national anthem prior to play))\b',
         caseSensitive: false,
       ),
       (_) => '',

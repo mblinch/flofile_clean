@@ -26,6 +26,29 @@ const Duration _kRecheckEvery = Duration(minutes: 30);
 /// "Remind me later" buys this much quiet. The title-bar pill stays.
 const Duration _kSnoozeFor = Duration(hours: 2);
 
+/// What Sparkle is doing with the update right now (macOS). Sent by the
+/// native driver so the app can draw the steps itself.
+class UpdateInstallState {
+  const UpdateInstallState({
+    required this.phase,
+    this.progress,
+    this.version,
+    this.message,
+    this.received,
+    this.total,
+  });
+
+  /// checking · downloading · extracting · ready · installing · upToDate · error
+  final String phase;
+
+  /// 0–1, or null when the step has no measurable progress.
+  final double? progress;
+  final String? version;
+  final String? message;
+  final int? received;
+  final int? total;
+}
+
 /// Finds new builds and makes sure nobody can miss them:
 ///  • an update dialog at launch (every launch) and again whenever a snooze
 ///    runs out,
@@ -61,6 +84,11 @@ class AppUpdateCoordinator {
   static final ValueNotifier<String?> currentVersion =
       ValueNotifier<String?>(null);
 
+  /// Non-null while an install is under way (drives [UpdateInstallDialog]).
+  static final ValueNotifier<UpdateInstallState?> installState =
+      ValueNotifier<UpdateInstallState?>(null);
+  static bool _installDialogOpen = false;
+
   static GlobalKey<NavigatorState>? _navigatorKey;
   static bool _started = false;
   // Held so they live for the process.
@@ -90,6 +118,9 @@ class AppUpdateCoordinator {
     if (_started || !supported) return;
     _started = true;
     _navigatorKey = navigatorKey;
+    if (!kIsWeb && Platform.isMacOS) {
+      _native.setMethodCallHandler(_onNative);
+    }
     await _loadCurrentVersion();
 
     final cached = await _readCache();
@@ -161,9 +192,14 @@ class AppUpdateCoordinator {
     );
   }
 
-  /// Start the install. macOS → Sparkle's window; Windows → download page.
+  /// Start the install. macOS → Sparkle, drawn in-app by
+  /// [UpdateInstallDialog]; Windows → download page.
   static Future<void> installNow() async {
     final release = available.value;
+    if (_kFakeUpdate && !kIsWeb && Platform.isMacOS) {
+      unawaited(_fakeInstall(release));
+      return;
+    }
     if (!kIsWeb && Platform.isMacOS && !_kFakeUpdate) {
       try {
         await _native.invokeMethod<void>('showUpdater');
@@ -173,6 +209,125 @@ class AppUpdateCoordinator {
       }
     }
     if (release != null) await openExternalUrl(release.downloadUrl);
+  }
+
+  static Future<dynamic> _onNative(MethodCall call) async {
+    if (call.method != 'installState') return null;
+    final m = (call.arguments as Map?)?.cast<String, Object?>() ?? const {};
+    final phase = m['phase'] as String? ?? 'dismissed';
+    if (phase == 'dismissed') {
+      installState.value = null;
+      return null;
+    }
+    _setInstallState(
+      UpdateInstallState(
+        phase: phase,
+        progress: (m['progress'] as num?)?.toDouble(),
+        version: m['version'] as String?,
+        message: m['message'] as String?,
+        received: (m['received'] as num?)?.toInt(),
+        total: (m['total'] as num?)?.toInt(),
+      ),
+    );
+    return null;
+  }
+
+  static void _setInstallState(UpdateInstallState state) {
+    installState.value = state;
+    unawaited(_showInstallDialog());
+  }
+
+  static Future<void> _showInstallDialog() async {
+    if (_installDialogOpen) return;
+    final ctx = _navigatorKey?.currentContext;
+    if (ctx == null || !ctx.mounted) return;
+    _installDialogOpen = true;
+    await showGeneralDialog<void>(
+      context: ctx,
+      barrierDismissible: false,
+      barrierColor: Colors.black.withValues(alpha: 0.6),
+      transitionDuration: const Duration(milliseconds: 260),
+      pageBuilder: (ctx, _, __) => const UpdateInstallDialog(),
+      transitionBuilder: (ctx, anim, _, child) {
+        final curved =
+            CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
+        return FadeTransition(
+          opacity: anim,
+          child: ScaleTransition(
+            scale: Tween(begin: 0.96, end: 1.0).animate(curved),
+            child: child,
+          ),
+        );
+      },
+    );
+    _installDialogOpen = false;
+  }
+
+  /// "Install and Relaunch": quit, swap the app, reopen.
+  static void installRelaunch() {
+    if (_kFakeUpdate) {
+      final v = installState.value?.version;
+      installState.value = UpdateInstallState(phase: 'installing', version: v);
+      Future<void>.delayed(
+        const Duration(seconds: 2),
+        () => installState.value = null,
+      );
+      return;
+    }
+    _sendInstall('installRelaunch');
+  }
+
+  /// Keep working; Sparkle installs the downloaded build when the app quits.
+  static void installLater() => _sendInstall('installLater');
+
+  /// Stop a check or download in progress.
+  static void installCancel() => _sendInstall('installCancel');
+
+  /// Close an "up to date" / error message.
+  static void installAcknowledge() => _sendInstall('installAcknowledge');
+
+  static void _sendInstall(String method) {
+    if (_kFakeUpdate) {
+      installState.value = null;
+      return;
+    }
+    // Sparkle answers with "dismissed" where that ends the install; clear
+    // here too so the dialog can never get stuck if it doesn't.
+    if (method != 'installRelaunch') installState.value = null;
+    _native.invokeMethod<void>(method).catchError((Object e) {
+      debugPrint('[Update] $method failed: $e');
+      installState.value = null;
+    });
+  }
+
+  /// FLO_FAKE_UPDATE: walk through the install steps without Sparkle.
+  static Future<void> _fakeInstall(AppcastRelease? release) async {
+    final v = release?.shortVersion;
+    const total = 48 * 1024 * 1024;
+    bool alive() => installState.value != null;
+    _setInstallState(UpdateInstallState(phase: 'checking', version: v));
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    for (var i = 0; i <= 40 && alive(); i++) {
+      _setInstallState(
+        UpdateInstallState(
+          phase: 'downloading',
+          version: v,
+          progress: i / 40,
+          received: total * i ~/ 40,
+          total: total,
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 70));
+    }
+    for (var i = 0; i <= 10 && alive(); i++) {
+      _setInstallState(
+        UpdateInstallState(phase: 'extracting', version: v, progress: i / 10),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+    }
+    if (alive()) {
+      _setInstallState(UpdateInstallState(phase: 'ready', version: v));
+    }
   }
 
   static Future<void> _loadCurrentVersion() async {
@@ -536,10 +691,19 @@ String? _releasedCopy(AppcastRelease release) {
 }
 
 class _AccentButton extends StatefulWidget {
-  const _AccentButton({required this.label, required this.onPressed});
+  const _AccentButton({
+    required this.label,
+    required this.onPressed,
+    this.icon = PhosphorIconsBold.arrowCircleUp,
+    this.secondary = false,
+  });
 
   final String label;
   final VoidCallback onPressed;
+  final IconData? icon;
+
+  /// Quiet outlined look for the non-primary choice.
+  final bool secondary;
 
   @override
   State<_AccentButton> createState() => _AccentButtonState();
@@ -562,27 +726,292 @@ class _AccentButtonState extends State<_AccentButton> {
           width: double.infinity,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: _hover ? FfTokens.accentHover : FfTokens.nocturneAc,
+            color: widget.secondary
+                ? (_hover ? FfTokens.nocturneHv : FfTokens.nocturneSf)
+                : (_hover ? FfTokens.accentHover : FfTokens.nocturneAc),
             borderRadius: BorderRadius.circular(10),
+            border: widget.secondary
+                ? Border.all(color: FfTokens.nocturneLn2)
+                : null,
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const PhosphorIcon(
-                PhosphorIconsBold.arrowCircleUp,
-                size: 17,
-                color: Colors.white,
-              ),
-              const SizedBox(width: 8),
+              if (widget.icon != null) ...[
+                PhosphorIcon(
+                  widget.icon!,
+                  size: 17,
+                  color: widget.secondary ? FfTokens.nocturneTx : Colors.white,
+                ),
+                const SizedBox(width: 8),
+              ],
               Text(
                 widget.label,
-                style: const TextStyle(
-                  color: Colors.white,
+                style: TextStyle(
+                  color: widget.secondary ? FfTokens.nocturneTx : Colors.white,
                   fontSize: 14,
                   fontWeight: FontWeight.w600,
                 ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Install progress (replaces Sparkle's own "Updating FloFile" window)
+// ---------------------------------------------------------------------------
+
+/// Download → unpack → "Install and Relaunch", in the same card style as
+/// [UpdateTakeoverDialog]. Follows [AppUpdateCoordinator.installState] and
+/// closes itself when that goes back to null.
+class UpdateInstallDialog extends StatefulWidget {
+  const UpdateInstallDialog({super.key});
+
+  @override
+  State<UpdateInstallDialog> createState() => _UpdateInstallDialogState();
+}
+
+class _UpdateInstallDialogState extends State<UpdateInstallDialog> {
+  /// Last real state, kept so the card doesn't blank while it fades out.
+  UpdateInstallState? _last = AppUpdateCoordinator.installState.value;
+  bool _closing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    AppUpdateCoordinator.installState.addListener(_onState);
+    if (_last == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _close());
+    }
+  }
+
+  @override
+  void dispose() {
+    AppUpdateCoordinator.installState.removeListener(_onState);
+    super.dispose();
+  }
+
+  void _onState() {
+    final state = AppUpdateCoordinator.installState.value;
+    if (state == null) {
+      _close();
+    } else if (mounted) {
+      setState(() => _last = state);
+    }
+  }
+
+  void _close() {
+    if (_closing || !mounted) return;
+    _closing = true;
+    final route = ModalRoute.of(context);
+    if (route == null) return;
+    if (route.isCurrent) {
+      Navigator.of(context).pop();
+    } else {
+      Navigator.of(context).removeRoute(route);
+    }
+  }
+
+  static String _mb(int bytes) =>
+      '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+
+  @override
+  Widget build(BuildContext context) {
+    final state = _last ?? const UpdateInstallState(phase: 'checking');
+    final name = state.version == null || state.version!.isEmpty
+        ? 'FloFile'
+        : 'FloFile ${state.version}';
+
+    late final String title;
+    late final String detail;
+    var showBar = true;
+    var icon = PhosphorIconsFill.rocketLaunch;
+    switch (state.phase) {
+      case 'checking':
+        title = 'Checking for updates…';
+        detail = 'Talking to the update server.';
+      case 'downloading':
+        title = 'Downloading $name';
+        final got = state.received, total = state.total;
+        detail = (got != null && total != null && total > 0)
+            ? '${_mb(got)} of ${_mb(total)}'
+            : 'Starting download…';
+      case 'extracting':
+        title = 'Getting $name ready';
+        detail = 'Unpacking and checking the download.';
+      case 'ready':
+        title = 'Ready to install';
+        detail = '$name is downloaded. FloFile will close and reopen on '
+            'the new version. Your sessions, captions and FTP settings '
+            'stay put.';
+      case 'installing':
+        title = 'Installing $name…';
+        detail = 'FloFile will reopen in a moment.';
+      case 'upToDate':
+        title = 'You’re up to date';
+        detail = 'This is the newest build of FloFile.';
+        showBar = false;
+        icon = PhosphorIconsFill.checkCircle;
+      default:
+        title = 'Update didn’t go through';
+        detail = state.message ?? 'Something went wrong. Please try again.';
+        showBar = false;
+        icon = PhosphorIconsFill.warningCircle;
+    }
+
+    final ready = state.phase == 'ready';
+    final message = state.phase == 'upToDate' || state.phase == 'error';
+    final cancellable =
+        state.phase == 'checking' || state.phase == 'downloading';
+    // Ready shows a full bar; steps without a number show a moving one.
+    final double? barValue = ready ? 1.0 : state.progress;
+
+    return CallbackShortcuts(
+      bindings: {
+        if (ready)
+          const SingleActivator(LogicalKeyboardKey.enter):
+              AppUpdateCoordinator.installRelaunch,
+        if (message)
+          const SingleActivator(LogicalKeyboardKey.enter):
+              AppUpdateCoordinator.installAcknowledge,
+      },
+      child: Focus(
+        autofocus: true,
+        child: Center(
+          child: Material(
+            color: Colors.transparent,
+            child: Container(
+              width: 440,
+              decoration: BoxDecoration(
+                color: FfTokens.nocturneEl,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: FfTokens.nocturneLn2),
+                boxShadow: [
+                  BoxShadow(
+                    color: FfTokens.sessionMenuShadow,
+                    blurRadius: 40,
+                    offset: const Offset(0, 16),
+                  ),
+                ],
+              ),
+              padding: const EdgeInsets.fromLTRB(28, 28, 28, 22),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: FfTokens.nocturneAccentSoft,
+                          borderRadius: BorderRadius.circular(12),
+                          border:
+                              Border.all(color: FfTokens.nocturneAccentEdge),
+                        ),
+                        alignment: Alignment.center,
+                        child: PhosphorIcon(
+                          icon,
+                          size: 22,
+                          color: FfTokens.bylinePreview,
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              title,
+                              style: TextStyle(
+                                color: FfTokens.nocturneTx,
+                                fontSize: 18,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.2,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              detail,
+                              style: TextStyle(
+                                color: FfTokens.nocturneT2,
+                                fontSize: 12.5,
+                                height: 1.45,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (showBar) ...[
+                    const SizedBox(height: 20),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(3),
+                      child: LinearProgressIndicator(
+                        value: barValue,
+                        minHeight: 6,
+                        backgroundColor: FfTokens.nocturneSf,
+                        valueColor:
+                            AlwaysStoppedAnimation<Color>(FfTokens.nocturneAc),
+                      ),
+                    ),
+                  ],
+                  if (ready) ...[
+                    const SizedBox(height: 22),
+                    _AccentButton(
+                      label: 'Install and Relaunch',
+                      icon: PhosphorIconsBold.arrowsClockwise,
+                      onPressed: AppUpdateCoordinator.installRelaunch,
+                    ),
+                    const SizedBox(height: 6),
+                    Center(
+                      child: TextButton(
+                        onPressed: AppUpdateCoordinator.installLater,
+                        style: TextButton.styleFrom(
+                          foregroundColor: FfTokens.nocturneT2,
+                        ),
+                        child: const Text(
+                          'Install when I quit',
+                          style: TextStyle(fontSize: 12.5),
+                        ),
+                      ),
+                    ),
+                  ] else if (message) ...[
+                    const SizedBox(height: 22),
+                    _AccentButton(
+                      label: 'OK',
+                      icon: null,
+                      secondary: true,
+                      onPressed: AppUpdateCoordinator.installAcknowledge,
+                    ),
+                  ] else if (cancellable) ...[
+                    const SizedBox(height: 10),
+                    Center(
+                      child: TextButton(
+                        onPressed: AppUpdateCoordinator.installCancel,
+                        style: TextButton.styleFrom(
+                          foregroundColor: FfTokens.nocturneT2,
+                        ),
+                        child: const Text(
+                          'Cancel',
+                          style: TextStyle(fontSize: 12.5),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
           ),
         ),
       ),

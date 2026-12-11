@@ -3,6 +3,7 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../../photo_edit/photo_adjust_config.dart';
 import '../../../photo_edit/photo_adjustments.dart';
+import '../../../photo_edit/photo_crop.dart';
 import '../../../photo_edit/photo_crop_overlay.dart';
 import '../../../photo_edit/photo_edit_session.dart';
 import '../../../utils/oriented_image_bytes.dart';
@@ -128,39 +129,11 @@ class MobileEditPhoto extends StatelessWidget {
                   color: Colors.black,
                   child: path == null
                       ? const SizedBox.shrink()
-                      : Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            OrientedFilePreview(
-                              key: ValueKey(
-                                'mobile-edit-$path-${controller.imageContentStamp(path)}',
-                              ),
-                              path: path,
-                              version: controller.imageContentStamp(path),
-                              fit: BoxFit.contain,
-                              // Same width as the caption-band preview so Edit
-                              // opens on a warm cache hit instead of a black frame.
-                              cacheWidth:
-                                  OrientedImageBytes.mobilePreviewMaxWidth,
-                              adjustments: session.comparing || grade.isNeutral
-                                  ? null
-                                  : grade,
-                              viewCrop: session.cropping
-                                  ? null
-                                  : () {
-                                      final crop = session.cropFor(path);
-                                      return crop.isFull ? null : crop;
-                                    }(),
-                              quarterTurns: session.rotationFor(path),
-                            ),
-                            if (session.cropping)
-                              PhotoCropOverlay(
-                                session: session,
-                                path: path,
-                                version: controller.imageContentStamp(path),
-                                fit: BoxFit.contain,
-                              ),
-                          ],
+                      : _EditStage(
+                          controller: controller,
+                          session: session,
+                          path: path,
+                          grade: grade,
                         ),
                 ),
               ),
@@ -191,8 +164,7 @@ class MobileEditPhoto extends StatelessWidget {
                       selected: session.comparing,
                       onTap: path == null
                           ? null
-                          : () =>
-                              session.setComparing(!session.comparing),
+                          : () => session.setComparing(!session.comparing),
                     ),
                   ],
                 ),
@@ -231,7 +203,8 @@ class MobileEditPhoto extends StatelessWidget {
                         children: [
                           for (final group in _groups) ...[
                             Padding(
-                              padding: const EdgeInsets.only(top: 12, bottom: 2),
+                              padding:
+                                  const EdgeInsets.only(top: 12, bottom: 2),
                               child: Text(
                                 group.$1,
                                 style: const TextStyle(
@@ -288,9 +261,8 @@ class MobileEditPhoto extends StatelessWidget {
                           ),
                         ),
                         TextButton(
-                          onPressed: path == null
-                              ? null
-                              : () => session.reset(path),
+                          onPressed:
+                              path == null ? null : () => session.reset(path),
                           style: TextButton.styleFrom(
                             foregroundColor: MobileDesign.link,
                             minimumSize: const Size(44, 36),
@@ -407,6 +379,83 @@ final _groups = <(String, List<(String, _AdjRead, double, double, _AdjWrite)>)>[
     ],
   ),
 ];
+
+/// Photo + crop frame, composed like the desktop edit stage: straighten is
+/// drawn on the photo, the frame gets an inset so its handles aren't clipped,
+/// and 90° turns rotate photo and frame together so they line up.
+class _EditStage extends StatelessWidget {
+  const _EditStage({
+    required this.controller,
+    required this.session,
+    required this.path,
+    required this.grade,
+  });
+
+  final CaptionV2Controller controller;
+  final PhotoEditSession session;
+  final String path;
+  final PhotoAdjustments grade;
+
+  @override
+  Widget build(BuildContext context) {
+    final cropping = session.cropping;
+    final version = controller.imageContentStamp(path);
+    final turns = session.rotationFor(path);
+    final preview = StraightenPhotoLayer(
+      crop: cropping ? PhotoCrop.full : session.cropFor(path),
+      degrees: session.straightenFor(path),
+      imageAspect: session.imageAspectFor(path) ?? 1.5,
+      editingCrop: cropping,
+      child: RepaintBoundary(
+        child: OrientedFilePreview(
+          key: ValueKey('mobile-edit-$path-$version'),
+          path: path,
+          version: version,
+          fit: BoxFit.contain,
+          // Same width as the caption-band preview so Edit
+          // opens on a warm cache hit instead of a black frame.
+          cacheWidth: OrientedImageBytes.mobilePreviewMaxWidth,
+          adjustments: session.comparing || grade.isNeutral ? null : grade,
+        ),
+      ),
+    );
+    // Room for the rotate handles that sit just outside each crop corner.
+    final inset = cropping ? 28.0 : 0.0;
+    final stage = Padding(
+      padding: EdgeInsets.all(inset),
+      child: Stack(
+        fit: StackFit.expand,
+        clipBehavior: Clip.none,
+        children: [
+          preview,
+          if (cropping)
+            PhotoCropOverlay(
+              session: session,
+              path: path,
+              version: version,
+              fit: BoxFit.contain,
+            ),
+        ],
+      ),
+    );
+    if (turns == 0) return stage;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final odd = turns.isOdd;
+        return Center(
+          child: RotatedBox(
+            quarterTurns: turns,
+            child: SizedBox(
+              width: odd ? constraints.maxHeight : constraints.maxWidth,
+              height: odd ? constraints.maxWidth : constraints.maxHeight,
+              child: stage,
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
 
 class _ToolButton extends StatelessWidget {
   const _ToolButton({

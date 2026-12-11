@@ -30,6 +30,7 @@ import '../../../services/jersey_ocr_channel.dart';
 import '../../../services/mlb_api_service.dart';
 import '../../../services/preferences_service.dart';
 import '../../../services/verb_admin_choice.dart';
+import '../../../theme/ff_panel.dart';
 import '../../../theme/ff_tokens.dart';
 import '../../../utils/native_file_picker.dart';
 import '../../../services/camera_serial_service.dart';
@@ -41,6 +42,9 @@ import '../../../widgets/file_rename_dialog.dart';
 import '../../../widgets/caption_layout_builder_dialog.dart';
 import '../../../widgets/preferences_dialog.dart';
 import '../caption_v2_flag.dart';
+import '../data/caption_v2_controller.dart';
+import '../data/headline_teams.dart';
+import 'ai_folder_options_dialog.dart';
 import '../data/team_abbrev.dart';
 import '../mobile/mobile_design.dart';
 import '../mobile/mobile_past_folders_sheet.dart';
@@ -166,6 +170,26 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
   bool _mobileFolderPinned = false;
   bool _folderDragOver = false;
   bool _going = false;
+
+  /// Desktop New Session: the photo folder is the first step. Set in build.
+  bool _folderFirst = false;
+
+  /// Teams were filled in from the photos' IPTC headline.
+  bool _teamsFromHeadline = false;
+
+  /// Ticks on every setState so the IPTC window (its own route) rebuilds
+  /// with the same live values as this screen.
+  final _iptcWindowTick = ValueNotifier<int>(0);
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _iptcWindowTick.value++;
+  }
+
+  /// "AI-caption whole folder" by Go time: shown to admins in API mode.
+  bool _aiFolderAvailable = false;
+  bool _aiFolderOnOpen = false;
   bool _usingCustomRosters = false;
   String? _error;
 
@@ -224,6 +248,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
 
   bool _ftpModeEnabled = true;
   bool _fileRenamingEnabled = true;
+  bool _renameOnSave = false;
   String _fileRenameTemplate = '';
   String? _ftpProfileName;
   List<String> _ftpProfileNames = const [];
@@ -360,6 +385,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
 
   String get _goHint {
     if (_canGo) return 'Ready';
+    if (_folderFirst && !_folderChosen) return 'Choose the game folder';
     if (!_sportChosen) return 'Pick a league';
     if (!_awayFilled || !_homeFilled) return 'Pick both teams to continue';
     if (_homeTeam == _awayTeam) return 'Home and away must be different';
@@ -468,8 +494,8 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       }
     }
 
-    addNames(_missingCaptionIptc, _captionWarnColor);
-    addNames(_missingFilingIptc, _filingWarnColor);
+    addNames(_missingCaptionIptc, FfTokens.sessionTx);
+    addNames(_missingFilingIptc, FfTokens.sessionTx);
     return spans;
   }
 
@@ -485,23 +511,89 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
   void initState() {
     super.initState();
     _bootstrap();
+    unawaited(_loadAiFolderOption());
+  }
+
+  Future<void> _loadAiFolderOption() async {
+    final prefs = await SharedPreferences.getInstance();
+    final api = prefs.getString('ai_mode') == 'api';
+    final admin = AdminService.isCurrentUserAdminSync() &&
+        !AdminService.previewAsNonAdmin.value;
+    if (!mounted) return;
+    setState(() {
+      _aiFolderAvailable = api && admin;
+      _aiFolderOnOpen =
+          prefs.getBool(CaptionV2Controller.keyAiCaptionFolderOnOpen) ?? false;
+    });
+  }
+
+  Future<void> _setAiFolderOnOpen(bool on) async {
+    setState(() => _aiFolderOnOpen = on);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(CaptionV2Controller.keyAiCaptionFolderOnOpen, on);
+  }
+
+  Widget _buildAiFolderSwitch() {
+    return Tooltip(
+      waitDuration: const Duration(milliseconds: 350),
+      message: 'When the folder opens, AI-caption every photo that has no '
+          'caption, with the model and API key in Preferences → Admin. '
+          'Each caption is marked for you to check. Click the AI caption '
+          'button to stop. Admin only.',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: _going ? null : () => _setAiFolderOnOpen(!_aiFolderOnOpen),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                height: 20,
+                child: FittedBox(
+                  child: Switch(
+                    value: _aiFolderOnOpen,
+                    onChanged: _going ? null : _setAiFolderOnOpen,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Icon(Icons.auto_awesome_rounded,
+                  size: 14, color: FfTokens.accentHover),
+              const SizedBox(width: 5),
+              Text(
+                'AI-caption whole folder',
+                style: TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: FfTokens.sessionTx,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   void dispose() {
     _phoneScrollController.dispose();
+    _iptcWindowTick.dispose();
     _rootFocus.dispose();
     _awayFocus.dispose();
     _homeFocus.dispose();
     super.dispose();
   }
 
-  /// Setup unlocks in order: game → images → wire → IPTC.
+  /// Setup unlocks in order. Desktop: folder → league → teams → wire →
+  /// IPTC (an empty folder counts: photos may land during the game).
+  /// Phone: game → images → wire → IPTC.
   bool get _gameUnlocked => true;
-  bool get _leagueUnlocked => _gameUnlocked;
-  bool get _teamsUnlocked => _gameUnlocked && _sportChosen;
-  bool get _postTeamsUnlocked =>
-      _gameUnlocked && _sportChosen && _bothTeamsChosen;
+  bool get _leagueUnlocked => _folderFirst ? _folderChosen : _gameUnlocked;
+  bool get _teamsUnlocked => _leagueUnlocked && _sportChosen;
+  bool get _postTeamsUnlocked => _teamsUnlocked && _bothTeamsChosen;
   bool get _imagesUnlocked => _postTeamsUnlocked;
   bool get _wireUnlocked => _postTeamsUnlocked && _folderChosen;
   bool get _iptcUnlocked => _wireUnlocked && _wireChosen;
@@ -556,6 +648,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       _iptcStatus = await _iptcStatusFromPrefs();
       _ftpModeEnabled = await _prefs!.getFtpModeEnabled();
       _fileRenamingEnabled = await _prefs!.getFileRenamingEnabled();
+      _renameOnSave = await _prefs!.getRenameOnSave();
       await _loadFtpProfiles();
       await _refreshFileRenameTemplate();
       _hideFirebar = await _prefs!.getHideFirebar();
@@ -822,6 +915,26 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     });
     unawaited(_refreshCaptionPreviewPlayers());
     _onCaptionStepUnlocked(wasUnlocked: wasUnlocked);
+    _maybePrefillTeamsFromHeadline();
+  }
+
+  /// Desktop: "Florida Panthers v Toronto Maple Leafs" in the photos'
+  /// headline picks away and home when both are still blank.
+  void _maybePrefillTeamsFromHeadline() {
+    if (!_folderFirst || _teams.isEmpty) return;
+    if (_awayFilled && _homeFilled) return;
+    String? headline;
+    _iptcValuesFromFiles.forEach((k, v) {
+      if (headline == null && k.toLowerCase() == 'headline') headline = v;
+    });
+    final teams = teamsFromHeadline(headline ?? '', _teams);
+    if (teams == null) return;
+    // A favorite may already fill one side; only fill in if it agrees.
+    if (_awayFilled && _awayTeam != teams.$1) return;
+    if (_homeFilled && _homeTeam != teams.$2) return;
+    if (!_awayFilled) _setAwayTeam(teams.$1);
+    if (!_homeFilled) _setHomeTeam(teams.$2);
+    setState(() => _teamsFromHeadline = true);
   }
 
   Future<void> _setFolder(String path) async {
@@ -851,7 +964,15 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('last_images_folder', path);
     } catch (_) {}
-    if (files.isEmpty) {
+    if (files.isEmpty && _folderFirst) {
+      // Desktop: the IPTC switch on the card shows the choice; default to
+      // keeping each photo's IPTC and filling blanks from the template.
+      if (!_iptcSourceManual) {
+        await _setIptcSource(_IptcSourceMode.fill, markManual: false);
+      } else {
+        await _refreshIptcCaptionWarning();
+      }
+    } else if (files.isEmpty) {
       await _promptEmptyFolderIptcPlan();
     } else {
       await _refreshIptcCaptionWarning(autoSelectSource: true);
@@ -1752,6 +1873,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
         _iptcInlineRevision++;
         _scanningIptc = false;
       });
+      _maybePrefillTeamsFromHeadline();
       final effective = _writeIptc
           ? _iptcPanelForPreview
           : Map<String, String>.from(fromFiles);
@@ -1937,6 +2059,13 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     String? focusField,
     IptcMissingHighlight? missingHighlight,
   }) async {
+    if (_folderFirst) {
+      if (enableWriting && _iptcSource == _IptcSourceMode.files) {
+        await _setIptcSource(_IptcSourceMode.fill, refresh: false);
+      }
+      await _openIptcWindow(highlight: missingHighlight);
+      return;
+    }
     final summary = await showCaptionV2IptcDialog(
       context,
       folderPath: _folderPath,
@@ -2315,6 +2444,8 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     }
 
     setState(() => _going = true);
+    CaptionV2Controller.aiCaptionFolderOnOpen =
+        _aiFolderAvailable && _aiFolderOnOpen;
     await _prefs?.saveUseOfficialLeagueApis(_useOfficialLeagueApis);
     if (_sport != null) {
       try {
@@ -2460,6 +2591,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
   void _setAwayTeam(String? team) {
     final wasUnlocked = _postTeamsUnlocked;
     setState(() {
+      _teamsFromHeadline = false;
       _usingCustomRosters = false;
       _awayTeam = team;
       if (team != null && team == _homeTeam) {
@@ -2478,6 +2610,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
   void _setHomeTeam(String? team) {
     final wasUnlocked = _postTeamsUnlocked;
     setState(() {
+      _teamsFromHeadline = false;
       _usingCustomRosters = false;
       _homeTeam = team;
       if (team != null && team == _awayTeam) {
@@ -2588,6 +2721,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     final width = MediaQuery.sizeOf(context).width;
     final narrow = width <= 620;
     final phone = useCaptionV2MobileLayout(width);
+    _folderFirst = !phone;
     // Desktop-only chrome: never inset a real phone-sized screen.
     final desktopPhoneFrame =
         (captionV2ForceMobilePreview.value || kCaptionV2MobileDefine) &&
@@ -2604,7 +2738,8 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
       autofocus: true,
       onKeyEvent: _onKey,
       child: ColoredBox(
-        color: phone ? MobileDesign.bg : FfTokens.sessionBg,
+        // Desktop: the host paints FfBackdrop behind the glass card.
+        color: phone ? MobileDesign.bg : Colors.transparent,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -2629,7 +2764,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                         width: w,
                         height: h,
                         child: _setupStep == 1
-                            ? _buildV6SetupPanel(t, narrow: narrow)
+                            ? _buildV7SetupPanel()
                             : _buildV6CaptionStep(t, narrow: narrow),
                       ),
                     );
@@ -2676,43 +2811,1068 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
 
   /// Step 2 — edit caption template, then back to setup (no Go time).
   Widget _buildV6CaptionStep(FfTokens t, {required bool narrow}) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-      decoration: BoxDecoration(
-        color: FfTokens.sessionPanel,
-        borderRadius: BorderRadius.circular(14),
+    return FfPanel(
+      color: FfTokens.sessionPanel,
+      radius: 16,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ValueListenableBuilder<bool>(
+              valueListenable: AdminService.previewAsNonAdmin,
+              builder: (context, _, __) {
+                return _buildV4CaptionHeader(
+                  showAdminSave: AdminService.isCurrentUserAdminSync(),
+                );
+              },
+            ),
+            const SizedBox(height: 12),
+            Expanded(
+              child: _buildEmbeddedCaptionBuilder(showAdminSave: false),
+            ),
+            const SizedBox(height: 10),
+            Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.viewPaddingOf(context).bottom,
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _FooterStatus(
+                      icon: PhosphorIconsRegular.textAa,
+                      iconColor: FfTokens.sessionT3,
+                      text: 'Edit caption template',
+                    ),
+                  ),
+                  _buildStepBackButton(
+                    onPressed: _going ? null : () => _showSetupStep(1),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Desktop New Session (v7): one glass card that reads as a sentence.
+  // Folder → league → teams → wire → IPTC; later parts stay blurred until
+  // the part before them is set.
+  // ---------------------------------------------------------------------------
+
+  static const double _v7CardWidth = 820;
+
+  static final _kV7Word = TextStyle(
+    fontFamily: FfTokens.fontFamily,
+    fontSize: 11,
+    height: 1.2,
+    fontWeight: FontWeight.w600,
+    color: FfTokens.sessionT3,
+  );
+
+  Widget _buildV7SetupPanel() {
+    final afterWire = _iptcUnlocked;
+    return Align(
+      alignment: const Alignment(0, -0.4),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: _v7CardWidth),
+        child: MediaQuery.withClampedTextScaling(
+          minScaleFactor: kSetupTextScale,
+          maxScaleFactor: 3,
+          child: FfPanel(
+            color: FfTokens.sessionPanel,
+            radius: 16,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildV7FolderRow(),
+                _v7Divider(),
+                _buildV7Sentence(),
+                _v7Divider(),
+                _setupGate(
+                    unlocked: afterWire, child: _buildV7CaptionExample()),
+                _v7Divider(),
+                _setupGate(unlocked: afterWire, child: _buildV7IptcRow()),
+                if (_aiFolderAvailable) ...[
+                  _v7Divider(),
+                  _setupGate(unlocked: afterWire, child: _buildV7AiRow()),
+                ],
+                _v7Divider(),
+                _setupGate(unlocked: afterWire, child: _buildV7RenameRow()),
+                _v7Divider(),
+                _buildV7Footer(),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _v7Divider() =>
+      ColoredBox(color: FfTokens.sessionLn, child: const SizedBox(height: 1));
+
+  Widget _v7GhostButton({
+    required IconData icon,
+    required String label,
+    required VoidCallback? onPressed,
+  }) {
+    return _Pressable(
+      height: 30,
+      radius: 8,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      color: Colors.transparent,
+      hoverColor: FfTokens.sessionHv,
+      hoverForeground: true,
+      foreground: FfTokens.sessionT2,
+      semanticLabel: label,
+      onPressed: onPressed,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          PhosphorIcon(icon, size: 14),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: const TextStyle(
+              fontFamily: FfTokens.fontFamily,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildV7FolderRow() {
+    final chosen = _folderChosen;
+    final title = _pickingFolder
+        ? 'Opening…'
+        : (chosen ? p.basename(_folderPath!) : 'Choose the game folder');
+    final String subtitle;
+    if (!chosen) {
+      subtitle = 'Or drop it here. It can be empty if photos are still '
+          'coming in.';
+    } else if (_imageCount == 0) {
+      subtitle = 'No photos yet · new ones show up as they land';
+    } else {
+      final n = _imageCount == 1 ? '1 photo' : '$_imageCount photos';
+      subtitle = _scanningIptc ? '$n · reading IPTC…' : n;
+    }
+    final row = Padding(
+      padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+      child: Row(
+        children: [
+          _buildV7FolderIcon(),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: FfTokens.fontFamily,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: FfTokens.sessionTx,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: FfTokens.fontFamily,
+                    fontSize: 12,
+                    color: FfTokens.sessionT3,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (chosen)
+            _v7GhostButton(
+              icon: PhosphorIconsRegular.folderOpen,
+              label: 'Change',
+              onPressed: _pickingFolder || _going ? null : _pickFolder,
+            ),
+        ],
+      ),
+    );
+    final Widget body = chosen
+        ? Tooltip(
+            message: _folderPath!,
+            waitDuration: const Duration(milliseconds: 500),
+            child: row,
+          )
+        : _Pressable(
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+            color: Colors.transparent,
+            hoverColor: FfTokens.sessionHv,
+            semanticLabel: 'Choose the game folder',
+            onPressed: _pickingFolder ? null : _pickFolder,
+            child: row,
+          );
+    return DropTarget(
+      onDragEntered: (_) => setState(() => _folderDragOver = true),
+      onDragExited: (_) => setState(() => _folderDragOver = false),
+      onDragDone: _onFolderDropped,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        decoration: BoxDecoration(
+          color: _folderDragOver ? FfTokens.sessionOnSoft : Colors.transparent,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+        ),
+        child: body,
+      ),
+    );
+  }
+
+  Widget _buildV7FolderIcon() {
+    final chosen = _folderChosen;
+    final icon = PhosphorIcon(
+      chosen
+          ? PhosphorIconsRegular.folderSimple
+          : PhosphorIconsRegular.folderSimplePlus,
+      size: 17,
+      color: chosen ? FfTokens.sessionT2 : FfTokens.sessionT3,
+    );
+    return SizedBox(
+      width: 40,
+      height: 34,
+      child: chosen
+          ? DecoratedBox(
+              decoration: BoxDecoration(
+                color: FfTokens.sessionEl,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Center(child: icon),
+            )
+          : CustomPaint(
+              painter:
+                  _DottedRRectPainter(color: FfTokens.sessionT3, radius: 8),
+              child: Center(child: icon),
+            ),
+    );
+  }
+
+  Widget _buildV7Sentence() {
+    Widget gate(bool on, Widget child) =>
+        _setupGate(unlocked: on, child: child);
+    Widget team({required bool home}) {
+      final id = home ? 1 : 0;
+      return SizedBox(
+        child: _TeamDropdown(
+          menuId: id,
+          openMenuId: _openMenuId,
+          label: home ? 'Home' : 'Away',
+          value: home ? _homeTeam : _awayTeam,
+          teams: _sortedTeams(exclude: home ? _awayTeam : _homeTeam),
+          enabled: _teamsUnlocked && !_loadingTeams,
+          sideFavorite: home ? _favoriteHome : _favoriteAway,
+          favoriteNames: _favoriteTeamNames,
+          focusNode: home ? _homeFocus : _awayFocus,
+          hideLabel: true,
+          fieldHeight: 32,
+          hintText: home ? 'home team' : 'away team',
+          onChanged: home ? _setHomeTeam : _setAwayTeam,
+          onToggleFavorite: (t) =>
+              unawaited(_toggleFavoriteTeam(t, isHome: home)),
+          onMenuOpenChanged: (open) => setState(() {
+            _openMenuId = open ? id : (_openMenuId == id ? null : _openMenuId);
+          }),
+        ),
+      );
+    }
+
+    final swap = Tooltip(
+      message: 'Swap home and away',
+      waitDuration: const Duration(milliseconds: 400),
+      child: _Pressable(
+        height: 32,
+        width: 32,
+        radius: 8,
+        color: Colors.transparent,
+        hoverColor: FfTokens.sessionHv,
+        semanticLabel: 'Swap home and away',
+        onPressed: _teamsUnlocked ? _swapTeams : null,
+        child: PhosphorIcon(
+          PhosphorIconsRegular.arrowsLeftRight,
+          size: 16,
+          color: FfTokens.sessionT3,
+        ),
+      ),
+    );
+
+    final options = _wireStepOptions;
+    final selected = _selectedStyleToken;
+    final currentWire = options.any((o) => o.$1 == selected)
+        ? selected
+        : (options.isNotEmpty ? options.first.$1 : null);
+    final wire = SizedBox(
+      child: _SessionSelect(
+        value: currentWire,
+        hint: _loadingStyles ? 'Loading…' : 'wire',
+        semanticLabel: 'Wire',
+        enabled: _wireUnlocked && !_loadingStyles && options.isNotEmpty,
+        height: 32,
+        fontSize: 13,
+        leading: PhosphorIcon(
+          _wireIconFor(currentWire),
+          size: 15,
+          color: FfTokens.sessionT3,
+        ),
+        options: options,
+        onChanged: (token) => unawaited(_selectStyle(token)),
+      ),
+    );
+
+    final template = Align(
+      alignment: Alignment.centerLeft,
+      child: _v7GhostButton(
+        icon: PhosphorIconsRegular.pencilSimple,
+        label: 'Edit caption template',
+        onPressed: _canOpenCaptionTemplate ? _toggleCaptionTemplateStep : null,
+      ),
+    );
+
+    final hint = _v7SentenceHint();
+    Widget labelled(String label, Widget field, {bool stretch = true}) =>
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment:
+              stretch ? CrossAxisAlignment.stretch : CrossAxisAlignment.start,
+          children: [
+            Text(label, style: _kV7Word),
+            const SizedBox(height: 5),
+            field,
+          ],
+        );
+    const leftColumn = 132.0;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          ValueListenableBuilder<bool>(
-            valueListenable: AdminService.previewAsNonAdmin,
-            builder: (context, _, __) {
-              return _buildV4CaptionHeader(
-                showAdminSave: AdminService.isCurrentUserAdminSync(),
-              );
-            },
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              SizedBox(
+                width: leftColumn,
+                child: gate(
+                  _leagueUnlocked,
+                  labelled('League', _buildV5LeagueField()),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child:
+                    gate(_teamsUnlocked, labelled('Away', team(home: false))),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: gate(_teamsUnlocked, swap),
+              ),
+              Expanded(
+                child: gate(_teamsUnlocked, labelled('Home', team(home: true))),
+              ),
+            ],
           ),
           const SizedBox(height: 12),
-          Expanded(
-            child: _buildEmbeddedCaptionBuilder(showAdminSave: false),
-          ),
-          const SizedBox(height: 10),
-          Padding(
-            padding: EdgeInsets.only(
-              bottom: MediaQuery.viewPaddingOf(context).bottom,
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: _FooterStatus(
-                    icon: PhosphorIconsRegular.textAa,
-                    iconColor: FfTokens.sessionT3,
-                    text: 'Edit caption template',
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              SizedBox(
+                width: leftColumn,
+                child: gate(_wireUnlocked, labelled('Wire', wire)),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: gate(
+                  _iptcUnlocked,
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 1),
+                    child: template,
                   ),
                 ),
-                _buildStepBackButton(
-                  onPressed: _going ? null : () => _showSetupStep(1),
+              ),
+            ],
+          ),
+          if (hint != null) ...[
+            const SizedBox(height: 8),
+            hint,
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget? _v7SentenceHint() {
+    var icon = PhosphorIconsRegular.info;
+    final String text;
+    if (!_folderChosen) {
+      text = 'Start with the folder. Each field unlocks once the one above it '
+          'is set.';
+    } else if (_teamsFromHeadline) {
+      icon = PhosphorIconsRegular.sparkle;
+      text = 'Teams filled in from the photos\' headline. Click a name to '
+          'change it.';
+    } else if (_imageCount == 0 && !_bothTeamsChosen) {
+      text = 'No photos to read yet, so pick the teams.';
+    } else {
+      return null;
+    }
+    return Row(
+      children: [
+        PhosphorIcon(icon, size: 13, color: FfTokens.sessionT3),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            text,
+            style: TextStyle(
+              fontFamily: FfTokens.fontFamily,
+              fontSize: 12,
+              color: FfTokens.sessionT3,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildV7CaptionExample() {
+    final game = _buildPreviewGameInfo();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 10, 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: PhosphorIcon(
+              PhosphorIconsRegular.quotes,
+              size: 15,
+              color: FfTokens.sessionT3,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Example caption · made up to show the format',
+                  style: TextStyle(
+                    fontFamily: FfTokens.fontFamily,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: FfTokens.sessionT3,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                _CaptionPreviewLive(
+                  sport: _sport,
+                  awayTeam: _awayTeam,
+                  homeTeam: _homeTeam,
+                  gameInfo: game,
+                  previewPlayers: _captionPreviewPlayers,
+                  sampleSeed: _captionPreviewSeed,
+                  template: _captionTemplateForGame(game) ?? _captionTemplate,
+                  gettyNbaeNote: _gettyNoteIsNbae,
+                  fontSize: 12.5,
+                  maxLines: 3,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          Tooltip(
+            message: 'Another sample caption',
+            waitDuration: const Duration(milliseconds: 400),
+            child: _Pressable(
+              height: 28,
+              width: 28,
+              radius: 7,
+              color: Colors.transparent,
+              hoverColor: FfTokens.sessionHv,
+              semanticLabel: 'Another sample caption',
+              onPressed: () => setState(() {
+                _captionPreviewSeed =
+                    (_captionPreviewSeed * 1103515245 + 12345) & 0x7fffffff;
+              }),
+              child: PhosphorIcon(
+                PhosphorIconsRegular.arrowsClockwise,
+                size: 14,
+                color: FfTokens.sessionT3,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildV7IptcRow() {
+    final wire = _filingWireLabel;
+    final replace = _iptcSource == _IptcSourceMode.apply;
+    final missing = _iptcSource == _IptcSourceMode.files
+        ? _hasMissingIptcFields
+        : _hasIptcFieldWarnings;
+    final style = TextStyle(
+      fontFamily: FfTokens.fontFamily,
+      fontSize: 12,
+      height: 1.35,
+      color: FfTokens.sessionT3,
+    );
+
+    final Widget status;
+    if (_folderChosen && _scanningIptc) {
+      status = Text('Reading IPTC from the photos…', style: style);
+    } else if (missing) {
+      final count = _missingCaptionIptc.length + _missingFilingIptc.length;
+      status = MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          onTap: _going ? null : () => unawaited(_openIptcForMissingFields()),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              PhosphorIcon(
+                PhosphorIconsFill.warningCircle,
+                size: 14,
+                color: FfTokens.sessionWarn,
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  '$count IPTC field${count == 1 ? '' : 's'} missing. '
+                  'Click to fill them in.',
+                  style: style.copyWith(
+                    color: FfTokens.sessionT2,
+                    decoration: TextDecoration.underline,
+                    decorationColor: FfTokens.sessionT3,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    } else {
+      final String text;
+      if (replace) {
+        text = 'Every photo gets the $wire IPTC template, replacing what is '
+            'already in the file.';
+      } else {
+        text = "My photos have IPTC already applied or I don't need IPTC "
+            'written.';
+      }
+      status = Text(
+        text,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: style,
+      );
+    }
+
+    void setReplace(bool on) => unawaited(
+          _setIptcSource(on ? _IptcSourceMode.apply : _IptcSourceMode.fill),
+        );
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: PhosphorIcon(
+              PhosphorIconsRegular.tag,
+              size: 15,
+              color: FfTokens.sessionT3,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _v7SwitchLine(
+                  label: 'Apply IPTC template',
+                  value: replace,
+                  onChanged: setReplace,
+                ),
+                const SizedBox(height: 6),
+                status,
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          _v7GhostButton(
+            icon: PhosphorIconsRegular.arrowSquareOut,
+            label: 'Review fields',
+            onPressed: () => unawaited(_openIptcWindow()),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _v7SwitchLine({
+    required String label,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: _going ? null : () => onChanged(!value),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            height: 20,
+            child: FittedBox(
+              child: Switch(
+                value: value,
+                onChanged: _going ? null : onChanged,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            label,
+            style: TextStyle(
+              fontFamily: FfTokens.fontFamily,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: FfTokens.sessionTx,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// AI-caption whole folder: on/off here; service, model, limit and
+  /// instructions live in its pop-up.
+  Widget _buildV7AiRow() {
+    final on = _aiFolderOnOpen;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: Icon(
+              Icons.auto_awesome_rounded,
+              size: 15,
+              color: FfTokens.accentHover,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _v7SwitchLine(
+                  label: 'AI-caption whole folder',
+                  value: on,
+                  onChanged: (next) => unawaited(_setAiFolderOnOpen(next)),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  on
+                      ? 'When the folder opens, every photo without a caption '
+                          'gets an AI caption, marked for you to check.'
+                      : 'You caption the photos yourself.',
+                  style: TextStyle(
+                    fontFamily: FfTokens.fontFamily,
+                    fontSize: 12,
+                    height: 1.35,
+                    color: FfTokens.sessionT3,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          _v7GhostButton(
+            icon: PhosphorIconsRegular.slidersHorizontal,
+            label: 'Options',
+            onPressed: _going
+                ? null
+                : () => unawaited(showAiFolderOptionsDialog(context)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _setRenameOnSave(bool onSave) async {
+    if (onSave == _renameOnSave) return;
+    setState(() => _renameOnSave = onSave);
+    await _prefs?.saveRenameOnSave(onSave);
+  }
+
+  Widget _v7Segment({
+    required List<String> options,
+    required int selected,
+    required ValueChanged<int> onSelected,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.22),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < options.length; i++)
+            Material(
+              color: i == selected
+                  ? Colors.white.withValues(alpha: 0.10)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(6),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(6),
+                onTap: _going || i == selected ? null : () => onSelected(i),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  child: Text(
+                    options[i],
+                    style: TextStyle(
+                      fontFamily: FfTokens.fontFamily,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: i == selected
+                          ? FfTokens.sessionTx
+                          : FfTokens.sessionT3,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// Photo renamer: on/off here; the naming pattern lives in its pop-up.
+  Widget _buildV7RenameRow() {
+    final on = _fileRenamingEnabled;
+    final pattern = _fileRenameTemplate;
+    final style = TextStyle(
+      fontFamily: FfTokens.fontFamily,
+      fontSize: 12,
+      height: 1.35,
+      color: FfTokens.sessionT3,
+    );
+    final Widget status;
+    if (!on) {
+      status = Text('Photos keep their file names.', style: style);
+    } else if (pattern.isEmpty) {
+      status = Text(
+        'No naming pattern yet. Set one in Edit name.',
+        style: style,
+      );
+    } else {
+      status = Text.rich(
+        TextSpan(
+          style: style,
+          children: [
+            TextSpan(
+              text: _renameOnSave
+                  ? 'Renamed in the folder when first saved, as '
+                  : 'Renamed on FTP upload as ',
+            ),
+            TextSpan(
+              text: pattern,
+              style: TextStyle(
+                fontFamily: FfTokens.monoFamily,
+                fontSize: 11.5,
+                color: FfTokens.sessionT2,
+              ),
+            ),
+          ],
+        ),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: PhosphorIcon(
+              PhosphorIconsRegular.textbox,
+              size: 15,
+              color: FfTokens.sessionT3,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    _v7SwitchLine(
+                      label: 'Rename photos',
+                      value: on,
+                      onChanged: (next) => unawaited(_setFileRenaming(next)),
+                    ),
+                    if (on) ...[
+                      const SizedBox(width: 14),
+                      _v7Segment(
+                        options: const ['When saved', 'On FTP upload'],
+                        selected: _renameOnSave ? 0 : 1,
+                        onSelected: (i) => unawaited(_setRenameOnSave(i == 0)),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 6),
+                status,
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          _v7GhostButton(
+            icon: PhosphorIconsRegular.pencilSimple,
+            label: 'Edit name',
+            onPressed: _going ? null : () => unawaited(_openFileRename()),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Desktop: the IPTC template in its own glass window — the same fields
+  /// and saving as the New Session card.
+  /// Missing-field highlight for the IPTC window being opened.
+  IptcMissingHighlight? _iptcWindowHighlight;
+
+  Future<void> _openIptcWindow({IptcMissingHighlight? highlight}) async {
+    if (!_folderChosen) return;
+    _iptcWindowHighlight = highlight;
+    await showDialog<void>(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.45),
+      builder: (ctx) {
+        final size = MediaQuery.sizeOf(ctx);
+        return Center(
+          child: SizedBox(
+            width: math.min(1200.0, size.width - 64),
+            height: math.min(800.0, size.height - 64),
+            child: MediaQuery.withClampedTextScaling(
+              minScaleFactor: kSetupTextScale,
+              maxScaleFactor: 3,
+              child: Material(
+                type: MaterialType.transparency,
+                child: FfPanel(
+                  color: FfTokens.sessionPanel,
+                  radius: 16,
+                  child: ValueListenableBuilder<int>(
+                    valueListenable: _iptcWindowTick,
+                    builder: (context, _, __) => _buildIptcWindowBody(ctx),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    _iptcWindowHighlight = null;
+    if (!mounted) return;
+    setState(_recomputeMissingIptcWarnings);
+  }
+
+  /// Saves the IPTC window's values as a named template. Saved templates
+  /// live in the user's preferences, which sync to their Firebase account.
+  Future<void> _saveIptcTemplateFromWindow(BuildContext dialogContext) async {
+    final prefs = _prefs;
+    if (prefs == null) return;
+    final wire = _iptcInlineWire;
+    final wireLabel = await prefs.getCaptionWireLabel(wire);
+    final locals = await prefs.getLocalIptcTemplates();
+    String labelFor(String name) => WireIptcSpecs.iptcTemplateLabel(
+          wire,
+          wireLabel: wireLabel,
+          templateName: name,
+        );
+    final taken = <String>{
+      for (final t in locals)
+        if (t.wireStyle == wire) labelFor(t.displayName).toLowerCase(),
+    };
+    if (!dialogContext.mounted) return;
+    final typed = await showSaveIptcTemplateNameDialog(
+      dialogContext,
+      wireName: WireIptcSpecs.displayWireLabel(wire, wireLabel),
+      takenNames: taken,
+    );
+    if (typed == null || typed.trim().isEmpty || !mounted) return;
+    final name = labelFor(typed.trim());
+    if (taken.contains(name.toLowerCase())) {
+      showTopToastMessage('A template named “$name” already exists.');
+      return;
+    }
+    final entry = IptcTemplateCatalogEntry(
+      id: 'local:${DateTime.now().millisecondsSinceEpoch}',
+      wireStyle: wire,
+      displayName: name,
+      preset: IptcTemplateApplyService.normalizeForPreset(
+        _inlineIptcDisplayValues,
+        includeInAppGenerated: true,
+      ),
+    );
+    await prefs.saveLocalIptcTemplates([...locals, entry]);
+    final signedIn = AuthService.instance.currentUser != null;
+    showTopToastMessage(
+      signedIn
+          ? 'Saved “$name” to your account'
+          : 'Saved “$name” on this computer. Sign in to keep it in your '
+              'account.',
+      duration: const Duration(seconds: 3),
+    );
+  }
+
+  Widget _buildIptcWindowBody(BuildContext dialogContext) {
+    final wire = _filingWireLabel;
+    final applying = _iptcSource == _IptcSourceMode.apply;
+    final missing = _iptcSource == _IptcSourceMode.files
+        ? _hasMissingIptcFields
+        : _hasIptcFieldWarnings;
+    final subtitle = applying
+        ? 'Every photo gets these values from the $wire template.'
+        : 'Values from the photos. Anything you type fills that field where '
+            'it is blank.';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 14, 12, 12),
+          child: Row(
+            children: [
+              PhosphorIcon(
+                PhosphorIconsRegular.tag,
+                size: 17,
+                color: FfTokens.sessionT2,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      applying ? '$wire IPTC template' : 'Photo IPTC',
+                      style: TextStyle(
+                        fontFamily: FfTokens.fontFamily,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: FfTokens.sessionTx,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    if (missing)
+                      Text.rich(
+                        TextSpan(
+                          style: TextStyle(
+                            fontFamily: FfTokens.fontFamily,
+                            fontSize: 12,
+                            color: FfTokens.sessionT3,
+                          ),
+                          children: [
+                            TextSpan(
+                              text:
+                                  '${_missingCaptionIptc.length + _missingFilingIptc.length} '
+                                  'fields missing. They are highlighted below.',
+                            ),
+                          ],
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      )
+                    else
+                      Text(
+                        subtitle,
+                        style: TextStyle(
+                          fontFamily: FfTokens.fontFamily,
+                          fontSize: 12,
+                          color: FfTokens.sessionT3,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              _v7GhostButton(
+                icon: PhosphorIconsRegular.floppyDisk,
+                label: 'Save template',
+                onPressed: () =>
+                    unawaited(_saveIptcTemplateFromWindow(dialogContext)),
+              ),
+              const SizedBox(width: 8),
+              _GoTimeButton(
+                enabled: true,
+                loading: false,
+                compact: true,
+                label: 'Done',
+                onPressed: () => Navigator.of(dialogContext).pop(),
+              ),
+            ],
+          ),
+        ),
+        _v7Divider(),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: _buildV5InlineIptcMenu(glass: true),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildV7Footer() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 12, 12),
+      child: Row(
+        children: [
+          Expanded(child: _buildV6Status()),
+          _setupGate(
+            unlocked: _iptcUnlocked,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _GoTimeButton(
+                  enabled: _canGo,
+                  loading: _going,
+                  compact: false,
+                  label: 'Go time',
+                  shortcut: '⌘↵',
+                  onPressed: () => unawaited(_goTimeFromSetup()),
                 ),
               ],
             ),
@@ -4286,6 +5446,10 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
               ),
               const SizedBox(width: 8),
             ],
+            if (_aiFolderAvailable) ...[
+              _buildAiFolderSwitch(),
+              const SizedBox(width: 12),
+            ],
             _GoTimeButton(
               enabled: _canGo,
               loading: _going,
@@ -4303,6 +5467,13 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
   Widget _buildV6Status() {
     final missingCount = _missingCaptionIptc.length + _missingFilingIptc.length;
     if (_setupStep == 1) {
+      if (_folderFirst && !_folderChosen) {
+        return _FooterStatus(
+          icon: PhosphorIconsRegular.info,
+          iconColor: FfTokens.sessionT3,
+          text: 'Choose the game folder to start',
+        );
+      }
       if (!_sportChosen) {
         return _FooterStatus(
           icon: PhosphorIconsRegular.info,
@@ -4331,7 +5502,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
           text: 'Choose Getty, Imagn, AP, or CP',
         );
       }
-      if (_hasMissingIptcFields) {
+      if (_hasMissingIptcFields && !_folderFirst) {
         return _FooterStatus(
           icon: PhosphorIconsFill.warningCircle,
           iconColor: FfTokens.sessionWarn,
@@ -4858,7 +6029,63 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     }
   }
 
-  Widget _buildV5InlineIptcMenu({bool phone = false}) {
+  Widget _iptcEditorFor({
+    required Map<String, String> values,
+    required _IptcSourceMode source,
+    required bool fromFiles,
+    required bool onTemplate,
+    required bool applyMode,
+    required String styleLabel,
+    required String title,
+    required String subtitle,
+    required bool phone,
+    bool glass = false,
+  }) {
+    return IptcTemplateEditor(
+      // Remount on wire / Apply vs keep — not on files↔fill
+      // promote (typing a gap must keep focus).
+      // Don't remount when missing-warning lists shrink either.
+      key: ValueKey(
+        'inline-iptc-${_iptcInlineWire.name}-'
+        '${applyMode ? 'apply' : 'keep'}',
+      ),
+      wire: _iptcInlineWire,
+      templates: const [],
+      selectedTemplateId: '',
+      values: values,
+      foundInFilesKeys: _iptcKeysFoundInFiles,
+      // Fill Partial Gaps: teal on fields that will write on ingest.
+      templateUpdateKeys:
+          source == _IptcSourceMode.fill ? _iptcFillUpdateKeys : const {},
+      revision: _iptcInlineRevision,
+      // Existing IPTC stays editable so typing a gap promotes to Fill.
+      fieldsEnabled: true,
+      onTemplateSelected: (_) {},
+      onValueChanged: _onInlineIptcValueChanged,
+      onLoadTemplate: applyMode ? _loadExternalIptcTemplate : null,
+      onClearTemplate: fromFiles ? null : _clearInlineIptcTemplate,
+      onSaveTemplate: null,
+      loadEnabled: applyMode && !_loadingExternalIptc,
+      clearEnabled: onTemplate,
+      loadingTemplate: _loadingExternalIptc,
+      embedded: true,
+      phoneLayout: phone,
+      glass: glass,
+      showTemplateControls: false,
+      templatePageHeader: applyMode,
+      title: title,
+      subtitle: subtitle,
+      captionTemplate: _captionTemplate,
+      captionStyleLabel: styleLabel,
+      // Only the warning link asks for highlight mode: it dims the
+      // other fields and jumps to the first blank one.
+      initialMissingHighlight: glass ? _iptcWindowHighlight : null,
+      onCancel: () {},
+      onDone: () {},
+    );
+  }
+
+  Widget _buildV5InlineIptcMenu({bool phone = false, bool glass = false}) {
     final source = _iptcSource;
     final fromFiles = source == _IptcSourceMode.files;
     final onTemplate = !fromFiles;
@@ -4879,6 +6106,20 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
             ? 'This template fills empty IPTC fields on incoming files'
             : 'This template will overwrite all IPTC on incoming files');
 
+    if (glass && _folderChosen && !scanning) {
+      return _iptcEditorFor(
+        values: values,
+        source: source,
+        fromFiles: fromFiles,
+        onTemplate: onTemplate,
+        applyMode: applyMode,
+        styleLabel: styleLabel,
+        title: title,
+        subtitle: subtitle,
+        phone: phone,
+        glass: true,
+      );
+    }
     return Container(
       decoration: BoxDecoration(
         color: applyMode
@@ -4921,47 +6162,16 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
                     ),
                   ),
                 )
-              : IptcTemplateEditor(
-                  // Remount on wire / Apply vs keep — not on files↔fill
-                  // promote (typing a gap must keep focus).
-                  // Don't remount when missing-warning lists shrink either.
-                  key: ValueKey(
-                    'inline-iptc-${_iptcInlineWire.name}-'
-                    '${applyMode ? 'apply' : 'keep'}',
-                  ),
-                  wire: _iptcInlineWire,
-                  templates: const [],
-                  selectedTemplateId: '',
+              : _iptcEditorFor(
                   values: values,
-                  foundInFilesKeys: _iptcKeysFoundInFiles,
-                  // Fill Partial Gaps: teal on fields that will write on ingest.
-                  templateUpdateKeys: source == _IptcSourceMode.fill
-                      ? _iptcFillUpdateKeys
-                      : const {},
-                  revision: _iptcInlineRevision,
-                  // Existing IPTC stays editable so typing a gap promotes to Fill.
-                  fieldsEnabled: true,
-                  onTemplateSelected: (_) {},
-                  onValueChanged: _onInlineIptcValueChanged,
-                  onLoadTemplate: applyMode ? _loadExternalIptcTemplate : null,
-                  onClearTemplate: fromFiles ? null : _clearInlineIptcTemplate,
-                  onSaveTemplate: null,
-                  loadEnabled: applyMode && !_loadingExternalIptc,
-                  clearEnabled: onTemplate,
-                  loadingTemplate: _loadingExternalIptc,
-                  embedded: true,
-                  phoneLayout: phone,
-                  showTemplateControls: false,
-                  templatePageHeader: applyMode,
+                  source: source,
+                  fromFiles: fromFiles,
+                  onTemplate: onTemplate,
+                  applyMode: applyMode,
+                  styleLabel: styleLabel,
                   title: title,
                   subtitle: subtitle,
-                  captionTemplate: _captionTemplate,
-                  captionStyleLabel: styleLabel,
-                  // Don't auto-enter legend focus — it greys out the other
-                  // fields. Missing blanks already get yellow borders/dots.
-                  initialMissingHighlight: null,
-                  onCancel: () {},
-                  onDone: () {},
+                  phone: phone,
                 ),
     );
   }
@@ -8607,13 +9817,13 @@ class _TeamDropdownState extends State<_TeamDropdown> {
         children: [
           Expanded(
             child: Text(
-              hasValue ? value : '—',
+              hasValue ? value : widget.hintText,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontFamily: FfTokens.fontFamily,
                 fontSize: 13,
-                fontWeight: FontWeight.w700,
+                fontWeight: hasValue ? FontWeight.w700 : FontWeight.w500,
                 color: hasValue ? FfTokens.sessionTx : FfTokens.sessionT3,
               ),
             ),
@@ -9117,7 +10327,7 @@ class _FooterStatus extends StatelessWidget {
           child: linkLabel != null
               ? _MissingFieldsLink(
                   label: linkLabel!,
-                  color: iconColor,
+                  color: FfTokens.sessionT2,
                   onTap: onLink ?? () {},
                 )
               : Text(

@@ -111,8 +111,7 @@ Map<String, CaptionFileClass> classifyCaptionFiles({
     // Hash present but wrong → edited outside FloFile → keep classifying.
     if (p.captionSaved && exact.isNotEmpty) {
       final hash = p.captionHash.trim();
-      if (hash.isEmpty ||
-          hash == CaptionFileClassifiers.sha1Exact(caption)) {
+      if (hash.isEmpty || hash == CaptionFileClassifiers.sha1Exact(caption)) {
         out[p.path] = CaptionFileClass.floSaved;
         continue;
       }

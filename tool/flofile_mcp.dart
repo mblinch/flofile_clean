@@ -14,37 +14,92 @@ import 'dart:convert';
 import 'dart:io';
 
 const _serverName = 'flofile';
-const _serverVersion = '0.2.0';
+const _serverVersion = '0.4.0';
 
 const _instructions = '''
-FloFile is a sports photo captioning app. These tools work on the photo the
-photographer has open in FloFile. Typical flow: get_current_photo (see the
-photo plus sport, teams and what is already picked), list_verbs and
-get_roster, then set_players and set_verb, then get_state to read the
-resulting caption. Use go_to_photo to move through a set.
+FloFile is a sports photo captioning app. These tools work on the photo
+the photographer has open in FloFile.
 
-Batch work: list_photos (only_unsaved: true) shows which photos still need
-a caption. For each one: go_to_photo by number, get_current_photo, pick
-players and verb, then save_caption if the photographer asked you to save.
-Unsaved picks stay with each photo, so when saving is off or not asked for,
-fill the photos in and the photographer reviews and saves them. Skip photos where you can't read a number or the action is
-unclear, and list those at the end. Check the timing in get_state matches
-the photo's capture time order before saving; say so if it looks carried
-over.
+Captioning a game (fast path, one call per photo):
+1. get_roster and list_verbs once.
+2. list_photos to see the set: capture times, which have captions and
+   their timing. If whole blocks are clearly one timing (photos 1-35 are
+   warm-ups), set_timing_range once for each block.
+3. next_uncaptioned opens the first photo without a caption and returns
+   its details and a small preview.
+4. For each photo: caption_photo(players, verb, timing) writes the
+   caption and returns the next uncaptioned photo with its preview, so a
+   photo is one call. skip_photo(reason) moves on without changing
+   anything: use it when no number is readable or the action is unclear,
+   and list the skipped photos at the end.
+5. To read a small number, get_current_photo with crop (fractions of the
+   photo) returns that area at higher resolution.
+
+Players: list them subject first. With several players from one team the
+verb is shared ("A and B guard the net") unless verb_applies_to is
+"first" ("Matthews celebrates a goal with Raddysh and Marchenko"). If a
+player is missing from the roster (a call-up), add_roster_player, then
+caption. For photos the template can't describe (anthem singer, detail
+shot of equipment), set_custom_caption writes the sentence and FloFile
+adds the dateline, venue and byline.
+
+Timing: the caption says it after the opponent ("against the Florida
+Panthers during the first period at Scotiabank Arena"; pre-game "before
+playing against"; post-game "after playing against"). Pre-game-only verbs
+(Warm Ups, National Anthem, Player Intros) set pre-game themselves when
+no timing is given. With no timing given, caption_photo uses likely_timing: the period
+the photos shot before and after it agree on. Check the timing fits the
+photo's capture time.
+
+Saving: with "Let Claude save" on in FloFile every complete caption is
+written into the file, and saved is true only when the file holds it.
+With it off, saved is false and save_note says so: the caption stays
+filled in for the photographer to save. FloFile never saves a caption
+with an empty city, venue or photographer: that comes back as an error,
+and the photo is not moved past.
 
 Identify players only from what is visible: jersey numbers, names on
 jerseys, and context. Never identify anyone from their face. If a number
 is not readable, say so rather than guessing. Pick the verb exactly as
-written in list_verbs. Only call save_caption when
-the photographer asked you to save.''';
+written in list_verbs.''';
+
+const _timingArg = {
+  'type': 'string',
+  'description': 'When in the game the photo was taken. Hockey: '
+      '"pre-game", "1st", "2nd", "3rd", "OT", "shootout", "post-game". '
+      'Baseball: "pre-game", an inning number "1" to "9" ("10" and up for '
+      'extra innings), "post-game". Basketball: "Q1"-"Q4" or "1H"/"2H", '
+      '"OT". Soccer: "1H", "2H", "ET". "none" takes the timing out of '
+      'the caption.',
+};
 
 final _tools = <Map<String, Object?>>[
   {
     'name': 'get_current_photo',
     'description': 'The photo open in FloFile (as an image) with its game '
-        'context: sport, home and away teams, timing (period/inning), the '
-        'players and verb already picked, and the current caption.',
-    'inputSchema': {'type': 'object', 'properties': {}},
+        'context: sport, home and away teams, the players, verb and timing '
+        'already picked (selected_players, selected_verb, selected_timing), '
+        'whether the caption is saved in the file, and the current caption. '
+        'The image is a small preview (about 800px); pass crop to see part '
+        'of the photo at higher resolution, e.g. to read a jersey number.',
+    'inputSchema': {
+      'type': 'object',
+      'properties': {
+        'crop': {
+          'type': 'object',
+          'description': 'Area to return, as fractions of the photo: x, y '
+              'from the top left, w, h its size (0-1). Returns only the '
+              'image.',
+          'properties': {
+            'x': {'type': 'number', 'minimum': 0, 'maximum': 1},
+            'y': {'type': 'number', 'minimum': 0, 'maximum': 1},
+            'w': {'type': 'number', 'minimum': 0, 'maximum': 1},
+            'h': {'type': 'number', 'minimum': 0, 'maximum': 1},
+          },
+          'required': ['x', 'y', 'w', 'h'],
+        },
+      },
+    },
   },
   {
     'name': 'get_state',
@@ -85,6 +140,7 @@ final _tools = <Map<String, Object?>>[
             },
           },
         },
+        'timing': _timingArg,
       },
       'required': ['players'],
     },
@@ -101,14 +157,46 @@ final _tools = <Map<String, Object?>>[
       'type': 'object',
       'properties': {
         'verb': {'type': 'string'},
+        'timing': _timingArg,
       },
       'required': ['verb'],
     },
   },
   {
+    'name': 'set_timing',
+    'description': 'Set when in the game the open photo was taken, as the '
+        'period buttons in FloFile do. The caption says it after the '
+        'opponent ("against the Florida Panthers during the first period '
+        'at Scotiabank Arena"). A verb that cannot be used at the new '
+        'timing is taken off; the reply says so.',
+    'inputSchema': {
+      'type': 'object',
+      'properties': {'timing': _timingArg},
+      'required': ['timing'],
+    },
+  },
+  {
+    'name': 'set_timing_range',
+    'description': 'Give photos from..to (photo numbers, inclusive) the '
+        'same timing. Photos that already have picks get their caption '
+        'rebuilt (and rewritten in the file when saving is on); photos '
+        'with nothing picked yet get the timing when they are captioned. '
+        'FloFile returns to the photo that was open.',
+    'inputSchema': {
+      'type': 'object',
+      'properties': {
+        'from': {'type': 'integer', 'minimum': 1},
+        'to': {'type': 'integer', 'minimum': 1},
+        'timing': _timingArg,
+      },
+      'required': ['from', 'to', 'timing'],
+    },
+  },
+  {
     'name': 'list_photos',
     'description': 'Photos in the open set, in order: number, file name, '
-        'capture time, whether it is saved and whether it has a caption. '
+        'capture time, timing when known, whether it is saved and whether '
+        'it has a caption. '
         'Use for batch captioning.',
     'inputSchema': {
       'type': 'object',
@@ -129,10 +217,110 @@ final _tools = <Map<String, Object?>>[
   {
     'name': 'save_caption',
     'description': 'Save the current caption into the open photo file, as '
-        'FloFile\'s Save does. Needs a player and a verb picked. Only works '
+        'FloFile\'s Save does. Changes are saved on their own when saving '
+        'is on, so this is only needed to retry. Needs a player and a verb '
+        'picked. Only works '
         'when the photographer has turned on "Let Claude save" in FloFile; '
         'otherwise the caption stays filled in for them to save.',
     'inputSchema': {'type': 'object', 'properties': {}},
+  },
+  {
+    'name': 'caption_photo',
+    'description': 'Caption the open photo in one call: replaces any '
+        'players already picked, sets the verb and timing, writes the '
+        'caption into the file (when "Let Claude save" is on), then opens '
+        'the next photo with no caption. Returns the caption written '
+        '(captioned) and the next photo\'s details with its preview '
+        '(next). Nothing changes if a player or the verb is not found.',
+    'inputSchema': {
+      'type': 'object',
+      'properties': {
+        'players': {
+          'type': 'array',
+          'description': 'Subject first.',
+          'items': {
+            'type': 'object',
+            'properties': {
+              'number': {'type': 'string', 'description': 'Jersey number.'},
+              'name': {'type': 'string'},
+              'team': {
+                'type': 'string',
+                'description': '"home", "away", or the team name.',
+              },
+            },
+          },
+        },
+        'verb': {
+          'type': 'string',
+          'description': 'Exactly as listed by list_verbs.',
+        },
+        'timing': _timingArg,
+        'verb_applies_to': {
+          'type': 'string',
+          'enum': ['all', 'first'],
+          'description': '"first": only the first player does the action; '
+              'teammates are added as "with …". Default "all".',
+        },
+        'advance': {
+          'type': 'boolean',
+          'description': 'Open the next uncaptioned photo after. Default '
+              'true.',
+        },
+      },
+      'required': ['players', 'verb'],
+    },
+  },
+  {
+    'name': 'skip_photo',
+    'description': 'Leave the open photo as it is and open the next photo '
+        'with no caption (returned with its preview). Skipped photos are '
+        'passed over by next_uncaptioned.',
+    'inputSchema': {
+      'type': 'object',
+      'properties': {
+        'reason': {'type': 'string', 'description': 'Why, for the list.'},
+      },
+    },
+  },
+  {
+    'name': 'next_uncaptioned',
+    'description': 'Open the first photo from the open one on that has no '
+        'caption and was not skipped. Returns its details and preview.',
+    'inputSchema': {'type': 'object', 'properties': {}},
+  },
+  {
+    'name': 'add_roster_player',
+    'description': 'Add a player missing from a roster (a call-up) for '
+        'this session, so caption_photo can find them by number.',
+    'inputSchema': {
+      'type': 'object',
+      'properties': {
+        'team': {
+          'type': 'string',
+          'description': '"home", "away", or the team name.',
+        },
+        'number': {'type': 'string'},
+        'name': {'type': 'string', 'description': 'Full name.'},
+        'position': {'type': 'string'},
+      },
+      'required': ['team', 'number', 'name'],
+    },
+  },
+  {
+    'name': 'set_custom_caption',
+    'description': 'Write the open photo\'s caption sentence yourself, '
+        'for photos the template can\'t handle (anthem singer, equipment '
+        'detail). FloFile adds the dateline before it and the venue, date '
+        'and byline after it, then saves like caption_photo. Give only the '
+        'sentence, e.g. "A detail view of a Toronto Maple Leafs helmet".',
+    'inputSchema': {
+      'type': 'object',
+      'properties': {
+        'text': {'type': 'string'},
+        'timing': _timingArg,
+      },
+      'required': ['text'],
+    },
   },
   {
     'name': 'go_to_photo',
@@ -226,7 +414,10 @@ Future<Map<String, Object?>> _callTool(
       ..contentType = ContentType.json
       ..set('authorization', 'Bearer $token');
     req.write(jsonEncode({'tool': name, 'args': args}));
-    final res = await req.close().timeout(const Duration(seconds: 60));
+    final res = await req.close().timeout(
+      // A range can rewrite many files.
+      Duration(seconds: name == 'set_timing_range' ? 300 : 60),
+    );
     final body = await utf8.decodeStream(res);
     if (res.statusCode != 200) {
       return textResult(

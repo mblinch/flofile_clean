@@ -513,6 +513,8 @@ class IptcTemplateApplyService {
         tag('XMP-dc:Description');
         tag('Caption-Abstract');
         tag('IPTC:Caption-Abstract');
+        // Photo Mechanic's caption field: it shows this when IPTC is empty.
+        tag('EXIF:ImageDescription');
         break;
       case 'Urgency':
         tag('Urgency');
@@ -541,6 +543,8 @@ class IptcTemplateApplyService {
   /// Historical aliases cleared even when write targets a smaller set (avoids
   /// leaving duplicate bag entries from older builds).
   static const Map<String, List<String>> _clearAliasExtras = {
+    // EXIF ImageDescription is in the Caption tags; clear its XMP twin too.
+    'Caption': ['XMP-tiff:ImageDescription'],
     'Creator': [
       'Creator',
       'By-line',

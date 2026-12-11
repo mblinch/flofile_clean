@@ -242,4 +242,13 @@ void main() {
     expect(_parse('shot').verbKey, 'Blocks');
     expect(_parse('Matthews').verbKey, isNull);
   });
+
+  test('a word close to a verb is taken as it, and says so', () {
+    final r = _parse('Matthews scorz');
+    expect(r.verbKey, 'Scores');
+    expect(r.notes.single, contains('Took “scorz” as Scores'));
+    expect(_names(r), ['Auston Matthews']);
+    // Nothing close: nothing picked.
+    expect(_parse('Matthews banana').verbKey, isNull);
+  });
 }

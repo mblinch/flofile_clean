@@ -7,6 +7,7 @@ import '../../../caption_style/caption_template.dart';
 import '../../../caption_style/wire_iptc_specs.dart';
 import '../../../services/app_defaults_firestore_service.dart';
 import '../../../services/iptc_template_apply_service.dart';
+import '../../../theme/ff_panel.dart';
 import '../../../theme/ff_tokens.dart';
 import '../../../widgets/teal_action_button.dart';
 import '../caption_v2_flag.dart';
@@ -383,6 +384,7 @@ class IptcTemplateEditor extends StatelessWidget {
     this.showTemplateControls = true,
     this.workspacePalette = false,
     this.embedded = false,
+    this.glass = false,
     this.phoneLayout = false,
     this.leading,
     this.applyMode,
@@ -430,6 +432,10 @@ class IptcTemplateEditor extends StatelessWidget {
 
   /// Inline embed (New Session): hide close + Cancel/Done chrome.
   final bool embedded;
+
+  /// With [embedded]: frosted-glass section panels and roomier fields, for
+  /// the New Session IPTC window.
+  final bool glass;
 
   /// Phone / mobile-preview: stack Story→Filing vertically, one field per row,
   /// no Expanded fixed heights (parent scrolls).
@@ -504,12 +510,13 @@ class IptcTemplateEditor extends StatelessWidget {
             final fieldH = phone
                 ? 40.0
                 : embedded
-                    ? 22.0
+                    ? (glass ? 30.0 : 22.0)
                     : editIptc
                         ? (compact ? 38.0 : 34.0)
                         : (narrow ? 36.0 : 32.0);
-            final gap =
-                phone ? 10.0 : (embedded ? 3.0 : (compact ? 8.0 : 10.0));
+            final gap = phone
+                ? 10.0
+                : (embedded ? (glass ? 7.0 : 3.0) : (compact ? 8.0 : 10.0));
             final labelAbove = editIptc || phone;
 
             final Widget fieldsBody;
@@ -1681,22 +1688,37 @@ class IptcTemplateEditor extends StatelessWidget {
     required List<Widget> children,
     bool compact = false,
   }) {
-    final dense = embedded;
-    return Container(
-      width: double.infinity,
-      padding: EdgeInsets.fromLTRB(
-        dense ? 6 : (compact ? 8 : 12),
-        dense ? 4 : (compact ? 8 : 10),
-        dense ? 6 : (compact ? 8 : 12),
-        dense ? 4 : (compact ? 8 : 12),
-      ),
-      decoration: BoxDecoration(
-        color: colors.group,
-        borderRadius: BorderRadius.circular(dense ? 8 : 12),
-        border:
-            colors.workspace ? Border.all(color: FfTokens.nocturneLn2) : null,
-      ),
-      child: Column(
+    final dense = embedded && !glass;
+    final padding = EdgeInsets.fromLTRB(
+      dense ? 6 : (compact ? 8 : 12),
+      dense ? 4 : (compact ? 8 : 10),
+      dense ? 6 : (compact ? 8 : 12),
+      dense ? 4 : (compact ? 8 : 12),
+    );
+    Widget frame(Widget child) {
+      if (glass) {
+        return FfPanel(
+          color: FfTokens.sessionPanel,
+          radius: 12,
+          elevated: false,
+          child: Padding(padding: padding, child: child),
+        );
+      }
+      return Container(
+        width: double.infinity,
+        padding: padding,
+        decoration: BoxDecoration(
+          color: colors.group,
+          borderRadius: BorderRadius.circular(dense ? 8 : 12),
+          border:
+              colors.workspace ? Border.all(color: FfTokens.nocturneLn2) : null,
+        ),
+        child: child,
+      );
+    }
+
+    return frame(
+      Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

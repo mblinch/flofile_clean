@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../../../services/voice_pick_channel.dart';
@@ -32,7 +33,22 @@ class VoiceLivePanel extends StatefulWidget {
     this.onPaste,
     this.clipboard,
     this.onSend,
+    this.compact = false,
+    this.typing,
+    this.typingActive = false,
   });
+
+  /// Firebar layout: the Firebar itself, drawn bare. The panel becomes one
+  /// type-or-talk bar around it: typing on the left, the wave and mic on the
+  /// right, what was heard on a line underneath. Spoken picks land as the
+  /// Firebar's chips, and a number on both teams is asked in the Firebar.
+  final Widget? typing;
+
+  /// The Firebar is open (orange border when nothing is being said).
+  final bool typingActive;
+
+  /// Phone layout: one slim line, with questions on their own line.
+  final bool compact;
 
   final CaptionV2Controller controller;
 
@@ -171,6 +187,11 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
       onShow: () => _setAppActive(true),
     );
     HardwareKeyboard.instance.addHandler(_onKey);
+    if (_fused) {
+      _chipCount = widget.controller.firebarCommitted.length;
+      _chipPath = widget.controller.currentPath;
+      widget.controller.addListener(_onController);
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) => _startMic());
   }
 
@@ -178,6 +199,7 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
   void dispose() {
     _levelTick.dispose();
     HardwareKeyboard.instance.removeHandler(_onKey);
+    widget.controller.removeListener(_onController);
     VoicePickChannel.borrowed.removeListener(_onBorrowed);
     VoicePrintStore.profile.removeListener(_onProfile);
     _lifecycle?.dispose();
@@ -191,6 +213,58 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
     // Leaving Voice Bar always turns the mic off, whatever state it's in.
     unawaited(VoicePickChannel.cancel());
     super.dispose();
+  }
+
+  bool get _fused => widget.typing != null;
+
+  /// Superbar: typing is on. With the mic that makes three ways to work:
+  /// type, talk, or both at once. One of the two is always on.
+  bool _typeOn = true;
+
+  void _toggleType() {
+    final talkOnly = !_typeOn;
+    setState(() => _typeOn = !_typeOn);
+    // Typing off leaves talking: make sure the mic is on.
+    if (!talkOnly && _userPaused) _togglePause();
+  }
+
+  void _toggleTalk() {
+    // Mic going off with typing off: back to typing.
+    if (!_userPaused && !_typeOn) setState(() => _typeOn = true);
+    _togglePause();
+  }
+
+  /// Firebar chips last seen and the photo they were on (fused bar): a new
+  /// chip, typed or spoken, brings up the save prompt.
+  int _chipCount = 0;
+  String? _chipPath;
+
+  void _onController() {
+    if (!mounted) return;
+    final c = widget.controller;
+    final n = c.firebarCommitted.length;
+    final path = c.currentPath;
+    final grew = path == _chipPath && n > _chipCount;
+    final gone = path != _chipPath || (n == 0 && _chipCount > 0);
+    _chipCount = n;
+    _chipPath = path;
+    final bool? ask = grew && _askSide == null ? true : (gone ? false : null);
+    if (ask == null || ask == _askSave) return;
+    void apply() {
+      if (!mounted) return;
+      setState(() {
+        _askSave = ask;
+        if (ask) _askedAt = DateTime.now();
+      });
+    }
+
+    // The controller can notify while the tree is building.
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => apply());
+    } else {
+      apply();
+    }
   }
 
   bool get _shouldListen =>
@@ -303,6 +377,7 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
     setState(() {
       _userPaused = true;
       _idleOff = true;
+      _typeOn = true;
     });
     unawaited(_stopMic());
   }
@@ -428,6 +503,30 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
       });
       return;
     }
+    // Fused bar: the Firebar is asking "Which #22?" — a spoken "home" or
+    // "away" answers it, anything else drops the question.
+    final bar = widget.controller;
+    if (_fused && bar.firebarJerseySideChoiceOpen) {
+      final side = VoicePickParser.sideIn(
+        heard,
+        homeTeam: bar.homeTeam,
+        awayTeam: bar.awayTeam,
+      );
+      if (side != null && VoicePickParser.tokenize(heard).length <= 4) {
+        bar.chooseFirebarJerseySide(isHome: side);
+        setState(() {
+          _heard = heard;
+          _heardSeq++;
+          _unused = const {};
+          _notes = const [];
+          _ignored = false;
+          _heardMatched = true;
+        });
+        return;
+      }
+      bar.cancelFirebarJerseySidePrompt();
+      bar.setSearchQuery('');
+    }
     // Answering "home or away?" for a number on both teams.
     final pending = _askSide;
     if (pending != null) {
@@ -495,6 +594,11 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
         matched = true;
         picked = true;
       }
+    }
+    // Fused bar: the Firebar asks which team, in its own H / V prompt.
+    if (askSide != null && _fused && bar.askFirebarJerseySide(askSide)) {
+      askSide = null;
+      picked = false;
     }
     setState(() {
       _heard = heard;
@@ -665,8 +769,28 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
     send();
   }
 
+  /// Superbar: ⌘J turns the mic on and off. With typing switched off,
+  /// letters and digits don't reach the Firebar (Enter, Backspace, arrows
+  /// and shortcuts still do).
+  bool _onSuperbarKey(KeyEvent event) {
+    if (ModalRoute.of(context)?.isCurrent == false) return false;
+    final keys = HardwareKeyboard.instance;
+    final command = keys.isMetaPressed || keys.isControlPressed;
+    if (event.logicalKey == LogicalKeyboardKey.keyJ &&
+        command &&
+        !keys.isShiftPressed &&
+        !keys.isAltPressed) {
+      if (event is KeyDownEvent) _toggleTalk();
+      return true;
+    }
+    if (_typeOn || command || event is KeyUpEvent) return false;
+    final ch = event.character;
+    return ch != null && ch.isNotEmpty && ch.codeUnitAt(0) >= 0x20;
+  }
+
   /// Enter saves while the prompt is up (outside text fields).
   bool _onKey(KeyEvent event) {
+    if (_fused && _onSuperbarKey(event)) return true;
     if (!_askSave || event is! KeyDownEvent) return false;
     final key = event.logicalKey;
     if (key != LogicalKeyboardKey.enter &&
@@ -680,7 +804,14 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
         keys.isShiftPressed) {
       return false;
     }
-    if (captionV2FocusIsEditable()) return false;
+    // Fused bar: the caret lives in the Firebar. Enter saves once the field
+    // is empty and nothing in the bar is waiting for an answer.
+    final c = widget.controller;
+    final barIdle = _fused &&
+        c.searchQuery.trim().isEmpty &&
+        c.firebarOptions.isEmpty &&
+        !c.firebarMenuOpen;
+    if (captionV2FocusIsEditable() && !barIdle) return false;
     _save();
     return true;
   }
@@ -733,7 +864,11 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
       mainColor =
           _heardMatched ? ink : ink.withValues(alpha: _ignored ? 0.35 : 0.55);
     } else if (_userPaused) {
-      mainText = 'Mic is off — click the mic to start';
+      mainText = widget.compact
+          ? 'Tap the mic, then say a name, number or verb'
+          : (_fused
+              ? 'Mic is off — click the mic to talk instead of type'
+              : 'Mic is off — click the mic to start');
       mainColor = ink.withValues(alpha: 0.45);
     } else {
       // Just enough to get going: who/what, and how to change the time.
@@ -768,130 +903,384 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
       ],
     );
 
-    final centre = Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // Same room above the wave as the text line takes below it, so the
-        // wave runs down the middle of the bar.
-        const SizedBox(height: 31),
-        SizedBox(
-          height: 56,
-          child: RepaintBoundary(
-            child: CustomPaint(
-              painter: _BarsPainter(
-                levels: _levels,
-                live: listening,
-                repaint: _levelTick,
-                idle: const Color(0x33F1ECFA),
-              ),
+    Widget dot() => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 7),
+          child: Text(
+            '·',
+            style: TextStyle(fontSize: 12, color: ink.withValues(alpha: 0.25)),
+          ),
+        );
+    // Top line, edge to edge: what you can say on the left, the mic and
+    // Voice ID on the right. Quiet, so the wave and your words lead.
+    final topLine = SizedBox(
+      height: 24,
+      child: Row(
+        children: [
+          Text(
+            'SAY',
+            style: TextStyle(
+              fontFamily: FfTokens.fontFamily,
+              fontSize: 9.5,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 1.4,
+              height: 1,
+              color: ink.withValues(alpha: 0.38),
             ),
           ),
-        ),
-        const SizedBox(height: 5),
-        // What you're saying, with the mic input and Voice ID at the end.
-        SizedBox(
-          height: 26,
-          child: Row(
-            children: [
-              Expanded(
-                child: Center(
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 120),
-                    child: Text.rich(
-                      TextSpan(
-                        children: _heard != null &&
-                                !speaking &&
-                                !_ignored &&
-                                !_idleOff
-                            ? _markUnused(mainText, mainColor)
-                            : [TextSpan(text: mainText)],
-                      ),
-                      key: ValueKey('$speaking$mainText'),
-                      textAlign: TextAlign.center,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontFamily: FfTokens.fontFamily,
-                        fontSize: isHint ? 12 : 15,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: -0.2,
-                        height: 1.25,
-                        color: mainColor,
-                        decoration: _ignored && !speaking
-                            ? TextDecoration.lineThrough
-                            : null,
-                        decorationColor: mainColor,
+          const SizedBox(width: 10),
+          if (widget.onLast != null) ...[
+            _SayHint(label: 'use last caption', onTap: widget.onLast!),
+            dot(),
+          ],
+          if (widget.onCopy != null) ...[
+            _SayHint(label: 'copy', onTap: widget.onCopy!),
+            dot(),
+          ],
+          if (widget.onPaste != null) ...[
+            _SayHint(label: 'paste', onTap: widget.onPaste!),
+            dot(),
+          ],
+          _SayHint(label: 'clear', onTap: widget.onClear),
+          const Spacer(),
+          if (widget.clipboard != null)
+            ValueListenableBuilder<String?>(
+              valueListenable: widget.clipboard!,
+              builder: (context, copied, _) => copied == null
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: _ClipboardBadge(
+                        key: ValueKey(copied),
+                        text: copied,
+                        onTap: widget.onPaste,
                       ),
                     ),
-                  ),
+            ),
+          if (_inputName != null) ...[
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 230),
+              child: _VoiceIdPill(
+                icon: Icons.mic_none_rounded,
+                label: _inputName!,
+                on: false,
+                tooltip: 'Microphone in use — click to change it '
+                    'in Sound settings',
+                onTap: () => unawaited(
+                  VoicePickChannel.openSoundSettings(),
                 ),
               ),
-              const SizedBox(width: 8),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 340),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (widget.clipboard != null)
-                      ValueListenableBuilder<String?>(
-                        valueListenable: widget.clipboard!,
-                        builder: (context, copied, _) => copied == null
-                            ? const SizedBox.shrink()
-                            : Padding(
-                                padding: const EdgeInsets.only(right: 6),
-                                child: _ClipboardBadge(
-                                  key: ValueKey(copied),
-                                  text: copied,
-                                  onTap: widget.onPaste,
-                                ),
-                              ),
-                      ),
-                    if (_inputName != null) ...[
-                      Flexible(
-                        child: _VoiceIdPill(
-                          icon: Icons.mic_none_rounded,
-                          label: _inputName!,
-                          on: false,
-                          tooltip: 'Microphone in use — click to change it '
-                              'in Sound settings',
-                          onTap: () => unawaited(
-                            VoicePickChannel.openSoundSettings(),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                    ],
-                    _VoiceIdPill(
-                      label: voiceId == null
-                          ? 'Set up Voice ID'
-                          : (voiceId.enabled ? 'Voice ID on' : 'Voice ID off'),
-                      on: voiceId?.enabled == true,
-                      onTap: () => unawaited(_openVoiceId()),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+            ),
+            const SizedBox(width: 6),
+          ],
+          _VoiceIdPill(
+            label: voiceId == null
+                ? 'Set up Voice ID'
+                : (voiceId.enabled ? 'Voice ID on' : 'Voice ID off'),
+            on: voiceId?.enabled == true,
+            onTap: () => unawaited(_openVoiceId()),
+          ),
+        ],
+      ),
+    );
+    final waveRow = SizedBox(
+      height: 56,
+      child: RepaintBoundary(
+        child: CustomPaint(
+          painter: _BarsPainter(
+            levels: _levels,
+            live: listening,
+            repaint: _levelTick,
+            idle: const Color(0x33F1ECFA),
           ),
         ),
-        if (!speaking && _notes.isNotEmpty) ...[
-          const SizedBox(height: 4),
-          Text(
-            _notes.join(' · '),
+      ),
+    );
+    // Bottom line, centred under the whole bar: what was heard.
+    final heardLine = SizedBox(
+      height: 24,
+      child: Center(
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 120),
+          child: Text.rich(
+            TextSpan(
+              children: _heard != null && !speaking && !_ignored && !_idleOff
+                  ? _markUnused(mainText, mainColor)
+                  : [TextSpan(text: mainText)],
+            ),
+            key: ValueKey('$speaking$mainText'),
             textAlign: TextAlign.center,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontFamily: FfTokens.fontFamily,
-              fontSize: 12,
-              height: 1.3,
-              color: _ignored ? _red : const Color(0xFFF5A524),
+              fontSize: isHint ? 12 : 15,
+              fontWeight: FontWeight.w600,
+              letterSpacing: -0.2,
+              height: 1.25,
+              color: mainColor,
+              decoration:
+                  _ignored && !speaking ? TextDecoration.lineThrough : null,
+              decorationColor: mainColor,
             ),
           ),
-        ],
-      ],
+        ),
+      ),
     );
+
+    // The question on the bar, if any: which team, or save.
+    final Widget? prompt = _askSide != null
+        ? _SidePrompt(
+            number: _askSide!,
+            home: widget.controller.homeTeam,
+            away: widget.controller.awayTeam,
+            onPick: (home) => _pickSide(home),
+            onCancel: () => setState(() => _askSide = null),
+          )
+        : (_askSave
+            ? _SavePrompt(
+                tokens: t,
+                ink: ink,
+                canSend: widget.onSend != null,
+                onSave: _save,
+                onSend: _send,
+                onNotYet: () => setState(() => _askSave = false),
+              )
+            : null);
+    final notesLine = Text(
+      _notes.join(' · '),
+      textAlign: TextAlign.center,
+      maxLines: widget.compact ? 2 : 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontFamily: FfTokens.fontFamily,
+        fontSize: 12,
+        height: 1.3,
+        color: _ignored ? _red : const Color(0xFFF5A524),
+      ),
+    );
+
+    if (_fused) {
+      // Superbar, kept quiet: one row (type on the left, mic on the right).
+      // The wave only shows while the mic is on, and the line underneath
+      // only while there is something to read.
+      final c = widget.controller;
+      final sideOpen = c.firebarJerseySideChoiceOpen;
+      final Color edge;
+      if (_askSave && !sideOpen) {
+        edge = _green.withValues(alpha: 0.7);
+      } else if (speaking) {
+        edge = _pink.withValues(alpha: 0.7);
+      } else if (widget.typingActive) {
+        edge = FfTokens.firebar.withValues(alpha: 0.55);
+      } else {
+        edge = FfTokens.nocturneLn2;
+      }
+      final micOn = listening || _starting;
+      final showLine = sideOpen ||
+          micOn ||
+          _error != null ||
+          _idleOff ||
+          _heard != null ||
+          _notes.isNotEmpty;
+      final quiet = TextStyle(
+        fontFamily: FfTokens.fontFamily,
+        fontSize: 12,
+        height: 1.3,
+        color: ink.withValues(alpha: 0.5),
+      );
+      final Widget lineText = sideOpen
+          ? Text(
+              'Press H or V, or say “home” or “away”',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: quiet,
+            )
+          : Text.rich(
+              TextSpan(
+                children: [
+                  ...(_heard != null && !speaking && !_ignored && !_idleOff
+                      ? _markUnused(mainText, mainColor)
+                      : [TextSpan(text: mainText)]),
+                  if (!speaking && _notes.isNotEmpty)
+                    TextSpan(
+                      text: '   ${_notes.join(' · ')}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: Color(0xFFF5A524),
+                      ),
+                    ),
+                ],
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: isHint
+                  ? quiet
+                  : TextStyle(
+                      fontFamily: FfTokens.fontFamily,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      height: 1.3,
+                      color: mainColor,
+                    ),
+            );
+      Widget link(String label, String tip, VoidCallback onTap,
+              {Color? color}) =>
+          Tooltip(
+            message: tip,
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(6),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: quiet.copyWith(
+                    fontSize: 11.5,
+                    color: color ?? ink.withValues(alpha: 0.42),
+                  ),
+                ),
+              ),
+            ),
+          );
+      final Widget? fusedPrompt = sideOpen
+          ? null
+          : (_askSide != null
+              ? prompt
+              : (_askSave
+                  ? _SavePrompt(
+                      tokens: t,
+                      ink: ink,
+                      bare: true,
+                      canSend: widget.onSend != null,
+                      onSave: _save,
+                      onSend: _send,
+                      onNotYet: () => setState(() => _askSave = false),
+                    )
+                  : null));
+      return AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(16),
+          color: const Color(0xFF14181C).withValues(alpha: 0.9),
+          border: Border.all(width: 1.2, color: edge),
+        ),
+        child: LayoutBuilder(builder: (context, box) {
+          // The wave is only there while the mic is on, and gives way to a
+          // question or a narrow window.
+          // With typing off the wave takes the room the typing would.
+          final waveW = !listening || fusedPrompt != null || box.maxWidth < 600
+              ? 0.0
+              : (_typeOn
+                  ? (box.maxWidth * 0.2).clamp(90.0, 220.0).toDouble()
+                  : box.maxWidth * 0.5);
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: IgnorePointer(
+                      ignoring: !_typeOn,
+                      child: widget.typing!,
+                    ),
+                  ),
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    width: waveW,
+                    height: 30,
+                    child: waveW == 0
+                        ? null
+                        : IgnorePointer(
+                            child: RepaintBoundary(
+                              child: CustomPaint(
+                                painter: _BarsPainter(
+                                  levels: _levels,
+                                  live: listening,
+                                  repaint: _levelTick,
+                                  idle: const Color(0x00000000),
+                                ),
+                              ),
+                            ),
+                          ),
+                  ),
+                  if (fusedPrompt != null) ...[
+                    const SizedBox(width: 8),
+                    fusedPrompt,
+                  ],
+                  const SizedBox(width: 8),
+                  if (_error != null)
+                    _RoundButton(
+                      tooltip: 'Try the mic again',
+                      icon: Icons.refresh_rounded,
+                      color: _red,
+                      onTap: () => unawaited(_startMic()),
+                    )
+                  else
+                    _TypeTalkSwitch(
+                      typeOn: _typeOn,
+                      talkOn: !_userPaused,
+                      live: listening,
+                      onType: _toggleType,
+                      onTalk: _toggleTalk,
+                    ),
+                  const SizedBox(width: 8),
+                ],
+              ),
+              AnimatedSize(
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
+                alignment: Alignment.topCenter,
+                child: !showLine
+                    ? const SizedBox(width: double.infinity)
+                    : Padding(
+                        padding: const EdgeInsets.fromLTRB(53, 0, 6, 8),
+                        child: SizedBox(
+                          height: 22,
+                          child: Row(
+                            children: [
+                              Expanded(child: lineText),
+                              if (micOn && box.maxWidth >= 700) ...[
+                                if (_inputName != null)
+                                  ConstrainedBox(
+                                    constraints:
+                                        const BoxConstraints(maxWidth: 190),
+                                    child: link(
+                                      _inputName!,
+                                      'Microphone in use — click to change '
+                                      'it in Sound settings',
+                                      () => unawaited(
+                                        VoicePickChannel.openSoundSettings(),
+                                      ),
+                                    ),
+                                  ),
+                                link(
+                                  voiceId == null
+                                      ? 'Set up Voice ID'
+                                      : (voiceId.enabled
+                                          ? 'Voice ID on'
+                                          : 'Voice ID off'),
+                                  'Voice ID settings',
+                                  () => unawaited(_openVoiceId()),
+                                  color: voiceId?.enabled == true
+                                      ? _pink.withValues(alpha: 0.85)
+                                      : null,
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+              ),
+            ],
+          );
+        }),
+      );
+    }
 
     return AnimatedContainer(
       duration: const Duration(milliseconds: 220),
@@ -923,47 +1312,172 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
             ),
         ],
       ),
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-      child: Row(
-        // The wave is the bar's middle line; the mic and prompts centre on it.
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          SizedBox(height: 56, child: Center(child: statusBlock)),
-          const SizedBox(width: 12),
-          Expanded(child: centre),
-          AnimatedSize(
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            child: _askSide != null
-                ? Container(
-                    height: 56,
-                    alignment: Alignment.center,
-                    padding: const EdgeInsets.only(left: 12),
-                    child: _SidePrompt(
-                      number: _askSide!,
-                      home: widget.controller.homeTeam,
-                      away: widget.controller.awayTeam,
-                      onPick: (home) => _pickSide(home),
-                      onCancel: () => setState(() => _askSide = null),
+      padding: widget.compact
+          ? const EdgeInsets.fromLTRB(8, 6, 10, 6)
+          : const EdgeInsets.fromLTRB(14, 8, 14, 8),
+      child: widget.compact
+          // Phone: mic and wave on one line, the words under it, and the
+          // question (save / home or away) on its own line so it fits.
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    statusBlock,
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: listening
+                          ? SizedBox(height: 46, child: waveRow)
+                          : SizedBox(height: 46, child: heardLine),
                     ),
-                  )
-                : _askSave
-                    ? Container(
-                        height: 56,
-                        alignment: Alignment.center,
-                        padding: const EdgeInsets.only(left: 12),
-                        child: SizedBox(
-                          child: _SavePrompt(
-                            tokens: t,
-                            ink: ink,
-                            canSend: widget.onSend != null,
-                            onSave: _save,
-                            onSend: _send,
-                            onNotYet: () => setState(() => _askSave = false),
+                    if (voiceId != null) ...[
+                      const SizedBox(width: 6),
+                      _VoiceIdPill(
+                        label: voiceId.enabled ? 'Voice ID' : 'ID off',
+                        on: voiceId.enabled,
+                        onTap: () => unawaited(_openVoiceId()),
+                      ),
+                    ],
+                  ],
+                ),
+                if (listening) heardLine,
+                if (!speaking && _notes.isNotEmpty) notesLine,
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 200),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topCenter,
+                  child: prompt == null
+                      ? const SizedBox(width: double.infinity)
+                      : Padding(
+                          padding: const EdgeInsets.only(top: 6, bottom: 2),
+                          child: Center(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: prompt,
+                            ),
                           ),
                         ),
-                      )
-                    : const SizedBox(width: 0),
+                ),
+              ],
+            )
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                topLine,
+                const SizedBox(height: 4),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    SizedBox(height: 56, child: Center(child: statusBlock)),
+                    const SizedBox(width: 12),
+                    Expanded(child: waveRow),
+                    AnimatedSize(
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOutCubic,
+                      child: prompt == null
+                          ? const SizedBox(width: 0)
+                          : Container(
+                              height: 56,
+                              alignment: Alignment.center,
+                              padding: const EdgeInsets.only(left: 12),
+                              child: prompt,
+                            ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                heardLine,
+                if (!speaking && _notes.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  notesLine,
+                ],
+              ],
+            ),
+    );
+  }
+}
+
+/// Superbar's switch: keyboard and mic, each on or off, so the bar can be
+/// typed into, talked to, or both. (The panel keeps one of them on.)
+class _TypeTalkSwitch extends StatelessWidget {
+  const _TypeTalkSwitch({
+    required this.typeOn,
+    required this.talkOn,
+    required this.live,
+    required this.onType,
+    required this.onTalk,
+  });
+
+  final bool typeOn;
+  final bool talkOn;
+
+  /// The mic is actually open (red), not just switched on.
+  final bool live;
+  final VoidCallback onType;
+  final VoidCallback onTalk;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget side(
+      IconData icon,
+      bool on,
+      Color lit,
+      String tip,
+      VoidCallback onTap,
+    ) =>
+        Tooltip(
+          message: tip,
+          child: Material(
+            color: on ? lit.withValues(alpha: 0.18) : Colors.transparent,
+            borderRadius: BorderRadius.circular(9),
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(9),
+              child: SizedBox(
+                width: 36,
+                height: 30,
+                child: Icon(
+                  icon,
+                  size: 18,
+                  color: on ? lit : const Color(0x73F1ECFA),
+                ),
+              ),
+            ),
+          ),
+        );
+    return Container(
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: const Color(0x0FF1ECFA),
+        borderRadius: BorderRadius.circular(11),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          side(
+            Icons.keyboard_alt_outlined,
+            typeOn,
+            FfTokens.firebar,
+            typeOn
+                ? (talkOn
+                    ? 'Typing on — click to talk only'
+                    : 'Typing on — click to switch to talking')
+                : 'Typing off — click to type as well',
+            onType,
+          ),
+          const SizedBox(width: 2),
+          side(
+            talkOn ? Icons.mic_rounded : Icons.mic_none_rounded,
+            talkOn,
+            live ? _onAirRed : const Color(0xFFB08CFF),
+            talkOn
+                ? (typeOn
+                    ? 'Mic on — click to type only  ⌘J'
+                    : 'Mic on — click to switch to typing  ⌘J')
+                : 'Mic off — click to talk as well  ⌘J',
+            onTalk,
           ),
         ],
       ),
@@ -1318,6 +1832,35 @@ class _ClipboardBadge extends StatelessWidget {
   }
 }
 
+/// A phrase you can say, as a quiet pill (clicking it does the same).
+class _SayHint extends StatelessWidget {
+  const _SayHint({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(6),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 4),
+        child: Text(
+          '“$label”',
+          style: const TextStyle(
+            fontFamily: FfTokens.fontFamily,
+            fontSize: 11.5,
+            fontWeight: FontWeight.w600,
+            height: 1.1,
+            color: Color(0xA6F1ECFA),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _VoiceIdPill extends StatelessWidget {
   const _VoiceIdPill({
     required this.label,
@@ -1549,7 +2092,11 @@ class _SavePrompt extends StatelessWidget {
     required this.onSave,
     required this.onSend,
     required this.onNotYet,
+    this.bare = false,
   });
+
+  /// Superbar: just the buttons, no "SAY" label or tray around them.
+  final bool bare;
 
   final FfTokens tokens;
   final Color ink;
@@ -1561,72 +2108,98 @@ class _SavePrompt extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const green = _VoiceLivePanelState._green;
-    final style = TextStyle(
-      fontFamily: FfTokens.fontFamily,
-      fontSize: 12.5,
-      fontWeight: FontWeight.w600,
-      height: 1,
-    );
-    Widget button(String label, VoidCallback onTap,
-            {bool primary = false, IconData? icon}) =>
-        Material(
-          color: primary ? green : Colors.transparent,
-          borderRadius: BorderRadius.circular(9),
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(9),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-              decoration: primary
-                  ? null
-                  : BoxDecoration(
-                      borderRadius: BorderRadius.circular(9),
-                      border: Border.all(color: tokens.divider),
-                    ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (icon != null) ...[
-                    Icon(icon,
-                        size: 15,
-                        color: primary ? const Color(0xFF0B1A12) : ink),
-                    const SizedBox(width: 6),
-                  ],
-                  Text(
-                    label,
-                    style: style.copyWith(
-                      color: primary ? const Color(0xFF0B1A12) : ink,
-                    ),
-                  ),
-                ],
+    // The words to say, as quiet pills: Save leads in green, the rest ghost.
+    Widget word(String label, VoidCallback onTap, {bool primary = false}) {
+      final fg = primary ? green : ink.withValues(alpha: 0.82);
+      return Material(
+        color: primary
+            ? green.withValues(alpha: 0.16)
+            : Colors.white.withValues(alpha: 0.04),
+        shape: StadiumBorder(
+          side: BorderSide(
+            color: primary
+                ? green.withValues(alpha: 0.55)
+                : Colors.white.withValues(alpha: 0.12),
+          ),
+        ),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 13,
+                fontWeight: primary ? FontWeight.w700 : FontWeight.w600,
+                letterSpacing: -0.1,
+                height: 1,
+                color: fg,
               ),
             ),
           ),
-        );
+        ),
+      );
+    }
+
+    if (bare) {
+      return Tooltip(
+        message: 'Press ⏎ or say “save” to save and go to the next photo'
+            '${canSend ? ' · “send” saves and FTPs' : ''}',
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            word('Save  ⏎', onSave, primary: true),
+            if (canSend) ...[
+              const SizedBox(width: 5),
+              word('Send', onSend),
+            ],
+            const SizedBox(width: 2),
+            IconButton(
+              tooltip: 'Not yet',
+              onPressed: onNotYet,
+              visualDensity: VisualDensity.compact,
+              iconSize: 16,
+              color: ink.withValues(alpha: 0.5),
+              icon: const Icon(Icons.close_rounded),
+            ),
+          ],
+        ),
+      );
+    }
     return Tooltip(
       message: 'Say “save” or press ⏎ to save and go to the next photo'
-          '${canSend ? ' · “send it” saves and FTPs' : ''}',
+          '${canSend ? ' · “send” saves and FTPs' : ''}',
       child: Container(
-        padding: const EdgeInsets.fromLTRB(10, 5, 5, 5),
+        padding: const EdgeInsets.fromLTRB(12, 5, 5, 5),
         decoration: BoxDecoration(
-          color: green.withValues(alpha: 0.10),
-          borderRadius: BorderRadius.circular(11),
+          color: Colors.black.withValues(alpha: 0.22),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              'Save?',
-              style: style.copyWith(fontSize: 13, color: ink),
+              'SAY',
+              style: TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 10,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 1.4,
+                height: 1,
+                color: ink.withValues(alpha: 0.45),
+              ),
             ),
-            const SizedBox(width: 8),
-            button('Save', onSave, primary: true, icon: Icons.check_rounded),
+            const SizedBox(width: 10),
+            word('Save', onSave, primary: true),
             if (canSend) ...[
-              const SizedBox(width: 6),
-              button('Send', onSend, icon: Icons.upload_rounded),
+              const SizedBox(width: 5),
+              word('Send', onSend),
             ],
-            const SizedBox(width: 6),
-            button('Not yet', onNotYet),
+            const SizedBox(width: 5),
+            word('Not yet', onNotYet),
           ],
         ),
       ),

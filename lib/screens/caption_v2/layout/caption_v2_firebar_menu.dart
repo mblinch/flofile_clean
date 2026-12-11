@@ -93,8 +93,7 @@ class FirebarAutocompleteMenu extends StatelessWidget {
                       constraints: BoxConstraints(maxHeight: maxHeight - 28),
                       child: results.isEmpty
                           ? Padding(
-                              padding:
-                                  const EdgeInsets.fromLTRB(10, 8, 10, 14),
+                              padding: const EdgeInsets.fromLTRB(10, 8, 10, 14),
                               child: Text(
                                 query.isEmpty
                                     ? 'No match'
@@ -128,8 +127,7 @@ class FirebarAutocompleteMenu extends StatelessWidget {
                                     for (final result in section.results)
                                       Builder(
                                         builder: (context) {
-                                          final index =
-                                              results.indexWhere(
+                                          final index = results.indexWhere(
                                             (row) => row.key == result.key,
                                           );
                                           return _FirebarMenuRow(
@@ -223,7 +221,8 @@ class _FirebarMenuRow extends StatelessWidget {
     final markQuery = () {
       if (RegExp(r'^\d+$').hasMatch(query)) return '';
       final parts = query.trim().split(RegExp(r'\s+'));
-      if (parts.length >= 2 && RegExp(r'^(?:[hv])?\d+$').hasMatch(parts.first)) {
+      if (parts.length >= 2 &&
+          RegExp(r'^(?:[hv])?\d+$').hasMatch(parts.first)) {
         if (result.kind == FirebarResultKind.verb) {
           return parts.skip(1).join(' ');
         }
@@ -255,9 +254,8 @@ class _FirebarMenuRow extends StatelessWidget {
                           fontFamily: FfTokens.monoFamily,
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
-                          color: selected
-                              ? FfTokens.firebar
-                              : FfTokens.nocturneT3,
+                          color:
+                              selected ? FfTokens.firebar : FfTokens.nocturneT3,
                         ),
                       )
                     : PhosphorIcon(
@@ -275,9 +273,8 @@ class _FirebarMenuRow extends StatelessWidget {
                       fontFamily: FfTokens.fontFamily,
                       fontSize: 13,
                       fontWeight: FontWeight.w500,
-                      color: selected
-                          ? FfTokens.nocturneTx
-                          : FfTokens.nocturneT2,
+                      color:
+                          selected ? FfTokens.nocturneTx : FfTokens.nocturneT2,
                     ),
                     children: _markedName(name, markQuery),
                   ),

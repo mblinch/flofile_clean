@@ -30,6 +30,7 @@ import 'caption_v2_photo_actions.dart';
 import 'caption_v2_story_view.dart';
 import 'caption_v2_thumbnail_overview.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
+import '../widgets/ai_caption_review.dart';
 
 /// Chip label: "#14 Oliver Kapanen" — number and name, nothing else.
 String _ocrMatchLabel(JerseyOcrSuggestion match) {
@@ -1638,11 +1639,10 @@ class _OcrNumberMarks extends StatelessWidget {
     // reach the label without it vanishing.
     final hoverRect = landscape
         ? Rect.fromLTRB(
-            math.max(imageRect.left,
-                math.min(rect.left, rect.center.dx - 90)),
+            math.max(imageRect.left, math.min(rect.left, rect.center.dx - 90)),
             math.max(imageRect.top, rect.top - 34),
-            math.min(imageRect.right,
-                math.max(rect.right, rect.center.dx + 90)),
+            math.min(
+                imageRect.right, math.max(rect.right, rect.center.dx + 90)),
             rect.bottom)
         : Rect.fromLTRB(rect.left, rect.top,
             math.min(imageRect.right, rect.right + 180), rect.bottom);
@@ -3422,6 +3422,12 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
                             fit: BoxFit.contain,
                             cacheWidth: _thumbCacheWidth,
                           ),
+                          if (controller.captionNeedsReview(path))
+                            const Positioned(
+                              top: 4,
+                              left: 4,
+                              child: AiCaptionBadge(size: 15),
+                            ),
                           if (controller.ftpUploadingPath(path))
                             Positioned.fill(
                               child: TransmitProgressOverlay(

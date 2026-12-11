@@ -40,6 +40,9 @@ class VoicePickChannel {
 
   static bool get supported => !kIsWeb && Platform.isMacOS;
 
+  /// The phone's voice bar (iOS has the same speech plugin).
+  static bool get supportedOnPhone => !kIsWeb && Platform.isIOS;
+
   static final StreamController<String> _partials =
       StreamController<String>.broadcast();
   static final StreamController<VoiceUtterance> _ended =

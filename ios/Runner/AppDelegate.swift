@@ -26,6 +26,7 @@ import UIKit
     CameraIngest.shared.register(messenger: messenger)
     CloudFolder.shared.register(messenger: messenger)
     FTPLiveActivity.shared.register(messenger: messenger)
+    VoicePickPlugin.register(messenger: messenger)
     let channel = FlutterMethodChannel(
       name: "caption_writer/incoming_files",
       binaryMessenger: messenger

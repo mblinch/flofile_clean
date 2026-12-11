@@ -199,8 +199,7 @@ class _VerbsColumnState extends State<VerbsColumn> {
                               focusNode: _customVerbFocusNode,
                               tokens: t,
                               pinned: controller.customVerbPinned,
-                              canUseLast: controller
-                                  .lastCustomVerbPhrase
+                              canUseLast: controller.lastCustomVerbPhrase
                                   .trim()
                                   .isNotEmpty,
                               onChanged: controller.setCustomVerbPhrase,
@@ -353,7 +352,8 @@ class _FirebarVerbReferenceState extends State<_FirebarVerbReference> {
     final selected = controller.firebarSelectedResult;
     final query = controller.searchQuery.trim();
     final dimUnmatched = query.isNotEmpty && matchByKey.isNotEmpty;
-    final tallest = weights.fold<int>(0, (max, value) => value > max ? value : max);
+    final tallest =
+        weights.fold<int>(0, (max, value) => value > max ? value : max);
 
     return Semantics(
       label: 'Verb shortcut reference',
@@ -422,8 +422,9 @@ class _FirebarVerbReferenceState extends State<_FirebarVerbReference> {
     double rowHeight, {
     bool dimmed = false,
   }) {
-    final label =
-        category == 'Non Game-Action' ? 'NON GAME-ACTION' : category.toUpperCase();
+    final label = category == 'Non Game-Action'
+        ? 'NON GAME-ACTION'
+        : category.toUpperCase();
     return SizedBox(
       height: rowHeight,
       child: Align(
@@ -456,16 +457,13 @@ class _FirebarVerbReferenceState extends State<_FirebarVerbReference> {
   }) {
     final controller = widget.controller;
     final committed = controller.firebarCommitted.any(
-      (chip) =>
-          chip.kind == FirebarResultKind.verb &&
-          chip.verbKey == verb.key,
+      (chip) => chip.kind == FirebarResultKind.verb && chip.verbKey == verb.key,
     );
     return VerbTile(
       code: '',
       label: verb.label,
       selected: committed,
-      firebarSelected:
-          !committed && match != null && match.key == selectedKey,
+      firebarSelected: !committed && match != null && match.key == selectedKey,
       highlightQuery: controller.firebarVerbHighlightQuery,
       pinned: false,
       dimmed: dimUnmatched && match == null && !committed,
@@ -556,7 +554,9 @@ class _CascadeCategoryState extends State<_CascadeCategory> {
                       ),
                     ),
                     Icon(
-                      widget.selected ? PhosphorIconsRegular.caretDown : PhosphorIconsRegular.caretRight,
+                      widget.selected
+                          ? PhosphorIconsRegular.caretDown
+                          : PhosphorIconsRegular.caretRight,
                       size: 14,
                       color: widget.selected
                           ? t.text
@@ -683,9 +683,7 @@ class _VerbListItem extends StatelessWidget {
         PopupMenuItem(
             value: 'favorite',
             child: Text(
-              verb.isFavorite
-                  ? 'Remove from Favorites'
-                  : 'Add to Favorites',
+              verb.isFavorite ? 'Remove from Favorites' : 'Add to Favorites',
             )),
         const PopupMenuItem(value: 'edit', child: Text('Edit verb…')),
         if (controller.verbCategory != 'All' && index > 0)
@@ -770,8 +768,7 @@ class _VerbListItem extends StatelessWidget {
             onVerbTap();
             controller.selectVerb(verb.key);
           },
-          onPinTap: () =>
-              controller.toggleVerbPin(verb.key, fromMenu: true),
+          onPinTap: () => controller.toggleVerbPin(verb.key, fromMenu: true),
           onSecondaryTapDown: (details) => _showContextMenu(context, details),
         ),
         if (selected)
@@ -882,7 +879,9 @@ class _CustomVerbField extends StatelessWidget {
             onTap: onUseLast,
           ),
           _CustomVerbAction(
-            icon: pinned ? PhosphorIconsFill.pushPin : PhosphorIconsRegular.pushPin,
+            icon: pinned
+                ? PhosphorIconsFill.pushPin
+                : PhosphorIconsRegular.pushPin,
             tooltip: pinned ? 'Unpin custom verb' : 'Pin custom verb',
             tokens: tokens,
             enabled: textController.text.trim().isNotEmpty,

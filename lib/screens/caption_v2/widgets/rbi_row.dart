@@ -51,8 +51,7 @@ class RbiRow extends StatelessWidget {
                   child: Text(
                     'RBI',
                     style: t.bodyStyle.copyWith(
-                      fontSize:
-                          compact ? t.textSizeMeta : t.textSizeBody,
+                      fontSize: compact ? t.textSizeMeta : t.textSizeBody,
                       fontFamily: FfTokens.monoFamily,
                       fontWeight: FfTokens.weightRegular,
                       color: t.textSecondary,

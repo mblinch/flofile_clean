@@ -16,7 +16,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../photo_edit/photo_edit_panel.dart';
 import '../../photo_edit/photo_edit_session.dart';
 import '../../dev/detection_test/detection_test_entry.dart';
+import '../../services/ai_captioner.dart';
 import '../../services/admin_service.dart';
+import '../../services/training_print_service.dart';
 import '../../services/verb_classifier_channel.dart';
 import '../../caption_style/sport_verb_categories.dart';
 import '../../services/incoming_files_service.dart';
@@ -51,6 +53,7 @@ import 'data/caption_history.dart';
 import 'data/caption_transfer_payload.dart';
 import 'data/caption_v2_controller.dart';
 import 'data/team_abbrev.dart';
+import 'layout/ai_folder_options_dialog.dart';
 import 'layout/duplicate_jersey_dialog.dart';
 import 'layout/caption_v2_search.dart';
 import 'layout/caption_v2_iptc_dialog.dart';
@@ -95,6 +98,7 @@ import 'widgets/transmit_dock.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import '../../widgets/ff_menu.dart';
 import '../../widgets/top_toast.dart';
+import 'widgets/ai_caption_review.dart';
 
 /// Caption V2 screen — full layout + behaviour behind `CAPTION_V2`.
 class CaptionV2Screen extends StatefulWidget {
@@ -106,7 +110,51 @@ class CaptionV2Screen extends StatefulWidget {
 
 /// Desktop layouts: Info (rosters + verbs), Visual (big picture) and
 /// Firebar (type-only command palette).
-enum DesktopLayoutMode { captioning, bigPicture, firebar, voice }
+/// Little mic badge on the Firebar flame (the layout listens as well as
+/// types). Draws over the corner of the icon it sits on.
+class FireMicBadge extends StatelessWidget {
+  const FireMicBadge({super.key, required this.color, this.size = 9});
+
+  final Color color;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: const BoxDecoration(
+        color: Color(0xFF14181C),
+        shape: BoxShape.circle,
+      ),
+      alignment: Alignment.center,
+      child: Icon(Icons.mic_rounded, size: size * 0.78, color: color),
+    );
+  }
+}
+
+/// Desktop layouts. The switcher offers Info, Visual and Firebar.
+///
+/// The enum names are what's saved in preferences, so they stay as they are
+/// even where the name shown has changed.
+enum DesktopLayoutMode {
+  /// "Info".
+  captioning,
+
+  /// "Visual".
+  bigPicture,
+
+  /// Firebar Original: the type-only Firebar layout. Hidden (not in the
+  /// switcher; a saved choice opens [superbar]) but kept.
+  firebar,
+
+  /// Voice Bar: the talk-only layout. Hidden like [firebar], but kept.
+  voice,
+
+  /// "Firebar": Firebar Original and the Voice Bar combined, one bar to type
+  /// or talk into (shown with a little mic on its flame).
+  superbar,
+}
 
 /// Visual-mode stages: a photo is in exactly one (sent wins over captioned).
 enum _BigPictureBrowseScope { all, toCaption, ready, sent }
@@ -130,6 +178,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
   final _rootFocus = FocusNode();
   PageController? _pageController;
   String? _lastObservedStatus;
+  int _lastAiFolderOfferId = 0;
   int _lastShownTipId = 0;
   double? _photoWidth;
 
@@ -219,6 +268,11 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
 
   /// Every mode change goes through here so the ground follows it.
   void _applyDesktopLayoutMode(DesktopLayoutMode mode) {
+    // Superbar wears the Voice Bar's violet where the Firebar is orange.
+    FfTokens.superbarAccent =
+        mode == DesktopLayoutMode.superbar && VoicePickChannel.supported
+            ? FfTokens.superbarViolet
+            : null;
     _desktopLayoutMode.value = mode;
     _backdropMode.value = mode;
   }
@@ -397,6 +451,53 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     });
     // Cold-start files may already be queued before this screen mounts.
     unawaited(_drainIncomingFiles());
+  }
+
+  /// A folder opened with photos that have no caption: offer to AI-caption
+  /// them all (admin, API mode). Nothing runs unless the photographer asks.
+  void _offerAiFolderCaptioning() {
+    final c = _controller;
+    final n = c.aiFolderOfferCount;
+    final model = c.aiApiModel;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    messenger
+      ?..hideTopSnackBar()
+      ..showTopSnackBar(
+        SnackBar(
+          content: Text(
+            '$n of ${c.imagePaths.length} photos have no caption. '
+            'AI-caption them${model.isEmpty ? '' : ' with $model'}?',
+          ),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 15),
+          action: SnackBarAction(
+            label: 'Caption all',
+            onPressed: () => unawaited(_runAiFolderCaptioning()),
+          ),
+        ),
+      );
+  }
+
+  /// Whole-folder AI run, then a notice with how it ended.
+  Future<void> _runAiFolderCaptioning() async {
+    final c = _controller;
+    final options = await AiFolderOptions.load();
+    if (!mounted) return;
+    await c.startAiCaptioning(
+      wholeFolder: true,
+      maxPhotos: options.maxPhotos,
+      instructions: options.instructions,
+    );
+    if (!mounted) return;
+    final ai = c.aiCaptioner;
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideTopSnackBar()
+      ..showTopSnackBar(
+        SnackBar(
+          content: Text(ai.error ?? 'AI: ${ai.summary}'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
   }
 
   Future<void> _drainIncomingFiles() async {
@@ -620,7 +721,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       if (BluetoothRemoteHost.instance.isConnected ||
           _pendingBigPictureForRemote) {
         unawaited(_enterBigPictureForRemote());
-      } else if (_desktopLayoutMode.value != DesktopLayoutMode.firebar) {
+      } else if (!_isFirebarMode(_desktopLayoutMode.value)) {
         _applyDesktopLayoutMode(DesktopLayoutMode.captioning);
       }
     }
@@ -643,6 +744,21 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
         text: query,
         selection: TextSelection.collapsed(offset: query.length),
       );
+    }
+    if (_controller.aiFolderOfferId != _lastAiFolderOfferId) {
+      _lastAiFolderOfferId = _controller.aiFolderOfferId;
+      final admin = AdminService.isActuallyAdminSync() &&
+          !AdminService.previewAsNonAdmin.value;
+      if (admin) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          if (_controller.aiFolderAutoStart) {
+            unawaited(_runAiFolderCaptioning());
+          } else {
+            _offerAiFolderCaptioning();
+          }
+        });
+      }
     }
     final tip = _controller.pendingTip;
     if (tip != null && tip.id != _lastShownTipId) {
@@ -1174,8 +1290,18 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
   bool get _desktopBigPicture =>
       !_phoneUi && _desktopLayoutModeValue == DesktopLayoutMode.bigPicture;
 
+  /// Firebar and Superbar share the Firebar workspace and its always-on bar.
+  static bool _isFirebarMode(DesktopLayoutMode m) =>
+      m == DesktopLayoutMode.firebar || m == DesktopLayoutMode.superbar;
+
   bool get _desktopFirebarLayout =>
-      !_phoneUi && _desktopLayoutModeValue == DesktopLayoutMode.firebar;
+      !_phoneUi && _isFirebarMode(_desktopLayoutModeValue);
+
+  /// Superbar: the Firebar with the mic built in (macOS only).
+  bool get _desktopSuperbarLayout =>
+      !_phoneUi &&
+      VoicePickChannel.supported &&
+      _desktopLayoutModeValue == DesktopLayoutMode.superbar;
 
   /// Voice layout: photo, mic, period picker and verbs (macOS only).
   bool get _desktopVoiceLayout =>
@@ -1192,8 +1318,15 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     final pinned = await prefs.getDesktopDefaultLayoutMode();
     final saved = pinned ?? await prefs.getDesktopCaptionLayoutMode();
     if (!mounted) return;
-    DesktopLayoutMode? byName(String? n) =>
-        DesktopLayoutMode.values.where((m) => m.name == n).firstOrNull;
+    // Firebar and Voice Bar aren't offered any more: a saved choice of
+    // either opens the Superbar.
+    DesktopLayoutMode? byName(String? n) {
+      final m = DesktopLayoutMode.values.where((m) => m.name == n).firstOrNull;
+      return m == DesktopLayoutMode.firebar || m == DesktopLayoutMode.voice
+          ? DesktopLayoutMode.superbar
+          : m;
+    }
+
     _defaultLayoutMode.value = byName(pinned);
     _applyDesktopLayoutMode(byName(saved) ?? DesktopLayoutMode.captioning);
   }
@@ -1211,7 +1344,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       return;
     }
     // Only the Firebar layout has a Firebar; leaving it closes the search.
-    if (mode != DesktopLayoutMode.firebar && _controller.searchOpen) {
+    if (!_isFirebarMode(mode) && _controller.searchOpen) {
       _closeSearch();
     }
     _firebarAutoPath = null;
@@ -1515,7 +1648,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     _controller.noteShortcutUsed(ShortcutTip.firebar);
     // The Firebar lives in its own layout on desktop: ⌘K goes there.
     if (!_phoneUi && !_desktopFirebarLayout) {
-      unawaited(_setDesktopLayoutMode(DesktopLayoutMode.firebar));
+      unawaited(_setDesktopLayoutMode(DesktopLayoutMode.superbar));
     }
     _openSearch();
     return true;
@@ -1646,7 +1779,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
   bool _handleVoiceHoldKey(KeyEvent event) {
     if (!VoicePickChannel.supported) return false;
     // The Voice layout is always listening; V is just a letter there.
-    if (_desktopVoiceLayout) return false;
+    if (_desktopVoiceLayout || _desktopSuperbarLayout) return false;
     if (event.logicalKey != LogicalKeyboardKey.keyV) return false;
     final held = VoicePushToTalk.held;
     if (event is KeyUpEvent) {
@@ -2377,7 +2510,10 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       if (transmit) unawaited(_transmitSaved(result));
       if (result.anySucceeded && advance && mounted) {
         if (next) {
-          _controller.goToFrameAfter(path, keepSearchOpen: keepFirebar);
+          _controller.goToFrameAfter(
+            result.pathAfterSave(path),
+            keepSearchOpen: keepFirebar,
+          );
         } else {
           _controller.prevFrame(keepSearchOpen: keepFirebar);
         }
@@ -3211,42 +3347,49 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
                       ],
                     );
                   } else if (!phone && _desktopCaptionSetup) {
-                    setup = Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                    // Glass New Session card floats over the backdrop.
+                    setup = Stack(
+                      fit: StackFit.expand,
                       children: [
-                        ColoredBox(
-                          color: FfTokens.sessionBg,
-                          child: SizedBox(
-                            height: 40,
-                            child: Align(
-                              alignment: Alignment.centerLeft,
-                              child: Padding(
-                                padding: const EdgeInsets.only(left: 12),
-                                child: TextButton.icon(
-                                  onPressed: () {
-                                    setState(
-                                      () => _desktopCaptionSetup = false,
-                                    );
-                                  },
-                                  icon: Icon(
-                                    PhosphorIconsRegular.caretLeft,
-                                    size: 18,
-                                    color: FfTokens.sessionTx,
-                                  ),
-                                  label: Text(
-                                    'Past games',
-                                    style: TextStyle(
-                                      fontFamily: FfTokens.fontFamily,
-                                      fontWeight: FontWeight.w600,
-                                      color: FfTokens.sessionTx,
+                        const Positioned.fill(child: FfBackdrop()),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            ColoredBox(
+                              color: Colors.transparent,
+                              child: SizedBox(
+                                height: 40,
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(left: 12),
+                                    child: TextButton.icon(
+                                      onPressed: () {
+                                        setState(
+                                          () => _desktopCaptionSetup = false,
+                                        );
+                                      },
+                                      icon: Icon(
+                                        PhosphorIconsRegular.caretLeft,
+                                        size: 18,
+                                        color: FfTokens.sessionTx,
+                                      ),
+                                      label: Text(
+                                        'Past games',
+                                        style: TextStyle(
+                                          fontFamily: FfTokens.fontFamily,
+                                          fontWeight: FontWeight.w600,
+                                          color: FfTokens.sessionTx,
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ),
                               ),
                             ),
-                          ),
+                            Expanded(child: setup),
+                          ],
                         ),
-                        Expanded(child: setup),
                       ],
                     );
                   }
@@ -3447,7 +3590,9 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
             builder: (context, m, __) => FfBackdrop(
               ember: !_phoneUi && m == DesktopLayoutMode.firebar,
               teal: !_phoneUi && m == DesktopLayoutMode.bigPicture,
-              violet: !_phoneUi && m == DesktopLayoutMode.voice,
+              violet: !_phoneUi &&
+                  (m == DesktopLayoutMode.voice ||
+                      m == DesktopLayoutMode.superbar),
               fade: const Duration(milliseconds: 200),
             ),
           ),
@@ -3512,6 +3657,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
         onEditVerbs: () => unawaited(_editVerbs(c)),
       );
     }
+    if (_desktopSuperbarLayout) return _buildSuperbarWorkspace(c, t);
     if (_desktopFirebarLayout) return _buildMinimalFirebarWorkspace(c, t);
     if (_desktopVoiceLayout) return _buildVoiceWorkspace(c, t);
     const pad = 10.0;
@@ -3659,12 +3805,56 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     return (turned ? h / w : w / h).clamp(0.4, 3.0);
   }
 
+  /// Firebar Original layout (hidden; also the body of the new Firebar).
   /// Minimal Firebar layout: photo on the left; caption card, verbs, the
   /// Firebar and Save on the right. Matches show over the caption card.
   /// Widest the Firebar layout's caption, bar and buttons grow.
   static const double _kMinimalBandMax = 1440;
 
-  Widget _buildMinimalFirebarWorkspace(CaptionV2Controller c, FfTokens t) {
+  /// Superbar screen: the Voice Bar's verb rail down the left (what you can
+  /// say, always in view) and the Firebar screen beside it, with the
+  /// type-or-talk bar in place of the Firebar.
+  Widget _buildSuperbarWorkspace(CaptionV2Controller c, FfTokens t) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 10, 0, 14),
+      child: LayoutBuilder(builder: (context, box) {
+        final railW = (box.maxWidth * 0.19).clamp(250.0, 330.0).toDouble();
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              width: railW,
+              child: FfPanel(
+                color: ffAdapt(const Color(0xFF13171A)),
+                radius: 16,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                    child: _VoiceVerbWheel(
+                      controller: c,
+                      // The period panel by the bar sets the timing.
+                      showTimingTabs: false,
+                      onPick: c.pickVerbIntoFirebar,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Expanded(
+              child: _buildMinimalFirebarWorkspace(c, t, superbar: true),
+            ),
+          ],
+        );
+      }),
+    );
+  }
+
+  Widget _buildMinimalFirebarWorkspace(
+    CaptionV2Controller c,
+    FfTokens t, {
+    bool superbar = false,
+  }) {
     final path = c.currentPath;
     _firebarAutoPath = path;
     // Firebar mode keeps the bar on: whenever it closes (Esc, a dialog
@@ -3709,14 +3899,18 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
           ),
         );
     final listToggles = <Widget>[
-      listToggle('Verbs', Icons.bolt_rounded, 'verbs', 'Show the verbs'),
-      g,
+      if (!superbar) ...[
+        listToggle('Verbs', Icons.bolt_rounded, 'verbs', 'Show the verbs'),
+        g,
+      ],
       listToggle('Teams', Icons.groups_rounded, 'teams', 'Show both rosters'),
     ];
     return ColoredBox(
       color: Colors.transparent,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+        padding: superbar
+            ? const EdgeInsets.fromLTRB(12, 0, 14, 0)
+            : const EdgeInsets.fromLTRB(14, 10, 14, 14),
         child: LayoutBuilder(builder: (context, box) {
           // One centred column: photo, caption, Firebar, buttons.
           // Full window width: no side gutters.
@@ -3823,6 +4017,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
                               controller: c,
                               compact: true,
                               showChips: false,
+                              colorPicks: superbar,
                             ),
                           ),
                         ),
@@ -3834,12 +4029,14 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              Expanded(
-                                child: listToggle('Verbs', Icons.bolt_rounded,
-                                    'verbs', 'Show the verbs',
-                                    height: null),
-                              ),
-                              g,
+                              if (!superbar) ...[
+                                Expanded(
+                                  child: listToggle('Verbs', Icons.bolt_rounded,
+                                      'verbs', 'Show the verbs',
+                                      height: null),
+                                ),
+                                g,
+                              ],
                               Expanded(
                                 child: listToggle('Teams', Icons.groups_rounded,
                                     'teams', 'Show both rosters',
@@ -3869,31 +4066,36 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
                     ),
                   const SizedBox(height: 12),
                   split(
-                      CaptionV2SearchBar(
-                        key: const ValueKey('firebar-minimal'),
-                        controller: c,
-                        focusNode: _searchFocus,
-                        textController: _searchText,
-                        onActivate: () {
-                          c.noteMouseAction(ShortcutTip.firebar);
-                          _openSearch();
-                        },
-                        onExit: _closeSearch,
-                        onSave: () => unawaited(_saveAndNext()),
-                        onTransmit: () => unawaited(_saveTransmitAndNext()),
-                        palette: true,
-                        minimal: true,
-                        overlayLink: _minimalBarLink,
-                        listOpen: _minimalListOpen == true,
-                        listTapGroup: _minimalBarLink,
-                        listTab: listTab,
-                        // Pop-up: about half the window, over the photo.
-                        listHeight: box.maxHeight * 0.5,
-                        onListTab: (t) => setState(() => _minimalListTab = t),
-                        // Matches grow up from the caption card to this height.
-                        overlayHeight: captionH,
-                        onToggleList: () => setState(
-                          () => _minimalListOpen = !(_minimalListOpen ?? false),
+                      _typeOrTalkBar(
+                        c,
+                        (bare) => CaptionV2SearchBar(
+                          key: const ValueKey('firebar-minimal'),
+                          bare: bare,
+                          controller: c,
+                          focusNode: _searchFocus,
+                          textController: _searchText,
+                          onActivate: () {
+                            c.noteMouseAction(ShortcutTip.firebar);
+                            _openSearch();
+                          },
+                          onExit: _closeSearch,
+                          onSave: () => unawaited(_saveAndNext()),
+                          onTransmit: () => unawaited(_saveTransmitAndNext()),
+                          palette: true,
+                          minimal: true,
+                          overlayLink: _minimalBarLink,
+                          listOpen: _minimalListOpen == true,
+                          listTapGroup: _minimalBarLink,
+                          listTab: listTab,
+                          // Pop-up: about half the window, over the photo.
+                          listHeight: box.maxHeight * 0.5,
+                          onListTab: (t) => setState(() => _minimalListTab = t),
+                          // Matches grow up from the caption card to this height.
+                          overlayHeight: captionH,
+                          onToggleList: () => setState(
+                            () =>
+                                _minimalListOpen = !(_minimalListOpen ?? false),
+                          ),
                         ),
                       ),
                       showThumbs
@@ -3934,6 +4136,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
 
   /// Info's game-time row (from the caption card) in its own glass card,
   /// beside the Firebar.
+  /// Voice Bar layout (hidden, kept).
   /// Voice layout — a recording studio rather than a gallery: the verb rail
   /// (with the period picker on top) down the left, the photo centre stage,
   /// and under it a full-width "on air" bar that is always listening. Each
@@ -4076,6 +4279,30 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     );
   }
 
+  /// The Firebar workspace's bar. In the Superbar layout the Firebar sits
+  /// inside the voice panel as one type-or-talk bar; in the Firebar layout
+  /// it is the plain Firebar.
+  Widget _typeOrTalkBar(
+    CaptionV2Controller c,
+    Widget Function(bool bare) firebar,
+  ) {
+    if (!_desktopSuperbarLayout) return firebar(false);
+    return VoiceLivePanel(
+      key: const ValueKey('type-or-talk-bar'),
+      controller: c,
+      typing: firebar(true),
+      typingActive: c.searchOpen,
+      onSave: () => unawaited(_saveAndNext()),
+      onSend: c.ftpModeEnabled ? () => unawaited(_saveTransmitAndNext()) : null,
+      onClear: c.resetCurrentCaption,
+      onSkip: () => c.nextFrame(keepSearchOpen: true),
+      onLast: () => unawaited(_pastePreviousSelection()),
+      onCopy: () => unawaited(_copySelection()),
+      onPaste: () => unawaited(_pasteSelection()),
+      clipboard: _copiedCaption,
+    );
+  }
+
   Widget _firebarPeriodPanel(CaptionV2Controller c) {
     final row = (_buildCaptionStrip(c) as CaptionStrip).periodRow(context);
     if (row == null) return const SizedBox.shrink();
@@ -4115,6 +4342,21 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
           onEditRosters: _editRosters,
         ),
       ),
+      voiceBar: VoicePickChannel.supportedOnPhone
+          ? VoiceLivePanel(
+              compact: true,
+              controller: c,
+              onSave: () => unawaited(_saveAndNext()),
+              onSend: c.ftpModeEnabled
+                  ? () => unawaited(_saveTransmitAndNext())
+                  : null,
+              onClear: c.resetCurrentCaption,
+              onSkip: () => c.nextFrame(keepSearchOpen: false),
+              onLast: () => unawaited(_pastePreviousSelection()),
+              onCopy: () => unawaited(_copySelection()),
+              onPaste: () => unawaited(_pasteSelection()),
+            )
+          : null,
       onNewSession: c.resetToStartup,
       onGameInfo: () => unawaited(_openGameGoogleSearch(c)),
       onEditPhoto: () {
@@ -4377,6 +4619,8 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       headerActions: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
+          // AI captioning (API mode, admin): hides itself otherwise.
+          _TitleAiCaptionChip(controller: c),
           if (VoicePickChannel.supported) ...[
             VoicePickButton(controller: c, height: 24),
             const SizedBox(width: 8),
@@ -4850,7 +5094,8 @@ class _UnifiedTitleBar extends StatelessWidget {
                 ),
                 _TitleTeamColorQuestion(controller: controller),
                 _TitlePrescanStatus(controller: controller),
-                _TitleSuggestModeChip(controller: controller),
+                _TitleAiModePicker(controller: controller),
+                _TitleClaudeConnectorChip(controller: controller),
                 _TitleRemoteReadyButton(controller: controller),
                 const SizedBox(width: 12),
                 _TitleLayoutToggle(
@@ -5702,10 +5947,12 @@ class _TitlePrescanStatus extends StatelessWidget {
   }
 }
 
-/// Admin-only "Suggest" mode: photo-model verb suggestions in the Verb Index.
-/// Click toggles; right-click opens the folder the verb models go in.
-class _TitleSuggestModeChip extends StatelessWidget {
-  const _TitleSuggestModeChip({required this.controller});
+/// Admin-only picker for which AI helps with captions: the on-device
+/// FloFile model (Suggest), the Claude connector, or the API model from
+/// Preferences. One at a time. Right-click opens the folder the verb models
+/// go in.
+class _TitleAiModePicker extends StatelessWidget {
+  const _TitleAiModePicker({required this.controller});
 
   final CaptionV2Controller controller;
 
@@ -5714,67 +5961,451 @@ class _TitleSuggestModeChip extends StatelessWidget {
     if (folder != null) await Process.run('open', [folder]);
   }
 
+  String _label(AiMode mode) =>
+      mode == AiMode.api ? controller.aiApiModelLabel : mode.label;
+
+  /// Saves contributors' shared prints next to the models, for
+  /// tool/train_verb_prints.swift, and opens the folder.
+  Future<void> _downloadPrints() async {
+    final models = await VerbClassifierChannel.modelFolder();
+    if (models == null) return;
+    final folder = p.join(models, 'Training Prints');
+    controller.showStatus('Downloading shared training prints…');
+    try {
+      final summary =
+          await TrainingPrintService.instance.downloadPrints(folder);
+      controller.showStatus(summary);
+      await Process.run('open', [folder]);
+    } catch (e) {
+      controller.showStatus('Could not download training prints: $e');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
+    final c = controller;
     return ListenableBuilder(
-      listenable: Listenable.merge([
-        controller,
-        AdminService.previewAsNonAdmin,
-      ]),
+      listenable: Listenable.merge([c, AdminService.previewAsNonAdmin]),
       builder: (context, _) {
         if (!AdminService.isActuallyAdminSync() ||
             AdminService.previewAsNonAdmin.value) {
           return const SizedBox.shrink();
         }
-        final on = controller.photoVerbSuggestionsEnabled;
-        final sport = SportVerbCategories.displayLabel(controller.sport);
-        final model = controller.photoVerbModelAvailable;
-        final status = !on
-            ? 'Suggest mode is off. Click to show verb suggestions from the '
-                'photo and nearby frames.'
-            : model
-                ? 'Suggest mode is on · $sport model loaded.'
-                : 'Suggest mode is on · no $sport model yet, so only '
-                    'nearby-frame suggestions show. Right-click to open the '
-                    'model folder.';
+        final mode = c.aiMode;
+        final on = mode != AiMode.off;
+        final sport = SportVerbCategories.displayLabel(c.sport);
+        final noModel = mode == AiMode.flofile && !c.photoVerbModelAvailable;
+        final status = switch (mode) {
+          AiMode.off => 'No AI is helping with captions.',
+          AiMode.flofile => noModel
+              ? 'FloFile model: no $sport model yet, so only nearby-frame '
+                  'verb suggestions show. Right-click to open the model '
+                  'folder.'
+              : 'FloFile model: verb suggestions from the on-device '
+                  '$sport model.',
+          AiMode.connector => c.claudeConnectorRunning
+              ? 'Claude Connector: the Claude desktop app can caption in '
+                  'FloFile, on your Claude plan.'
+              : 'Claude Connector is picked but not running.',
+          AiMode.api => '${c.aiApiModelLabel}: FloFile captions photos '
+              'itself with your API key (${c.aiApiModel}). Use the AI '
+              'caption button to start.',
+        };
         final ink = on ? t.accent : t.textSecondary;
         return Padding(
           padding: const EdgeInsets.only(right: 8),
           child: Tooltip(
             waitDuration: const Duration(milliseconds: 350),
-            message: '$status\nAdmin only.',
+            message: '$status\nClick to change. One at a time. Admin only.',
             child: GestureDetector(
               onSecondaryTap: () => unawaited(_openModelFolder()),
-              child: _TitleHoverChip(
-                onTap: () => unawaited(
-                  controller.setPhotoVerbSuggestionsEnabled(!on),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.auto_awesome_rounded, size: 13, color: ink),
-                    const SizedBox(width: 5),
-                    Text(
-                      'Suggest',
-                      style: t.metaStyle.copyWith(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: ink,
-                      ),
+              child: PopupMenuButton<Object>(
+                tooltip: '',
+                padding: EdgeInsets.zero,
+                position: PopupMenuPosition.under,
+                onOpened: () => unawaited(c.refreshAiApiModel()),
+                onSelected: (m) {
+                  if (m is AiMode) {
+                    unawaited(c.setAiMode(m));
+                  } else if (m == 'download-prints') {
+                    unawaited(_downloadPrints());
+                  }
+                },
+                itemBuilder: (context) => [
+                  for (final m in const [
+                    AiMode.flofile,
+                    AiMode.connector,
+                    AiMode.api,
+                    AiMode.off,
+                  ])
+                    CheckedPopupMenuItem<Object>(
+                      value: m,
+                      checked: m == mode,
+                      child: Text(_label(m)),
                     ),
-                    if (on && !model) ...[
+                  const PopupMenuDivider(),
+                  const PopupMenuItem<Object>(
+                    value: 'download-prints',
+                    child: Text('Download shared training prints…'),
+                  ),
+                ],
+                child: Container(
+                  height: 24,
+                  padding: const EdgeInsets.only(left: 8, right: 4),
+                  decoration: BoxDecoration(
+                    color: FfTokens.flatFill,
+                    borderRadius: BorderRadius.circular(7),
+                    border: Border.all(color: FfTokens.flatEdge),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.auto_awesome_rounded, size: 13, color: ink),
                       const SizedBox(width: 5),
-                      Container(
-                        width: 5,
-                        height: 5,
-                        decoration: BoxDecoration(
-                          color: t.textTertiary,
-                          shape: BoxShape.circle,
+                      Text(
+                        on ? _label(mode) : 'AI off',
+                        style: t.metaStyle.copyWith(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: ink,
                         ),
                       ),
+                      if (noModel) ...[
+                        const SizedBox(width: 5),
+                        Container(
+                          width: 5,
+                          height: 5,
+                          decoration: BoxDecoration(
+                            color: t.textTertiary,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ],
+                      Icon(Icons.arrow_drop_down_rounded, size: 16, color: ink),
                     ],
-                  ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// AI captioning on the user's own API key (Preferences → Admin): starts a
+/// run from the open photo, shows progress and cost while it works, and
+/// stops it. Admin only while it is being tested.
+class _TitleAiCaptionChip extends StatelessWidget {
+  const _TitleAiCaptionChip({required this.controller});
+
+  final CaptionV2Controller controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
+    final c = controller;
+    return ListenableBuilder(
+      listenable: Listenable.merge([c, AdminService.previewAsNonAdmin]),
+      builder: (context, _) {
+        final admin = AdminService.isActuallyAdminSync() &&
+            !AdminService.previewAsNonAdmin.value;
+        if (!admin || c.imagePaths.isEmpty || c.aiMode != AiMode.api) {
+          return const SizedBox.shrink();
+        }
+        final ai = c.aiCaptioner;
+        final running = ai.running;
+        final ink = running ? FfTokens.accentHover : t.textSecondary;
+        final label = running
+            ? (ai.stopping ? 'Stopping…' : 'AI · ${ai.summary}')
+            : 'AI caption';
+        final tip = [
+          if (running)
+            'Captioning with ${ai.model} on your API key. Click to stop '
+                'after this photo.'
+          else
+            'Caption the photos that have none, from the open one on, with '
+                'the AI model and API key set in Preferences → Admin.',
+          if (!running && ai.error != null) 'Last run stopped: ${ai.error}',
+          if (!running && ai.error == null && ai.photos > 0)
+            'Last run: ${ai.summary} (${ai.model}).',
+          if (ai.log.isNotEmpty) ...[
+            '',
+            ...ai.log.reversed.take(6),
+          ],
+          'Admin only.',
+        ].join('\n');
+        final chip = Container(
+          height: 24,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(
+            color: running
+                ? FfTokens.accentHover.withValues(alpha: 0.16)
+                : FfTokens.flatFill,
+            borderRadius: BorderRadius.circular(7),
+            border: Border.all(
+              color: running
+                  ? FfTokens.accentHover.withValues(alpha: 0.6)
+                  : FfTokens.flatEdge,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                running ? Icons.stop_rounded : Icons.bolt_rounded,
+                size: 13,
+                color: ink,
+              ),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: t.metaStyle.copyWith(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: ink,
+                ),
+              ),
+            ],
+          ),
+        );
+        return Padding(
+          padding: const EdgeInsets.only(right: 8),
+          child: Tooltip(
+            waitDuration: const Duration(milliseconds: 350),
+            message: tip,
+            child: running
+                ? InkWell(
+                    onTap: c.stopAiCaptioning,
+                    borderRadius: BorderRadius.circular(7),
+                    child: chip,
+                  )
+                : PopupMenuButton<int>(
+                    tooltip: '',
+                    padding: EdgeInsets.zero,
+                    position: PopupMenuPosition.under,
+                    onSelected: (n) async {
+                      await c.startAiCaptioning(
+                        maxPhotos: n <= 0 ? null : n,
+                        onlyOpenPhoto: n == 1,
+                        wholeFolder: n == -1,
+                      );
+                      if (!context.mounted) return;
+                      // Say how the run ended: a run with nothing to do
+                      // otherwise looks like the button did nothing.
+                      ScaffoldMessenger.maybeOf(context)
+                        ?..hideTopSnackBar()
+                        ..showTopSnackBar(
+                          SnackBar(
+                            content: Text(ai.error ?? 'AI: ${ai.summary}'),
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                    },
+                    itemBuilder: (context) {
+                      // Counted when the menu opens: photos come and go
+                      // while a card ingests.
+                      final fromHere = c.uncaptionedCount(from: c.currentIndex);
+                      final all = c.uncaptionedCount();
+                      return [
+                        const PopupMenuItem(
+                          value: 1,
+                          child: Text('This photo'),
+                        ),
+                        PopupMenuItem(
+                          value: 5,
+                          enabled: fromHere > 0,
+                          child: const Text('Next 5 uncaptioned (test)'),
+                        ),
+                        PopupMenuItem(
+                          value: 0,
+                          enabled: fromHere > 0,
+                          child: Text('All uncaptioned from here '
+                              '($fromHere)'),
+                        ),
+                        PopupMenuItem(
+                          value: -1,
+                          enabled: all > 0,
+                          child: Text(all == 0
+                              ? 'Whole folder: all captioned'
+                              : 'Whole folder: $all uncaptioned of '
+                                  '${c.imagePaths.length}'),
+                        ),
+                      ];
+                    },
+                    child: chip,
+                  ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Connector mode: shows that Claude is driving FloFile (pulses while it
+/// works), lets the photographer pause it, and counts the captions Claude
+/// wrote that still need checking. Admin only, like the connector.
+class _TitleClaudeConnectorChip extends StatefulWidget {
+  const _TitleClaudeConnectorChip({required this.controller});
+
+  final CaptionV2Controller controller;
+
+  @override
+  State<_TitleClaudeConnectorChip> createState() =>
+      _TitleClaudeConnectorChipState();
+}
+
+class _TitleClaudeConnectorChipState extends State<_TitleClaudeConnectorChip>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  );
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  static Color _blue(double a) => FfTokens.accentHover.withValues(alpha: a);
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).extension<FfTokens>() ?? FfTokens.dark;
+    final c = widget.controller;
+    return ListenableBuilder(
+      listenable: Listenable.merge([c, AdminService.previewAsNonAdmin]),
+      builder: (context, _) {
+        final admin = AdminService.isActuallyAdminSync() &&
+            !AdminService.previewAsNonAdmin.value;
+        final active = c.claudeConnectorActive && !c.claudeConnectorPaused;
+        final paused = c.claudeConnectorPaused;
+        final toReview = c.aiCaptionsToReview;
+        final show = admin &&
+            (active || paused || toReview > 0) &&
+            (c.claudeConnectorEnabled || toReview > 0);
+        if (active && !_pulse.isAnimating) {
+          _pulse.repeat(reverse: true);
+        } else if (!active && _pulse.isAnimating) {
+          _pulse.stop();
+          _pulse.value = 0;
+        }
+        if (!show) return const SizedBox.shrink();
+        final label = paused
+            ? 'Claude paused'
+            : active
+                ? 'Claude is captioning'
+                : 'Written by Claude';
+        final tip = [
+          if (active)
+            'Claude is working in FloFile through the connector. '
+                'Pause stops its next step.',
+          if (paused) 'Claude is paused: its next call is refused.',
+          if (toReview > 0)
+            '$toReview caption${toReview == 1 ? '' : 's'} written by Claude '
+                'to check. Click to open the next one.',
+          'Admin only.',
+        ].join('\n');
+        final ink = paused ? t.textSecondary : _blue(1);
+        return Padding(
+          padding: const EdgeInsets.only(right: 8),
+          child: Tooltip(
+            waitDuration: const Duration(milliseconds: 350),
+            message: tip,
+            child: AnimatedBuilder(
+              animation: _pulse,
+              builder: (context, child) => DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(7),
+                  boxShadow: active
+                      ? [
+                          BoxShadow(
+                            color: _blue(0.18 + 0.32 * _pulse.value),
+                            blurRadius: 6 + 8 * _pulse.value,
+                          ),
+                        ]
+                      : const [],
+                ),
+                child: child,
+              ),
+              child: Material(
+                color: Colors.transparent,
+                child: Container(
+                  height: 24,
+                  padding: const EdgeInsets.only(left: 8, right: 2),
+                  decoration: BoxDecoration(
+                    color: paused ? FfTokens.flatFill : _blue(0.16),
+                    borderRadius: BorderRadius.circular(7),
+                    border: Border.all(
+                      color: paused ? FfTokens.flatEdge : _blue(0.6),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      InkWell(
+                        onTap: toReview > 0 ? c.goToNextAiCaption : null,
+                        borderRadius: BorderRadius.circular(5),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.auto_awesome_rounded,
+                                size: 13, color: ink),
+                            const SizedBox(width: 5),
+                            Text(
+                              label,
+                              style: t.metaStyle.copyWith(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: ink,
+                              ),
+                            ),
+                            if (toReview > 0) ...[
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 5, vertical: 1),
+                                decoration: BoxDecoration(
+                                  color: _blue(0.35),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  '$toReview to check',
+                                  style: t.metaStyle.copyWith(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                    color: ffAdapt(Colors.white),
+                                  ),
+                                ),
+                              ),
+                            ],
+                            const SizedBox(width: 4),
+                          ],
+                        ),
+                      ),
+                      if (active || paused)
+                        IconButton(
+                          tooltip: paused ? 'Resume Claude' : 'Pause Claude',
+                          padding: EdgeInsets.zero,
+                          visualDensity: VisualDensity.compact,
+                          constraints: const BoxConstraints.tightFor(
+                              width: 22, height: 22),
+                          iconSize: 13,
+                          onPressed: () => c.setClaudeConnectorPaused(!paused),
+                          icon: Icon(
+                            paused
+                                ? Icons.play_arrow_rounded
+                                : Icons.pause_rounded,
+                            color: ink,
+                          ),
+                        )
+                      else
+                        const SizedBox(width: 4),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -6593,21 +7224,16 @@ class _TitleLayoutToggleState extends State<_TitleLayoutToggle> {
       'Visual',
       'Big picture',
     ),
+    // The Firebar and Voice Bar layouts are still in the app (their code
+    // and DesktopLayoutMode values stay) but are no longer offered: the
+    // Superbar is both in one.
     (
-      DesktopLayoutMode.firebar,
-      PhosphorIconsRegular.lightning,
-      PhosphorIconsFill.lightning,
+      DesktopLayoutMode.superbar,
+      PhosphorIconsRegular.fire,
+      PhosphorIconsFill.fire,
       'Firebar',
-      'Firebar  ⌘K',
+      'Firebar — type or talk  ⌘K',
     ),
-    if (VoicePickChannel.supported)
-      (
-        DesktopLayoutMode.voice,
-        PhosphorIconsRegular.microphone,
-        PhosphorIconsFill.microphone,
-        'Voice Bar',
-        'Voice Bar — always listening; say “save” to save',
-      ),
   ];
 
   int? _hover;
@@ -6823,10 +7449,23 @@ class _TitleLayoutToggleState extends State<_TitleLayoutToggle> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(
-                        selected ? iconOn : icon,
-                        size: _iconSize,
-                        color: color,
+                      Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Icon(
+                            selected ? iconOn : icon,
+                            size: _iconSize,
+                            color: color,
+                          ),
+                          // Firebar (the Superbar layout): a little mic on
+                          // the flame, since it listens as well as types.
+                          if (_items[i].$1 == DesktopLayoutMode.superbar)
+                            Positioned(
+                              right: -4,
+                              bottom: -3,
+                              child: FireMicBadge(color: color),
+                            ),
+                        ],
                       ),
                       const SizedBox(width: _iconGap),
                       AnimatedDefaultTextStyle(
@@ -9274,6 +9913,12 @@ class _BigPictureThumb extends StatelessWidget {
                     child: FrameStatusDot(state: state, size: 9),
                   ),
                 ),
+                if (controller.captionNeedsReview(path))
+                  const Positioned(
+                    left: 5,
+                    top: 5,
+                    child: AiCaptionBadge(size: 15),
+                  ),
               ],
             ),
           ),
@@ -10635,9 +11280,20 @@ class _MinimalCaptionCard extends StatelessWidget {
 /// spins to the verb you say (or click), which sits big and violet in the
 /// middle band.
 class _VoiceVerbWheel extends StatefulWidget {
-  const _VoiceVerbWheel({required this.controller});
+  const _VoiceVerbWheel({
+    required this.controller,
+    this.showTimingTabs = true,
+    this.onPick,
+  });
 
   final CaptionV2Controller controller;
+
+  /// Pre-game / Game action / Post-game tabs over the list (Voice Bar).
+  /// The Superbar has its period panel instead.
+  final bool showTimingTabs;
+
+  /// Picks a verb (Superbar: into the bar's chips). Defaults to selectVerb.
+  final ValueChanged<String>? onPick;
 
   @override
   State<_VoiceVerbWheel> createState() => _VoiceVerbWheelState();
@@ -10768,7 +11424,7 @@ class _VoiceVerbWheelState extends State<_VoiceVerbWheel> {
     );
     if (verbs.isEmpty) return Column(children: [tabs, customRow]);
     return Column(children: [
-      tabs,
+      if (widget.showTimingTabs) tabs,
       customRow,
       Expanded(child: _listBody(c, verbs, selected)),
     ]);
@@ -10805,7 +11461,7 @@ class _VoiceVerbWheelState extends State<_VoiceVerbWheel> {
             // ⌘-click pins (or unpins) instead of just picking.
             onTap: () => HardwareKeyboard.instance.isMetaPressed
                 ? c.toggleVerbPin(v.key, fromMenu: true)
-                : c.selectVerb(v.key),
+                : (widget.onPick ?? c.selectVerb)(v.key),
             // Right-click pins (or unpins) too.
             onSecondaryTap: () => c.toggleVerbPin(v.key, fromMenu: true),
             child: Stack(
@@ -10902,7 +11558,8 @@ class _PickChips extends StatelessWidget {
       return Align(
         alignment: Alignment.centerLeft,
         child: Text(
-          'No picks yet — say a name, number or verb',
+          'Just keep talking to build the caption — only players and verbs '
+          'are picked up, other words are ignored',
           style: TextStyle(
             fontFamily: FfTokens.fontFamily,
             fontSize: 11.5,

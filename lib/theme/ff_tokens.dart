@@ -87,7 +87,31 @@ class FfTokens extends ThemeExtension<FfTokens> {
   // ---------------------------------------------------------------------------
 
   /// Firebar orange (--firebar). Sparingly: Firebar label + flame only.
-  static Color get firebar => const Color(0xFFFF5A1F);
+  /// The Superbar layout repaints it in the Voice Bar's violet
+  /// ([superbarAccent], set while that layout is on screen).
+  static Color get firebar => superbarAccent ?? const Color(0xFFFF5A1F);
+
+  /// Set while the Superbar layout is showing: the Firebar's accent there.
+  static Color? superbarAccent;
+
+  /// Voice Bar violet, the Superbar's accent.
+  static const Color superbarViolet = Color(0xFFB08CFF);
+
+  /// Firebar's soft peach (verb chips and verb names); lavender in the
+  /// Superbar.
+  static Color get firebarSoft => superbarAccent == null
+      ? const Color(0xFFFFB08F)
+      : const Color(0xFFD9CBFF);
+
+  /// Lighter peach for verb names in lists; lavender in the Superbar.
+  static Color get firebarSoftLight => superbarAccent == null
+      ? const Color(0xFFFFC2A8)
+      : const Color(0xFFE2D7FF);
+
+  /// Jersey numerals in suggestion rows.
+  static Color get firebarNumber => superbarAccent == null
+      ? const Color(0xFFFF8A5C)
+      : const Color(0xFFC4A8FF);
 
   /// Verb / action text in the caption — soft teal, distinct from [firebar].
   static Color get captionVerb =>

@@ -62,6 +62,7 @@ export {
   deactivateDevice,
   deleteMyAccount,
 } from "./billing";
+import { makeAiCaption } from "./ai-caption";
 
 initializeApp();
 
@@ -1063,6 +1064,9 @@ function isAdminCaller(auth: { token?: { email?: string; admin?: boolean } }): b
   const email = auth.token?.email?.trim().toLowerCase();
   return !!email && ADMIN_EMAILS.has(email);
 }
+
+/** AI captioning on FloFile's own key (see `ai-caption.ts`). */
+export const aiCaption = makeAiCaption(isAdminCaller);
 
 export const runRosterSyncNow = onCall(
   { memory: "512MiB", timeoutSeconds: 540 },

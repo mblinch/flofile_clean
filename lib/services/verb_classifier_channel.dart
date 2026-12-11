@@ -25,6 +25,16 @@ class PhotoVerbResult {
   static const unavailable = PhotoVerbResult(available: false);
 }
 
+/// A photo's Vision feature print: what the verb model looks at.
+class PhotoFeaturePrint {
+  const PhotoFeaturePrint({required this.revision, required this.values});
+
+  /// VNGenerateImageFeaturePrintRequest revision; prints of different
+  /// revisions can't be mixed in training.
+  final int revision;
+  final Float32List values;
+}
+
 /// macOS Create ML verb classifier (VerbClassifierPlugin). No-op elsewhere.
 ///
 /// Models are dropped into [modelFolder] as `<Sport>Verbs.mlmodel`.
@@ -44,6 +54,28 @@ class VerbClassifierChannel {
       return await _channel.invokeMethod<String>('modelFolder');
     } catch (e) {
       debugPrint('VerbClassifierChannel.modelFolder failed: $e');
+      return null;
+    }
+  }
+
+  /// Vision's image feature print of [path] (this macOS's revision), or
+  /// null when it can't be made. Only numbers: the photo stays on the Mac.
+  static Future<PhotoFeaturePrint?> featurePrint(String path) async {
+    if (!supported || path.isEmpty) return null;
+    try {
+      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'featurePrint',
+        {'path': path},
+      );
+      if (raw == null || raw['ok'] != true) return null;
+      final data = raw['data'];
+      final revision = raw['revision'];
+      if (data is! Float32List || revision is! int || data.isEmpty) {
+        return null;
+      }
+      return PhotoFeaturePrint(revision: revision, values: data);
+    } catch (e) {
+      debugPrint('VerbClassifierChannel.featurePrint failed: $e');
       return null;
     }
   }

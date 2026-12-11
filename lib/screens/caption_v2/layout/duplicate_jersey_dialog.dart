@@ -199,9 +199,8 @@ Future<void> openPlayerGoogleSearch({
       league = 'soccer';
       break;
     default:
-      league = sport.isEmpty
-          ? 'player'
-          : SportVerbCategories.displayLabel(sport);
+      league =
+          sport.isEmpty ? 'player' : SportVerbCategories.displayLabel(sport);
   }
   final name = fullName.trim();
   final query = name.isEmpty ? '$league player' : '$league player $name';
@@ -414,7 +413,8 @@ class _DuplicateJerseyDialogState extends State<_DuplicateJerseyDialog> {
                               _playerRow(
                                 tokens: t,
                                 player: group[i],
-                                playerKey: duplicateJerseyPlayerKey(group[i], i),
+                                playerKey:
+                                    duplicateJerseyPlayerKey(group[i], i),
                               ),
                               if (i < group.length - 1)
                                 const SizedBox(height: 8),
@@ -433,7 +433,8 @@ class _DuplicateJerseyDialogState extends State<_DuplicateJerseyDialog> {
                           color: const Color(0x33E85D5D),
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(
-                            color: const Color(0xFFE85D5D).withValues(alpha: 0.55),
+                            color:
+                                const Color(0xFFE85D5D).withValues(alpha: 0.55),
                           ),
                         ),
                         child: Padding(

@@ -87,12 +87,16 @@ Color get _kDockBtnInk => ffAdapt(const Color(0xFFA9B1B9));
 Color get _kDockBtnInkHover => ffAdapt(const Color(0xFFE8EEF4));
 Color get _kDockToolInk => ffAdapt(const Color(0xFF858D95));
 Color get _kActionSecondaryBg => ffAdapt(const Color(0xFF161C25));
-Color get _kActionHairline => ffAdapt(const Color(0x12FFFFFF)); // rgba(255,255,255,.07)
+Color get _kActionHairline =>
+    ffAdapt(const Color(0x12FFFFFF)); // rgba(255,255,255,.07)
 Color get _kSavePrevInk => ffAdapt(const Color(0xFFBFD3DF));
 Color get _kFtpOk => ffAdapt(const Color(0xFF7FD6A0));
-Color get _kBurstFill => ffAdapt(const Color(0x0FE8C547)); // rgba(232,197,71,.06)
-Color get _kBurstFillHover => ffAdapt(const Color(0x1EE8C547)); // rgba(232,197,71,.12)
-Color get _kBurstInset => ffAdapt(const Color(0x73E8C547)); // rgba(232,197,71,.45)
+Color get _kBurstFill =>
+    ffAdapt(const Color(0x0FE8C547)); // rgba(232,197,71,.06)
+Color get _kBurstFillHover =>
+    ffAdapt(const Color(0x1EE8C547)); // rgba(232,197,71,.12)
+Color get _kBurstInset =>
+    ffAdapt(const Color(0x73E8C547)); // rgba(232,197,71,.45)
 Color get _kVerbAccent => ffAdapt(const Color(0xFF9FC3D6));
 Color get _kHistoryRest => ffAdapt(const Color(0xFFD8DEE4));
 
@@ -439,8 +443,8 @@ class CaptionV2ActionRow extends StatelessWidget {
             // beside icon-only tools (a narrow bar while sending).
             // (Save » is over-estimated by a few points, hence the 8.)
             final showInfo = info != null && free - iconsMin >= infoMin - 8;
-            final labels = free >=
-                labeledMin + (showInfo ? infoMin : _kMinActionSpacer);
+            final labels =
+                free >= labeledMin + (showInfo ? infoMin : _kMinActionSpacer);
             final toolsMin = labels ? labeledMin : iconsMin;
             // The info box keeps its natural width (shrinking only when the
             // tools need the room); the tools fill whatever is left, so
@@ -1317,7 +1321,8 @@ class _SaveToBurstButtonState extends State<_SaveToBurstButton>
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 5),
                           decoration: BoxDecoration(
-                            color: Color.lerp(_gold, ffAdapt(Colors.white), t * 0.35),
+                            color: Color.lerp(
+                                _gold, ffAdapt(Colors.white), t * 0.35),
                             borderRadius: BorderRadius.circular(4),
                           ),
                           child: Text(
@@ -1767,11 +1772,14 @@ class _BurstFrameThumbState extends State<_BurstFrameThumb> {
                         height: 16,
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
-                          color: selected ? _gold : ffAdapt(const Color(0xFF161C25)),
+                          color: selected
+                              ? _gold
+                              : ffAdapt(const Color(0xFF161C25)),
                           borderRadius: BorderRadius.circular(4),
                           border: selected
                               ? null
-                              : Border.all(color: ffAdapt(const Color(0x40E8EEF4))),
+                              : Border.all(
+                                  color: ffAdapt(const Color(0x40E8EEF4))),
                         ),
                         child: selected
                             ? Icon(
@@ -2832,8 +2840,9 @@ class _CaptionHistoryRow extends StatelessWidget {
                       ? FfTokens.nocturneSunken
                       : Colors.transparent,
               borderRadius: BorderRadius.circular(7),
-              border:
-                  viewed ? Border.all(color: ffAdapt(const Color(0x664A7A96))) : null,
+              border: viewed
+                  ? Border.all(color: ffAdapt(const Color(0x664A7A96)))
+                  : null,
             ),
             child: Stack(
               clipBehavior: Clip.none,
@@ -3424,7 +3433,8 @@ class _FtpInfoBox extends StatelessWidget {
         // Etched into the bar: a dark lip above the glyphs and a faint
         // light catch below, as if cut into the surface.
         shadows: [
-          Shadow(color: ffAdapt(const Color(0xCC000000)), offset: Offset(0, -1)),
+          Shadow(
+              color: ffAdapt(const Color(0xCC000000)), offset: Offset(0, -1)),
           Shadow(color: ffAdapt(const Color(0x1FFFFFFF)), offset: Offset(0, 1)),
         ],
       );
@@ -3748,7 +3758,9 @@ class _FtpHistoryChip extends StatelessWidget {
         color: lit ? FfTokens.nocturneBg : FfTokens.nocturneSunken,
         borderRadius: BorderRadius.circular(13),
         border: Border.all(
-          color: lit ? ffAdapt(const Color(0x59FFFFFF)) : ffAdapt(const Color(0x38FFFFFF)),
+          color: lit
+              ? ffAdapt(const Color(0x59FFFFFF))
+              : ffAdapt(const Color(0x38FFFFFF)),
         ),
       ),
       child: Icon(
@@ -4456,13 +4468,14 @@ class _UtilityButtonState extends State<_UtilityButton> {
     final pressing = enabled && _pressed;
 
     // Teal gradient fill for the caption action row; hover brightens the rim.
-    final fg =
-        ffAdapt(Colors.white).withValues(alpha: enabled || !dimWhenDisabled ? 1 : 0.55);
+    final fg = ffAdapt(Colors.white)
+        .withValues(alpha: enabled || !dimWhenDisabled ? 1 : 0.55);
     final border = hovering || primary
         ? ffAdapt(Colors.white).withValues(alpha: 0.92)
         : tokens.accent
             .withValues(alpha: enabled || !dimWhenDisabled ? 0.95 : 0.4);
-    final glowColor = hovering || primary ? ffAdapt(Colors.white) : tokens.accent;
+    final glowColor =
+        hovering || primary ? ffAdapt(Colors.white) : tokens.accent;
     final gradient = pressing
         ? _kActionTealGradientPressed
         : hovering
@@ -4605,7 +4618,8 @@ class _OutlinedActionButtonState extends State<_OutlinedActionButton> {
     final emphasized = widget.emphasized;
     final enabled = widget.enabled;
     final hovering = enabled && _hovered;
-    final glowColor = hovering || emphasized ? ffAdapt(Colors.white) : tokens.accent;
+    final glowColor =
+        hovering || emphasized ? ffAdapt(Colors.white) : tokens.accent;
 
     // Emphasized (Save & Next): dark teal fill + white glowing outline.
     // Secondary (Transmit): transparent + teal outline glow.
@@ -4615,10 +4629,14 @@ class _OutlinedActionButtonState extends State<_OutlinedActionButton> {
             ? ffAdapt(Colors.white).withValues(alpha: 0.92)
             : ffAdapt(Colors.white).withValues(alpha: 0.35))
         : (enabled
-            ? (hovering ? ffAdapt(Colors.white).withValues(alpha: 0.92) : tokens.accent)
+            ? (hovering
+                ? ffAdapt(Colors.white).withValues(alpha: 0.92)
+                : tokens.accent)
             : tokens.accent.withValues(alpha: 0.35));
     final textColor = emphasized
-        ? (enabled ? ffAdapt(Colors.white) : ffAdapt(Colors.white).withValues(alpha: 0.45))
+        ? (enabled
+            ? ffAdapt(Colors.white)
+            : ffAdapt(Colors.white).withValues(alpha: 0.45))
         : (enabled ? tokens.text : tokens.textSecondary);
     final fill = emphasized
         ? (enabled

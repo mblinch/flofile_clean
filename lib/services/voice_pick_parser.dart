@@ -498,6 +498,39 @@ class VoicePickParser {
       }
     }
 
+    // 6. A word that is close to a verb's word ("skits" for Skates, "pacis"
+    // for Passes): the recognizer misheard it. Taken when it points at one
+    // verb, and the bar says what it was taken as.
+    if (verbKey == null) {
+      final hits = <String, int>{}; // verb key -> token index
+      for (var i = 0; i < tokens.length; i++) {
+        final t = tokens[i];
+        if (used[i] || t.length < 4 || _stopwords.contains(t)) continue;
+        if (_numberAt(tokens, i) != null) continue;
+        for (final verb in verbs) {
+          for (final phrase in verb.phrases) {
+            final close = tokenize(phrase).any((w) =>
+                w.length >= 4 &&
+                !_stopwords.contains(w) &&
+                (_closeEnough(t, w) || _closeEnough(stem(t), stem(w))));
+            if (close) hits.putIfAbsent(verb.key, () => i);
+          }
+        }
+      }
+      if (hits.length == 1) {
+        final i = hits.values.single;
+        verbKey = hits.keys.single;
+        verbHeard = tokens[i];
+        used[i] = true;
+        notes.add('Took “${tokens[i]}” as $verbKey');
+      } else if (hits.length > 1 && hits.length <= 3) {
+        final i = hits.values.first;
+        used[i] = true;
+        notes.add('“${tokens[i]}” is close to ${hits.keys.join(', ')}'
+            ' — say it again');
+      }
+    }
+
     picks.sort((a, b) => a.position - b.position);
     return VoicePickResult(
       transcript: transcript,

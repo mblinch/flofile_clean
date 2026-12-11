@@ -142,7 +142,9 @@ class CaptionClickSnapshot {
       players: players,
       verb: verb == null || verb.isEmpty ? null : verb,
       customVerb: custom,
-      rbi: raw['rbi'] is int ? raw['rbi'] as int : int.tryParse('${raw['rbi']}') ?? 0,
+      rbi: raw['rbi'] is int
+          ? raw['rbi'] as int
+          : int.tryParse('${raw['rbi']}') ?? 0,
       base: raw['base']?.toString(),
       celebration: raw['celebration']?.toString(),
       modifiers: modifiers,

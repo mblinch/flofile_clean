@@ -160,7 +160,8 @@ void main() {
     expect(controller.personality, isEmpty);
 
     // Named pick + Teammates: fold into the lead like another player.
-    controller.selectPlayer(player('Federico Bernardeschi', '10'), isHome: true);
+    controller.selectPlayer(player('Federico Bernardeschi', '10'),
+        isHome: true);
     controller.toggleTeamSubject(isHome: true, kind: TeamSubjectKind.teammates);
     controller.selectVerb('Celebrates');
     expect(
@@ -176,7 +177,8 @@ void main() {
     // Celebrates a Goal still uses a trailing "with teammates" clause.
     controller.selectVerb('Celebrates a Goal');
     expect(controller.buildCaptionBody(), contains('Federico Bernardeschi'));
-    expect(controller.buildCaptionBody(), contains('celebrates a goal with teammates'));
+    expect(controller.buildCaptionBody(),
+        contains('celebrates a goal with teammates'));
   });
 
   test('uses plural caption wording for multiple players', () {
@@ -218,7 +220,8 @@ void main() {
     expect(body.toLowerCase(), isNot(contains('teammate')));
   });
 
-  test('withTeammates catalog flag shapes Speaks captions like Celebrates a Goal',
+  test(
+      'withTeammates catalog flag shapes Speaks captions like Celebrates a Goal',
       () {
     final catalog = EffectiveVerbCatalog.merge(
       sport: 'hockey',
@@ -322,7 +325,8 @@ void main() {
     controller.selectVerb('Fouls');
     final foulBody = controller.buildCaptionBody();
     expect(foulBody, contains('Scottie Barnes #4 of the Toronto Raptors'));
-    expect(foulBody, contains('fouls LeBron James #23 of the Los Angeles Lakers'));
+    expect(
+        foulBody, contains('fouls LeBron James #23 of the Los Angeles Lakers'));
     expect(foulBody.toLowerCase(), isNot(contains('against')));
   });
 
@@ -532,8 +536,7 @@ void main() {
       ..imagePaths = ['/game/a.jpg', '/game/b.jpg']
       ..currentIndex = 0;
     controller.captionClassByPath['/game/a.jpg'] = CaptionFileClass.blank;
-    controller.captionClassByPath['/game/b.jpg'] =
-        CaptionFileClass.boilerplate;
+    controller.captionClassByPath['/game/b.jpg'] = CaptionFileClass.boilerplate;
 
     expect(controller.showsPlayerTemplateEmpty, isTrue);
     expect(controller.displayedCaption, isEmpty);
@@ -580,7 +583,8 @@ void main() {
   });
 
   test('flo-saved hash match wins over template-looking text', () {
-    const caption = 'Toronto Maple Leafs hockey. Mandatory Credit: Photographer';
+    const caption =
+        'Toronto Maple Leafs hockey. Mandatory Credit: Photographer';
     final hash = CaptionFileClassifiers.sha1Exact(caption);
     final map = classifyCaptionFiles(
       probes: [
@@ -738,10 +742,11 @@ void main() {
     final winBody = controller.buildCaptionBody();
     expect(
       winBody,
-      contains('celebrates after their team won against the Toronto Maple Leafs'),
+      contains(
+          'celebrates after their team won against the Toronto Maple Leafs'),
     );
     expect(winBody, isNot(contains('following the game')));
-    expect(winBody, isNot(contains('after the game against')));
+    expect(winBody, isNot(contains('after playing against')));
 
     controller.selectVerb('Post Game Loss');
     final lossBody = controller.buildCaptionBody();
@@ -846,7 +851,8 @@ void main() {
     );
   });
 
-  _oldFirebarTest('compound live search keeps jersey and verb matches visible', () {
+  _oldFirebarTest('compound live search keeps jersey and verb matches visible',
+      () {
     final controller = CaptionV2Controller()
       ..homeRoster = [player('Vladimir Guerrero Jr.', '27')]
       ..awayRoster = [player('Away Player', '27')];
@@ -990,10 +996,10 @@ void main() {
     controller.setPre(true);
 
     expect(controller.timingCaptionClause, 'before the game');
-    expect(controller.buildCaptionBody(), contains('before the game'));
+    expect(controller.buildCaptionBody(), contains('before playing'));
     expect(
       controller.buildCaptionSentence(),
-      contains('before the game'),
+      contains('before playing'),
     );
     expect(
       controller.buildCaptionSentence(),
@@ -1005,7 +1011,8 @@ void main() {
     );
   });
 
-  test('pre writes before the game on Imagn with no free-text game id slot', () {
+  test('pre writes before the game on Imagn with no free-text game id slot',
+      () {
     final controller = CaptionV2Controller()
       ..sport = 'hockey'
       ..homeTeam = 'Toronto Maple Leafs'
@@ -1019,8 +1026,8 @@ void main() {
     controller.setPre(true);
 
     expect(controller.timingCaptionClause, 'before the game');
-    expect(controller.buildCaptionBody(), contains('before the game'));
-    expect(controller.buildCaptionSentence(), contains('before the game'));
+    expect(controller.buildCaptionBody(), contains('before playing'));
+    expect(controller.buildCaptionSentence(), contains('before playing'));
   });
 
   test('pre writes before the game when style has no in-their game id', () {
@@ -1038,11 +1045,11 @@ void main() {
     controller.setPre(true);
 
     expect(controller.timingCaptionClause, 'before the game');
-    expect(controller.buildCaptionBody(), contains('before the game'));
-    expect(controller.buildCaptionSentence(), contains('before the game'));
+    expect(controller.buildCaptionBody(), contains('before playing'));
+    expect(controller.buildCaptionSentence(), contains('before playing'));
   });
 
-  test('pre + verb + opponent uses before the game against once', () {
+  test('pre + verb + opponent uses before playing against once', () {
     final controller = CaptionV2Controller()
       ..sport = 'hockey'
       ..homeTeam = 'Toronto Maple Leafs'
@@ -1059,10 +1066,10 @@ void main() {
     final body = controller.buildCaptionBody();
     expect(
       body,
-      contains('before the game against the Utah Mammoth'),
+      contains('before playing against the Utah Mammoth'),
     );
     expect(body, isNot(contains('against the Utah Mammoth before the game')));
-    expect('before the game'.allMatches(body).length, 1);
+    expect(RegExp(r'\bbefore\b').allMatches(body).length, 1);
   });
 
   test('pre + both-team players uses before the game without against', () {
@@ -1086,11 +1093,11 @@ void main() {
     expect(body, contains('and'));
     expect(body, contains('before the game'));
     expect(body, isNot(contains('against')));
-    expect(body, isNot(contains('before the game against')));
+    expect(body, isNot(contains('before playing against')));
     expect('before the game'.allMatches(body).length, 1);
   });
 
-  test('post + verb + opponent uses after the game against once', () {
+  test('post + verb + opponent uses after playing against once', () {
     final controller = CaptionV2Controller()
       ..sport = 'hockey'
       ..homeTeam = 'Toronto Maple Leafs'
@@ -1107,11 +1114,11 @@ void main() {
     final body = controller.buildCaptionBody();
     expect(
       body,
-      contains('after the game against the Utah Mammoth'),
+      contains('after playing against the Utah Mammoth'),
     );
     expect(body, isNot(contains('against the Utah Mammoth after the game')));
     expect(body, isNot(contains('following the game')));
-    expect('after the game'.allMatches(body).length, 1);
+    expect(RegExp(r'\bafter\b').allMatches(body).length, 1);
   });
 
   test('post + both-team players uses after the game without against', () {
@@ -1135,7 +1142,7 @@ void main() {
     expect(body, contains('and'));
     expect(body, contains('after the game'));
     expect(body, isNot(contains('against')));
-    expect(body, isNot(contains('after the game against')));
+    expect(body, isNot(contains('after playing against')));
     expect(body, isNot(contains('following the game')));
     expect('after the game'.allMatches(body).length, 1);
   });
@@ -1382,7 +1389,8 @@ void main() {
     );
   });
 
-  test('Artist-only frame byline uses Photographer placeholder, not Artist', () {
+  test('Artist-only frame byline uses Photographer placeholder, not Artist',
+      () {
     final home = player('Home Ace', '34');
     final controller = CaptionV2Controller()
       ..homeRoster = [home]
@@ -2512,8 +2520,7 @@ void main() {
 
   test('pin-only pair still shows original IPTC caption', () {
     final bo = player('Bo Bichette', '11');
-    const original =
-        'Auston Matthews #34 of the Toronto Maple Leafs skates '
+    const original = 'Auston Matthews #34 of the Toronto Maple Leafs skates '
         'during the first period at Scotiabank Arena.';
     final controller = CaptionV2Controller()
       ..imagePaths = ['/game/one.jpg', '/game/two.jpg']
@@ -3280,7 +3287,8 @@ void main() {
     );
   });
 
-  _oldFirebarTest('Firebar space keeps a last name and starts a new word otherwise', () {
+  _oldFirebarTest(
+      'Firebar space keeps a last name and starts a new word otherwise', () {
     final sanchez = player('Jesús Sánchez', '4');
     final controller = CaptionV2Controller()
       ..homeRoster = [sanchez]
@@ -3304,7 +3312,8 @@ void main() {
     );
   });
 
-  _oldFirebarTest('Firebar two jersey numbers apply both players immediately', () {
+  _oldFirebarTest('Firebar two jersey numbers apply both players immediately',
+      () {
     final bo = player('Bo Bichette', '11');
     final vlad = player('Vladimir Guerrero Jr.', '27');
     final controller = CaptionV2Controller()
@@ -3558,7 +3567,8 @@ void main() {
     );
   });
 
-  test('Firebar still asks home or visitor when a longer jersey shares the digits',
+  test(
+      'Firebar still asks home or visitor when a longer jersey shares the digits',
       () {
     final home = player('Home Ace', '9');
     final homeLong = player('Home Long', '90');
@@ -3619,7 +3629,8 @@ void main() {
     expect(controller.firebarCommitted.single.player, same(unique));
   });
 
-  _oldFirebarTest('Esc dismisses verb follow-up chips without clearing prior Firebar chips',
+  _oldFirebarTest(
+      'Esc dismisses verb follow-up chips without clearing prior Firebar chips',
       () {
     final unique = player('Solo Star', '4');
     final controller = CaptionV2Controller()
@@ -3694,7 +3705,8 @@ void main() {
     expect(mlbTeamAbbreviation('New York Liberty'), 'NYL');
   });
 
-  _oldFirebarTest('Firebar jersey 1 does not offer 10 until the full number is typed', () {
+  _oldFirebarTest(
+      'Firebar jersey 1 does not offer 10 until the full number is typed', () {
     final one = player('Number One', '1');
     final ten = player('Number Ten', '10');
     final controller = CaptionV2Controller()
@@ -3722,7 +3734,8 @@ void main() {
     expect(controller.selectedPlayers.single.player, same(ten));
   });
 
-  _oldFirebarTest('Firebar unique player match applies caption immediately', () {
+  _oldFirebarTest('Firebar unique player match applies caption immediately',
+      () {
     final sanchez = player('Jesús Sánchez', '4');
     final forty = player('Kazuma Okamoto', '40');
     final controller = CaptionV2Controller()
@@ -3748,7 +3761,8 @@ void main() {
     expect(controller.searchQuery, isEmpty);
   });
 
-  _oldFirebarTest('Firebar Shift+Enter quick-save commits name matches like jerseys', () {
+  _oldFirebarTest(
+      'Firebar Shift+Enter quick-save commits name matches like jerseys', () {
     final sanchez = player('Jesús Sánchez', '4');
     final forty = player('Kazuma Okamoto', '40');
     final controller = CaptionV2Controller()
@@ -3776,7 +3790,8 @@ void main() {
     expect(controller.firebarCanQuickSavePlayer, isFalse);
   });
 
-  _oldFirebarTest('Firebar uses one bounded selection across all three lanes', () {
+  _oldFirebarTest('Firebar uses one bounded selection across all three lanes',
+      () {
     final active = player('Steven Home', '1');
     final other = player('Myles Straw', '3');
     final controller = CaptionV2Controller()
@@ -3958,7 +3973,8 @@ void main() {
     expect(controller.selectedVerb, 'Home Run');
   });
 
-  _oldFirebarTest('Firebar finds verbs by phrase, keywords, and modifier labels', () {
+  _oldFirebarTest(
+      'Firebar finds verbs by phrase, keywords, and modifier labels', () {
     final controller = CaptionV2Controller()..setSearchOpen(true);
     addTearDown(controller.dispose);
 
@@ -4041,4 +4057,58 @@ void main() {
     expect(controller.buildCaptionBody(), contains('slides into home plate'));
   });
 
+  test('spoken picks become Firebar chips while the bar is open', () {
+    final controller = CaptionV2Controller()
+      ..homeTeam = 'Toronto Blue Jays'
+      ..awayTeam = 'New York Yankees'
+      ..homeRoster = [player('Bo Bichette', '11'), player('Home Player', '27')]
+      ..awayRoster = [player('Visiting Player', '27')]
+      ..setSearchOpen(true);
+
+    final result = controller.applyVoicePick('Bichette');
+    expect(result.hasPicks, isTrue);
+    expect(
+      controller.firebarCommitted.map((chip) => chip.player?.fullName),
+      ['Bo Bichette'],
+    );
+
+    // ⌘Z takes the spoken pick back out, like a typed one.
+    expect(controller.undoFirebar(), isTrue);
+    expect(controller.firebarCommitted, isEmpty);
+    expect(controller.selectedPlayers, isEmpty);
+
+    // A number on both teams is asked in the Firebar's own H / V prompt.
+    final both = controller.applyVoicePick('number 27');
+    expect(both.ambiguousNumbers, [27]);
+    expect(controller.askFirebarJerseySide(27), isTrue);
+    expect(controller.firebarJerseySideChoiceOpen, isTrue);
+    controller.chooseFirebarJerseySide(isHome: false);
+    expect(
+      controller.firebarCommitted.map((chip) => chip.player?.fullName),
+      ['Visiting Player'],
+    );
+  });
+  test('a spoken pre-game-only verb sets pre-game instead of being dropped',
+      () {
+    final controller = CaptionV2Controller()
+      ..sport = 'hockey'
+      ..homeTeam = 'Toronto Maple Leafs'
+      ..awayTeam = 'Florida Panthers'
+      ..homeRoster = [player('Darren Raddysh', '43')]
+      ..setSearchOpen(true);
+    controller.activateInning();
+    final anthem = controller.verbDefinition('National Anthem');
+    expect(anthem, isNotNull, reason: 'catalog has National Anthem');
+    expect(controller.verbFitsTiming('National Anthem'), isFalse);
+
+    controller.applyVoicePick('Raddysh');
+    final result = controller.applyVoicePick('national anthem');
+    expect(result.verbKey, 'National Anthem');
+    expect(controller.preGame, isTrue);
+    expect(controller.selectedVerb, 'National Anthem');
+    expect(
+      controller.firebarCommitted.map((chip) => chip.kind),
+      [FirebarResultKind.player, FirebarResultKind.verb],
+    );
+  });
 }

@@ -179,7 +179,9 @@ class ExiftoolHelper {
         stderrText:
             'exiftool not found. Please install exiftool (brew install exiftool).',
       );
-      _reportFailure(missing);
+      // Phones never have exiftool, so the missing tool there is expected,
+      // not a crash worth a report (it was hundreds of Sentry events).
+      if (!Platform.isIOS && !Platform.isAndroid) _reportFailure(missing);
       return missing;
     }
 

@@ -26,6 +26,8 @@
 		AAF57C7B0F54F5A460796D5B /* FTPActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C4C29A67EEFDACDAA88F830 /* FTPActivityAttributes.swift */; };
 		C4ADCAMINGEST000000001 /* CameraIngest.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4ADCAMINGEST000000002 /* CameraIngest.swift */; };
 		C4ADCLOUDFLDR00000001 /* CloudFolder.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4ADCLOUDFLDR00000002 /* CloudFolder.swift */; };
+		C4ADVOICEPRNT00000001 /* VoicePrint.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4ADVOICEPRNT00000002 /* VoicePrint.swift */; };
+		C4ADVOICEPICK00000001 /* VoicePickPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4ADVOICEPICK00000002 /* VoicePickPlugin.swift */; };
 		C4ADVOLPICKER0000000001 /* CardVolumePicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4ADVOLPICKER0000000002 /* CardVolumePicker.swift */; };
 		E7E6059A73326E80C06CE371 /* ActivityKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9D24880A2225857E2C256BC7 /* ActivityKit.framework */; };
 		E8F4E9A01234BCDE00000003 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = E8F4E9A01234BCDE00000004 /* PrivacyInfo.xcprivacy */; };
@@ -108,6 +110,8 @@
 		A2A57AC9C42C265301E8EC4F /* Pods-RunnerTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.debug.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.debug.xcconfig"; sourceTree = "<group>"; };
 		C4ADCAMINGEST000000002 /* CameraIngest.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = CameraIngest.swift; sourceTree = "<group>"; };
 		C4ADCLOUDFLDR00000002 /* CloudFolder.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = CloudFolder.swift; sourceTree = "<group>"; };
+		C4ADVOICEPRNT00000002 /* VoicePrint.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = VoicePrint.swift; sourceTree = "<group>"; };
+		C4ADVOICEPICK00000002 /* VoicePickPlugin.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = VoicePickPlugin.swift; sourceTree = "<group>"; };
 		C4ADVOLPICKER0000000002 /* CardVolumePicker.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = CardVolumePicker.swift; sourceTree = "<group>"; };
 		DA20FC02A69D06DB60904495 /* Pods_Runner.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_Runner.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		E8F4E9A01234BCDE00000004 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -235,6 +239,8 @@
 				C4ADVOLPICKER0000000002 /* CardVolumePicker.swift */,
 				C4ADCAMINGEST000000002 /* CameraIngest.swift */,
 				C4ADCLOUDFLDR00000002 /* CloudFolder.swift */,
+				C4ADVOICEPRNT00000002 /* VoicePrint.swift */,
+				C4ADVOICEPICK00000002 /* VoicePickPlugin.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 				9C65CDE947701B3B71FA8E7A /* FTPLiveActivity.swift */,
 			);
@@ -527,6 +533,8 @@
 				C4ADVOLPICKER0000000001 /* CardVolumePicker.swift in Sources */,
 				C4ADCAMINGEST000000001 /* CameraIngest.swift in Sources */,
 				C4ADCLOUDFLDR00000001 /* CloudFolder.swift in Sources */,
+				C4ADVOICEPRNT00000001 /* VoicePrint.swift in Sources */,
+				C4ADVOICEPICK00000001 /* VoicePickPlugin.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				4036D8CAAA380C825D83A40F /* FTPLiveActivity.swift in Sources */,
 				086B5C1896D4499DFE6FEC9F /* FTPActivityAttributes.swift in Sources */,

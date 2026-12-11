@@ -103,9 +103,8 @@ class _MobileFtpSheet extends StatelessWidget {
                     ? 1
                     : 0))
             : controller.ftpStoppedRemainingPaths.length;
-        final progress = totalCount <= 0
-            ? 0.0
-            : (sentCount / totalCount).clamp(0.0, 1.0);
+        final progress =
+            totalCount <= 0 ? 0.0 : (sentCount / totalCount).clamp(0.0, 1.0);
         final profile = (controller.ftpSessionProfileLabel ??
                 controller.ftpProfileName ??
                 'FTP')
@@ -290,8 +289,8 @@ class _MobileFtpSheet extends StatelessWidget {
                                   controller: controller,
                                   data: row,
                                   progress: row.kind == _FtpRowKind.sending
-                                      ? (controller.ftpActiveProgress[
-                                              row.path] ??
+                                      ? (controller
+                                              .ftpActiveProgress[row.path] ??
                                           controller.ftpFileProgress)
                                       : 0,
                                   showDivider: index < rows.length - 1,
@@ -314,8 +313,7 @@ class _MobileFtpSheet extends StatelessWidget {
                           Expanded(
                             child: stoppedView
                                 ? _PrimaryButton(
-                                    label:
-                                        'Send remaining ${remaining.length}',
+                                    label: 'Send remaining ${remaining.length}',
                                     onTap: () {
                                       Navigator.of(context).maybePop();
                                       unawaited(
@@ -342,8 +340,7 @@ class _MobileFtpSheet extends StatelessWidget {
                                 color: MobileDesign.hover,
                                 borderRadius: BorderRadius.circular(12),
                                 child: InkWell(
-                                  onTap: () =>
-                                      Navigator.of(context).maybePop(),
+                                  onTap: () => Navigator.of(context).maybePop(),
                                   borderRadius: BorderRadius.circular(12),
                                   child: Center(
                                     child: Text(
@@ -780,8 +777,7 @@ Future<void> _confirmStop(
                     _ConfirmBullet(
                       icon: PhosphorIconsBold.check,
                       iconColor: MobileDesign.ok,
-                      text:
-                          '$succeeded already sent stay sent',
+                      text: '$succeeded already sent stay sent',
                     ),
                     if (onWire)
                       _ConfirmBullet(

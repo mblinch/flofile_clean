@@ -51,6 +51,27 @@ class CrashReportingService {
   /// True when a DSN is compiled in (reports can be sent if enabled).
   static bool get isConfigured => sentryDsn != null;
 
+  /// Debug runs (hot reload, layout asserts) flood Sentry with noise that
+  /// can't happen in a release build, so their crashes stay local unless
+  /// this is set: `--dart-define=SENTRY_DEBUG_EVENTS=true`. Bug reports
+  /// from the Help menu still go out, so that flow can be tested.
+  static const bool _sendDebugEvents =
+      bool.fromEnvironment('SENTRY_DEBUG_EVENTS');
+
+  /// Whether [event] is a debug-build error that should stay local.
+  @visibleForTesting
+  static bool dropAsDebugNoise(
+    SentryEvent event, {
+    bool debug = kDebugMode,
+    bool sendDebugEvents = _sendDebugEvents,
+  }) {
+    if (!debug || sendDebugEvents) return false;
+    return (event.exceptions?.isNotEmpty ?? false) ||
+        event.throwable != null ||
+        event.level == SentryLevel.error ||
+        event.level == SentryLevel.fatal;
+  }
+
   /// Absolute / home paths, Windows paths, emails, image basenames.
   static final RegExp _pathUnix = RegExp(
     r'(?:(?:/Users|/home|/var|/tmp|/private|/Volumes|~)/\S+)',
@@ -207,9 +228,11 @@ class CrashReportingService {
       options.release = _appVersion;
       options.sendDefaultPii = false;
       options.attachScreenshot = false;
-      options.enableAutoSessionTracking = true;
+      // Debug sessions would skew release health.
+      options.enableAutoSessionTracking = !kDebugMode || _sendDebugEvents;
       options.beforeSend = (event, hint) {
         if (!_enabled) return null;
+        if (dropAsDebugNoise(event)) return null;
         return scrubEvent(event);
       };
       options.beforeBreadcrumb = (breadcrumb, hint) {

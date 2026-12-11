@@ -125,18 +125,76 @@ class ClaudeConnectorServer {
   }
 
   /// Photo shrunk for Claude: JPEG, longest edge 1024 px.
-  static Future<List<int>> jpegFor(String path, {int maxPx = 1024}) async {
+  /// Preview for Claude: about 800px on the long edge at quality 70, so a
+  /// photo costs few tokens.
+  static Future<List<int>> jpegFor(
+    String path, {
+    int maxPx = 800,
+    int quality = 70,
+  }) async {
     final dir = await Directory.systemTemp.createTemp('flo_connector_');
     try {
       final out = '${dir.path}/photo.jpg';
       final r = await Process.run('sips', [
         '-s', 'format', 'jpeg',
-        '-s', 'formatOptions', '80',
+        '-s', 'formatOptions', '$quality',
         '-Z', '$maxPx',
         path,
         '--out', out,
       ]);
       if (r.exitCode != 0) throw Exception('could not resize the photo');
+      return await File(out).readAsBytes();
+    } finally {
+      await dir.delete(recursive: true);
+    }
+  }
+
+  /// Area (x, y, w, h as fractions of the photo) from the full-size file,
+  /// up to [maxPx] on the long edge: for reading a small jersey number.
+  static Future<List<int>> jpegCrop(
+    String path, {
+    required double x,
+    required double y,
+    required double w,
+    required double h,
+    int maxPx = 1024,
+  }) async {
+    if (w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > 1.0001 ||
+        y + h > 1.0001) {
+      throw ArgumentError('x, y, w, h must be fractions 0–1 inside the photo');
+    }
+    final info = await Process.run(
+        'sips', ['-g', 'pixelWidth', '-g', 'pixelHeight', path]);
+    final out0 = info.stdout.toString();
+    final pw = int.tryParse(
+        RegExp(r'pixelWidth: (\d+)').firstMatch(out0)?.group(1) ?? '');
+    final ph = int.tryParse(
+        RegExp(r'pixelHeight: (\d+)').firstMatch(out0)?.group(1) ?? '');
+    if (pw == null || ph == null) throw Exception('could not read the size');
+    final cw = (w * pw).round().clamp(1, pw);
+    final ch = (h * ph).round().clamp(1, ph);
+    final cx = (x * pw).round().clamp(0, pw - cw);
+    final cy = (y * ph).round().clamp(0, ph - ch);
+    final dir = await Directory.systemTemp.createTemp('flo_connector_');
+    try {
+      final cropped = '${dir.path}/crop.jpg';
+      final r1 = await Process.run('sips', [
+        '-s', 'format', 'jpeg',
+        '-c', '$ch', '$cw',
+        '--cropOffset', '$cy', '$cx',
+        path,
+        '--out', cropped,
+      ]);
+      if (r1.exitCode != 0) throw Exception('could not crop the photo');
+      if (max(cw, ch) <= maxPx) return await File(cropped).readAsBytes();
+      final out = '${dir.path}/crop_small.jpg';
+      final r2 = await Process.run('sips', [
+        '-s', 'formatOptions', '80',
+        '-Z', '$maxPx',
+        cropped,
+        '--out', out,
+      ]);
+      if (r2.exitCode != 0) throw Exception('could not resize the crop');
       return await File(out).readAsBytes();
     } finally {
       await dir.delete(recursive: true);

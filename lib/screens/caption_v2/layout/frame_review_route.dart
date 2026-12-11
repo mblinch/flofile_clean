@@ -55,108 +55,110 @@ class FrameReviewRoute extends StatelessWidget {
           body: DecoratedBox(
             decoration: BoxDecoration(gradient: t.groundWash),
             child: Column(
-            children: [
-              Expanded(
-                child: path == null
-                    ? Center(
-                        child: TextButton(
-                          onPressed: controller.pickImageFolder,
-                          child: Text(
-                            'Open photo folder',
-                            style: t.labelStyle.copyWith(color: t.accent),
+              children: [
+                Expanded(
+                  child: path == null
+                      ? Center(
+                          child: TextButton(
+                            onPressed: controller.pickImageFolder,
+                            child: Text(
+                              'Open photo folder',
+                              style: t.labelStyle.copyWith(color: t.accent),
+                            ),
                           ),
+                        )
+                      : Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            GestureDetector(
+                              onSecondaryTapDown: (details) =>
+                                  showCaptionV2PhotoMenu(
+                                context: context,
+                                controller: controller,
+                                imagePath: path,
+                                position: details.globalPosition,
+                              ),
+                              onDoubleTap: () => showCaptionV2MetadataEditor(
+                                context,
+                                controller,
+                                path,
+                              ),
+                              child: OrientedFilePreview(
+                                path: path,
+                                version: controller.imageContentStamp(path),
+                                fit: BoxFit.contain,
+                                cacheWidth:
+                                    OrientedImageBytes.mobileFullscreenMaxWidth,
+                                adjustments: grade.isNeutral ? null : grade,
+                                viewCrop: editSession.cropFor(path).isFull
+                                    ? null
+                                    : editSession.cropFor(path),
+                              ),
+                            ),
+                            Positioned(
+                              right: 16,
+                              top: 16,
+                              child: IconButton.filledTonal(
+                                onPressed: () =>
+                                    showCaptionV2Zoom(context, path),
+                                icon: const PhosphorIcon(
+                                    PhosphorIconsRegular.magnifyingGlassPlus),
+                                tooltip: 'Zoom image',
+                                style: IconButton.styleFrom(
+                                  backgroundColor:
+                                      t.surface.withValues(alpha: 0.88),
+                                  foregroundColor: t.text,
+                                  side: BorderSide(color: t.divider),
+                                ),
+                              ),
+                            ),
+                            Positioned(
+                              left: 16,
+                              top: 0,
+                              bottom: 0,
+                              child: Center(
+                                child: PhotoSaveArrow(
+                                  direction: AxisDirection.left,
+                                  onPressed: onSavePrevious,
+                                ),
+                              ),
+                            ),
+                            Positioned(
+                              right: 16,
+                              top: 0,
+                              bottom: 0,
+                              child: Center(
+                                child: PhotoSaveArrow(
+                                  direction: AxisDirection.right,
+                                  onPressed: onSaveNext,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
-                      )
-                    : Stack(
-                        fit: StackFit.expand,
+                ),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: t.surface,
+                    border: Border(top: BorderSide(color: t.divider)),
+                  ),
+                  child: Column(
+                    children: [
+                      Row(
                         children: [
-                          GestureDetector(
-                            onSecondaryTapDown: (details) =>
-                                showCaptionV2PhotoMenu(
-                              context: context,
-                              controller: controller,
-                              imagePath: path,
-                              position: details.globalPosition,
-                            ),
-                            onDoubleTap: () => showCaptionV2MetadataEditor(
-                              context,
-                              controller,
-                              path,
-                            ),
-                            child: OrientedFilePreview(
-                              path: path,
-                              version: controller.imageContentStamp(path),
-                              fit: BoxFit.contain,
-                              cacheWidth:
-                                  OrientedImageBytes.mobileFullscreenMaxWidth,
-                              adjustments: grade.isNeutral ? null : grade,
-                              viewCrop: editSession.cropFor(path).isFull
-                                  ? null
-                                  : editSession.cropFor(path),
-                            ),
-                          ),
-                          Positioned(
-                            right: 16,
-                            top: 16,
-                            child: IconButton.filledTonal(
-                              onPressed: () => showCaptionV2Zoom(context, path),
-                              icon: const PhosphorIcon(PhosphorIconsRegular.magnifyingGlassPlus),
-                              tooltip: 'Zoom image',
-                              style: IconButton.styleFrom(
-                                backgroundColor:
-                                    t.surface.withValues(alpha: 0.88),
-                                foregroundColor: t.text,
-                                side: BorderSide(color: t.divider),
-                              ),
-                            ),
-                          ),
-                          Positioned(
-                            left: 16,
-                            top: 0,
-                            bottom: 0,
-                            child: Center(
-                              child: PhotoSaveArrow(
-                                direction: AxisDirection.left,
-                                onPressed: onSavePrevious,
-                              ),
-                            ),
-                          ),
-                          Positioned(
-                            right: 16,
-                            top: 0,
-                            bottom: 0,
-                            child: Center(
-                              child: PhotoSaveArrow(
-                                direction: AxisDirection.right,
-                                onPressed: onSaveNext,
-                              ),
-                            ),
+                          FrameStatusDot(state: controller.currentFrameState),
+                          const SizedBox(width: 8),
+                          Text(
+                            '${controller.currentIndex + 1} / ${controller.imagePaths.length}',
+                            style: t.monoMetaStyle.copyWith(color: t.text),
                           ),
                         ],
                       ),
-              ),
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: t.surface,
-                  border: Border(top: BorderSide(color: t.divider)),
+                    ],
+                  ),
                 ),
-                child: Column(
-                  children: [
-                    Row(
-                      children: [
-                        FrameStatusDot(state: controller.currentFrameState),
-                        const SizedBox(width: 8),
-                        Text(
-                          '${controller.currentIndex + 1} / ${controller.imagePaths.length}',
-                          style: t.monoMetaStyle.copyWith(color: t.text),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ],
+              ],
             ),
           ),
         );

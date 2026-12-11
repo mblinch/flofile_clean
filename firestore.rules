@@ -129,6 +129,38 @@ service cloud.firestore {
       allow list: if isAdmin();
     }
 
+    // Photographers chosen to share verb-training data. Doc id = email, lower
+    // case. Added and removed by the admin; each user may check their own.
+    match /trainingContributors/{email} {
+      allow get: if isSignedIn() && request.auth.token.email != null
+        && request.auth.token.email.lower() == email;
+      allow read, write: if isAdmin();
+    }
+
+    // Verb-training feature prints (numbers, no photos) from contributors.
+    // Create-only: a photo sent again is not overwritten. Admin reads them to
+    // train the verb models.
+    match /trainingPrints/{printId} {
+      allow create: if isSignedIn() && request.auth.token.email != null
+        && exists(/databases/$(database)/documents/trainingContributors/$(request.auth.token.email.lower()))
+        && request.resource.data.keys().hasOnly(
+             ['uid', 'sport', 'verb', 'revision', 'dims', 'print', 'appVersion', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.sport is string
+        && request.resource.data.sport.size() <= 24
+        && request.resource.data.verb is string
+        && request.resource.data.verb.size() <= 60
+        && request.resource.data.revision is int
+        && request.resource.data.dims is int
+        && request.resource.data.dims <= 4096
+        && request.resource.data.print is bytes
+        && request.resource.data.print.size() <= 16384
+        && request.resource.data.appVersion is string
+        && request.resource.data.appVersion.size() <= 24
+        && request.resource.data.createdAt == request.time;
+      allow read, update, delete: if isAdmin();
+    }
+
     // Per-user settings (captions, verbs, FTP profiles, etc.).
     match /users/{userId}/preferences/{docId} {
       allow read, write: if isSignedIn() && request.auth.uid == userId;

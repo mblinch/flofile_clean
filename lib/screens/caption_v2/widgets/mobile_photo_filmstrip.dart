@@ -52,7 +52,8 @@ class _MobilePhotoFilmstripState extends State<MobilePhotoFilmstrip> {
     widget.controller.addListener(_onFrame);
     widget.editSession?.addListener(_onFrame);
     _lastIndex = widget.controller.currentIndex;
-    WidgetsBinding.instance.addPostFrameCallback((_) => _reveal(animate: false));
+    WidgetsBinding.instance
+        .addPostFrameCallback((_) => _reveal(animate: false));
   }
 
   @override
@@ -88,7 +89,8 @@ class _MobilePhotoFilmstripState extends State<MobilePhotoFilmstrip> {
 
   double get _stride {
     if (widget.compact) {
-      return MobilePhotoFilmstrip.compactThumb + MobilePhotoFilmstrip.compactGap;
+      return MobilePhotoFilmstrip.compactThumb +
+          MobilePhotoFilmstrip.compactGap;
     }
     return widget.editStyle
         ? MobilePhotoFilmstrip.editMount + 6
@@ -158,8 +160,7 @@ class _MobilePhotoFilmstripState extends State<MobilePhotoFilmstrip> {
                             right: MobilePhotoFilmstrip.compactGap,
                           ),
                           child: GestureDetector(
-                            onTap: () =>
-                                widget.controller.goToIndex(index),
+                            onTap: () => widget.controller.goToIndex(index),
                             child: Opacity(
                               opacity: selected ? 1 : 0.72,
                               child: SizedBox(
@@ -290,11 +291,9 @@ class _MobilePhotoFilmstripState extends State<MobilePhotoFilmstrip> {
                         padding: const EdgeInsets.only(right: 6),
                         child: _EditFilmstripThumb(
                           path: path,
-                          version:
-                              widget.controller.imageContentStamp(path),
+                          version: widget.controller.imageContentStamp(path),
                           selected: index == current,
-                          dirty:
-                              widget.editSession?.isDirty(path) ?? false,
+                          dirty: widget.editSession?.isDirty(path) ?? false,
                           onTap: () => widget.controller.goToIndex(index),
                         ),
                       );
@@ -304,8 +303,7 @@ class _MobilePhotoFilmstripState extends State<MobilePhotoFilmstrip> {
               );
             }
             final gap = 6.0;
-            final extent =
-                (h - 4).clamp(48.0, MobilePhotoFilmstrip.itemExtent);
+            final extent = (h - 4).clamp(48.0, MobilePhotoFilmstrip.itemExtent);
             return SizedBox(
               height: h,
               child: ListView.builder(
@@ -328,9 +326,7 @@ class _MobilePhotoFilmstripState extends State<MobilePhotoFilmstrip> {
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(6),
                           border: Border.all(
-                            color: selected
-                                ? tokens.accent
-                                : tokens.divider,
+                            color: selected ? tokens.accent : tokens.divider,
                             width: selected ? 2 : 1,
                           ),
                         ),
@@ -338,8 +334,7 @@ class _MobilePhotoFilmstripState extends State<MobilePhotoFilmstrip> {
                           borderRadius: BorderRadius.circular(5),
                           child: OrientedFilePreview(
                             path: path,
-                            version: widget.controller
-                                .imageContentStamp(path),
+                            version: widget.controller.imageContentStamp(path),
                             fit: BoxFit.cover,
                             cacheWidth: 144,
                           ),

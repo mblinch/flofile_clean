@@ -38,8 +38,10 @@ class EffectiveVerb {
 
   final String key;
   final String label;
+
   /// Primary / home category (edit target, single-category fallback).
   final String category;
+
   /// Every category this verb appears under (one or more).
   final List<String> categories;
   final String singularPhrase;
@@ -47,13 +49,17 @@ class EffectiveVerb {
   final String ingPhrase;
   final List<String> keywords;
   final bool wantsOpponent;
+
   /// Legacy: true when [opponentJoiner] is intentionally blank.
   final bool omitAgainst;
+
   /// Exact connector before the opponent (default `against`).
   final String opponentJoiner;
+
   /// First same-team pick is the subject; later same-team picks use
   /// [teammateJoiner] (default `with`; Passes uses `to`).
   final bool withTeammates;
+
   /// Connector before same-team recipients when [withTeammates] is true.
   final String teammateJoiner;
   final VerbSubOptions subOptions;
@@ -148,8 +154,7 @@ class EffectiveVerbCatalog {
       if (!records.containsKey(entry.key)) {
         // Admin-published defaults can exist only in verbOverrides (not yet in
         // the factory list). Personal customs still belong in customVerbs.
-        final label =
-            (entry.value['label'] ?? entry.key).toString().trim();
+        final label = (entry.value['label'] ?? entry.key).toString().trim();
         final category =
             remapCategory((entry.value['category'] ?? '').toString().trim());
         if (label.isEmpty ||
@@ -246,7 +251,8 @@ class EffectiveVerbCatalog {
       for (final category in orderedCategories) category: <String>[],
     };
 
-    List<String> categoriesForRecord(Map<String, dynamic> raw, String fallback) {
+    List<String> categoriesForRecord(
+        Map<String, dynamic> raw, String fallback) {
       final fromList = <String>[];
       final rawList = raw['categories'];
       if (rawList is List) {
@@ -305,10 +311,9 @@ class EffectiveVerbCatalog {
             continue;
           }
           if (declared.isEmpty) {
-            final home = remapCategory((records[key]!['category'] ??
-                    factoryCategory[key] ??
-                    '')
-                .toString());
+            final home = remapCategory(
+                (records[key]!['category'] ?? factoryCategory[key] ?? '')
+                    .toString());
             if (home.isNotEmpty && home != orderCategory) continue;
           }
         }

@@ -160,7 +160,9 @@ class CustomNameField extends StatelessWidget {
               onTap: onSubmit,
             ),
             _CustomNameAction(
-              icon: pinned ? PhosphorIconsFill.pushPin : PhosphorIconsRegular.pushPin,
+              icon: pinned
+                  ? PhosphorIconsFill.pushPin
+                  : PhosphorIconsRegular.pushPin,
               tooltip: pinned ? 'Unpin custom name' : 'Pin custom name',
               tokens: tokens,
               enabled: canPin,
@@ -330,8 +332,8 @@ class _CustomNameDialogState extends State<_CustomNameDialog> {
                             decoration: InputDecoration(
                               isDense: true,
                               hintText: 'Full name',
-                              hintStyle: t.metaStyle
-                                  .copyWith(color: t.textSecondary),
+                              hintStyle:
+                                  t.metaStyle.copyWith(color: t.textSecondary),
                               filled: true,
                               fillColor: t.sunken,
                               contentPadding: const EdgeInsets.symmetric(
@@ -369,8 +371,8 @@ class _CustomNameDialogState extends State<_CustomNameDialog> {
                             decoration: InputDecoration(
                               isDense: true,
                               hintText: '#',
-                              hintStyle: t.metaStyle
-                                  .copyWith(color: t.textSecondary),
+                              hintStyle:
+                                  t.metaStyle.copyWith(color: t.textSecondary),
                               filled: true,
                               fillColor: t.sunken,
                               contentPadding: const EdgeInsets.symmetric(

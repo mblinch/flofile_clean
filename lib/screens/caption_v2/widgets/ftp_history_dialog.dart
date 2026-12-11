@@ -338,66 +338,66 @@ class _FtpHistorySheetState extends State<_FtpHistorySheet> {
         _DragHandle(
           onDrag: widget.onDrag,
           child: Container(
-          padding: const EdgeInsets.fromLTRB(18, 14, 8, 14),
-          decoration: BoxDecoration(
-            color: ffAdapt(Colors.white).withValues(alpha: 0.035),
-            border: Border(
-              bottom: BorderSide(
-                color: ffAdapt(Colors.white).withValues(alpha: 0.07),
+            padding: const EdgeInsets.fromLTRB(18, 14, 8, 14),
+            decoration: BoxDecoration(
+              color: ffAdapt(Colors.white).withValues(alpha: 0.035),
+              border: Border(
+                bottom: BorderSide(
+                  color: ffAdapt(Colors.white).withValues(alpha: 0.07),
+                ),
               ),
             ),
-          ),
-          child: Row(
-            children: [
-              const _FtpRocket(size: 26),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('FTP history', style: tokens.labelStyle),
-                    if (rows.isNotEmpty) ...[
-                      const SizedBox(height: 5),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          _CountPill(
-                            label: '$sent sent',
-                            color: FfTokens.sessionOk,
-                            tokens: tokens,
-                          ),
-                          if (failed > 0)
+            child: Row(
+              children: [
+                const _FtpRocket(size: 26),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('FTP history', style: tokens.labelStyle),
+                      if (rows.isNotEmpty) ...[
+                        const SizedBox(height: 5),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
                             _CountPill(
-                              label: '$failed failed',
-                              color: FfTokens.danger,
+                              label: '$sent sent',
+                              color: FfTokens.sessionOk,
                               tokens: tokens,
                             ),
-                          if (profiles.length == 1)
-                            Text(
-                              'to ${profiles.first}',
-                              style: tokens.microStyle,
-                            ),
-                        ],
-                      ),
+                            if (failed > 0)
+                              _CountPill(
+                                label: '$failed failed',
+                                color: FfTokens.danger,
+                                tokens: tokens,
+                              ),
+                            if (profiles.length == 1)
+                              Text(
+                                'to ${profiles.first}',
+                                style: tokens.microStyle,
+                              ),
+                          ],
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
-              IconButton(
-                tooltip: 'Close',
-                onPressed:
-                    widget.onClose ?? () => Navigator.of(context).pop(),
-                icon: PhosphorIcon(
-                  PhosphorIconsRegular.x,
-                  size: 18,
-                  color: tokens.textSecondary,
+                IconButton(
+                  tooltip: 'Close',
+                  onPressed:
+                      widget.onClose ?? () => Navigator.of(context).pop(),
+                  icon: PhosphorIcon(
+                    PhosphorIconsRegular.x,
+                    size: 18,
+                    color: tokens.textSecondary,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
         ),
         Flexible(
           fit: windowed ? FlexFit.tight : FlexFit.loose,

@@ -21,6 +21,21 @@ class XmpPacket {
   static const nsGetty = 'http://xmp.gettyimages.com/gift/1.0/';
   static const nsX = 'adobe:ns:meta/';
 
+  /// FloFile caption provenance (XMP-flofile:*, see FloCaptionMark).
+  static const nsFlofile = 'http://ns.flofilecaptions.com/flofile/1.0/';
+
+  /// Local names of the flofile tags, kept as `flofile:<name>` field keys.
+  static const flofileTags = [
+    'CaptionSaved',
+    'CaptionHash',
+    'CaptionMode',
+    'CaptionLead',
+    'CaptionPeriod',
+    'CaptionReview',
+  ];
+
+  static String flofileKey(String name) => 'flofile:$name';
+
   static XmpPacket parse(Uint8List xmlBytes) {
     final text = utf8.decode(xmlBytes, allowMalformed: true);
     final doc = XmlDocument.parse(text);
@@ -64,6 +79,14 @@ class XmpPacket {
       takeScalar('Country', nsPhotoshop, 'country');
       takeScalar('CountryCode', nsIptcCore, 'countryCode');
       takeScalar('Location', nsIptcCore, 'location');
+
+      // ExifTool writes these as elements; other writers may use attributes.
+      for (final name in flofileTags) {
+        final el = desc.getElement(name, namespace: nsFlofile);
+        final v = el?.innerText ??
+            desc.getAttribute(name, namespace: nsFlofile);
+        if (v != null && v.isNotEmpty) fields[flofileKey(name)] = v;
+      }
 
       final creator = desc.getElement('creator', namespace: nsDc);
       final creators = listOf(creator);
@@ -246,6 +269,19 @@ class XmpPacket {
         if (loc != null) {
           b.writeln(
               '<Iptc4xmpCore:Location>${_xmlEscape(loc)}</Iptc4xmpCore:Location>');
+        }
+      });
+    }
+
+    final flofile = [
+      for (final name in flofileTags)
+        if ((fields[flofileKey(name)] as String?)?.isNotEmpty ?? false) name,
+    ];
+    if (flofile.isNotEmpty) {
+      desc("xmlns:flofile='$nsFlofile'", (b) {
+        for (final name in flofile) {
+          final v = fields[flofileKey(name)] as String;
+          b.writeln('<flofile:$name>${_xmlEscape(v)}</flofile:$name>');
         }
       });
     }

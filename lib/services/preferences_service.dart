@@ -357,6 +357,7 @@ class PreferencesService {
 
   /// When true (default), FTP uploads use the profile rename template.
   static const String _keyFileRenamingEnabled = 'file_renaming_enabled';
+  static const String _keyRenameOnSave = 'file_rename_on_save';
   static const String _keyFtpCompleteSoundPath = 'ftp_complete_sound_path';
 
   /// Master mute for all app chimes (FTP complete, burst detection, …).
@@ -375,7 +376,8 @@ class PreferencesService {
   /// Beta default on: send crash / error reports (Sentry). Never includes captions or paths.
   static const String _keySendCrashReports = 'send_crash_reports';
   static const String _keyShareUsageStats = 'share_usage_stats';
-  static const String _keyPrivacyChoiceConfirmed = 'privacy_choice_confirmed_v1';
+  static const String _keyPrivacyChoiceConfirmed =
+      'privacy_choice_confirmed_v1';
   static const String _keyAutoAdvanceTabs = 'auto_advance_tabs';
 
   /// JSON list of recent desktop game sessions (folder + matchup) for the hub.
@@ -537,12 +539,10 @@ class PreferencesService {
     };
     await CameraSerialService.instance.initialize();
     ffBackdropStyle.value = _readBackgroundStyle(_prefs!);
-    ffThemeMode.value =
-        FfThemeMode.fromName(_prefs!.getString(_keyThemeMode));
+    ffThemeMode.value = FfThemeMode.fromName(_prefs!.getString(_keyThemeMode));
     ffLightLoader.value =
         FfLightLoader.fromName(_prefs!.getString(_keyLightLoader));
-    ffCaptionTypewriter.value =
-        _prefs!.getBool(_keyCaptionTypewriter) ?? true;
+    ffCaptionTypewriter.value = _prefs!.getBool(_keyCaptionTypewriter) ?? true;
     return _instance!;
   }
 
@@ -956,6 +956,21 @@ class PreferencesService {
   Future<bool> getFileRenamingEnabled() async {
     final prefs = await _getPrefs();
     return prefs.getBool(_keyFileRenamingEnabled) ?? true;
+  }
+
+  /// When true, saving a caption renames the original file in the folder
+  /// (first save only) and FTP sends it under that name. When false
+  /// (default), only the FTP copy is renamed.
+  Future<bool> getRenameOnSave() async {
+    final prefs = await _getPrefs();
+    return prefs.getBool(_keyRenameOnSave) ?? false;
+  }
+
+  Future<void> saveRenameOnSave(bool onSave) async {
+    final prefs = await _getPrefs();
+    await prefs.setBool(_keyRenameOnSave, onSave);
+    applicationModesRevision.value = applicationModesRevision.value + 1;
+    _afterLocalPreferencesChanged();
   }
 
   Future<void> saveFileRenamingEnabled(bool enabled) async {
@@ -3657,6 +3672,7 @@ class PreferencesService {
       'desktopCaptionLayoutMode': await getDesktopCaptionLayoutMode(),
       'bigPictureOnRemoteConnect': await getBigPictureOnRemoteConnect(),
       'fileRenamingEnabled': await getFileRenamingEnabled(),
+      'renameOnSave': await getRenameOnSave(),
       'renameInitials': await getRenameInitials(),
       'photographerName': await getPhotographerName(),
       'ftpCompleteSoundPath': await getFtpCompleteSoundPath(),
@@ -3952,6 +3968,9 @@ class PreferencesService {
     }
     if (preferences.containsKey('fileRenamingEnabled')) {
       await saveFileRenamingEnabled(preferences['fileRenamingEnabled'] as bool);
+    }
+    if (preferences['renameOnSave'] is bool) {
+      await saveRenameOnSave(preferences['renameOnSave'] as bool);
     }
     if (preferences.containsKey('renameInitials')) {
       final raw = preferences['renameInitials'];

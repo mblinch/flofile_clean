@@ -40,6 +40,7 @@ class PhotoCropOverlay extends StatefulWidget {
 class _PhotoCropOverlayState extends State<PhotoCropOverlay> {
   Size? _imageSize;
   int _token = 0;
+
   /// Small RGBA buffer for picking guide color against local luminance.
   ByteData? _sampleRgba;
   int _sampleW = 0;
@@ -56,10 +57,21 @@ class _PhotoCropOverlayState extends State<PhotoCropOverlay> {
   Size? _panSpaceSize;
   CropHandle? _hoverHandle;
   Offset? _pointer;
+
   /// Pointer-only updates for the SVG cursor (avoids rebuilding the crop frame).
   final ValueNotifier<Offset?> _pointerTick = ValueNotifier<Offset?>(null);
+
   /// Which crop corner the rotate zone is nearest (for cursor orientation).
   CropHandle _rotateCorner = CropHandle.bottomRight;
+
+  /// Last pointer down was a finger: no drawn cursor, larger corner targets.
+  bool _touch = false;
+
+  CropHandle? _handleAt(Offset local, Rect cropRect) => cropHandleAt(
+        local,
+        cropRect,
+        cornerSlop: _touch ? 24 : 16,
+      );
 
   @override
   void initState() {
@@ -75,7 +87,8 @@ class _PhotoCropOverlayState extends State<PhotoCropOverlay> {
 
   void _setPointer(Offset? local, {bool rebuild = false}) {
     _pointer = local;
-    _pointerTick.value = local;
+    // A cursor glyph under a fingertip is just noise.
+    _pointerTick.value = _touch ? null : local;
     if (rebuild && mounted) setState(() {});
   }
 
@@ -165,9 +178,8 @@ class _PhotoCropOverlayState extends State<PhotoCropOverlay> {
     final aspect = _imageAspect;
     final upright = containRect(Size(aspect, 1), viewport);
     final rad = straighten * math.pi / 180.0;
-    final space = straighten.abs() <= 1e-6
-        ? upright
-        : rotatedAabb(upright, rad);
+    final space =
+        straighten.abs() <= 1e-6 ? upright : rotatedAabb(upright, rad);
     final crop = widget.session.cropFor(widget.path);
     final cropRect = space.isEmpty ? Rect.zero : crop.rectIn(space);
     return (space, cropRect, straighten, upright);
@@ -219,12 +231,14 @@ class _PhotoCropOverlayState extends State<PhotoCropOverlay> {
       return;
     }
     final aspect = widget.session.normAspectFor(widget.path);
-    // Move: picture follows the finger (crop shifts opposite).
+    // Move with a mouse: picture follows the cursor (crop shifts opposite).
+    // Move with a finger: the frame follows the finger, as on phones.
     // Resize handles keep the natural edge-follow delta.
     final rawDx = (local.dx - start.dx) / spaceSize.width;
     final rawDy = (local.dy - start.dy) / spaceSize.height;
-    final dx = handle == CropHandle.move ? -rawDx : rawDx;
-    final dy = handle == CropHandle.move ? -rawDy : rawDy;
+    final invert = handle == CropHandle.move && !_touch;
+    final dx = invert ? -rawDx : rawDx;
+    final dy = invert ? -rawDy : rawDy;
     final next = dragCrop(
       start: origin,
       handle: handle,
@@ -274,13 +288,14 @@ class _PhotoCropOverlayState extends State<PhotoCropOverlay> {
           cursor: SystemMouseCursors.none,
           onHover: (event) {
             // Lock mode for the whole gesture; only track the pointer.
+            _touch = false;
             if (_handle != null) {
               _setPointer(event.localPosition);
               return;
             }
             final cropRect = _geometry(viewport).$2;
             if (cropRect.isEmpty) return;
-            final next = cropHandleAt(event.localPosition, cropRect);
+            final next = _handleAt(event.localPosition, cropRect);
             final rotateCorner = next == CropHandle.rotate
                 ? _nearestCropCorner(event.localPosition, cropRect)
                 : _rotateCorner;
@@ -297,143 +312,149 @@ class _PhotoCropOverlayState extends State<PhotoCropOverlay> {
               _setPointer(null, rebuild: true);
             }
           },
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                dragStartBehavior: DragStartBehavior.down,
-                onSecondaryTapUp: (details) {
-                  final geo = _geometry(viewport);
-                  // Stage chrome only — not the real photo pixels.
-                  if (geo.$4.isEmpty ||
-                      _pointInRotatedRect(
-                        details.localPosition,
-                        geo.$4,
-                        geo.$3,
-                      )) {
-                    return;
-                  }
-                  widget.onChromeSecondaryTap?.call(details.globalPosition);
-                },
-                onTapUp: (details) {
-                  if (_didDrag) {
-                    _didDrag = false;
-                    _lastTapAt = null;
-                    _lastTapPos = null;
-                    return;
-                  }
-                  final now = DateTime.now();
-                  final lastAt = _lastTapAt;
-                  final lastPos = _lastTapPos;
-                  final closeInTime = lastAt != null &&
-                      now.difference(lastAt) < const Duration(milliseconds: 350);
-                  final closeInSpace = lastPos != null &&
-                      (details.localPosition - lastPos).distance <= 28;
-                  if (closeInTime && closeInSpace) {
-                    _lastTapAt = null;
-                    _lastTapPos = null;
-                    widget.session.finishCropping();
-                    return;
-                  }
-                  _lastTapAt = now;
-                  _lastTapPos = details.localPosition;
-                },
-                onPanStart: (details) {
-                  _didDrag = false;
-                  final geo = _geometry(viewport);
-                  final space = geo.$1;
-                  final cropRect = geo.$2;
-                  final straighten = geo.$3;
-                  if (space.isEmpty || cropRect.isEmpty) return;
-                  final handle = cropHandleAt(details.localPosition, cropRect);
-                  if (handle == null) return;
-                  widget.session.beginGesture(widget.path);
-                  _hoverHandle = handle;
-                  if (handle == CropHandle.rotate) {
-                    _rotateCorner = _nearestCropCorner(
-                      details.localPosition,
-                      cropRect,
-                    );
-                  }
-                  _setPointer(details.localPosition, rebuild: true);
-                  _handle = handle;
-                  _origin = widget.session.cropFor(widget.path);
-                  _panStart = details.localPosition;
-                  _panSpaceSize = space.size;
-                  if (handle == CropHandle.rotate) {
-                    _rotateOriginDegrees = straighten;
-                    _rotateCenter = cropRect.center;
-                    _rotateStartRadians = math.atan2(
-                      details.localPosition.dy - cropRect.center.dy,
-                      details.localPosition.dx - cropRect.center.dx,
-                    );
-                  } else {
-                    _rotateOriginDegrees = null;
-                    _rotateStartRadians = null;
-                    _rotateCenter = null;
-                  }
-                },
-                onPanUpdate: (details) {
-                  _applyPan(details.localPosition);
-                },
-                onPanEnd: (_) {
-                  final release = _pointer;
-                  widget.session.endGesture();
-                  _clearPan();
-                  // Recompute hover from release point so mode doesn't stick.
-                  final cropRect = _geometry(viewport).$2;
-                  if (release != null && !cropRect.isEmpty) {
-                    final next = cropHandleAt(release, cropRect);
-                    _hoverHandle = next;
-                    if (next == CropHandle.rotate) {
-                      _rotateCorner = _nearestCropCorner(release, cropRect);
+          child: Listener(
+            onPointerDown: (event) {
+              _touch = event.kind == PointerDeviceKind.touch;
+            },
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  dragStartBehavior: DragStartBehavior.down,
+                  onSecondaryTapUp: (details) {
+                    final geo = _geometry(viewport);
+                    // Stage chrome only — not the real photo pixels.
+                    if (geo.$4.isEmpty ||
+                        _pointInRotatedRect(
+                          details.localPosition,
+                          geo.$4,
+                          geo.$3,
+                        )) {
+                      return;
                     }
-                    _setPointer(release, rebuild: true);
-                  }
-                },
-                onPanCancel: () {
-                  widget.session.endGesture();
-                  _clearPan();
-                  _didDrag = false;
-                  _hoverHandle = null;
-                  _setPointer(null, rebuild: true);
-                },
-                child: RepaintBoundary(
-                  child: AnimatedBuilder(
-                    animation: widget.session,
-                    builder: (context, _) {
-                      final geo = _geometry(viewport);
-                      return CustomPaint(
-                        isComplex: true,
-                        willChange: _handle != null,
-                        painter: _CropFramePainter(
-                          aabb: geo.$1,
-                          upright: geo.$4,
-                          crop: geo.$2,
-                          straightenDegrees: geo.$3,
-                          guideColor: _guideColorFor(
-                            widget.session.cropFor(widget.path),
-                          ),
-                        ),
-                        child: const SizedBox.expand(),
+                    widget.onChromeSecondaryTap?.call(details.globalPosition);
+                  },
+                  onTapUp: (details) {
+                    if (_didDrag) {
+                      _didDrag = false;
+                      _lastTapAt = null;
+                      _lastTapPos = null;
+                      return;
+                    }
+                    final now = DateTime.now();
+                    final lastAt = _lastTapAt;
+                    final lastPos = _lastTapPos;
+                    final closeInTime = lastAt != null &&
+                        now.difference(lastAt) <
+                            const Duration(milliseconds: 350);
+                    final closeInSpace = lastPos != null &&
+                        (details.localPosition - lastPos).distance <= 28;
+                    if (closeInTime && closeInSpace) {
+                      _lastTapAt = null;
+                      _lastTapPos = null;
+                      widget.session.finishCropping();
+                      return;
+                    }
+                    _lastTapAt = now;
+                    _lastTapPos = details.localPosition;
+                  },
+                  onPanStart: (details) {
+                    _didDrag = false;
+                    final geo = _geometry(viewport);
+                    final space = geo.$1;
+                    final cropRect = geo.$2;
+                    final straighten = geo.$3;
+                    if (space.isEmpty || cropRect.isEmpty) return;
+                    final handle = _handleAt(details.localPosition, cropRect);
+                    if (handle == null) return;
+                    widget.session.beginGesture(widget.path);
+                    _hoverHandle = handle;
+                    if (handle == CropHandle.rotate) {
+                      _rotateCorner = _nearestCropCorner(
+                        details.localPosition,
+                        cropRect,
                       );
-                    },
+                    }
+                    _setPointer(details.localPosition, rebuild: true);
+                    _handle = handle;
+                    _origin = widget.session.cropFor(widget.path);
+                    _panStart = details.localPosition;
+                    _panSpaceSize = space.size;
+                    if (handle == CropHandle.rotate) {
+                      _rotateOriginDegrees = straighten;
+                      _rotateCenter = cropRect.center;
+                      _rotateStartRadians = math.atan2(
+                        details.localPosition.dy - cropRect.center.dy,
+                        details.localPosition.dx - cropRect.center.dx,
+                      );
+                    } else {
+                      _rotateOriginDegrees = null;
+                      _rotateStartRadians = null;
+                      _rotateCenter = null;
+                    }
+                  },
+                  onPanUpdate: (details) {
+                    _applyPan(details.localPosition);
+                  },
+                  onPanEnd: (_) {
+                    final release = _pointer;
+                    widget.session.endGesture();
+                    _clearPan();
+                    // Recompute hover from release point so mode doesn't stick.
+                    final cropRect = _geometry(viewport).$2;
+                    if (release != null && !cropRect.isEmpty) {
+                      final next = _handleAt(release, cropRect);
+                      _hoverHandle = next;
+                      if (next == CropHandle.rotate) {
+                        _rotateCorner = _nearestCropCorner(release, cropRect);
+                      }
+                      _setPointer(release, rebuild: true);
+                    }
+                  },
+                  onPanCancel: () {
+                    widget.session.endGesture();
+                    _clearPan();
+                    _didDrag = false;
+                    _hoverHandle = null;
+                    _setPointer(null, rebuild: true);
+                  },
+                  child: RepaintBoundary(
+                    child: AnimatedBuilder(
+                      animation: widget.session,
+                      builder: (context, _) {
+                        final geo = _geometry(viewport);
+                        return CustomPaint(
+                          isComplex: true,
+                          willChange: _handle != null,
+                          painter: _CropFramePainter(
+                            aabb: geo.$1,
+                            upright: geo.$4,
+                            crop: geo.$2,
+                            straightenDegrees: geo.$3,
+                            guideColor: _guideColorFor(
+                              widget.session.cropFor(widget.path),
+                            ),
+                          ),
+                          child: const SizedBox.expand(),
+                        );
+                      },
+                    ),
                   ),
                 ),
-              ),
-              ValueListenableBuilder<Offset?>(
-                valueListenable: _pointerTick,
-                builder: (context, pointer, _) {
-                  if (pointer == null) return const SizedBox.shrink();
-                  return CropCursors.overlay(
-                    pointer: pointer,
-                    handle: activeHandle,
-                    rotateCorner: _rotateCorner,
-                  );
-                },
-              ),
-            ],
+                ValueListenableBuilder<Offset?>(
+                  valueListenable: _pointerTick,
+                  builder: (context, pointer, _) {
+                    if (pointer == null) return const SizedBox.shrink();
+                    return CropCursors.overlay(
+                      pointer: pointer,
+                      handle: activeHandle,
+                      rotateCorner: _rotateCorner,
+                    );
+                  },
+                ),
+              ],
+            ),
           ),
         );
       },
@@ -493,7 +514,8 @@ class StraightenPhotoLayer extends StatelessWidget {
                     degrees: degrees,
                   )
                 : crop);
-        final cropPx = effectiveCrop.isFull ? space : effectiveCrop.rectIn(space);
+        final cropPx =
+            effectiveCrop.isFull ? space : effectiveCrop.rectIn(space);
         if (cropPx.isEmpty || space.isEmpty) {
           return degrees.abs() <= 1e-6
               ? child
@@ -581,7 +603,7 @@ class _CropFramePainter extends CustomPainter {
       }
       if (crop.bottom < src.bottom) {
         canvas.drawRect(
-          Rect.fromLTRB(src.left, crop.bottom, src.right, crop.bottom),
+          Rect.fromLTRB(src.left, crop.bottom, src.right, src.bottom),
           dim,
         );
       }
@@ -633,8 +655,10 @@ class _CropFramePainter extends CustomPainter {
     for (var i = 1; i <= 2; i++) {
       final dx = crop.left + crop.width * i / 3;
       final dy = crop.top + crop.height * i / 3;
-      canvas.drawLine(Offset(dx, crop.top), Offset(dx, crop.bottom), thirdUnder);
-      canvas.drawLine(Offset(crop.left, dy), Offset(crop.right, dy), thirdUnder);
+      canvas.drawLine(
+          Offset(dx, crop.top), Offset(dx, crop.bottom), thirdUnder);
+      canvas.drawLine(
+          Offset(crop.left, dy), Offset(crop.right, dy), thirdUnder);
       canvas.drawLine(Offset(dx, crop.top), Offset(dx, crop.bottom), third);
       canvas.drawLine(Offset(crop.left, dy), Offset(crop.right, dy), third);
     }

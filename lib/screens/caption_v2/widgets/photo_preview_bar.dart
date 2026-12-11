@@ -6,6 +6,7 @@ import '../../../photo_edit/photo_edit_session.dart';
 import '../../../theme/ff_tokens.dart';
 import '../data/caption_v2_controller.dart';
 import 'frame_status_dot.dart';
+import 'ai_caption_review.dart';
 
 /// Capture time and exposure. Sits on the top of the photo.
 class PhotoPreviewInfoBar extends StatelessWidget {
@@ -264,6 +265,10 @@ class PhotoPreviewActionBar extends StatelessWidget {
   }
 
   List<Widget> _trailing(FfTokens tokens) => [
+        if (!editSession.editing && controller.captionNeedsReview(path)) ...[
+          AiCaptionReviewPill(controller: controller, path: path),
+          const SizedBox(width: 10),
+        ],
         if (!editSession.editing) ...[
           PhotoPreviewStatusIcons(
             state: controller.frameStateFor(path),

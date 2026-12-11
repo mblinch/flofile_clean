@@ -15,6 +15,7 @@ import '../services/iptc_template_apply_service.dart';
 import '../services/iptc_template_import_service.dart';
 import '../services/number_sequence_service.dart';
 import '../services/preferences_service.dart';
+import '../theme/ff_panel.dart';
 import '../theme/ff_tokens.dart';
 import 'app_styled_dialogs.dart';
 import 'camera_serial_dialog.dart';
@@ -832,7 +833,7 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
                               Text(
                                 _iptcSample(f.key),
                                 style: TextStyle(
-                                  fontFamily: 'JetBrains Mono',
+                                  fontFamily: FfTokens.monoFamily,
                                   fontSize: 11,
                                   color: t.textTertiary,
                                 ),
@@ -1339,7 +1340,7 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
         title: 'File renaming',
         subtitle: _profileName,
         icon: PhosphorIconsRegular.textAa,
-        initialSize: Size(1150, (screenH * 0.88).clamp(600.0, screenH - 32)),
+        initialSize: Size(1060, math.min(680.0, screenH - 32)),
         minSize: const Size(760, 480),
         onClose: () => Navigator.of(context).pop(),
         footer: _loading || _error != null
@@ -1349,7 +1350,11 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
                 onCancel: () => Navigator.of(context).pop(),
                 onSave: _save,
               ),
-        child: _buildMainArea(t),
+        child: MediaQuery.withClampedTextScaling(
+          minScaleFactor: 1.12,
+          maxScaleFactor: 3,
+          child: _buildMainArea(t),
+        ),
       );
     }
     return Dialog(
@@ -1433,11 +1438,21 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _buildPreviewAndSequence(t),
-          const SizedBox(height: 18),
-          _buildPattern(t),
-          const SizedBox(height: 18),
-          _buildAddGrid(t),
+          _glassBlock(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildPreviewNames(t),
+                const SizedBox(height: 14),
+                _buildPattern(t),
+                _buildSelectedOptions(t),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          _glassBlock(_buildAddChips(t)),
+          const SizedBox(height: 10),
+          _glassBlock(_buildSettingsRow(t)),
         ],
       ),
     );
@@ -1510,180 +1525,432 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
     );
   }
 
-  Widget _buildPreviewAndSequence(FfTokens t) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final phone = constraints.maxWidth < 560;
-        if (phone) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _sectionLabel(t, 'Preview'),
-              _buildPreviewCard(t),
-              const SizedBox(height: 10),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(child: _buildInitialsCard(t)),
-                  const SizedBox(width: 10),
-                  Expanded(flex: 2, child: _buildSequenceCard(t)),
-                ],
-              ),
-            ],
-          );
-        }
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _sectionLabel(t, 'Preview'),
-            IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SizedBox(width: 420, child: _buildPreviewCard(t)),
-                  const SizedBox(width: 12),
-                  SizedBox(width: 120, child: _buildInitialsCard(t)),
-                  const SizedBox(width: 12),
-                  SizedBox(width: 340, child: _buildSequenceCard(t)),
-                  const Spacer(),
-                ],
-              ),
-            ),
-          ],
-        );
-      },
+  Widget _glassBlock(Widget child) {
+    return FfPanel(
+      color: FfTokens.sessionPanel,
+      radius: 12,
+      elevated: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+        child: child,
+      ),
     );
   }
 
-  Widget _buildInitialsCard(FfTokens t) {
+  TextStyle _smallLabel(FfTokens t) => TextStyle(
+        fontFamily: FfTokens.fontFamily,
+        fontSize: 11,
+        fontWeight: FontWeight.w600,
+        color: FfTokens.sessionT3,
+      );
+
+  Widget _buildPreviewNames(FfTokens t) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          _previewName(0),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontFamily: FfTokens.monoFamily,
+            fontSize: 17,
+            fontWeight: FontWeight.w600,
+            color: t.text,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'then ${_previewName(1)}, ${_previewName(2)}',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontFamily: FfTokens.fontFamily,
+            fontSize: 12,
+            color: FfTokens.sessionT3,
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Options for the piece clicked in the pattern.
+  Widget _buildSelectedOptions(FfTokens t) {
+    if (_selectedTok < 0 || _selectedTok >= _toks.length) {
+      return const SizedBox.shrink();
+    }
+    final index = _selectedTok;
+    final kind = _tokenKind(_toks[index]);
+    final required = _isRequiredKind(kind);
+    final controls = <Widget>[
+      if (kind == FtpRenameTokens.date) ...[
+        _formatStepper(
+          t,
+          label: 'Order',
+          value: FtpRenameDateFormats.orderOf(_dateFormat),
+          onPrev: () => _stepDateOrder(-1),
+          onNext: () => _stepDateOrder(1),
+          minValueWidth: 78,
+        ),
+        _formatStepper(
+          t,
+          label: 'Separator',
+          value: FtpRenameDateFormats.separatorLabel(
+            FtpRenameDateFormats.separatorOf(_dateFormat),
+          ),
+          onPrev: () => _stepDateSeparator(-1),
+          onNext: () => _stepDateSeparator(1),
+          minValueWidth: 36,
+        ),
+      ] else if (kind == FtpRenameTokens.time) ...[
+        _formatStepper(
+          t,
+          label: 'Clock',
+          value: FtpRenameTimeFormats.clockLabel(_timeFormat),
+          onPrev: () => _stepTimeClock(-1),
+          onNext: () => _stepTimeClock(1),
+          minValueWidth: 64,
+        ),
+        _formatStepper(
+          t,
+          label: 'Separator',
+          value: FtpRenameTimeFormats.separatorLabel(
+            FtpRenameTimeFormats.separatorOf(_timeFormat),
+          ),
+          onPrev: () => _stepTimeSeparator(-1),
+          onNext: () => _stepTimeSeparator(1),
+          minValueWidth: 36,
+        ),
+      ] else if (kind == FtpRenameTokens.photographer)
+        _formatStepper(
+          t,
+          label: 'Name',
+          value: FtpRenamePhotographerFormats.labelOf(_photoFormat),
+          onPrev: () => _stepPhotoFormat(-1),
+          onNext: () => _stepPhotoFormat(1),
+          minValueWidth: 72,
+        ),
+      if (kind != FtpRenameTokens.n)
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('Case', style: _smallLabel(t)),
+            const SizedBox(width: 6),
+            _caseButton(
+              t,
+              label: FtpRenameCaseFormats.labelOf(_caseOf(kind)),
+              onTap: () => _stepCase(kind, 1),
+            ),
+          ],
+        ),
+    ];
     return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.only(top: 12),
       decoration: BoxDecoration(
-        color: FfTokens.nocturneAccentRow,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: FfTokens.nocturneAccentEdge),
+        border: Border(top: BorderSide(color: t.divider)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Row(
-            children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: FfTokens.nocturneAccentSoft,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                alignment: Alignment.center,
-                child: PhosphorIcon(
-                  PhosphorIconsRegular.signature,
-                  size: 18,
-                  color: FfTokens.accentHover,
+          PhosphorIcon(_iconFor(kind), size: 15, color: FfTokens.sessionT3),
+          const SizedBox(width: 8),
+          Text(
+            _labelFor(kind),
+            style: TextStyle(
+              fontFamily: FfTokens.fontFamily,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: t.text,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            _previewValue(_toks[index], 0),
+            style: TextStyle(
+              fontFamily: FfTokens.monoFamily,
+              fontSize: 12,
+              color: FfTokens.sessionT3,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: controls.isEmpty
+                ? Text(
+                    kind == FtpRenameTokens.n
+                        ? 'Set the number of digits below.'
+                        : 'No options for this piece.',
+                    style: _smallLabel(t),
+                  )
+                : Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: controls,
+                  ),
+          ),
+          if (!required)
+            TextButton.icon(
+              onPressed: () {
+                setState(() => _selectedTok = -1);
+                _removeTok(index);
+              },
+              icon: PhosphorIcon(
+                PhosphorIconsRegular.x,
+                size: 13,
+                color: FfTokens.sessionT2,
+              ),
+              label: Text(
+                'Remove',
+                style: TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: FfTokens.sessionT2,
                 ),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Initials',
-                  style: TextStyle(
-                    fontFamily: FfTokens.fontFamily,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: t.text,
-                  ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _pieceChip(
+    FfTokens t, {
+    required IconData icon,
+    required String label,
+    required bool on,
+    bool locked = false,
+    VoidCallback? onTap,
+  }) {
+    return Material(
+      color: on
+          ? FfTokens.sessionOn.withValues(alpha: 0.10)
+          : Colors.white.withValues(alpha: 0.03),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(8),
+        side: BorderSide(
+          color: on
+              ? FfTokens.sessionOn.withValues(alpha: 0.45)
+              : Colors.white.withValues(alpha: 0.10),
+        ),
+      ),
+      child: InkWell(
+        onTap: locked ? null : onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              PhosphorIcon(
+                on ? PhosphorIconsBold.check : PhosphorIconsRegular.plus,
+                size: 12,
+                color: on ? FfTokens.sessionOn : FfTokens.sessionT3,
+              ),
+              const SizedBox(width: 6),
+              PhosphorIcon(icon, size: 14, color: FfTokens.sessionT3),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  fontFamily: FfTokens.fontFamily,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: on ? t.text : FfTokens.sessionT2,
                 ),
               ),
             ],
           ),
-          const Spacer(),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAddChips(FfTokens t) {
+    final seenIptc = <String>{};
+    final iptcKinds = <String>[
+      for (final tok in _toks)
+        if (_isIptcKind(_tokenKind(tok)) && seenIptc.add(_tokenKind(tok)))
+          _tokenKind(tok),
+    ];
+    Widget kindChip(String kind) {
+      final required = _isRequiredKind(kind);
+      final on = required || _hasOptional(kind);
+      return _pieceChip(
+        t,
+        icon: _iconFor(kind),
+        label: _labelFor(kind),
+        on: on,
+        locked: required,
+        onTap: () {
+          if (on) {
+            final i = _toks.indexWhere((tok) => _tokenKind(tok) == kind);
+            if (i >= 0) {
+              setState(() => _selectedTok = -1);
+              _removeTok(i);
+            }
+          } else {
+            _addTok(kind);
+          }
+        },
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Add to name', style: _smallLabel(t)),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            kindChip(FtpRenameTokens.initials),
+            kindChip(FtpRenameTokens.n),
+            for (final kind in _optionalOrder) kindChip(kind),
+            for (final kind in iptcKinds) kindChip(kind),
+            _pieceChip(
+              t,
+              icon: PhosphorIconsRegular.tag,
+              label: 'IPTC field…',
+              on: false,
+              onTap: () => unawaited(_pickIptcField()),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSettingsRow(FfTokens t) {
+    InputDecoration deco() => InputDecoration(
+          isDense: true,
+          filled: true,
+          fillColor: t.sunken,
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(6),
+            borderSide: BorderSide.none,
+          ),
+        );
+    final mono = TextStyle(
+      fontFamily: FfTokens.monoFamily,
+      fontSize: 13,
+      fontWeight: FontWeight.w600,
+      color: t.text,
+    );
+    Widget labelled(String label, Widget child) => Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(label, style: _smallLabel(t)),
+            const SizedBox(width: 8),
+            child,
+          ],
+        );
+    return Wrap(
+      spacing: 22,
+      runSpacing: 10,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        labelled(
+          'Initials',
           SizedBox(
-            height: 38,
+            width: 72,
+            height: 32,
             child: TextField(
               controller: _initialsCtrl,
               textCapitalization: TextCapitalization.characters,
-              style: TextStyle(
-                fontFamily: 'JetBrains Mono',
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: t.text,
-              ),
+              textAlign: TextAlign.center,
+              style: mono,
               inputFormatters: [
                 LengthLimitingTextInputFormatter(8),
                 FilteringTextInputFormatter.deny(RegExp('[$_badChars]')),
               ],
-              decoration: InputDecoration(
-                isDense: true,
-                filled: true,
-                fillColor: t.bg,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(9),
-                  borderSide: BorderSide.none,
-                ),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 10,
-                ),
-              ),
-              onChanged: (_) => setState(() {}),
+              decoration: deco(),
             ),
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildPreviewCard(FfTokens t) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-      decoration: BoxDecoration(
-        color: t.bg,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              PhosphorIcon(
-                PhosphorIconsRegular.image,
-                size: 18,
-                color: t.textTertiary,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  _previewName(0),
-                  style: TextStyle(
-                    fontFamily: 'JetBrains Mono',
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    height: 22 / 16,
-                    color: t.text,
+        ),
+        labelled(
+          'Sequence digits',
+          Container(
+            height: 32,
+            decoration: BoxDecoration(
+              color: t.sunken,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _stepBtn(
+                  t,
+                  icon: PhosphorIconsRegular.minus,
+                  enabled: _digits > PreferencesService.numberSequenceDigitsMin,
+                  onTap: () => setState(() {
+                    _digits = (_digits - 1).clamp(
+                      PreferencesService.numberSequenceDigitsMin,
+                      PreferencesService.numberSequenceDigitsMax,
+                    );
+                  }),
+                ),
+                SizedBox(
+                  width: 58,
+                  child: Text(
+                    FtpRenameTemplate.formatSequence(_nextSeq, width: _digits),
+                    textAlign: TextAlign.center,
+                    style: mono.copyWith(
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Padding(
-            padding: const EdgeInsets.only(left: 28),
-            child: Text(
-              '${_previewName(1)}\n${_previewName(2)}',
-              style: TextStyle(
-                fontFamily: 'JetBrains Mono',
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                height: 18 / 12,
-                color: t.textTertiary,
-              ),
+                _stepBtn(
+                  t,
+                  icon: PhosphorIconsRegular.plus,
+                  enabled: _digits < PreferencesService.numberSequenceDigitsMax,
+                  onTap: () => setState(() {
+                    _digits = (_digits + 1).clamp(
+                      PreferencesService.numberSequenceDigitsMin,
+                      PreferencesService.numberSequenceDigitsMax,
+                    );
+                  }),
+                ),
+              ],
             ),
           ),
-        ],
-      ),
+        ),
+        labelled(
+          'Between pieces',
+          SizedBox(
+            width: 48,
+            height: 32,
+            child: TextField(
+              controller: _defaultSepCtrl,
+              textAlign: TextAlign.center,
+              style: mono,
+              inputFormatters: [
+                LengthLimitingTextInputFormatter(8),
+                FilteringTextInputFormatter.deny(RegExp('[$_badChars]')),
+              ],
+              decoration: deco(),
+            ),
+          ),
+        ),
+        labelled(
+          'Case',
+          _caseButton(
+            t,
+            label: FtpRenameCaseFormats.labelOf(_globalCase),
+            onTap: _stepGlobalCase,
+          ),
+        ),
+        if (_serialBylines)
+          ElevatedGreyButton(
+            label: 'Cameras',
+            fontSize: 11,
+            onPressed: () => unawaited(_openCameraSerials()),
+          ),
+      ],
     );
   }
 
@@ -1694,7 +1961,8 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
         _sectionLabel(
           t,
           'Name pattern',
-          trailing: 'Type between · drag to reorder · right-click for options',
+          trailing:
+              'Click a piece for options · drag to reorder · type between',
         ),
         Container(
           constraints: const BoxConstraints(minHeight: 36),
@@ -1762,7 +2030,7 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
   static const _patternLineHeight = 28.0;
 
   static const _patternTextStyle = TextStyle(
-    fontFamily: 'JetBrains Mono',
+    fontFamily: FfTokens.monoFamily,
     fontSize: _patternFontSize,
     fontWeight: FontWeight.w600,
     height: 1.0,
@@ -1770,7 +2038,7 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
   );
 
   static const _patternStrut = StrutStyle(
-    fontFamily: 'JetBrains Mono',
+    fontFamily: FfTokens.monoFamily,
     fontSize: _patternFontSize,
     height: 1.0,
     forceStrutHeight: true,
@@ -1990,127 +2258,6 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
     );
   }
 
-  Widget _buildSequenceCard(FfTokens t) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
-      decoration: BoxDecoration(
-        color: FfTokens.nocturneAccentRow,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: FfTokens.nocturneAccentEdge),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: FfTokens.nocturneAccentSoft,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                alignment: Alignment.center,
-                child: PhosphorIcon(
-                  PhosphorIconsRegular.hash,
-                  size: 18,
-                  color: FfTokens.accentHover,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Sequence',
-                  style: TextStyle(
-                    fontFamily: FfTokens.fontFamily,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: t.text,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const Spacer(),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Number of digits',
-                  style: TextStyle(
-                    fontFamily: FfTokens.fontFamily,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                    color: t.textSecondary,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              SizedBox(
-                width: 148,
-                child: Container(
-                  height: 38,
-                  padding: const EdgeInsets.all(3),
-                  decoration: BoxDecoration(
-                    color: t.bg,
-                    borderRadius: BorderRadius.circular(9),
-                  ),
-                  child: Row(
-                    children: [
-                      _stepBtn(
-                        t,
-                        icon: PhosphorIconsRegular.minus,
-                        enabled: _digits >
-                            PreferencesService.numberSequenceDigitsMin,
-                        onTap: () => setState(() {
-                          _digits = (_digits - 1).clamp(
-                            PreferencesService.numberSequenceDigitsMin,
-                            PreferencesService.numberSequenceDigitsMax,
-                          );
-                        }),
-                      ),
-                      Expanded(
-                        child: Text(
-                          FtpRenameTemplate.formatSequence(
-                            _nextSeq,
-                            width: _digits,
-                          ),
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontFamily: 'JetBrains Mono',
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: t.text,
-                            fontFeatures: const [
-                              FontFeature.tabularFigures(),
-                            ],
-                          ),
-                        ),
-                      ),
-                      _stepBtn(
-                        t,
-                        icon: PhosphorIconsRegular.plus,
-                        enabled: _digits <
-                            PreferencesService.numberSequenceDigitsMax,
-                        onTap: () => setState(() {
-                          _digits = (_digits + 1).clamp(
-                            PreferencesService.numberSequenceDigitsMin,
-                            PreferencesService.numberSequenceDigitsMax,
-                          );
-                        }),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _stepBtn(
     FfTokens t, {
     required IconData icon,
@@ -2153,7 +2300,7 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
             child: Text(
               label,
               style: TextStyle(
-                fontFamily: 'JetBrains Mono',
+                fontFamily: FfTokens.monoFamily,
                 fontSize: 11,
                 fontWeight: FontWeight.w700,
                 color: t.textSecondary,
@@ -2215,7 +2362,7 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
               value,
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontFamily: 'JetBrains Mono',
+                fontFamily: FfTokens.monoFamily,
                 fontSize: 11,
                 fontWeight: FontWeight.w600,
                 color: t.text,
@@ -2235,362 +2382,6 @@ class _FileRenameDialogState extends State<FileRenameDialog> {
                   size: 12,
                   color: t.textSecondary,
                 ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildAddGrid(FfTokens t) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final phone = constraints.maxWidth < 480;
-            final sepField = SizedBox(
-              width: 56,
-              height: 32,
-              child: TextField(
-                controller: _defaultSepCtrl,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontFamily: 'JetBrains Mono',
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: t.text,
-                ),
-                inputFormatters: [
-                  LengthLimitingTextInputFormatter(8),
-                  FilteringTextInputFormatter.deny(RegExp('[$_badChars]')),
-                ],
-                decoration: InputDecoration(
-                  isDense: true,
-                  filled: true,
-                  fillColor: t.sunken,
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 8,
-                  ),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(6),
-                    borderSide: BorderSide.none,
-                  ),
-                ),
-              ),
-            );
-            final title = Text(
-              'ADD TO NAME',
-              style: TextStyle(
-                fontFamily: FfTokens.fontFamily,
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 0.1 * 11,
-                color: t.textTertiary,
-              ),
-            );
-            final caseBtn = _caseButton(
-              t,
-              label: FtpRenameCaseFormats.labelOf(_globalCase),
-              onTap: _stepGlobalCase,
-            );
-            final sepLabel = Text(
-              'Separator',
-              style: TextStyle(
-                fontFamily: FfTokens.fontFamily,
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                color: t.textSecondary,
-              ),
-            );
-            if (phone) {
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(child: title),
-                        caseBtn,
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(child: sepLabel),
-                        sepField,
-                      ],
-                    ),
-                  ],
-                ),
-              );
-            }
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Row(
-                children: [
-                  title,
-                  const Spacer(),
-                  caseBtn,
-                  const SizedBox(width: 8),
-                  Text(
-                    'Separator between variables',
-                    style: TextStyle(
-                      fontFamily: FfTokens.fontFamily,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: t.textSecondary,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  sepField,
-                ],
-              ),
-            );
-          },
-        ),
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final wide = constraints.maxWidth >= 520;
-            final tileW =
-                wide ? (constraints.maxWidth - 4) / 2 : constraints.maxWidth;
-            final iptcKinds = <String>[
-              for (final tok in _toks)
-                if (_isIptcKind(_tokenKind(tok))) _tokenKind(tok),
-            ];
-            final seenIptc = <String>{};
-            final uniqueIptc = <String>[
-              for (final k in iptcKinds)
-                if (seenIptc.add(k)) k,
-            ];
-            return Wrap(
-              spacing: 4,
-              runSpacing: 4,
-              children: [
-                for (final kind in _optionalOrder)
-                  SizedBox(
-                    width: tileW,
-                    child: _addTile(t, kind),
-                  ),
-                for (final kind in uniqueIptc)
-                  SizedBox(
-                    width: tileW,
-                    child: _addTile(t, kind),
-                  ),
-                SizedBox(
-                  width: tileW,
-                  child: _addIptcTile(t),
-                ),
-              ],
-            );
-          },
-        ),
-        if (_serialBylines) ...[
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: ElevatedGreyButton(
-              label: 'Cameras',
-              fontSize: 11,
-              onPressed: () => unawaited(_openCameraSerials()),
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-
-  Widget _addIptcTile(FfTokens t) {
-    final added = _toks.where((tok) => _isIptcKind(_tokenKind(tok))).length;
-    return Material(
-      color: FfTokens.card,
-      borderRadius: BorderRadius.circular(9),
-      child: InkWell(
-        onTap: () => unawaited(_pickIptcField()),
-        borderRadius: BorderRadius.circular(9),
-        child: SizedBox(
-          height: 44,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Row(
-              children: [
-                PhosphorIcon(
-                  PhosphorIconsRegular.tag,
-                  size: 17,
-                  color: t.textTertiary,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    added > 0 ? 'IPTC field ($added)' : 'IPTC field',
-                    style: TextStyle(
-                      fontFamily: FfTokens.fontFamily,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: t.text,
-                    ),
-                  ),
-                ),
-                PhosphorIcon(
-                  PhosphorIconsRegular.plus,
-                  size: 15,
-                  color: t.textTertiary,
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _addTile(FfTokens t, String kind) {
-    final required = _isRequiredKind(kind);
-    final on = required || _hasOptional(kind);
-    final sample = _previewValue(kind, 0);
-    void toggle() {
-      if (required) return;
-      if (on) {
-        final i = _toks.indexWhere((tok) => _tokenKind(tok) == kind);
-        if (i >= 0) _removeTok(i);
-      } else {
-        _addTok(kind);
-      }
-    }
-
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 120),
-      height: 44,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
-        color: on ? Colors.transparent : FfTokens.card,
-        borderRadius: BorderRadius.circular(9),
-        border: on ? Border.all(color: t.divider) : null,
-      ),
-      child: Row(
-        children: [
-          MouseRegion(
-            cursor:
-                required ? SystemMouseCursors.basic : SystemMouseCursors.click,
-            child: GestureDetector(
-              onTap: toggle,
-              behavior: HitTestBehavior.opaque,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  PhosphorIcon(
-                    _iconFor(kind),
-                    size: 17,
-                    color: t.textTertiary,
-                  ),
-                  const SizedBox(width: 10),
-                  Text(
-                    _labelFor(kind),
-                    style: TextStyle(
-                      fontFamily: FfTokens.fontFamily,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: on ? t.textSecondary : t.text,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: MouseRegion(
-              cursor: required
-                  ? SystemMouseCursors.basic
-                  : SystemMouseCursors.click,
-              child: GestureDetector(
-                onTap: toggle,
-                child: Text(
-                  sample,
-                  textAlign: TextAlign.right,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: 'JetBrains Mono',
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                    color: t.textTertiary,
-                  ),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 6),
-          if (kind == FtpRenameTokens.date) ...[
-            _formatStepper(
-              t,
-              label: 'Order',
-              value: FtpRenameDateFormats.orderOf(_dateFormat),
-              onPrev: () => _stepDateOrder(-1),
-              onNext: () => _stepDateOrder(1),
-              minValueWidth: 78,
-            ),
-            const SizedBox(width: 4),
-            _formatStepper(
-              t,
-              label: 'Separator',
-              value: FtpRenameDateFormats.separatorLabel(
-                FtpRenameDateFormats.separatorOf(_dateFormat),
-              ),
-              onPrev: () => _stepDateSeparator(-1),
-              onNext: () => _stepDateSeparator(1),
-              minValueWidth: 36,
-            ),
-            const SizedBox(width: 4),
-          ] else if (kind == FtpRenameTokens.time) ...[
-            _formatStepper(
-              t,
-              label: 'Clock',
-              value: FtpRenameTimeFormats.clockLabel(_timeFormat),
-              onPrev: () => _stepTimeClock(-1),
-              onNext: () => _stepTimeClock(1),
-              minValueWidth: 64,
-            ),
-            const SizedBox(width: 4),
-            _formatStepper(
-              t,
-              label: 'Separator',
-              value: FtpRenameTimeFormats.separatorLabel(
-                FtpRenameTimeFormats.separatorOf(_timeFormat),
-              ),
-              onPrev: () => _stepTimeSeparator(-1),
-              onNext: () => _stepTimeSeparator(1),
-              minValueWidth: 36,
-            ),
-            const SizedBox(width: 4),
-          ] else if (kind == FtpRenameTokens.photographer) ...[
-            _formatStepper(
-              t,
-              label: 'Name',
-              value: FtpRenamePhotographerFormats.labelOf(_photoFormat),
-              onPrev: () => _stepPhotoFormat(-1),
-              onNext: () => _stepPhotoFormat(1),
-              minValueWidth: 72,
-            ),
-            const SizedBox(width: 4),
-          ],
-          _caseButton(
-            t,
-            label: FtpRenameCaseFormats.labelOf(_caseOf(kind)),
-            onTap: () => _stepCase(kind, 1),
-          ),
-          const SizedBox(width: 8),
-          MouseRegion(
-            cursor:
-                required ? SystemMouseCursors.basic : SystemMouseCursors.click,
-            child: GestureDetector(
-              onTap: toggle,
-              child: PhosphorIcon(
-                on ? PhosphorIconsBold.check : PhosphorIconsRegular.plus,
-                size: 15,
-                color: on ? FfTokens.sessionOk : t.textTertiary,
               ),
             ),
           ),

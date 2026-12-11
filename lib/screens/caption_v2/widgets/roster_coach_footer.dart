@@ -157,9 +157,8 @@ class _CoachPhraseChipState extends State<_CoachPhraseChip> {
     final fill = widget.selected
         ? RosterCoachFooter._kSelectedFill
         : (_hot ? RosterCoachFooter._kHoverWash : Colors.transparent);
-    final edge = widget.selected
-        ? RosterCoachFooter._kSelectedEdge
-        : Colors.transparent;
+    final edge =
+        widget.selected ? RosterCoachFooter._kSelectedEdge : Colors.transparent;
     final label = '${widget.line.roleAbbrev} - ${widget.line.name}';
 
     return MouseRegion(

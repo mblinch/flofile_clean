@@ -6,6 +6,8 @@ import 'package:path/path.dart' as p;
 
 import '../metadata/jpeg/dart_jpeg_caption_writer.dart';
 import '../metadata/jpeg/dart_jpeg_metadata_reader.dart';
+import '../metadata/jpeg/jpeg_segments.dart';
+import '../metadata/jpeg/xmp_packet.dart';
 import '../services/preferences_service.dart';
 import '../utils/exiftool_helper.dart';
 import 'photo_adjust_config.dart';
@@ -302,6 +304,24 @@ Future<void> writeGradedJpeg({
         } catch (e, st) {
           debugPrint('writeGradedJpeg: dart metadata restore failed: $e\n$st');
         }
+      }
+      // Keep FloFile's caption marks too, so the edit isn't read as uncaptioned.
+      try {
+        final priorXml = JpegSegments.parse(original).readXmpXml();
+        final marks = priorXml == null
+            ? const <String, dynamic>{}
+            : {
+                for (final e in XmpPacket.parse(priorXml).fields.entries)
+                  if (e.key.startsWith('flofile:')) e.key: e.value,
+              };
+        if (marks.isNotEmpty) {
+          out = DartJpegCaptionWriter.updateXmpBytes(
+            out,
+            (xmp) => xmp.fields.addAll(marks),
+          );
+        }
+      } catch (e) {
+        debugPrint('writeGradedJpeg: caption mark restore failed: $e');
       }
       await staged.writeAsBytes(out, flush: true);
     }

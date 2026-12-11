@@ -87,4 +87,29 @@ void main() {
     final result = await CrashReportingService.submitBugReport(message: '  ');
     expect(result, BugReportResult.empty);
   });
+
+  group('dropAsDebugNoise', () {
+    final error = SentryEvent(
+      exceptions: [SentryException(type: 'StateError', value: 'boom')],
+    );
+    final info = SentryEvent(level: SentryLevel.info);
+
+    test('drops debug-build errors', () {
+      expect(CrashReportingService.dropAsDebugNoise(error, debug: true), isTrue);
+    });
+
+    test('keeps release errors and debug non-errors', () {
+      expect(
+          CrashReportingService.dropAsDebugNoise(error, debug: false), isFalse);
+      expect(CrashReportingService.dropAsDebugNoise(info, debug: true), isFalse);
+    });
+
+    test('opt-in sends debug errors', () {
+      expect(
+        CrashReportingService.dropAsDebugNoise(error,
+            debug: true, sendDebugEvents: true),
+        isFalse,
+      );
+    });
+  });
 }

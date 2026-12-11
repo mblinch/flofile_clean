@@ -10,19 +10,188 @@ final class FloSparkleDelegate: NSObject, SPUUpdaterDelegate {
   }
 }
 
+/// Sparkle's user interface, redirected into the app. Every step Sparkle would
+/// show in its own grey window is sent to Dart over `caption_writer/updater`
+/// ("installState"), which draws it in FloFile's style; Dart answers with
+/// installRelaunch / installLater / installCancel / installAcknowledge.
+final class FloUpdateDriver: NSObject, SPUUserDriver {
+  /// Owned by MainFlutterWindow.
+  static weak var channel: FlutterMethodChannel?
+
+  private var version: String?
+  private var cancellation: (() -> Void)?
+  private var acknowledgement: (() -> Void)?
+  private var installReply: ((SPUUserUpdateChoice) -> Void)?
+  private var expected: UInt64 = 0
+  private var received: UInt64 = 0
+  private var lastPercent = -1
+
+  private func send(_ phase: String, progress: Double? = nil, message: String? = nil) {
+    var args: [String: Any] = ["phase": phase]
+    if let progress = progress { args["progress"] = progress }
+    if let message = message { args["message"] = message }
+    if let version = version { args["version"] = version }
+    if phase == "downloading" {
+      args["received"] = NSNumber(value: received)
+      args["total"] = NSNumber(value: expected)
+    }
+    FloUpdateDriver.channel?.invokeMethod("installState", arguments: args)
+  }
+
+  // MARK: Answers from Dart
+
+  func relaunchNow() {
+    let reply = installReply
+    installReply = nil
+    reply?(.install)
+  }
+
+  func installLater() {
+    let reply = installReply
+    installReply = nil
+    reply?(.dismiss)
+  }
+
+  func cancel() {
+    let cancel = cancellation
+    cancellation = nil
+    cancel?()
+  }
+
+  func acknowledge() {
+    let ack = acknowledgement
+    acknowledgement = nil
+    ack?()
+  }
+
+  // MARK: SPUUserDriver
+
+  func show(_ request: SPUUpdatePermissionRequest,
+            reply: @escaping (SUUpdatePermissionResponse) -> Void) {
+    // Dart does the checking; never let Sparkle schedule its own.
+    reply(SUUpdatePermissionResponse(automaticUpdateChecks: false, sendSystemProfile: false))
+  }
+
+  func showUserInitiatedUpdateCheck(cancellation: @escaping () -> Void) {
+    self.cancellation = cancellation
+    version = nil
+    send("checking")
+  }
+
+  func showUpdateFound(with appcastItem: SUAppcastItem,
+                       state: SPUUserUpdateState,
+                       reply: @escaping (SPUUserUpdateChoice) -> Void) {
+    cancellation = nil
+    version = appcastItem.displayVersionString
+    if appcastItem.isInformationOnlyUpdate {
+      if let url = appcastItem.infoURL { NSWorkspace.shared.open(url) }
+      reply(.dismiss)
+      return
+    }
+    // The user already chose "Update now" in the app: go straight on.
+    reply(.install)
+  }
+
+  func showUpdateReleaseNotes(with downloadData: SPUDownloadData) {}
+
+  func showUpdateReleaseNotesFailedToDownloadWithError(_ error: Error) {}
+
+  func showUpdateNotFoundWithError(_ error: Error, acknowledgement: @escaping () -> Void) {
+    cancellation = nil
+    guard FloUpdateDriver.channel != nil else { acknowledgement(); return }
+    self.acknowledgement = acknowledgement
+    send("upToDate")
+  }
+
+  func showUpdaterError(_ error: Error, acknowledgement: @escaping () -> Void) {
+    cancellation = nil
+    installReply = nil
+    guard FloUpdateDriver.channel != nil else { acknowledgement(); return }
+    self.acknowledgement = acknowledgement
+    send("error", message: error.localizedDescription)
+  }
+
+  func showDownloadInitiated(cancellation: @escaping () -> Void) {
+    self.cancellation = cancellation
+    expected = 0
+    received = 0
+    lastPercent = -1
+    send("downloading")
+  }
+
+  func showDownloadDidReceiveExpectedContentLength(_ expectedContentLength: UInt64) {
+    expected = expectedContentLength
+    send("downloading", progress: 0)
+  }
+
+  func showDownloadDidReceiveData(ofLength length: UInt64) {
+    received += length
+    guard expected > 0 else { return }
+    let fraction = min(1.0, Double(received) / Double(expected))
+    let percent = Int(fraction * 100)
+    guard percent != lastPercent else { return }
+    lastPercent = percent
+    send("downloading", progress: fraction)
+  }
+
+  func showDownloadDidStartExtractingUpdate() {
+    cancellation = nil
+    lastPercent = -1
+    send("extracting")
+  }
+
+  func showExtractionReceivedProgress(_ progress: Double) {
+    let percent = Int(progress * 100)
+    guard percent != lastPercent else { return }
+    lastPercent = percent
+    send("extracting", progress: progress)
+  }
+
+  func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
+    cancellation = nil
+    guard FloUpdateDriver.channel != nil else { reply(.install); return }
+    installReply = reply
+    send("ready")
+  }
+
+  func showInstallingUpdate(withApplicationTerminated applicationTerminated: Bool,
+                            retryTerminatingApplication: @escaping () -> Void) {
+    send("installing")
+  }
+
+  func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: @escaping () -> Void) {
+    acknowledgement()
+  }
+
+  func dismissUpdateInstallation() {
+    cancellation = nil
+    installReply = nil
+    acknowledgement = nil
+    FloUpdateDriver.channel?.invokeMethod("installState", arguments: ["phase": "dismissed"])
+  }
+
+  func showUpdateInFocus() {
+    NSApp.activate(ignoringOtherApps: true)
+  }
+}
+
 @main
 class AppDelegate: FlutterAppDelegate {
   // Sparkle keeps only a weak reference to its delegate.
   private static let sparkleDelegate = FloSparkleDelegate()
 
-  private let updaterController = SPUStandardUpdaterController(
-    startingUpdater: true,
-    updaterDelegate: AppDelegate.sparkleDelegate,
-    userDriverDelegate: nil
+  /// Draws Sparkle's download / install steps inside the Flutter window.
+  static let updateDriver = FloUpdateDriver()
+
+  private let updater = SPUUpdater(
+    hostBundle: Bundle.main,
+    applicationBundle: Bundle.main,
+    userDriver: AppDelegate.updateDriver,
+    delegate: AppDelegate.sparkleDelegate
   )
 
   @IBAction func checkForUpdates(_ sender: Any?) {
-    updaterController.checkForUpdates(sender)
+    updater.checkForUpdates()
   }
 
   @IBAction func openPreferences(_ sender: Any?) {
@@ -105,7 +274,12 @@ class AppDelegate: FlutterAppDelegate {
     // Only the Dart side checks for updates (one prompt). Sparkle's own
     // scheduled check showed a second alert; this also overrides a "check
     // automatically" answer saved by older builds.
-    updaterController.updater.automaticallyChecksForUpdates = false
+    updater.automaticallyChecksForUpdates = false
+    do {
+      try updater.start()
+    } catch {
+      NSLog("[Update] Sparkle failed to start: \(error)")
+    }
     // Launch update check lives in Dart (AppUpdateCoordinator): it shows the
     // takeover + banner and calls checkForUpdates via caption_writer/updater.
     // Install channel + flush launch-opened files once Flutter is ready.

@@ -63,7 +63,11 @@ class LetterKeycap extends StatelessWidget {
             ? ffAdapt(const Color(0xFF15181B))
             : ffAdapt(const Color(0xFF1F2429));
     top = Color.lerp(
-        top, lit ? ffAdapt(const Color(0xFF37607A)) : ffAdapt(const Color(0xFF39424B)), up)!;
+        top,
+        lit
+            ? ffAdapt(const Color(0xFF37607A))
+            : ffAdapt(const Color(0xFF39424B)),
+        up)!;
     final rimA = (lit ? 0.7 : 0.10) + 0.12 * up;
     final rim = lit
         ? FfTokens.accentHover.withValues(alpha: rimA.clamp(0, 1))
@@ -100,7 +104,9 @@ class LetterKeycap extends StatelessWidget {
               ),
               if (up > 0 || lit)
                 BoxShadow(
-                  color: (lit ? FfTokens.accentHover : ffAdapt(const Color(0xFF94B3DA)))
+                  color: (lit
+                          ? FfTokens.accentHover
+                          : ffAdapt(const Color(0xFF94B3DA)))
                       .withValues(alpha: (lit ? 0.22 : 0) + 0.16 * up),
                   blurRadius: 10,
                   spreadRadius: -1,
@@ -145,7 +151,9 @@ class LetterKeycap extends StatelessWidget {
                   fontSize: size * 0.56,
                   fontWeight: FontWeight.w700,
                   height: 1,
-                  color: lit ? ffAdapt(Colors.white) : Color.lerp(ink, ffAdapt(Colors.white), up),
+                  color: lit
+                      ? ffAdapt(Colors.white)
+                      : Color.lerp(ink, ffAdapt(Colors.white), up),
                 ),
               ),
             ],

@@ -186,7 +186,8 @@ class FirebarShorthand {
     String? suppressAutoCompleteFor,
   }) {
     // Split on ASCII spaces only — completed names use NBSP so they stay one token.
-    final trailingSpace = rawLine.endsWith(' ') && rawLine.trimRight().isNotEmpty;
+    final trailingSpace =
+        rawLine.endsWith(' ') && rawLine.trimRight().isNotEmpty;
     final trimmed = rawLine.replaceAll(RegExp(r' +'), ' ').trim();
     final parts = trimmed.isEmpty ? <String>[] : trimmed.split(' ');
 
@@ -471,9 +472,11 @@ class FirebarShorthand {
                   token.matches.single.player == prevPlayer);
           if (frag.isNotEmpty &&
               prevWords.contains(frag) &&
-              (samePlayer || (!token.completed && token.matches.every(
-                    (m) => m.player == prevPlayer,
-                  )))) {
+              (samePlayer ||
+                  (!token.completed &&
+                      token.matches.every(
+                        (m) => m.player == prevPlayer,
+                      )))) {
             continue;
           }
         }
@@ -564,8 +567,10 @@ class FirebarShorthand {
         ? [
             ...exact.where((c) => c.isHome == true),
             ...exact.where((c) => c.isHome == false),
-            ...prefix.where((c) => !exact.any((e) => e.key == c.key) && c.isHome == true),
-            ...prefix.where((c) => !exact.any((e) => e.key == c.key) && c.isHome == false),
+            ...prefix.where(
+                (c) => !exact.any((e) => e.key == c.key) && c.isHome == true),
+            ...prefix.where(
+                (c) => !exact.any((e) => e.key == c.key) && c.isHome == false),
           ]
         : prefix;
 
@@ -744,8 +749,7 @@ class FirebarShorthand {
       final n = normalize(text);
       if (n.isEmpty) continue;
       if (n == q || n.startsWith(q)) return true;
-      final words =
-          n.split(RegExp(r'[^a-z0-9]+')).where((w) => w.isNotEmpty);
+      final words = n.split(RegExp(r'[^a-z0-9]+')).where((w) => w.isNotEmpty);
       if (words.any((w) => w == q || w.startsWith(q))) return true;
     }
     return false;
@@ -890,8 +894,8 @@ class FirebarShorthand {
     final resolved = <({int index, FirebarMatch match})>[];
     for (var i = 0; i < tokens.length; i++) {
       final t = tokens[i];
-      final match = t.resolved ??
-          (t.matches.length == 1 ? t.matches.single : null);
+      final match =
+          t.resolved ?? (t.matches.length == 1 ? t.matches.single : null);
       if (match == null) {
         if (requireComplete && t.typed.isNotEmpty) {
           return FirebarShorthandPreview(

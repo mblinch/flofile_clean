@@ -27,7 +27,6 @@ class CmdClick extends StatefulWidget {
 }
 
 class _CmdClickState extends State<CmdClick> {
-
   @override
   Widget build(BuildContext context) {
     if (widget.useInkWell) {

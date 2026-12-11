@@ -82,8 +82,21 @@ class IptcCaptionWriter implements CaptionMetadataWriter {
   }
 
   static bool _isClearableWhenEmpty(String key) {
-    return key == 'XMP-getty:Personality';
+    return key == 'XMP-getty:Personality' || _captionKeys.contains(key);
   }
+
+  /// Every copy of the caption (Photo Mechanic's field). An empty caption
+  /// clears them all, as the Dart writer does, so a caption cleared in
+  /// FloFile is gone from the file too.
+  static const _captionKeys = {
+    'IPTC:Caption-Abstract',
+    'Caption-Abstract',
+    'IPTC:Description',
+    'Description',
+    'XMP:Description',
+    'XMP-dc:Description',
+    'EXIF:ImageDescription',
+  };
 
   /// Case-sensitive dedupe, keeping first occurrence.
   static List<String> dedupeListValues(Iterable<String> raw) {

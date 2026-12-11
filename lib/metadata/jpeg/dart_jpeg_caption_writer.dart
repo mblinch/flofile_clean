@@ -47,18 +47,47 @@ class DartJpegCaptionWriter implements CaptionMetadataWriter {
     return succeeded;
   }
 
-  /// Writes [values] into a JPEG file in place (temp file + rename).
-  Future<bool> writeToFile(String path, Map<String, String> values) async {
+  static bool isJpegPath(String path) {
     final lower = path.toLowerCase();
-    if (!(lower.endsWith('.jpg') ||
+    return lower.endsWith('.jpg') ||
         lower.endsWith('.jpeg') ||
-        lower.endsWith('.jpe'))) {
-      return false;
-    }
+        lower.endsWith('.jpe');
+  }
+
+  /// Writes [values] into a JPEG file in place (temp file + rename).
+  Future<bool> writeToFile(String path, Map<String, String> values) =>
+      rewriteFile(path, (input) => writeToBytes(input, values));
+
+  /// Changes only the XMP packet of a JPEG file; IPTC and pixels are kept.
+  static Future<bool> updateXmpFile(
+    String path,
+    void Function(XmpPacket xmp) update,
+  ) =>
+      rewriteFile(path, (input) => updateXmpBytes(input, update));
+
+  static Uint8List updateXmpBytes(
+    Uint8List jpegBytes,
+    void Function(XmpPacket xmp) update,
+  ) {
+    final jpeg = JpegSegments.parse(jpegBytes);
+    final existingXmp = jpeg.readXmpXml();
+    final xmp =
+        existingXmp != null ? XmpPacket.parse(existingXmp) : XmpPacket();
+    update(xmp);
+    jpeg.setXmpApp1(xmp.encode());
+    return jpeg.rebuild();
+  }
+
+  /// Replaces a JPEG with [transform] of its bytes, safely.
+  static Future<bool> rewriteFile(
+    String path,
+    Uint8List Function(Uint8List input) transform,
+  ) async {
+    if (!isJpegPath(path)) return false;
     final file = File(path);
     if (!await file.exists()) return false;
     final input = await file.readAsBytes();
-    final output = writeToBytes(input, values);
+    final output = transform(input);
     // Write via sibling temp + replace so a crash mid-write can't truncate the
     // JPEG. delete+rename avoids platforms that refuse rename-over-existing.
     final tmp = File('$path.flofile_meta_tmp');

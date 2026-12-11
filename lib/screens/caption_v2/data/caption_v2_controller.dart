@@ -47,6 +47,8 @@ import '../../../services/flo_caption_mark.dart';
 import '../../../services/iptc_template_apply_service.dart';
 import '../../../services/iptc_template_import_service.dart';
 import '../../../services/jersey_ocr_channel.dart';
+import '../../../services/ai_captioner.dart';
+import '../../../services/training_print_service.dart';
 import '../../../services/claude_connector_server.dart';
 import '../../../services/claude_verb_picker.dart';
 import '../../../services/verb_classifier_channel.dart';
@@ -533,10 +535,18 @@ class CaptionSaveResult {
   const CaptionSaveResult({
     required this.requestedPaths,
     required this.succeededPaths,
+    this.renamedPaths = const {},
   });
 
   final List<String> requestedPaths;
   final List<String> succeededPaths;
+
+  /// Old path → new path for files renamed on save. [requestedPaths] and
+  /// [succeededPaths] already hold the new paths.
+  final Map<String, String> renamedPaths;
+
+  /// Where [path] lives after the save.
+  String pathAfterSave(String path) => renamedPaths[path] ?? path;
 
   List<String> get failedPaths => requestedPaths
       .where((path) => !succeededPaths.contains(path))
@@ -2496,9 +2506,9 @@ class CaptionV2Controller extends ChangeNotifier {
   List<JerseyOcrSuggestion> get suggestedCaptionPlayers {
     if (jerseySuggestions.isEmpty) return const [];
     final best = ([...jerseySuggestions]..sort((a, b) {
-          if (a.confirmed != b.confirmed) return a.confirmed ? -1 : 1;
-          return b.confidence.compareTo(a.confidence);
-        }))
+            if (a.confirmed != b.confirmed) return a.confirmed ? -1 : 1;
+            return b.confidence.compareTo(a.confidence);
+          }))
         .first;
     return [
       best,
@@ -2522,8 +2532,9 @@ class CaptionV2Controller extends ChangeNotifier {
   ({List<JerseyOcrSuggestion> players, EffectiveVerb? verb})?
       suggestedCaptionPicks() {
     if (!showPhotoVerbSuggestions || freeformMode) return null;
-    final players =
-        hasCaptionSubject ? const <JerseyOcrSuggestion>[] : suggestedCaptionPlayers;
+    final players = hasCaptionSubject
+        ? const <JerseyOcrSuggestion>[]
+        : suggestedCaptionPlayers;
     EffectiveVerb? verb;
     if (!hasVerbSelection && customVerbPhrase.trim().isEmpty) {
       final top = verbIndexSuggestions(limit: 1);
@@ -2544,7 +2555,8 @@ class CaptionV2Controller extends ChangeNotifier {
     final before = _captureCaptionUndoSnapshot();
     for (final match in picks.players) {
       final already = selectedPlayers.any(
-        (row) => row.isHome == match.isHome && _samePlayer(row.player, match.player),
+        (row) =>
+            row.isHome == match.isHome && _samePlayer(row.player, match.player),
       );
       if (already) continue; // selectPlayer toggles: never unpick here.
       final detail = match.matchKind == JerseyOcrMatchKind.jersey
@@ -2589,8 +2601,16 @@ class CaptionV2Controller extends ChangeNotifier {
   void _onClaudeConnectorToggled() {
     final on = ClaudeConnectorServer.enabled.value;
     if (on == claudeConnectorEnabled) return;
-    unawaited(_applyClaudeConnector(on).then((_) => notifyListeners()));
+    // Switched in Preferences: the picker follows, one mode at a time.
+    if (on) {
+      unawaited(setAiMode(AiMode.connector));
+    } else if (aiMode == AiMode.connector) {
+      unawaited(setAiMode(AiMode.off));
+    } else {
+      unawaited(_applyClaudeConnector(on).then((_) => notifyListeners()));
+    }
   }
+
   bool get claudeConnectorRunning => ClaudeConnectorServer.instance.running;
 
   Future<void> setClaudeConnectorEnabled(bool enabled) async {
@@ -2639,7 +2659,12 @@ class CaptionV2Controller extends ChangeNotifier {
     return {
       'photo': path?.split('/').last,
       if (_connectorTime(path) != null) 'captured': _connectorTime(path),
-      if (path != null) 'saved': savedImages.contains(path),
+      if (path != null) 'saved': _connectorSaved(path),
+      if (path != null && !_connectorSaved(path) && _connectorCaptionComplete)
+        'save_note': _connectorSaveAllowed
+            ? 'The caption in FloFile is not in the file yet.'
+            : '"Let Claude save" is off in FloFile: the caption is filled '
+                'in, the photographer saves it.',
       'index': imagePaths.isEmpty ? 0 : currentIndex + 1,
       'count': imagePaths.length,
       'sport': sport,
@@ -2657,8 +2682,795 @@ class CaptionV2Controller extends ChangeNotifier {
       ],
       'selected_verb':
           verbKey == null ? null : (verbDefinition(verbKey)?.label ?? verbKey),
+      'selected_timing': connectorTimingValue,
+      if (connectorTimingValue == null && path != null)
+        if (inferredTimingTag(path) case final tag?)
+          'likely_timing':
+              _connectorTimingValueForTag(_connectorTagFromPhotoTag(tag)),
       'caption': displayedCaption,
     };
+  }
+
+  // Game timing through the connector. It drives the same period buttons as
+  // the UI (preGame / postGame / inning / timingHalf); nothing is kept twice.
+
+  // ── Connector mode: Claude driving, and captions it wrote ──────────────
+
+  /// Photos whose caption Claude wrote and the photographer has not
+  /// checked. Saved photos carry it in the file (XMP CaptionReview=ai).
+  final Set<String> aiCaptionNeedsReview = {};
+
+  bool captionNeedsReview(String path) => aiCaptionNeedsReview.contains(path);
+
+  int get aiCaptionsToReview =>
+      imagePaths.where(aiCaptionNeedsReview.contains).length;
+
+  /// Paused from FloFile: Claude's calls are refused until resumed.
+  bool claudeConnectorPaused = false;
+
+  // ── AI captioning inside FloFile (the user's own API key) ───────────────
+  //
+  // The same work as the connector without the Claude desktop app:
+  // [AiCaptionRunner] sends each uncaptioned photo to the model picked in
+  // Preferences and applies its answer through [handleConnectorTool].
+
+  late final AiCaptionRunner aiCaptioner = AiCaptionRunner()
+    ..addListener(notifyListeners);
+
+  /// Which AI helps with captions (title bar picker, admin only). One at a
+  /// time: the on-device FloFile model (Suggest), the Claude connector, or
+  /// the API model from Preferences.
+  AiMode aiMode = AiMode.off;
+
+  /// The API model set in Preferences, for the picker ("Haiku 5.5").
+  String aiApiModel = AiProvider.anthropic.defaultModel;
+
+  static const _keyAiMode = 'ai_mode';
+
+  /// "claude-haiku-5-5" → "Haiku 5.5"; other providers' ids as they are.
+  String get aiApiModelLabel {
+    final m =
+        RegExp(r'^claude-([a-z]+)-(\d+)(?:-(\d+))?$').firstMatch(aiApiModel);
+    if (m == null) return aiApiModel.split('/').last;
+    final name = m.group(1)!;
+    return '${name[0].toUpperCase()}${name.substring(1)} ${m.group(2)}'
+        '${m.group(3) == null ? '' : '.${m.group(3)}'}';
+  }
+
+  Future<void> refreshAiApiModel() async {
+    final model = (await AiCaptionerSettings.load()).model;
+    if (model == aiApiModel) return;
+    aiApiModel = model;
+    notifyListeners();
+  }
+
+  /// The saved mode; before the picker existed, whichever was switched on.
+  Future<void> _loadAiMode() async {
+    final saved = (await SharedPreferences.getInstance()).getString(_keyAiMode);
+    aiMode = AiMode.values.where((m) => m.name == saved).firstOrNull ??
+        (ClaudeConnectorServer.enabled.value
+            ? AiMode.connector
+            : photoVerbSuggestionsEnabled
+                ? AiMode.flofile
+                : AiMode.off);
+    await _applyAiMode();
+    unawaited(refreshAiApiModel());
+  }
+
+  Future<void> setAiMode(AiMode mode) async {
+    if (mode == aiMode) return;
+    aiMode = mode;
+    notifyListeners();
+    await (await SharedPreferences.getInstance())
+        .setString(_keyAiMode, mode.name);
+    await _applyAiMode();
+    notifyListeners();
+  }
+
+  /// Switches the other two off.
+  Future<void> _applyAiMode() async {
+    if (aiMode != AiMode.api) aiCaptioner.stop();
+    await setPhotoVerbSuggestionsEnabled(aiMode == AiMode.flofile);
+    final connector = aiMode == AiMode.connector;
+    if (ClaudeConnectorServer.enabled.value != connector ||
+        claudeConnectorEnabled != connector) {
+      await _prefs?.saveClaudeConnector(connector);
+      await _applyClaudeConnector(connector);
+      ClaudeConnectorServer.enabled.value = connector;
+    }
+  }
+
+  /// Captions uncaptioned photos from the open one on. [maxPhotos] null
+  /// runs to the end of the set.
+  Future<void> startAiCaptioning({
+    int? maxPhotos,
+    String? instructions,
+    bool onlyOpenPhoto = false,
+    bool wholeFolder = false,
+  }) async {
+    if (aiCaptioner.running || imagePaths.isEmpty) return;
+    if (aiMode != AiMode.api) return;
+    setClaudeConnectorPaused(false);
+    // Whole folder: start at the first photo without a caption, wherever
+    // the photographer is; captioned photos are passed over.
+    if (wholeFolder) {
+      final first = _connectorNextUncaptioned(0);
+      if (first != null && first != currentIndex) goToIndex(first);
+    }
+    await aiCaptioner.run(
+      handleConnectorTool,
+      maxPhotos: maxPhotos,
+      instructions: instructions,
+      onlyOpenPhoto: onlyOpenPhoto,
+    );
+    final error = aiCaptioner.error;
+    statusMessage = error ?? 'AI: ${aiCaptioner.summary}';
+    notifyListeners();
+  }
+
+  void stopAiCaptioning() => aiCaptioner.stop();
+
+  DateTime? _connectorLastCall;
+  Timer? _connectorIdleTimer;
+  static const _connectorActiveWindow = Duration(seconds: 20);
+
+  /// Claude made a call in the last few seconds.
+  bool get claudeConnectorActive =>
+      _connectorLastCall != null &&
+      DateTime.now().difference(_connectorLastCall!) < _connectorActiveWindow;
+
+  void setClaudeConnectorPaused(bool paused) {
+    if (claudeConnectorPaused == paused) return;
+    claudeConnectorPaused = paused;
+    notifyListeners();
+  }
+
+  void _connectorNoteCall() {
+    final wasActive = claudeConnectorActive;
+    _connectorLastCall = DateTime.now();
+    _connectorIdleTimer?.cancel();
+    _connectorIdleTimer = Timer(
+      _connectorActiveWindow + const Duration(milliseconds: 200),
+      notifyListeners,
+    );
+    if (!wasActive) notifyListeners();
+  }
+
+  /// The photographer checked [path]'s caption: drop the AI mark (and
+  /// record "verified" in the file when the caption is saved there).
+  Future<void> verifyAiCaption(String path) async {
+    if (!aiCaptionNeedsReview.remove(path)) return;
+    notifyListeners();
+    if (savedImages.contains(path)) {
+      await FloCaptionMark.setReview([path], FloCaptionMark.reviewVerified);
+      final meta = floCaptionMetaByPath[path];
+      if (meta != null) {
+        floCaptionMetaByPath[path] = FloCaptionFileMeta(
+          saved: meta.saved,
+          hash: meta.hash,
+          mode: meta.mode,
+          lead: meta.lead,
+          period: meta.period,
+          review: FloCaptionMark.reviewVerified,
+        );
+      }
+    }
+  }
+
+  /// Verify the open photo and open the next one Claude wrote.
+  Future<void> verifyAndNextAiCaption() async {
+    final path = currentPath;
+    if (path != null) await verifyAiCaption(path);
+    goToNextAiCaption();
+  }
+
+  /// Opens the next photo (after the open one, wrapping) whose AI caption
+  /// needs checking. False when there is none.
+  bool goToNextAiCaption() {
+    final n = imagePaths.length;
+    for (var k = 1; k <= n; k++) {
+      final i = (currentIndex + k) % n;
+      if (aiCaptionNeedsReview.contains(imagePaths[i])) {
+        goToIndex(i);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Picks the AI marks up from the files' FloFile XMP.
+  void _adoptAiReviewMarks(Map<String, FloCaptionFileMeta> meta) {
+    for (final e in meta.entries) {
+      if (e.value.review == FloCaptionMark.reviewAi) {
+        aiCaptionNeedsReview.add(e.key);
+      } else {
+        aiCaptionNeedsReview.remove(e.key);
+      }
+    }
+  }
+
+  /// True while the connector itself is saving (its saves are not the
+  /// photographer's check).
+  bool _connectorSaving = false;
+
+  /// Tests: stands in for the "Let Claude save" preference.
+  @visibleForTesting
+  bool? debugConnectorSaveAllowed;
+
+  /// "Let Claude save" as of the tool call being handled.
+  bool _connectorSaveAllowed = false;
+
+  /// Photos Claude changed that could not be written to the file.
+  final Set<String> _connectorDirty = {};
+
+  /// Timing Claude set on photos that have no picks yet. Timing is not part
+  /// of a photo until it has a player or verb, so this presses the period
+  /// button when the photo is opened. Follows what the photographer picks.
+  final Map<String, String> _connectorPlannedTiming = {};
+
+  /// Captions Claude wrote whole (set_custom_caption), by photo. The
+  /// template still wraps them in the dateline and byline.
+  final Map<String, String> _connectorCustomBody = {};
+
+  /// Photos where the verb belongs to the first player only and the
+  /// teammates follow as "with …" (caption_photo verb_applies_to "first").
+  final Set<String> _connectorLeadWith = {};
+
+  /// Photos Claude skipped, with its reason. next_uncaptioned passes them.
+  final Map<String, String> _connectorSkipped = {};
+
+  /// The open photo's custom caption from Claude, while nothing is picked.
+  String? get _connectorCustomActive {
+    final text = _connectorCustomBody[currentPath];
+    if (text == null || hasCaptionSubject || selectedVerb != null) {
+      return null;
+    }
+    return text;
+  }
+
+  /// Why [caption] must not be saved (empty or placeholder fields), or null
+  /// when it is fine.
+  @visibleForTesting
+  static String? connectorCaptionProblem(String caption) {
+    final c = caption.trim();
+    if (c.isEmpty) return 'the caption is empty.';
+    final issues = <String>[
+      if (c.startsWith('-') || c.startsWith(',')) 'no city in the dateline',
+      if (RegExp(r'\bat Location\b').hasMatch(c))
+        'the venue is the "Location" placeholder',
+      if (RegExp(r'\bPhoto by Photographer\b').hasMatch(c))
+        'the photographer is the "Photographer" placeholder',
+      if (RegExp(r'Photo by\s*[/)]').hasMatch(c)) 'no photographer',
+      if (RegExp(r'\bin [.,]').hasMatch(c)) 'no city after "in"',
+      if (RegExp(r'[{}]').hasMatch(c)) 'an unfilled template field',
+    ];
+    if (issues.isEmpty) return null;
+    return 'the caption has ${issues.join(', ')}. Check the game setup and '
+        'the photo\'s IPTC in FloFile.';
+  }
+
+  /// Opens photo [index] and waits for its IPTC (city, venue, byline), so
+  /// the caption Claude reads is the one that would be saved.
+  Future<void> _connectorOpen(int index) async {
+    goToIndex(index);
+    if (!debugConnectorSkipIptc) await _refreshFrameIptc();
+  }
+
+  /// Tests: the photo paths are not real files, so don't re-read IPTC.
+  @visibleForTesting
+  bool debugConnectorSkipIptc = false;
+
+  /// First photo from [from] on (inclusive) with no caption that Claude has
+  /// not skipped, or null.
+  int? _connectorNextUncaptioned(int from) {
+    for (var i = math.max(0, from); i < imagePaths.length; i++) {
+      if (_connectorNeedsCaption(i)) return i;
+    }
+    return null;
+  }
+
+  /// Photo [i] has no caption (in the file or filled in) and wasn't skipped.
+  bool _connectorNeedsCaption(int i) {
+    final p = imagePaths[i];
+    if (_connectorSkipped.containsKey(p)) return false;
+    if (p == currentPath) {
+      if (_connectorCaptionComplete || showsFileCaption) return false;
+      return !_connectorHasCaption(p);
+    }
+    if (_connectorHasCaption(p) || _connectorSaved(p)) return false;
+    // Filled in but not saved (saving off): already done.
+    if (_clicksByPath[p]?.hasButtons ?? false) return false;
+    return true;
+  }
+
+  /// Photos with no caption from photo [from] (0-based) on: what an AI run
+  /// from there would caption.
+  int uncaptionedCount({int from = 0}) {
+    var n = 0;
+    for (var i = math.max(0, from); i < imagePaths.length; i++) {
+      if (_connectorNeedsCaption(i)) n++;
+    }
+    return n;
+  }
+
+  /// Picks [verb] for Claude. A pre- or post-game-only verb on a photo
+  /// with no timing given sets that timing first. ok is false when the
+  /// verb could not be picked.
+  ({bool ok, String? note}) _connectorPickVerb(
+    EffectiveVerb verb, {
+    required bool timingGiven,
+  }) {
+    String? note;
+    if (!verbFitsTiming(verb.key) && !timingGiven) {
+      final tag = verb.fitsPhase(GamePhase.pre)
+          ? 'PRE'
+          : verb.fitsPhase(GamePhase.post)
+              ? 'POST'
+              : null;
+      if (tag != null) {
+        _connectorPressTiming(tag);
+        final path = currentPath;
+        if (path != null) _connectorRememberTiming(path);
+        note = 'Timing set to ${_connectorTimingValueForTag(tag)}: '
+            '${verb.label} is only used then.';
+      }
+    }
+    // A verb pick armed for pinning in the UI must not eat Claude's pick.
+    if (pinMode == PinModeTarget.verb) pinMode = null;
+    if (selectedVerb != verb.key) selectVerb(verb.key);
+    if (selectedVerb != verb.key) {
+      return (
+        ok: false,
+        note: statusMessage ?? '${verb.label} can\'t be used at this timing.',
+      );
+    }
+    return (ok: true, note: note);
+  }
+
+  /// Resolves one {number, name, team} to a roster player and side.
+  ({Player? player, bool? isHome, String? problem}) _connectorResolvePlayer(
+    Map<String, dynamic> spec,
+  ) {
+    final label =
+        spec['number'] != null ? '#${spec['number']}' : '${spec['name']}';
+    final isHome = _connectorIsHome(spec['team']?.toString());
+    if (isHome != null) {
+      final p = _connectorFindPlayer(spec, isHome);
+      return p == null
+          ? (
+              player: null,
+              isHome: null,
+              problem: '$label is not on the ${isHome ? homeTeam : awayTeam} '
+                  'roster (add_roster_player adds a call-up).',
+            )
+          : (player: p, isHome: isHome, problem: null);
+    }
+    final h = _connectorFindPlayer(spec, true);
+    final a = _connectorFindPlayer(spec, false);
+    if (h != null && a == null) return (player: h, isHome: true, problem: null);
+    if (a != null && h == null)
+      return (player: a, isHome: false, problem: null);
+    if (h != null && a != null) {
+      return (
+        player: null,
+        isHome: null,
+        problem: '$label is on both teams: say which team.'
+      );
+    }
+    return (
+      player: null,
+      isHome: null,
+      problem: '$label is not on either roster.'
+    );
+  }
+
+  /// Takes off every picked player and team subject.
+  void _connectorClearPlayers() {
+    for (final row in List.of(selectedPlayers)) {
+      selectPlayer(row.player, isHome: row.isHome, advanceTab: false);
+    }
+    if (hasTeamPlayersSubject) _clearTeamPlayersSubject();
+    withTeammatesIsHome = null;
+  }
+
+  /// One photo's result for caption_photo / skip_photo.
+  Map<String, Object?> _connectorDoneRow({List<String> notes = const []}) {
+    final path = currentPath;
+    final saved = path != null && _connectorSaved(path);
+    return {
+      'photo': path?.split('/').last,
+      'index': currentIndex + 1,
+      'saved': saved,
+      if (!saved && !_connectorSaveAllowed)
+        'save_note': '"Let Claude save" is off in FloFile: the caption is '
+            'filled in, the photographer saves it.',
+      'timing': connectorTimingValue,
+      'caption': displayedCaption,
+      if (notes.isNotEmpty) 'notes': notes,
+    };
+  }
+
+  /// [head] plus the next uncaptioned photo (state and preview), opened.
+  Future<ConnectorToolResult> _connectorThenNext(
+    Map<String, Object?> head, {
+    required int from,
+  }) async {
+    String json(Object o) => const JsonEncoder.withIndent('  ').convert(o);
+    final next = _connectorNextUncaptioned(from);
+    if (next == null) {
+      return ConnectorToolResult(json({
+        ...head,
+        'next': null,
+        'done': 'No uncaptioned photos left after this one.',
+      }));
+    }
+    if (next != currentIndex) await _connectorOpen(next);
+    final path = currentPath!;
+    List<int>? jpeg;
+    try {
+      jpeg = await ClaudeConnectorServer.jpegFor(path);
+    } catch (e) {
+      debugPrint('ClaudeConnector: no preview for $path: $e');
+    }
+    return ConnectorToolResult(
+      json({
+        ...head,
+        'next': _connectorState(),
+        if (jpeg == null) 'preview': 'unavailable: call get_current_photo',
+      }),
+      jpeg: jpeg,
+    );
+  }
+
+  Future<ConnectorToolResult> _connectorCaptionPhoto(
+    Map<String, dynamic> args,
+  ) async {
+    String json(Object o) => const JsonEncoder.withIndent('  ').convert(o);
+    final path = currentPath;
+    if (path == null) {
+      return const ConnectorToolResult('No photo is open in FloFile.',
+          isError: true);
+    }
+    final verb = _verbIndexResolve(args['verb']?.toString());
+    if (verb == null) {
+      return ConnectorToolResult(
+        'No verb "${args['verb']}" for $sport (use list_verbs). Nothing '
+        'changed.',
+        isError: true,
+      );
+    }
+    final timingRaw = args['timing'];
+    if (timingRaw != null && _connectorTimingTag(timingRaw) == null) {
+      return ConnectorToolResult(
+        'No timing "$timingRaw" for $sport. Use one of: '
+        '$_connectorTimingChoices. Nothing changed.',
+        isError: true,
+      );
+    }
+    // Resolve every player first, so a bad number changes nothing.
+    final picks = <({Player player, bool isHome})>[];
+    final problems = <String>[];
+    for (final raw
+        in ((args['players'] as List?) ?? const []).whereType<Map>()) {
+      final r = _connectorResolvePlayer(raw.cast<String, dynamic>());
+      if (r.player == null) {
+        problems.add(r.problem!);
+      } else if (!picks.any(
+          (x) => x.isHome == r.isHome && _samePlayer(x.player, r.player!))) {
+        picks.add((player: r.player!, isHome: r.isHome!));
+      }
+    }
+    if (problems.isNotEmpty || picks.isEmpty) {
+      return ConnectorToolResult(
+        '${problems.isEmpty ? 'Give at least one player.' : problems.join('\n')}'
+        '\nNothing changed.',
+        isError: true,
+      );
+    }
+    _connectorCustomBody.remove(path);
+    _connectorSkipped.remove(path);
+    if (args['verb_applies_to'] == 'first') {
+      _connectorLeadWith.add(path);
+    } else {
+      _connectorLeadWith.remove(path);
+    }
+    _connectorClearPlayers();
+    final notes = <String>[];
+    if (timingRaw != null) {
+      final n = _connectorSetTiming(timingRaw);
+      if (n != null) notes.add(n);
+    } else if (!timingPicked) {
+      // No timing given or planned: use the one the photos shot around it
+      // agree on, so a mid-game photo doesn't go out with none.
+      final inferred = inferredTimingTag(path);
+      final guess =
+          inferred == null ? null : _connectorTagFromPhotoTag(inferred);
+      final phase = guess == 'PRE'
+          ? GamePhase.pre
+          : guess == 'POST'
+              ? GamePhase.post
+              : GamePhase.live;
+      if (guess != null && verb.fitsPhase(phase)) {
+        _connectorPressTiming(guess);
+        _connectorRememberTiming(path);
+        notes.add('Timing set to ${_connectorTimingValueForTag(guess)} from '
+            'the photos shot before and after it.');
+      }
+    }
+    for (final pick in picks) {
+      selectPlayer(
+        pick.player,
+        isHome: pick.isHome,
+        source: PlayerInputSource.textRecognition,
+        recognitionDetail: 'Claude',
+        advanceTab: false,
+      );
+    }
+    final verbPick = _connectorPickVerb(verb, timingGiven: timingRaw != null);
+    if (verbPick.note != null) notes.add(verbPick.note!);
+    notifyListeners();
+    final saveNote = await _connectorAfterChange();
+    if (saveNote != null) notes.add(saveNote);
+    final row = _connectorDoneRow(notes: notes);
+    if (!verbPick.ok || saveNote != null) {
+      return ConnectorToolResult(json({'captioned': row, 'next': null}),
+          isError: true);
+    }
+    if (args['advance'] == false) {
+      return ConnectorToolResult(json({'captioned': row}));
+    }
+    return _connectorThenNext({'captioned': row}, from: currentIndex + 1);
+  }
+
+  /// The picked timing in set_timing's own words, or null when none is.
+  String? get connectorTimingValue {
+    if (preGame) return 'pre-game';
+    if (postGame) return 'post-game';
+    if (!timingPicked) return null;
+    if (timingHalf == '1H' || timingHalf == '2H') return timingHalf;
+    final s = sport.toLowerCase();
+    if (isShootoutInning(inning)) return 'shootout';
+    if (s == 'baseball') return '$inning';
+    if (inning > timingRegulationCount) return s == 'soccer' ? 'ET' : 'OT';
+    if (s == 'soccer') return inning == 1 ? '1H' : '2H';
+    if (s == 'basketball' || s == 'wnba') return 'Q$inning';
+    return _ordinal(inning);
+  }
+
+  /// What set_timing accepts for this sport, for error messages.
+  String get _connectorTimingChoices {
+    final s = sport.toLowerCase();
+    final reg = timingRegulationCount;
+    final parts = <String>['"pre-game"'];
+    if (s == 'baseball') {
+      parts.add('an inning number 1–$timingMaxInning (10 and up are extras)');
+    } else if (s == 'soccer') {
+      parts.addAll(['"1H"', '"2H"', '"ET"']);
+    } else {
+      for (var i = 1; i <= reg; i++) {
+        parts.add(supportsTimingHalves ? '"Q$i"' : '"${_ordinal(i)}"');
+      }
+      if (supportsTimingHalves) parts.addAll(['"1H"', '"2H"']);
+      parts.add('"OT"');
+      if (supportsShootout) parts.add('"shootout"');
+    }
+    parts.addAll(['"post-game"', '"none"']);
+    return parts.join(', ');
+  }
+
+  /// Reads a set_timing value into the tag [applyTimingTag] presses
+  /// ('PRE', 'POST', 'OT', 'SO', '1H', '3', 'NONE'). Null when it is not a
+  /// timing this sport has.
+  String? _connectorTimingTag(Object? raw) {
+    var t = (raw ?? '').toString().trim().toLowerCase();
+    t = t.replaceAll(RegExp(r'[\s_]+'), ' ').replaceAll('-', ' ').trim();
+    if (t.isEmpty) return null;
+    final s = sport.toLowerCase();
+    final reg = timingRegulationCount;
+    switch (t) {
+      case 'none':
+      case 'clear':
+        return 'NONE';
+      case 'pre':
+      case 'pregame':
+      case 'pre game':
+      case 'warmup':
+      case 'warmups':
+      case 'warm up':
+      case 'warm ups':
+        return 'PRE';
+      case 'post':
+      case 'postgame':
+      case 'post game':
+        return 'POST';
+      case 'so':
+      case 'shootout':
+      case 'shoot out':
+        return supportsShootout ? 'SO' : null;
+      case 'ot':
+      case 'overtime':
+      case 'et':
+      case 'extra time':
+        return s == 'baseball' ? '${reg + 1}' : 'OT';
+      case 'extra':
+      case 'extras':
+      case 'extra innings':
+        return s == 'baseball' ? '${reg + 1}' : null;
+      case '1h':
+      case 'first half':
+      case '1st half':
+        return supportsTimingHalves || s == 'soccer' ? '1H' : null;
+      case '2h':
+      case 'second half':
+      case '2nd half':
+        return supportsTimingHalves || s == 'soccer' ? '2H' : null;
+    }
+    const words = {
+      'first': 1, 'second': 2, 'third': 3, 'fourth': 4, 'fifth': 5,
+      'sixth': 6, 'seventh': 7, 'eighth': 8, 'ninth': 9, 'tenth': 10, //
+    };
+    final m = RegExp(
+      r'^(?:q|p|inning |period |quarter )?(\d{1,2}|[a-z]+)(?:st|nd|rd|th)?'
+      r'(?: (?:period|inning|quarter))?$',
+    ).firstMatch(t);
+    if (m == null) return null;
+    final n = int.tryParse(m.group(1)!) ?? words[m.group(1)!];
+    if (n == null || n < 1) return null;
+    if (s == 'baseball') return n <= timingMaxInning ? '$n' : null;
+    if (s == 'soccer') return n <= 2 ? '${n}H' : null;
+    return n <= reg ? '$n' : null;
+  }
+
+  /// [connectorTimingValue] as it will read once [tag] is pressed.
+  String? _connectorTimingValueForTag(String tag) {
+    final s = sport.toLowerCase();
+    switch (tag) {
+      case 'NONE':
+        return null;
+      case 'PRE':
+        return 'pre-game';
+      case 'POST':
+        return 'post-game';
+      case 'SO':
+        return 'shootout';
+      case 'OT':
+        return s == 'soccer' ? 'ET' : 'OT';
+      case '1H':
+      case '2H':
+        return tag;
+    }
+    final n = int.parse(tag);
+    if (s == 'baseball') return '$n';
+    if (s == 'basketball' || s == 'wnba') return 'Q$n';
+    return _ordinal(n);
+  }
+
+  /// A caption's timing tag ("2ND", "Q3", "PRE") in the connector's own
+  /// form ("2", "3", "PRE").
+  static String _connectorTagFromPhotoTag(String tag) {
+    final m = RegExp(r'^Q?(\d+)(?:ST|ND|RD|TH)?$').firstMatch(tag);
+    return m == null ? tag : m.group(1)!;
+  }
+
+  /// Presses the period buttons for [tag] (from [_connectorTimingTag]).
+  void _connectorPressTiming(String tag) {
+    if (tag == 'NONE') {
+      if (preGame) setPre(false);
+      if (postGame) setPost(false);
+      if (timingPicked) _clearPickedTiming();
+      return;
+    }
+    // The UI buttons toggle; here the same value twice stays picked.
+    if (tag == 'PRE' && preGame) return;
+    if (tag == 'POST' && postGame) return;
+    applyTimingTag(tag);
+  }
+
+  /// Sets the open photo's timing. Returns a message when [raw] is not a
+  /// timing for this sport, otherwise null.
+  String? _connectorSetTiming(Object? raw) {
+    final tag = _connectorTimingTag(raw);
+    if (tag == null) {
+      return 'No timing "$raw" for $sport. Use one of: '
+          '$_connectorTimingChoices.';
+    }
+    final verbBefore = selectedVerb;
+    _connectorPressTiming(tag);
+    final path = currentPath;
+    if (path != null) _connectorRememberTiming(path);
+    if (verbBefore != null && selectedVerb == null) {
+      return statusMessage ?? 'The verb does not fit this timing: pick one.';
+    }
+    return null;
+  }
+
+  void _connectorRememberTiming(String path) {
+    final value = connectorTimingValue;
+    if (value == null) {
+      _connectorPlannedTiming.remove(path);
+    } else {
+      _connectorPlannedTiming[path] = value;
+    }
+  }
+
+  /// Leaving [path]: a timing Claude planned there follows the buttons, so
+  /// the photographer's own pick is what comes back.
+  void _connectorTimingOnLeave(String? path) {
+    if (path == null || !_connectorPlannedTiming.containsKey(path)) return;
+    _connectorRememberTiming(path);
+  }
+
+  /// Opening a photo Claude gave a timing to: press that period button.
+  void _connectorTimingOnOpen() {
+    final planned = _connectorPlannedTiming[currentPath];
+    if (planned == null || planned == connectorTimingValue) return;
+    final tag = _connectorTimingTag(planned);
+    if (tag != null) _connectorPressTiming(tag);
+  }
+
+  bool get _connectorCaptionComplete =>
+      manualCaptionOverride == null &&
+      !showsFileCaption &&
+      ((selectedPlayers.isNotEmpty && selectedVerb != null) ||
+          _connectorCustomActive != null);
+
+  /// True when the file holds the caption FloFile is showing for [path].
+  /// A photo saved earlier and then re-picked is not saved until rewritten.
+  bool _connectorSaved(String path) {
+    if (!savedImages.contains(path)) return false;
+    if (path != currentPath) return !_connectorDirty.contains(path);
+    final showing = _connectorCaptionComplete
+        ? (captionValues()['IPTC:Caption-Abstract'] ?? displayedCaption)
+        : displayedCaption;
+    if (showing.trim().isEmpty) return !hasCaptionSubject;
+    return (fileCaptionByPath[path] ?? '').trim() == showing.trim();
+  }
+
+  /// After a change from Claude: write the caption into the file when it is
+  /// complete and "Let Claude save" is on. Returns a line for the reply
+  /// when a save was tried and failed.
+  Future<String?> _connectorAfterChange() async {
+    final path = currentPath;
+    if (path == null) return null;
+    String? note;
+    if (_connectorCaptionComplete &&
+        _connectorSaveAllowed &&
+        !_connectorSaved(path)) {
+      // The city, venue and byline come from the photo's IPTC, read after
+      // the photo opens: never save before they are in.
+      if (_iptcLoadedPath != path && !debugConnectorSkipIptc) {
+        await _refreshFrameIptc();
+      }
+      final text = captionValues()['IPTC:Caption-Abstract'] ?? displayedCaption;
+      final problem = connectorCaptionProblem(text);
+      if (problem != null) {
+        note = 'Not saved: $problem';
+      } else {
+        _connectorSaving = true;
+        final bool ok;
+        try {
+          ok = await saveCurrent(
+              allowIncomplete: _connectorCustomActive != null);
+        } finally {
+          _connectorSaving = false;
+        }
+        if (!ok) {
+          note = 'Not saved: ${statusMessage ?? 'FloFile could not save'}.';
+        } else if (!debugConnectorSkipIptc) {
+          await FloCaptionMark.setReview([path], FloCaptionMark.reviewAi);
+        }
+      }
+    }
+    // Claude wrote this caption: it waits for the photographer's check.
+    if (_connectorCaptionComplete) {
+      if (aiCaptionNeedsReview.add(path)) notifyListeners();
+    }
+    if (_connectorSaved(path) || !hasCaptionSubject && selectedVerb == null) {
+      _connectorDirty.remove(path);
+    } else {
+      _connectorDirty.add(path);
+    }
+    return note;
   }
 
   Player? _connectorFindPlayer(Map<String, dynamic> spec, bool isHome) {
@@ -2708,6 +3520,27 @@ class CaptionV2Controller extends ChangeNotifier {
     String state() => const JsonEncoder.withIndent('  ').convert(
           _connectorState(),
         );
+    if (claudeConnectorPaused) {
+      return const ConnectorToolResult(
+        'The photographer paused Claude in FloFile. Stop here and tell '
+        'them; carry on when they say so.',
+        isError: true,
+      );
+    }
+    _connectorNoteCall();
+    _connectorSaveAllowed = debugConnectorSaveAllowed ??
+        await _prefs?.getClaudeConnectorSave() ??
+        false;
+    // After a change: save when allowed, then the state, [notes] first.
+    Future<ConnectorToolResult> changed([List<String> notes = const []]) async {
+      notifyListeners();
+      final saveNote = await _connectorAfterChange();
+      final lines = [...notes, if (saveNote != null) saveNote];
+      return ConnectorToolResult(
+        lines.isEmpty ? state() : '${lines.join('\n')}\n\n${state()}',
+      );
+    }
+
     switch (tool) {
       case 'get_current_photo':
         final path = currentPath;
@@ -2716,6 +3549,25 @@ class CaptionV2Controller extends ChangeNotifier {
             'No photo is open in FloFile.',
             isError: true,
           );
+        }
+        final crop = args['crop'];
+        if (crop is Map) {
+          try {
+            final jpeg = await ClaudeConnectorServer.jpegCrop(
+              path,
+              x: (crop['x'] as num?)?.toDouble() ?? 0,
+              y: (crop['y'] as num?)?.toDouble() ?? 0,
+              w: (crop['w'] as num?)?.toDouble() ?? 1,
+              h: (crop['h'] as num?)?.toDouble() ?? 1,
+            );
+            return ConnectorToolResult(
+              'Crop of ${path.split('/').last} at '
+              '(${crop['x']}, ${crop['y']}, ${crop['w']}, ${crop['h']}).',
+              jpeg: jpeg,
+            );
+          } catch (e) {
+            return ConnectorToolResult('Could not crop: $e', isError: true);
+          }
         }
         final jpeg = await ClaudeConnectorServer.jpegFor(path);
         return ConnectorToolResult(state(), jpeg: jpeg);
@@ -2729,8 +3581,8 @@ class CaptionV2Controller extends ChangeNotifier {
         }
         if (out.isEmpty) {
           out['All'] = [
-            for (final v in verbDefinitionsByCategory['All'] ??
-                const <EffectiveVerb>[])
+            for (final v
+                in verbDefinitionsByCategory['All'] ?? const <EffectiveVerb>[])
               v.label,
           ];
         }
@@ -2745,8 +3597,13 @@ class CaptionV2Controller extends ChangeNotifier {
           'away': _connectorPlayers(awayRoster),
         }));
       case 'set_players':
+        _connectorCustomBody.remove(currentPath);
         final specs = (args['players'] as List?) ?? const [];
         final notes = <String>[];
+        if (args['timing'] != null) {
+          final timingNote = _connectorSetTiming(args['timing']);
+          if (timingNote != null) notes.add(timingNote);
+        }
         for (final raw in specs.whereType<Map>()) {
           final spec = raw.cast<String, dynamic>();
           final isHome = _connectorIsHome(spec['team']?.toString());
@@ -2787,15 +3644,102 @@ class CaptionV2Controller extends ChangeNotifier {
           }
           notes.add('${player.fullName}: selected.');
         }
-        notifyListeners();
-        return ConnectorToolResult('${notes.join('\n')}\n\n${state()}');
+        return changed(notes);
       case 'clear_players':
         for (final row in List.of(selectedPlayers)) {
           selectPlayer(row.player, isHome: row.isHome, advanceTab: false);
         }
-        notifyListeners();
-        return ConnectorToolResult(state());
+        return changed();
+      case 'set_timing':
+        final timingNote = _connectorSetTiming(args['timing']);
+        if (timingNote != null && _connectorTimingTag(args['timing']) == null) {
+          return ConnectorToolResult(timingNote, isError: true);
+        }
+        return changed([if (timingNote != null) timingNote]);
+      case 'set_timing_range':
+        final tag = _connectorTimingTag(args['timing']);
+        if (tag == null) {
+          return ConnectorToolResult(
+            'No timing "${args['timing']}" for $sport. Use one of: '
+            '$_connectorTimingChoices.',
+            isError: true,
+          );
+        }
+        final first = (args['from'] as num?)?.toInt();
+        final last = (args['to'] as num?)?.toInt();
+        if (first == null ||
+            last == null ||
+            first < 1 ||
+            last < first ||
+            last > imagePaths.length) {
+          return ConnectorToolResult(
+            'Give from and to as photo numbers, 1–${imagePaths.length}, '
+            'from first.',
+            isError: true,
+          );
+        }
+        final origin = currentIndex;
+        final originPath = currentPath;
+        final rewritten = <int>[];
+        final unsaved = <int>[];
+        final fileCaptions = <int>[];
+        final rangeNotes = <String>[];
+        final value = _connectorTimingValueForTag(tag);
+        for (var i = first - 1; i < last; i++) {
+          final path = imagePaths[i];
+          // Photos with nothing picked only need the timing waiting for
+          // them; photos with a caption are opened so it is rebuilt.
+          final hasWork = path == currentPath ||
+              _connectorHasCaption(path) ||
+              (_clicksByPath[path]?.hasButtons ?? false);
+          if (value == null) {
+            _connectorPlannedTiming.remove(path);
+          } else {
+            _connectorPlannedTiming[path] = value;
+          }
+          if (!hasWork) continue;
+          if (path != currentPath) {
+            goToIndex(i);
+            await _refreshFrameIptc();
+          }
+          final wasSaved = _connectorSaved(path);
+          _connectorPressTiming(tag);
+          notifyListeners();
+          final saveNote = await _connectorAfterChange();
+          if (saveNote != null) rangeNotes.add('Photo ${i + 1}: $saveNote');
+          if (showsFileCaption && displayedCaption.trim().isNotEmpty) {
+            fileCaptions.add(i + 1);
+          } else if (_connectorCaptionComplete) {
+            if (!_connectorSaved(path)) {
+              unsaved.add(i + 1);
+            } else if (!wasSaved) {
+              rewritten.add(i + 1);
+            }
+          }
+        }
+        if (originPath != null && currentPath != originPath) {
+          goToIndex(origin);
+          await _refreshFrameIptc();
+        }
+        final summary = <String>[
+          'Timing ${value ?? 'cleared'} on photos $first–$last.',
+          if (rewritten.isNotEmpty)
+            'Caption rewritten in the file: ${rewritten.join(', ')}.',
+          if (unsaved.isNotEmpty)
+            'Caption changed but not saved: ${unsaved.join(', ')}.',
+          if (fileCaptions.isNotEmpty)
+            'Kept the caption already in the file (not built from picks '
+                'this session): ${fileCaptions.join(', ')}. Re-pick those '
+                'to change their timing.',
+          ...rangeNotes,
+        ];
+        return ConnectorToolResult('${summary.join('\n')}\n\n${state()}');
       case 'set_verb':
+        final verbNotes = <String>[];
+        if (args['timing'] != null) {
+          final timingNote = _connectorSetTiming(args['timing']);
+          if (timingNote != null) verbNotes.add(timingNote);
+        }
         final verb = _verbIndexResolve(args['verb']?.toString());
         if (verb == null) {
           return ConnectorToolResult(
@@ -2803,17 +3747,19 @@ class CaptionV2Controller extends ChangeNotifier {
             isError: true,
           );
         }
-        if (selectedVerb != verb.key) selectVerb(verb.key);
-        notifyListeners();
-        return ConnectorToolResult(state());
+        _connectorCustomBody.remove(currentPath);
+        final verbPick =
+            _connectorPickVerb(verb, timingGiven: args['timing'] != null);
+        if (verbPick.note != null) verbNotes.add(verbPick.note!);
+        return changed(verbNotes);
       case 'list_photos':
         final unsavedOnly = args['only_unsaved'] == true;
         final from = ((args['from'] as num?)?.toInt() ?? 1).clamp(1, 1 << 30);
-        final limit = ((args['limit'] as num?)?.toInt() ?? 100).clamp(1, 500);
+        final limit = ((args['limit'] as num?)?.toInt() ?? 500).clamp(1, 2000);
         final rows = <Map<String, Object?>>[];
         for (var i = from - 1; i < imagePaths.length; i++) {
           final p = imagePaths[i];
-          final saved = savedImages.contains(p);
+          final saved = _connectorSaved(p);
           if (unsavedOnly && saved) continue;
           rows.add({
             'number': i + 1,
@@ -2821,6 +3767,11 @@ class CaptionV2Controller extends ChangeNotifier {
             if (_connectorTime(p) != null) 'captured': _connectorTime(p),
             'saved': saved,
             'has_caption': _connectorHasCaption(p),
+            if (i == currentIndex && connectorTimingValue != null)
+              'timing': connectorTimingValue
+            else if (i != currentIndex &&
+                (_connectorPlannedTiming[p] ?? photoTimingTag(p)) != null)
+              'timing': _connectorPlannedTiming[p] ?? photoTimingTag(p),
             if (i == currentIndex) 'open': true,
           });
           if (rows.length >= limit) break;
@@ -2847,12 +3798,100 @@ class CaptionV2Controller extends ChangeNotifier {
           );
         }
         final ok = await saveCurrent();
+        if (ok) _connectorDirty.remove(currentPath);
         return ConnectorToolResult(
           ok
               ? 'Saved.\n\n${state()}'
               : 'Not saved: ${statusMessage ?? 'FloFile could not save'}.',
           isError: !ok,
         );
+      case 'caption_photo':
+        return _connectorCaptionPhoto(args);
+      case 'skip_photo':
+        final path = currentPath;
+        if (path == null) {
+          return const ConnectorToolResult('No photo is open.', isError: true);
+        }
+        final reason = (args['reason'] ?? '').toString().trim();
+        _connectorSkipped[path] = reason;
+        return _connectorThenNext({
+          'skipped': {
+            'photo': path.split('/').last,
+            'index': currentIndex + 1,
+            if (reason.isNotEmpty) 'reason': reason,
+          },
+        }, from: currentIndex + 1);
+      case 'next_uncaptioned':
+        if (imagePaths.isEmpty) {
+          return const ConnectorToolResult('No photos open.', isError: true);
+        }
+        return _connectorThenNext(const {}, from: currentIndex);
+      case 'add_roster_player':
+        final isHome = _connectorIsHome(args['team']?.toString());
+        final number =
+            (args['number'] ?? '').toString().trim().replaceAll('#', '');
+        final name = (args['name'] ?? '').toString().trim();
+        if (isHome == null || name.isEmpty) {
+          return const ConnectorToolResult(
+            'Give team ("home", "away" or the team name) and name.',
+            isError: true,
+          );
+        }
+        final roster = isHome ? homeRoster : awayRoster;
+        final clash = number.isEmpty
+            ? null
+            : roster.where((p) => (p.jerseyNumber ?? '').trim() == number);
+        if (clash != null && clash.isNotEmpty) {
+          return ConnectorToolResult(
+            '#$number is already ${clash.first.fullName} on the '
+            '${isHome ? homeTeam : awayTeam} roster.',
+            isError: true,
+          );
+        }
+        final position = (args['position'] ?? '').toString().trim();
+        final added = Player(
+          fullName: name,
+          firstName: name.split(' ').first,
+          displayName: name,
+          jerseyNumber: number.isEmpty ? null : number,
+          position: position.isEmpty ? null : position,
+        );
+        if (isHome) {
+          homeRoster = _sortPlayers([...homeRoster, added]);
+        } else {
+          awayRoster = _sortPlayers([...awayRoster, added]);
+        }
+        _reconcileSelectedPlayersAfterRosterChange();
+        notifyListeners();
+        return ConnectorToolResult(
+          'Added $name${number.isEmpty ? '' : ' #$number'} to the '
+          '${isHome ? homeTeam : awayTeam} roster for this session.',
+        );
+      case 'set_custom_caption':
+        final path = currentPath;
+        var text = (args['text'] ?? '').toString().trim();
+        text = text.replaceFirst(RegExp(r'[\s.]+$'), '');
+        if (path == null || text.isEmpty) {
+          return const ConnectorToolResult(
+            'Give the caption text (the part between the dateline and the '
+            'venue).',
+            isError: true,
+          );
+        }
+        final customNotes = <String>[];
+        if (args['timing'] != null) {
+          final n = _connectorSetTiming(args['timing']);
+          if (n != null) customNotes.add(n);
+        }
+        _connectorClearPlayers();
+        clearSelectedVerbOnly();
+        customVerbPhrase = '';
+        manualCaptionOverride = null;
+        _connectorLeadWith.remove(path);
+        _connectorSkipped.remove(path);
+        _connectorCustomBody[path] = text[0].toUpperCase() + text.substring(1);
+        captionSelectionStarted = true;
+        return changed(customNotes);
       case 'go_to_photo':
         if (imagePaths.isEmpty) {
           return const ConnectorToolResult('No photos open.', isError: true);
@@ -2870,7 +3909,7 @@ class CaptionV2Controller extends ChangeNotifier {
             isError: true,
           );
         }
-        goToIndex(target);
+        await _connectorOpen(target);
         return ConnectorToolResult(state());
       default:
         return ConnectorToolResult('Unknown tool: $tool', isError: true);
@@ -3413,6 +4452,9 @@ class CaptionV2Controller extends ChangeNotifier {
   String _ftpSessionDuplicateFolder = '';
 
   String? statusMessage;
+
+  /// Shows [message] in the status snackbar (for the screen's own actions).
+  void showStatus(String message) => _warnStatus(message);
 
   /// Set a status the screen shows as a snackbar, even if it was already showing.
   void _warnStatus(String message) {
@@ -3974,6 +5016,7 @@ class CaptionV2Controller extends ChangeNotifier {
   /// compose over a file caption once the user clicks something beyond pins.
   bool get showsFileCaption {
     if (freeformMode) return false;
+    if (_connectorCustomActive != null) return false;
     if (manualCaptionOverride != null) return false;
     // Real frame picks (not just restored pins) compose over the file caption.
     if (_frameHasUserClicks || hasTeamPlayersSubject) {
@@ -4194,6 +5237,15 @@ class CaptionV2Controller extends ChangeNotifier {
     }
   }
 
+  /// Hockey only: the shootout is the segment after overtime. It has no
+  /// button of its own on the period bar (the OT chip stays lit), so
+  /// [timingMaxInning] does not count it.
+  bool get supportsShootout => sport.toLowerCase() == 'hockey';
+
+  int get shootoutInning => timingRegulationCount + 2;
+
+  bool isShootoutInning(int? n) => supportsShootout && n == shootoutInning;
+
   /// Noun used in captions: period / quarter / half / inning.
   String get timingUnitNoun {
     switch (sport.toLowerCase()) {
@@ -4259,6 +5311,7 @@ class CaptionV2Controller extends ChangeNotifier {
     if (timingHalf == '1H' || timingHalf == '2H') return timingHalf!;
     final max = timingRegulationCount;
     final s = sport.toLowerCase();
+    if (isShootoutInning(inning)) return 'SO';
     if (inning > max) {
       switch (s) {
         case 'soccer':
@@ -4297,7 +5350,9 @@ class CaptionV2Controller extends ChangeNotifier {
     } else {
       final max = timingRegulationCount;
       final s = sport.toLowerCase();
-      if (inning > max && s != 'baseball') {
+      if (isShootoutInning(inning)) {
+        phrase = 'during the shootout';
+      } else if (inning > max && s != 'baseball') {
         switch (s) {
           case 'soccer':
             phrase = 'during extra time';
@@ -4465,6 +5520,8 @@ class CaptionV2Controller extends ChangeNotifier {
   ///
   /// Freeform (pill on): lead + matchup clause. Never auto-opens Freeform.
   String buildCaptionBody() {
+    final connectorCustom = _connectorCustomActive;
+    if (connectorCustom != null) return connectorCustom;
     if (freeformMode && !hasCaptionSubject) {
       if (freeformFrozen && manualCaptionOverride != null) {
         return manualCaptionOverride!.trim();
@@ -4556,6 +5613,7 @@ class CaptionV2Controller extends ChangeNotifier {
     if (timingHalf == '2H') return '2H';
     final max = timingRegulationCount;
     final s = sport.toLowerCase();
+    if (isShootoutInning(inning)) return 'so';
     if (inning > max && s != 'baseball') {
       if (s == 'soccer') return 'et';
       return 'ot';
@@ -4585,7 +5643,9 @@ class CaptionV2Controller extends ChangeNotifier {
     if (t == 'ot' || t == 'et' || t == 'so') {
       setPre(false);
       setPost(false);
-      inning = timingRegulationCount + 1;
+      inning = t == 'so' && supportsShootout
+          ? shootoutInning
+          : timingRegulationCount + 1;
       timingHalf = null;
       timingPicked = true;
       notifyListeners();
@@ -4752,6 +5812,8 @@ class CaptionV2Controller extends ChangeNotifier {
       'IPTC:Description': caption,
       'Description': caption,
       'XMP:Description': caption,
+      // Photo Mechanic's caption field also lives in EXIF ImageDescription.
+      'EXIF:ImageDescription': caption,
       'IPTC:Headline': headline,
       'Headline': headline,
       'XMP:Headline': headline,
@@ -4867,6 +5929,7 @@ class CaptionV2Controller extends ChangeNotifier {
   /// same-team picks are named in a trailing "with …" clause.
   bool _verbUsesLeadWithTeammates(String? verb) {
     if (verb == null || verb.trim().isEmpty) return false;
+    if (_connectorLeadWith.contains(currentPath)) return true;
     return verbDefinition(verb)?.withTeammates ?? verb == 'Celebrates a Goal';
   }
 
@@ -4993,7 +6056,7 @@ class CaptionV2Controller extends ChangeNotifier {
             : (definition?.omitAgainst ?? joiner.isEmpty);
         // Post Game Win/Loss already carry outcome timing in the verb phrase;
         // keep the authored joiner (usually "against") instead of folding in
-        // the Pre/Post "before/after the game against" connector.
+        // the Pre/Post "before/after playing against" connector.
         action = CaptionV2CaptionDomain.withOpponent(
           verb: verb,
           action: action,
@@ -5023,15 +6086,18 @@ class CaptionV2Controller extends ChangeNotifier {
       return action;
     }
     if (preGame) {
-      // Team-only Pre already folded timing into "before the game against …".
-      if (action.toLowerCase().contains('before the game')) {
+      // Team-only Pre already folded timing into "before playing against …".
+      final lower = action.toLowerCase();
+      if (lower.contains('before the game') ||
+          lower.contains('before playing')) {
         return action;
       }
       return '$action before the game';
     }
     if (postGame) {
-      // Team-only Post already folded timing into "after the game against …".
-      if (action.toLowerCase().contains('after the game')) {
+      // Team-only Post already folded timing into "after playing against …".
+      final lower = action.toLowerCase();
+      if (lower.contains('after the game') || lower.contains('after playing')) {
         return action;
       }
       return '$action after the game';
@@ -5099,15 +6165,18 @@ class CaptionV2Controller extends ChangeNotifier {
       return action;
     }
     if (preGame) {
-      // Team-only Pre already folded timing into "before the game against …".
-      if (action.toLowerCase().contains('before the game')) {
+      // Team-only Pre already folded timing into "before playing against …".
+      final lower = action.toLowerCase();
+      if (lower.contains('before the game') ||
+          lower.contains('before playing')) {
         return action;
       }
       return '$action before the game';
     }
     if (postGame) {
-      // Team-only Post already folded timing into "after the game against …".
-      if (action.toLowerCase().contains('after the game')) {
+      // Team-only Post already folded timing into "after playing against …".
+      final lower = action.toLowerCase();
+      if (lower.contains('after the game') || lower.contains('after playing')) {
         return action;
       }
       return '$action after the game';
@@ -5495,6 +6564,7 @@ class CaptionV2Controller extends ChangeNotifier {
     _listenForClaudeConnector();
     ClaudeConnectorServer.enabled.value = await prefs.getClaudeConnector();
     await _applyClaudeConnector(ClaudeConnectorServer.enabled.value);
+    await _loadAiMode();
     resolutionWarningThreshold = await prefs.getResolutionWarningThreshold();
     await _refreshJerseyOcrEnabled();
     if (currentPath != null) unawaited(_refreshFrameIptc());
@@ -6968,6 +8038,8 @@ class CaptionV2Controller extends ChangeNotifier {
     floCaptionMetaByPath
       ..clear()
       ..addAll(floMeta);
+    aiCaptionNeedsReview.clear();
+    _adoptAiReviewMarks(floMeta);
     final marked = {
       for (final e in floMeta.entries)
         if (e.value.saved) e.key,
@@ -6991,8 +8063,34 @@ class CaptionV2Controller extends ChangeNotifier {
     await _refreshFrameIptc();
     bumpMeta();
     _applyOpenFrameCaptionPolicy();
+    // Offer to AI-caption the folder's uncaptioned photos (the screen shows
+    // it to admins).
+    if (aiMode == AiMode.api && !aiCaptioner.running) {
+      final n = uncaptionedCount();
+      if (n > 0) {
+        aiFolderOfferCount = n;
+        aiFolderAutoStart = aiCaptionFolderOnOpen;
+        aiFolderOfferId++;
+      }
+    }
+    aiCaptionFolderOnOpen = false;
     notifyListeners();
   }
+
+  /// Bumped when a folder opens with photos to AI-caption; the screen
+  /// offers a whole-folder run once per bump.
+  int aiFolderOfferId = 0;
+  int aiFolderOfferCount = 0;
+
+  /// The latest offer is to run straight away: the photographer ticked
+  /// "AI-caption whole folder" before Go time.
+  bool aiFolderAutoStart = false;
+
+  /// Set by the setup page's "AI-caption whole folder" switch; the next
+  /// folder to finish loading starts the run, then it clears.
+  static bool aiCaptionFolderOnOpen = false;
+
+  static const keyAiCaptionFolderOnOpen = 'ai_caption_folder_on_open';
 
   Future<void> _hydrateSessionTemplateCaption() async {
     final preset = await _loadSelectedIptcPreset();
@@ -7052,7 +8150,9 @@ class CaptionV2Controller extends ChangeNotifier {
         if (!floCaptionMetaByPath.containsKey(path)) path,
     ];
     if (missingMeta.isNotEmpty) {
-      floCaptionMetaByPath.addAll(await FloCaptionMark.readMeta(missingMeta));
+      final readMeta = await FloCaptionMark.readMeta(missingMeta);
+      floCaptionMetaByPath.addAll(readMeta);
+      _adoptAiReviewMarks(readMeta);
     }
 
     // Shared-boilerplate step needs the full never-opened pool.
@@ -7671,7 +8771,9 @@ class CaptionV2Controller extends ChangeNotifier {
       unawaited(_ocrScanOnArrival(path));
     }
     unawaited(() async {
-      floCaptionMetaByPath.addAll(await FloCaptionMark.readMeta([path]));
+      final readMeta = await FloCaptionMark.readMeta([path]);
+      floCaptionMetaByPath.addAll(readMeta);
+      _adoptAiReviewMarks(readMeta);
       await _applyIptcTemplateOnImportToPath(path);
       // Reclassify never-opened frames so shared-boilerplate can update.
       await _classifyFolderCaptions(
@@ -8021,6 +9123,10 @@ class CaptionV2Controller extends ChangeNotifier {
 
   /// Mark [paths] as saved (and optionally captioned) in session + on disk.
   /// Used after multi-photo caption apply / paste so thumbs and filters update.
+  /// The latest FloFile-mark write; rename on save waits for it so the mark
+  /// lands in the file before it moves.
+  Future<void> _lastMarkWrite = Future<void>.value();
+
   Future<void> markPathsSaved(
     Iterable<String> paths, {
     bool captioned = true,
@@ -8036,16 +9142,18 @@ class CaptionV2Controller extends ChangeNotifier {
     ];
     if (targets.isEmpty) return;
     savedImages.addAll(targets);
+    _connectorDirty.removeAll(targets);
     if (captioned) {
       captionedImages.addAll(targets);
-      unawaited(FloCaptionMark.markSaved(
+      _lastMarkWrite = FloCaptionMark.markSaved(
         targets,
         captionHash: captionHash,
         captionMode: captionMode,
         captionLead: captionLead,
         captionPeriod: captionPeriod,
         clearFreeformFields: clearFreeformFields,
-      ));
+      );
+      unawaited(_lastMarkWrite.catchError((_) {}));
       for (final path in targets) {
         captionClassByPath[path] = CaptionFileClass.floSaved;
         floCaptionMetaByPath[path] = FloCaptionFileMeta(
@@ -8510,6 +9618,14 @@ class CaptionV2Controller extends ChangeNotifier {
     // doesn't fit, and the spoken verb should win.
     final timingLabel =
         timing == null ? null : _applyVoiceTiming(timing, notes);
+    // With the Firebar open (its layout has the mic built in), spoken picks
+    // are the bar's picks too: same chips, same ⌘Z.
+    final intoFirebar =
+        searchOpen && (result.players.isNotEmpty || result.verbKey != null);
+    if (intoFirebar) {
+      _pushFirebarUndoSnapshot();
+      _adoptFirebarCaptionPlayers();
+    }
     for (final pick in result.players) {
       if (isPlayerSelected(pick.player, isHome: pick.isHome)) continue;
       selectPlayer(
@@ -8521,14 +9637,36 @@ class CaptionV2Controller extends ChangeNotifier {
       );
     }
     final verb = result.verbKey;
+    // "National anthem" with no timing said, while the photo is set to the
+    // game: a pre- or post-game-only verb sets that timing first, as the
+    // Claude connector does, instead of being turned away.
+    var timingSet = timingLabel;
+    if (verb != null && timing == null && !verbFitsTiming(verb)) {
+      final def = verbDefinition(verb) ?? _verbIndexResolve(verb);
+      if (def != null && def.fitsPhase(GamePhase.pre)) {
+        setPre(true);
+        timingSet = 'Pre-game';
+      } else if (def != null && def.fitsPhase(GamePhase.post)) {
+        setPost(true);
+        timingSet = 'Post-game';
+      }
+    }
     if (verb != null && selectedVerb != verb) {
       selectVerb(verb);
     }
+    // Still not picked (it can't be used at the timing that was said): say
+    // why on the bar rather than ticking the words as if it worked.
+    final verbTaken = verb == null || selectedVerb == verb;
+    if (!verbTaken) notes.add(verbTimingBlockedMessage(verb));
+    if (intoFirebar) {
+      _clearFirebarOptions();
+      _syncFirebarToSelection();
+    }
     final bits = <String>[
-      if (timingLabel != null) timingLabel,
+      if (timingSet != null) timingSet,
       for (final p in result.players)
         '${p.player.jerseyNumber ?? ''} ${p.player.fullName}'.trim(),
-      if (verb != null) verbDefinition(verb)?.label ?? verb,
+      if (verb != null && verbTaken) verbDefinition(verb)?.label ?? verb,
     ];
     final heard = transcript.trim();
     if (heard.isEmpty) {
@@ -8544,8 +9682,8 @@ class CaptionV2Controller extends ChangeNotifier {
     return VoicePickResult(
       transcript: result.transcript,
       players: result.players,
-      verbKey: result.verbKey,
-      verbHeard: result.verbHeard,
+      verbKey: verbTaken ? result.verbKey : null,
+      verbHeard: verbTaken ? result.verbHeard : null,
       timing: timingLabel == null ? null : timing,
       notes: notes,
       unusedWords: result.unusedWords,
@@ -9337,6 +10475,9 @@ class CaptionV2Controller extends ChangeNotifier {
       case 'POST':
         setPost(true);
         return;
+      case 'SO':
+        if (supportsShootout) setInning(shootoutInning);
+        return;
       case 'OT':
       case 'ET':
         if (supportsTimingHalves && !timingByQuarter) {
@@ -9371,6 +10512,7 @@ class CaptionV2Controller extends ChangeNotifier {
     final n = inning;
     if (n == null || n <= 0) return null;
     final s = sport.toLowerCase();
+    if (isShootoutInning(n)) return 'SO';
     if (n > timingRegulationCount) {
       switch (s) {
         case 'soccer':
@@ -9413,8 +10555,13 @@ class CaptionV2Controller extends ChangeNotifier {
   String? timingTagFromCaptionText(String text) {
     final t = text.toLowerCase();
     if (t.isEmpty) return null;
-    if (t.contains('before the game')) return 'PRE';
-    if (t.contains('after the game')) return 'POST';
+    if (t.contains('before the game') || t.contains('before playing')) {
+      return 'PRE';
+    }
+    if (t.contains('after the game') || t.contains('after playing')) {
+      return 'POST';
+    }
+    if (t.contains('during the shootout')) return 'SO';
     if (t.contains('during overtime') || t.contains('in overtime')) {
       return 'OT';
     }
@@ -9459,6 +10606,8 @@ class CaptionV2Controller extends ChangeNotifier {
       case 'OT':
       case 'ET':
         return 10000;
+      case 'SO':
+        return 10001;
       case '1H':
         return 1;
       case '2H':
@@ -9532,6 +10681,36 @@ class CaptionV2Controller extends ChangeNotifier {
     };
   }
 
+  /// The timing [path] was most likely shot in, from the captions of the
+  /// photos shot before and after it (in game order, so a stray caption is
+  /// outvoted): the same on both sides, before the first pre-game photo or
+  /// after the last post-game one. Null when its neighbours disagree (it
+  /// may be an intermission) or none have a timing.
+  String? inferredTimingTag(String path) {
+    if (captureByPath[path] == null) return null;
+    final timed = [
+      for (final p in imagePaths)
+        if (captureByPath[p] != null) p,
+    ]..sort((a, b) => captureByPath[a]!.compareTo(captureByPath[b]!));
+    final i = timed.indexOf(path);
+    if (i < 0) return null;
+    final fixed = monotoneTimingTags([
+      for (final p in timed) p == path ? null : photoTimingTag(p),
+    ]);
+    String? before;
+    String? after;
+    for (var j = i - 1; j >= 0 && before == null; j--) {
+      before = fixed[j];
+    }
+    for (var j = i + 1; j < timed.length && after == null; j++) {
+      after = fixed[j];
+    }
+    if (before != null && before == after) return before;
+    if (before == null && after == 'PRE') return 'PRE';
+    if (after == null && before == 'POST') return 'POST';
+    return null;
+  }
+
   /// "3rd period" style words for a timing tag, for messages.
   String timingTagWords(String tag) {
     switch (tag) {
@@ -9541,6 +10720,8 @@ class CaptionV2Controller extends ChangeNotifier {
         return 'post-game';
       case 'OT':
         return 'overtime';
+      case 'SO':
+        return 'shootout';
       case 'ET':
         return 'extra time';
       case '1H':
@@ -9559,6 +10740,8 @@ class CaptionV2Controller extends ChangeNotifier {
   void rememberClicks(Iterable<String> paths, CaptionClickSnapshot? clicks) {
     final targets = paths.toList();
     for (final path in targets) {
+      // A pasted caption brings its own timing.
+      _connectorPlannedTiming.remove(path);
       if (clicks == null) {
         _clicksByPath.remove(path);
         _restoreClicksOnOpen.remove(path);
@@ -9964,6 +11147,7 @@ class CaptionV2Controller extends ChangeNotifier {
     if (timingHalf == '2H') return '2nd half';
     final max = timingRegulationCount;
     final s = sport.toLowerCase();
+    if (isShootoutInning(inning)) return 'Shootout';
     if (inning > max && s != 'baseball') {
       switch (s) {
         case 'soccer':
@@ -10742,7 +11926,9 @@ class CaptionV2Controller extends ChangeNotifier {
       if (cached != null && cached.trim().isNotEmpty) return cached;
       return originalCaption;
     }
-    if (hasCaptionSubject) return buildCaptionSentence();
+    if (hasCaptionSubject || _connectorCustomActive != null) {
+      return buildCaptionSentence();
+    }
     // BLANK / BOILERPLATE → empty; UI shows the Player-chip template.
     // Unclassified with no file text → empty.
     return '';
@@ -11381,7 +12567,7 @@ class CaptionV2Controller extends ChangeNotifier {
 
   void setInning(int value) {
     _cancelPendingMlbTimestamp();
-    final max = timingMaxInning;
+    final max = supportsShootout ? shootoutInning : timingMaxInning;
     final next = value.clamp(1, max);
     final wasPicked = timingPicked;
     timingPicked = true;
@@ -13477,6 +14663,32 @@ class CaptionV2Controller extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// A verb clicked on the Superbar's verb rail: picked like a Firebar
+  /// verb, so it shows as the bar's chip and ⌘Z takes it back.
+  void pickVerbIntoFirebar(String verb) {
+    if (!searchOpen) {
+      selectVerb(verb);
+      return;
+    }
+    _pushFirebarUndoSnapshot();
+    _adoptFirebarCaptionPlayers();
+    selectVerb(verb);
+    if (selectedVerb != verb) return;
+    _clearFirebarOptions();
+    _syncFirebarToSelection();
+    notifyListeners();
+  }
+
+  /// The mic heard a number worn on both teams: ask "Which #22?" in the
+  /// Firebar, as if it had been typed. False when the bar isn't open.
+  bool askFirebarJerseySide(int number) {
+    if (!searchOpen) return false;
+    _showJerseySidePrompt(
+      _PendingJerseySideQuery(prefix: '', jersey: '$number', suffix: ''),
+    );
+    return true;
+  }
+
   /// Esc while H/V is open: dismiss the prompt, keep the typed #, stay in Firebar.
   void cancelFirebarJerseySidePrompt() {
     if (!firebarJerseySideChoiceOpen && _pendingJerseySide == null) return;
@@ -13710,9 +14922,11 @@ class CaptionV2Controller extends ChangeNotifier {
     if (imagePaths.isEmpty) return;
     final previousBurstId = _burstSoundIdFor(currentPath);
     _rememberLeavingFrame(currentPath);
+    _connectorTimingOnLeave(currentPath);
     currentIndex = index.clamp(0, imagePaths.length - 1);
     _clearCaptionSelection();
     _restoreRememberedClicks();
+    _connectorTimingOnOpen();
     // Drop previous-frame IPTC before open-frame policy so we never treat
     // another photo's Caption-Abstract as this frame's original caption.
     _clearFrameBylineState();
@@ -15160,6 +16374,49 @@ class CaptionV2Controller extends ChangeNotifier {
     if (changed) notifyListeners();
   }
 
+  /// Renames freshly captioned [paths] in the folder with the rename
+  /// pattern when "Rename photos" is on and set to rename on save.
+  /// Returns old path → new path for the files that moved.
+  Future<Map<String, String>> _renameOnSave(List<String> paths) async {
+    if (paths.isEmpty) return const {};
+    final prefs = await PreferencesService.getInstance();
+    if (!await prefs.getFileRenamingEnabled()) return const {};
+    if (!await prefs.getRenameOnSave()) return const {};
+    final renameAs = await _currentRenamePattern();
+    if (renameAs.trim().isEmpty) return const {};
+    try {
+      await _lastMarkWrite;
+    } catch (_) {}
+    final out = <String, String>{};
+    var failed = 0;
+    for (final path in paths) {
+      final name = await _renamedFileName(path, renameAs);
+      if (name == p.basename(path)) continue;
+      if (await renameImage(path, name)) {
+        out[path] = p.join(p.dirname(path), name);
+      } else {
+        failed++;
+      }
+    }
+    if (failed > 0) {
+      statusMessage = failed == 1
+          ? 'Saved, but could not rename the file (that name is taken)'
+          : 'Saved, but could not rename $failed files (names taken)';
+      notifyListeners();
+    }
+    return out;
+  }
+
+  Future<String> _currentRenamePattern() async {
+    final prefs = await PreferencesService.getInstance();
+    final profiles = await prefs.getFtpProfiles();
+    final current = await prefs.getCurrentFtpProfile();
+    final name = current != null && profiles.containsKey(current)
+        ? current
+        : (profiles.isNotEmpty ? profiles.keys.first : null);
+    return name == null ? '' : (profiles[name]?['renameAs']?.toString() ?? '');
+  }
+
   Future<bool> renameImage(String oldPath, String newFileName) async {
     final nextPath = p.join(p.dirname(oldPath), newFileName);
     if (await File(nextPath).exists()) return false;
@@ -15181,6 +16438,20 @@ class CaptionV2Controller extends ChangeNotifier {
     if (captionedImages.remove(oldPath)) captionedImages.add(nextPath);
     if (sentImages.remove(oldPath)) sentImages.add(nextPath);
     if (selectedImagePaths.remove(oldPath)) selectedImagePaths.add(nextPath);
+    void moveKey<V>(Map<String, V> map) {
+      if (!map.containsKey(oldPath)) return;
+      map[nextPath] = map.remove(oldPath) as V;
+    }
+
+    moveKey(floCaptionMetaByPath);
+    moveKey(captionClassByPath);
+    moveKey(fileCaptionByPath);
+    moveKey(_imageContentStamp);
+    moveKey(_fileLength);
+    moveKey(_fileModifiedMs);
+    if (aiCaptionNeedsReview.remove(oldPath)) {
+      aiCaptionNeedsReview.add(nextPath);
+    }
     await _persistSaved();
     notifyListeners();
     if (currentPath == nextPath) await _refreshFrameIptc();
@@ -16067,7 +17338,7 @@ class CaptionV2Controller extends ChangeNotifier {
         notifyListeners();
       }
       if (advance && path != null) {
-        goToFrameAfter(path, keepSearchOpen: keepFirebar);
+        goToFrameAfter(result.pathAfterSave(path), keepSearchOpen: keepFirebar);
       }
     }
     return result.anySucceeded;
@@ -16129,6 +17400,7 @@ class CaptionV2Controller extends ChangeNotifier {
     }
 
     final captionUnchanged = !hasCaptionSubject &&
+        _connectorCustomActive == null &&
         !freeformMode &&
         (!hasVerbSelection || pinDefersCaptionUntilPlayer) &&
         manualCaptionOverride == null &&
@@ -16210,6 +17482,7 @@ class CaptionV2Controller extends ChangeNotifier {
                 'IPTC:Description': '',
                 'Description': '',
                 'XMP:Description': '',
+                'EXIF:ImageDescription': '',
               }
             : captionValues())
         : const <String, String>{};
@@ -16221,6 +17494,7 @@ class CaptionV2Controller extends ChangeNotifier {
         'IPTC:Description',
         'Description',
         'XMP:Description',
+        'EXIF:ImageDescription',
       ]) {
         values[key] = originalCaption;
       }
@@ -16234,6 +17508,11 @@ class CaptionV2Controller extends ChangeNotifier {
 
     // Untouched frame (no caption/metadata write): still succeed so Save &
     // Next can advance, without pretending a template no-op was a write.
+    // Rename on save happens on a photo's first caption only.
+    final captionedBefore = {
+      for (final pth in targets)
+        if (captionedImages.contains(pth)) pth,
+    };
     final succeeded = shouldWriteValues
         ? await _writer.writeCaptionToPaths(paths: targets, values: values)
         : List<String>.from(targets);
@@ -16337,9 +17616,19 @@ class CaptionV2Controller extends ChangeNotifier {
       }
     }
 
+    final renamed = shouldWriteValues && !clearingSavedEmpty
+        ? await _renameOnSave([
+            for (final pth in succeeded)
+              if (!captionedBefore.contains(pth) &&
+                  captionedImages.contains(pth))
+                pth,
+          ])
+        : const <String, String>{};
+    String moved(String pth) => renamed[pth] ?? pth;
     final result = CaptionSaveResult(
-      requestedPaths: List.unmodifiable(targets),
-      succeededPaths: List.unmodifiable(succeeded),
+      requestedPaths: List.unmodifiable(targets.map(moved)),
+      succeededPaths: List.unmodifiable(succeeded.map(moved)),
+      renamedPaths: Map.unmodifiable(renamed),
     );
     if (!result.anySucceeded) {
       statusMessage = targets.length == 1
@@ -16351,6 +17640,14 @@ class CaptionV2Controller extends ChangeNotifier {
     } else {
       statusMessage =
           targets.length == 1 ? 'Saved' : 'Saved ${targets.length} frames';
+    }
+    // The photographer saving an AI-written caption is their check.
+    if (!_connectorSaving) {
+      for (final path in succeeded) {
+        if (aiCaptionNeedsReview.contains(path)) {
+          unawaited(verifyAiCaption(path));
+        }
+      }
     }
     notifyListeners();
     return result;
@@ -16473,6 +17770,14 @@ class CaptionV2Controller extends ChangeNotifier {
     } else {
       statusMessage =
           targets.length == 1 ? 'Saved' : 'Saved ${targets.length} frames';
+    }
+    // The photographer saving an AI-written caption is their check.
+    if (!_connectorSaving) {
+      for (final path in succeeded) {
+        if (aiCaptionNeedsReview.contains(path)) {
+          unawaited(verifyAiCaption(path));
+        }
+      }
     }
     notifyListeners();
     return result;
@@ -16967,6 +18272,15 @@ class CaptionV2Controller extends ChangeNotifier {
     if (!fileRenamingEnabled) {
       return ftpTransferFileName(path, '');
     }
+    // Renamed in the folder on save: send it under that name.
+    if (await (await PreferencesService.getInstance()).getRenameOnSave()) {
+      return ftpTransferFileName(path, '');
+    }
+    return _renamedFileName(path, renameAs);
+  }
+
+  /// [path]'s file name built from the rename pattern [renameAs].
+  Future<String> _renamedFileName(String path, String renameAs) async {
     final template = FtpRenameTemplate.ensureSequenceToken(renameAs);
     if (!template.contains('{')) {
       return ftpTransferFileName(path, template);
@@ -17093,6 +18407,7 @@ class CaptionV2Controller extends ChangeNotifier {
         }
         sentImages.add(path);
         savedImages.add(path);
+        _shareTrainingPrint(path);
       } else if (!cancelled) {
         error = result.details ?? result.error ?? 'Upload failed';
         _ftpSessionError = error;
@@ -17123,6 +18438,20 @@ class CaptionV2Controller extends ChangeNotifier {
       _ftpSessionDone++;
       if (_ftpSessionOpen) _publishFtpProgress(force: true);
     }
+  }
+
+  /// Contributors only: shares the sent photo's feature print and verb (no
+  /// photo) to train the verb models. Never holds up sending.
+  bool _trainingPrintsDisposed = false;
+
+  void _shareTrainingPrint(String path) {
+    unawaited(
+      TrainingPrintService.instance
+          .onSent(path: path, sport: sport)
+          .then((notice) {
+        if (notice != null && !_trainingPrintsDisposed) _warnStatus(notice);
+      }),
+    );
   }
 
   void cancelFtp() {
@@ -18208,10 +19537,12 @@ class CaptionV2Controller extends ChangeNotifier {
 
   @override
   void dispose() {
+    _trainingPrintsDisposed = true;
     ClaudeConnectorServer.enabled.removeListener(_onClaudeConnectorToggled);
     _folderWatchGeneration++;
     _stopFolderWatch();
     _sessionLoadNotifyTimer?.cancel();
+    _connectorIdleTimer?.cancel();
     _sessionLoadNotifyTimer = null;
     _jerseyOcrTimer?.cancel();
     _jerseyOcrTimer = null;

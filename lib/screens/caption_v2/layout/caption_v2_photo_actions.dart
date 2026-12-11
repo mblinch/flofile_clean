@@ -294,7 +294,8 @@ Future<void> showCaptionV2PhotoMenu({
         'Apply IPTC Template',
         PhosphorIconsRegular.fileText,
       ),
-      item(_PhotoAction.editIptc, 'Edit IPTC', PhosphorIconsRegular.pencilSimple),
+      item(_PhotoAction.editIptc, 'Edit IPTC',
+          PhosphorIconsRegular.pencilSimple),
       item(
         _PhotoAction.editPhotoshop,
         'Edit in Photoshop',
@@ -337,10 +338,12 @@ Future<void> showCaptionV2PhotoMenu({
             PhosphorIconsRegular.cloudCheck,
           )
         else
-          item(_PhotoAction.ftp, 'FTP Image', PhosphorIconsRegular.cloudArrowUp),
+          item(
+              _PhotoAction.ftp, 'FTP Image', PhosphorIconsRegular.cloudArrowUp),
       ],
       const FfMenuChoice<_PhotoAction>.divider(),
-      item(_PhotoAction.reveal, 'Open in Finder', PhosphorIconsRegular.arrowSquareOut),
+      item(_PhotoAction.reveal, 'Open in Finder',
+          PhosphorIconsRegular.arrowSquareOut),
       item(
         _PhotoAction.rename,
         'Rename Image',
@@ -349,9 +352,7 @@ Future<void> showCaptionV2PhotoMenu({
       if (shareSessionPhotosSupported)
         item(
           _PhotoAction.share,
-          targets.length > 1
-              ? 'Share ${targets.length} Photos…'
-              : 'Share…',
+          targets.length > 1 ? 'Share ${targets.length} Photos…' : 'Share…',
           PhosphorIconsRegular.shareNetwork,
         ),
       item(
@@ -371,9 +372,7 @@ Future<void> showCaptionV2PhotoMenu({
       const FfMenuChoice<_PhotoAction>.divider(),
       item(
         _PhotoAction.delete,
-        targets.length > 1
-            ? 'Delete ${targets.length} Images'
-            : 'Delete Image',
+        targets.length > 1 ? 'Delete ${targets.length} Images' : 'Delete Image',
         PhosphorIconsRegular.trash,
         destructive: true,
       ),
@@ -758,8 +757,7 @@ Future<void> _moveImagesToFolder(
   final folder = await _pickDestinationFolder(context, controller);
   if (folder == null || !context.mounted) return;
   final session = controller.sessionFolderPath;
-  if (session != null &&
-      p.equals(p.normalize(session), p.normalize(folder))) {
+  if (session != null && p.equals(p.normalize(session), p.normalize(folder))) {
     _message(context, 'Choose a different folder');
     return;
   }
@@ -1133,8 +1131,8 @@ class _EditIptcLeadingColumn extends StatelessWidget {
             width: width,
             child: LayoutBuilder(
               builder: (context, constraints) {
-                final photoHeight = (width * 2 / 3)
-                    .clamp(0.0, constraints.maxHeight * 0.55);
+                final photoHeight =
+                    (width * 2 / 3).clamp(0.0, constraints.maxHeight * 0.55);
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -1342,7 +1340,10 @@ class _EditIptcExifList extends StatelessWidget {
       (label: 'Dimensions', value: _dimensions()),
       (label: 'Settings', value: _settings()),
       (label: 'ISO', value: iso.isEmpty ? '' : 'ISO $iso'),
-      (label: 'Focal length', value: _formatFocal(_first(const ['FocalLength']))),
+      (
+        label: 'Focal length',
+        value: _formatFocal(_first(const ['FocalLength']))
+      ),
       (label: 'Camera', value: _camera()),
       (
         label: 'Lens',

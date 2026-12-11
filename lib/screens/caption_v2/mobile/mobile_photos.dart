@@ -32,9 +32,11 @@ class MobilePhotosPage extends StatefulWidget {
 
   final CaptionV2Controller controller;
   final VoidCallback? onBack;
+
   /// Opens the photo editor for the current frame (caller usually pops first).
   final VoidCallback? onEdit;
   final String? title;
+
   /// When set, scrolls the grid so this path is visible on open.
   final String? scrollToPath;
 
@@ -64,6 +66,7 @@ class _MobilePhotosPageState extends State<MobilePhotosPage> {
   _SortKey _sortKey = _SortKey.time;
   bool _sortAsc = true;
   bool _selecting = false;
+
   /// 5 → 4 → 3 → 2 columns (left of slider = small / more columns).
   int _cols = 3;
   bool _sortMenuOpen = false;
@@ -124,7 +127,8 @@ class _MobilePhotosPageState extends State<MobilePhotosPage> {
     all.sort((a, b) {
       int cmp;
       if (_sortKey == _SortKey.filename) {
-        cmp = p.basename(a).toLowerCase().compareTo(p.basename(b).toLowerCase());
+        cmp =
+            p.basename(a).toLowerCase().compareTo(p.basename(b).toLowerCase());
       } else {
         cmp = _mtime(a).compareTo(_mtime(b));
       }
@@ -173,8 +177,7 @@ class _MobilePhotosPageState extends State<MobilePhotosPage> {
 
   void _toggleAllNone(List<String> visible) {
     final selected = c.selectedImagePaths;
-    final allPicked =
-        visible.isNotEmpty && visible.every(selected.contains);
+    final allPicked = visible.isNotEmpty && visible.every(selected.contains);
     if (allPicked) {
       c.clearSelectedImagePaths();
     } else {
@@ -194,9 +197,8 @@ class _MobilePhotosPageState extends State<MobilePhotosPage> {
     try {
       final prefs = await PreferencesService.getInstance();
       final profiles = await prefs.getFtpProfiles();
-      final key = name.isNotEmpty
-          ? name
-          : (await prefs.getCurrentFtpProfile() ?? '');
+      final key =
+          name.isNotEmpty ? name : (await prefs.getCurrentFtpProfile() ?? '');
       final data = profiles[key];
       host = (data?['host']?.toString() ?? '').trim();
     } catch (_) {}
@@ -392,8 +394,8 @@ class _MobilePhotosPageState extends State<MobilePhotosPage> {
         final filtered = _sortedFiltered();
         final selected = c.selectedImagePaths;
         final selectedCount = selected.length;
-        final allVisibleSelected = filtered.isNotEmpty &&
-            filtered.every(selected.contains);
+        final allVisibleSelected =
+            filtered.isNotEmpty && filtered.every(selected.contains);
         final notSentCount =
             c.imagePaths.where((path) => !_isSent(path)).length;
         final sentCount = c.imagePaths.where(_isSent).length;
@@ -529,8 +531,8 @@ class _MobilePhotosPageState extends State<MobilePhotosPage> {
                               activeTrackColor: MobileDesign.accent,
                               inactiveTrackColor: MobileDesign.input,
                               thumbColor: MobileDesign.text,
-                              overlayColor: MobileDesign.accent
-                                  .withValues(alpha: 0.18),
+                              overlayColor:
+                                  MobileDesign.accent.withValues(alpha: 0.18),
                               thumbShape: const RoundSliderThumbShape(
                                 enabledThumbRadius: 10,
                               ),
@@ -564,8 +566,7 @@ class _MobilePhotosPageState extends State<MobilePhotosPage> {
                       onScaleUpdate: (details) {
                         if (details.pointerCount < 2) return;
                         // Pinch out → larger tiles (fewer cols).
-                        final next =
-                            (_pinchStartCols / details.scale).round();
+                        final next = (_pinchStartCols / details.scale).round();
                         _setCols(next);
                       },
                       onTap: _sortMenuOpen
@@ -582,12 +583,12 @@ class _MobilePhotosPageState extends State<MobilePhotosPage> {
                                     (cross - gap * (_cols - 1)) / _cols;
                                 final tileH = 17 + (cellW - 10) + 17;
                                 final aspect = cellW / tileH;
-                                final cacheW =
-                                    ((cellW * MediaQuery.devicePixelRatioOf(
+                                final cacheW = ((cellW *
+                                            MediaQuery.devicePixelRatioOf(
                                               context,
                                             ))
-                                            .round())
-                                        .clamp(120, 720);
+                                        .round())
+                                    .clamp(120, 720);
                                 _maybeScrollToTarget(filtered, tileH);
                                 return GridView.builder(
                                   controller: _gridScroll,
@@ -614,17 +615,15 @@ class _MobilePhotosPageState extends State<MobilePhotosPage> {
                                       version: c.imageContentStamp(path),
                                       selecting: _selecting,
                                       selected: selected.contains(path),
-                                      current: path == c.currentPath &&
-                                          !_selecting,
+                                      current:
+                                          path == c.currentPath && !_selecting,
                                       captioned: _isCaptioned(path),
                                       onFile: c.isOnFile(path),
                                       fromCard: c.isFromCard(path),
                                       sent: _isSent(path),
-                                      uploadProgress:
-                                          c.ftpActiveProgress[path],
+                                      uploadProgress: c.ftpActiveProgress[path],
                                       onTap: () => _handleTileTap(path),
-                                      onLongPress: () =>
-                                          _enterSelectWith(path),
+                                      onLongPress: () => _enterSelectWith(path),
                                     );
                                   },
                                 );
@@ -647,8 +646,7 @@ class _MobilePhotosPageState extends State<MobilePhotosPage> {
                             final picking = _selecting && selectedCount > 0;
                             final dimActions = !_selecting || !picking;
                             final hasCurrent = c.currentPath != null;
-                            final canEdit =
-                                hasCurrent && widget.onEdit != null;
+                            final canEdit = hasCurrent && widget.onEdit != null;
                             final hidePhotoTools = selectedCount > 1;
                             return Column(
                               mainAxisSize: MainAxisSize.min,
@@ -725,8 +723,7 @@ class _MobilePhotosPageState extends State<MobilePhotosPage> {
                                     const SizedBox(width: 6),
                                     Expanded(
                                       child: _ActionButton(
-                                        icon:
-                                            PhosphorIconsRegular.uploadSimple,
+                                        icon: PhosphorIconsRegular.uploadSimple,
                                         label: picking
                                             ? 'FTP $selectedCount'
                                             : 'FTP',
@@ -786,9 +783,8 @@ class _FtpHeaderProgress extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final label = batchTotal > 0
-        ? 'Sending $batchIndex/$batchTotal'
-        : 'Sending';
+    final label =
+        batchTotal > 0 ? 'Sending $batchIndex/$batchTotal' : 'Sending';
     final pct = progress.clamp(0.0, 1.0);
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 132),
@@ -1205,7 +1201,8 @@ class _SlideMountTile extends StatelessWidget {
     final exists = File(path).existsSync();
     final base = p.basenameWithoutExtension(path);
     final digits = RegExp(r'(\d+)(?!.*\d)').firstMatch(base)?.group(1) ?? base;
-    final shortName = digits.length <= 6 ? digits : digits.substring(digits.length - 6);
+    final shortName =
+        digits.length <= 6 ? digits : digits.substring(digits.length - 6);
     final filename = cols <= 2 ? base : shortName;
 
     Color mountBg = MobileDesign.input;
@@ -1350,9 +1347,8 @@ class _SlideMountTile extends StatelessWidget {
                 height: 20,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: selected
-                      ? MobileDesign.accent
-                      : const Color(0x59001018),
+                  color:
+                      selected ? MobileDesign.accent : const Color(0x59001018),
                   border: selected
                       ? null
                       : Border.all(

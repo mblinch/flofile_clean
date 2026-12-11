@@ -129,6 +129,18 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
       case "showUpdater":
         (NSApp.delegate as? AppDelegate)?.checkForUpdates(nil)
         result(nil)
+      case "installRelaunch":
+        AppDelegate.updateDriver.relaunchNow()
+        result(nil)
+      case "installLater":
+        AppDelegate.updateDriver.installLater()
+        result(nil)
+      case "installCancel":
+        AppDelegate.updateDriver.cancel()
+        result(nil)
+      case "installAcknowledge":
+        AppDelegate.updateDriver.acknowledge()
+        result(nil)
       case "setBadge":
         NSApp.dockTile.badgeLabel = call.arguments as? String
         result(nil)
@@ -140,6 +152,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
       }
     }
     self.updaterChannel = updater
+    FloUpdateDriver.channel = updater
 
     _installJerseyShortcutChannel(flutterViewController)
     _installJerseyEventMonitor()

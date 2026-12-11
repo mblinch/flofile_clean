@@ -29,6 +29,7 @@ class CaptionV2SearchBar extends StatefulWidget {
     this.onSave,
     this.onTransmit,
     this.embedded = false,
+    this.bare = false,
     this.spotlightKey,
     this.palette = false,
     this.minimal = false,
@@ -75,6 +76,10 @@ class CaptionV2SearchBar extends StatefulWidget {
   /// When true, the parent draws the active orange border around Firebar +
   /// period — this bar stays borderless so the shell reads as one unit.
   final bool embedded;
+
+  /// Minimal bar inside the Firebar layout's shared type-or-talk shell: the
+  /// shell draws the border, glass and glow, so this bar draws none.
+  final bool bare;
 
   /// Optional outer shell key (period + Firebar) used to cut the dim hole.
   final GlobalKey? spotlightKey;
@@ -906,6 +911,7 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
             ),
             // Save shortcuts, quietly at the right end of the bar.
             if (widget.listTapGroup != null &&
+                !widget.bare &&
                 controller.searchOpen &&
                 !controller.firebarJerseySideChoiceOpen)
               const Positioned(
@@ -1103,53 +1109,57 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
           widget.focusNode.requestFocus();
         },
         child: _FrostBehind(
-          enabled: minimal,
+          enabled: minimal && !widget.bare,
           radius: 16,
           child: AnimatedContainer(
             key: _firebarBarKey,
             duration: const Duration(milliseconds: 220),
             curve: Curves.easeOutCubic,
             height: minimal ? 54 : 64,
-            padding: const EdgeInsets.fromLTRB(15, 0, 14, 0),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                // Firebar layout: frosted glass (see the blur layer below).
-                colors: [
-                  for (final c in active
-                      ? const [Color(0xFF1B2025), Color(0xFF12171F)]
-                      : const [Color(0xFF15191D), Color(0xFF111518)])
-                    minimal ? c.withValues(alpha: 0.55) : c,
-                ],
-              ),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: border, width: active ? 1.5 : 1),
-              boxShadow: [
-                if (active) ...[
-                  // Fire-orange halo; kept soft in the Firebar layout, where
-                  // the bar is always on.
-                  BoxShadow(
-                    color: FfTokens.firebar
-                        .withValues(alpha: minimal ? 0.30 : 0.26),
-                    blurRadius: minimal ? 18 : 30,
+            padding: widget.bare
+                ? const EdgeInsets.fromLTRB(13, 0, 4, 0)
+                : const EdgeInsets.fromLTRB(15, 0, 14, 0),
+            decoration: widget.bare
+                ? const BoxDecoration()
+                : BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      // Firebar layout: frosted glass (see the blur layer below).
+                      colors: [
+                        for (final c in active
+                            ? const [Color(0xFF1B2025), Color(0xFF12171F)]
+                            : const [Color(0xFF15191D), Color(0xFF111518)])
+                          minimal ? c.withValues(alpha: 0.55) : c,
+                      ],
+                    ),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: border, width: active ? 1.5 : 1),
+                    boxShadow: [
+                      if (active) ...[
+                        // Fire-orange halo; kept soft in the Firebar layout, where
+                        // the bar is always on.
+                        BoxShadow(
+                          color: FfTokens.firebar
+                              .withValues(alpha: minimal ? 0.30 : 0.26),
+                          blurRadius: minimal ? 18 : 30,
+                        ),
+                        BoxShadow(
+                          color: FfTokens.firebar
+                              .withValues(alpha: minimal ? 0.10 : 0.10),
+                          blurRadius: minimal ? 48 : 80,
+                          spreadRadius: minimal ? 2 : 6,
+                        ),
+                      ],
+                      // No dark drop shadow under glass: it would show through.
+                      if (!minimal)
+                        const BoxShadow(
+                          color: Color(0x80000000),
+                          blurRadius: 18,
+                          offset: Offset(0, 8),
+                        ),
+                    ],
                   ),
-                  BoxShadow(
-                    color: FfTokens.firebar
-                        .withValues(alpha: minimal ? 0.10 : 0.10),
-                    blurRadius: minimal ? 48 : 80,
-                    spreadRadius: minimal ? 2 : 6,
-                  ),
-                ],
-                // No dark drop shadow under glass: it would show through.
-                if (!minimal)
-                  const BoxShadow(
-                    color: Color(0x80000000),
-                    blurRadius: 18,
-                    offset: Offset(0, 8),
-                  ),
-              ],
-            ),
             child: Row(
               children: [
                 AnimatedContainer(
@@ -1161,7 +1171,7 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
                     color: active
                         ? FfTokens.firebar.withValues(alpha: 0.14)
                         : const Color(0xFF1C2227),
-                    boxShadow: active
+                    boxShadow: active && !widget.bare
                         ? [
                             BoxShadow(
                               color: FfTokens.firebar.withValues(alpha: 0.35),
@@ -1171,12 +1181,39 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
                         : null,
                   ),
                   child: Center(
-                    child: PhosphorIcon(
-                      PhosphorIconsFill.fire,
-                      size: minimal ? 16 : 19,
-                      color: active && !amb
-                          ? FfTokens.firebar
-                          : const Color(0xFF6A6E73),
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        PhosphorIcon(
+                          PhosphorIconsFill.fire,
+                          size: minimal ? 16 : 19,
+                          color: active && !amb
+                              ? FfTokens.firebar
+                              : const Color(0xFF6A6E73),
+                        ),
+                        // Type-or-talk bar: a little mic on the flame.
+                        if (widget.bare)
+                          Positioned(
+                            right: -5,
+                            bottom: -4,
+                            child: Container(
+                              width: 11,
+                              height: 11,
+                              decoration: const BoxDecoration(
+                                color: Color(0xFF14181C),
+                                shape: BoxShape.circle,
+                              ),
+                              alignment: Alignment.center,
+                              child: Icon(
+                                Icons.mic_rounded,
+                                size: 8.5,
+                                color: active && !amb
+                                    ? FfTokens.firebar
+                                    : const Color(0xFF8A9198),
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ),
@@ -1862,8 +1899,7 @@ class FirebarChipFace extends StatelessWidget {
     final hasJersey = !isVerb && jersey.isNotEmpty;
     final on = selected && !dimmed;
     final accent = dimmed ? muted : FfTokens.firebar;
-    final nameColor =
-        dimmed ? muted : (isVerb ? const Color(0xFFFFB08F) : text);
+    final nameColor = dimmed ? muted : (isVerb ? FfTokens.firebarSoft : text);
 
     return Container(
       height: h,
@@ -2351,8 +2387,8 @@ class _SuggestionRowState extends State<_SuggestionRow> {
                         if (jersey.isNotEmpty)
                           TextSpan(
                             text: ' #$jersey',
-                            style: const TextStyle(
-                              color: Color(0xFFFF8A5C),
+                            style: TextStyle(
+                              color: FfTokens.firebarNumber,
                               fontWeight: FontWeight.w600,
                             ),
                           ),
@@ -2367,8 +2403,8 @@ class _SuggestionRowState extends State<_SuggestionRow> {
                       ] else
                         TextSpan(
                           text: name,
-                          style: const TextStyle(
-                            color: Color(0xFFFFB08F),
+                          style: TextStyle(
+                            color: FfTokens.firebarSoft,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
@@ -3095,7 +3131,7 @@ class _PaletteRowState extends State<_PaletteRow> {
     );
     final titleStyle = isPlayer
         ? titleBase
-        : titleBase.copyWith(color: const Color(0xFFFFC2A8));
+        : titleBase.copyWith(color: FfTokens.firebarSoftLight);
     final hitStyle = titleStyle.copyWith(
       color: FfTokens.firebar,
       fontWeight: FontWeight.w800,
@@ -4137,7 +4173,7 @@ class _DirectoryPlayerState extends State<_DirectoryPlayer> {
                       fontWeight: FontWeight.w600,
                       height: 1.1,
                       color: picked
-                          ? const Color(0xFFFFC2A8)
+                          ? FfTokens.firebarSoftLight
                           : (_hovered ? Colors.white : const Color(0xFFDCE1E6)),
                     ),
                   ),
@@ -4217,7 +4253,7 @@ class _DirectoryVerbState extends State<_DirectoryVerb> {
               fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
               height: 1.1,
               color: sel || _hovered
-                  ? const Color(0xFFFFC2A8)
+                  ? FfTokens.firebarSoftLight
                   : const Color(0xFFC9CED3),
             ),
           ),
@@ -4432,7 +4468,7 @@ class _SuggestionChipState extends State<_SuggestionChip> {
                   fontWeight: FontWeight.w600,
                   color: isPlayer
                       ? const Color(0xFFE8EEF4)
-                      : const Color(0xFFFFC2A8),
+                      : FfTokens.firebarSoftLight,
                 ),
               ),
             ],
@@ -4985,7 +5021,7 @@ class _VerbStripChipState extends State<_VerbStripChip>
     final sel = widget.selected;
     final accent = widget.accent ?? FfTokens.firebar;
     final ink = widget.accent == null
-        ? const Color(0xFFFFC2A8)
+        ? FfTokens.firebarSoftLight
         : Color.lerp(accent, Colors.white, 0.45)!;
     // 1 at the moment of the pick, easing to 0.
     final flare = sel && _flash.isAnimating

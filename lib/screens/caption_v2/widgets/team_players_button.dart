@@ -29,6 +29,7 @@ class TeamPlayersButton extends StatelessWidget {
 
   static const _kRowSidePad = 6.0;
   static const _kSepDotSize = 5.0;
+
   /// Match Verb Index History: text-to-text gap 20, chip pad 6 each side.
   static const _kGap = 20.0;
   static const _kChipPad = 6.0;
@@ -61,25 +62,25 @@ class TeamPlayersButton extends StatelessWidget {
         label: 'Players',
         selected: playersOn,
         onTap: () => controller.toggleTeamSubject(
-          isHome: isHome,
-          kind: TeamSubjectKind.players,
-        ),
+              isHome: isHome,
+              kind: TeamSubjectKind.players,
+            ),
       ),
       (
         label: 'Team',
         selected: teamOn,
         onTap: () => controller.toggleTeamSubject(
-          isHome: isHome,
-          kind: TeamSubjectKind.name,
-        ),
+              isHome: isHome,
+              kind: TeamSubjectKind.name,
+            ),
       ),
       (
         label: 'Teammates',
         selected: teammatesOn,
         onTap: () => controller.toggleTeamSubject(
-          isHome: isHome,
-          kind: TeamSubjectKind.teammates,
-        ),
+              isHome: isHome,
+              kind: TeamSubjectKind.teammates,
+            ),
       ),
     ];
 
@@ -208,9 +209,8 @@ class _QuickPhraseChipState extends State<_QuickPhraseChip> {
     final fill = widget.selected
         ? TeamPlayersButton._kSelectedFill
         : (_hot ? TeamPlayersButton._kHoverWash : Colors.transparent);
-    final edge = widget.selected
-        ? TeamPlayersButton._kSelectedEdge
-        : Colors.transparent;
+    final edge =
+        widget.selected ? TeamPlayersButton._kSelectedEdge : Colors.transparent;
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,

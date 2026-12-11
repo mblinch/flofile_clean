@@ -17,7 +17,7 @@ Player player(String name, String number) => Player(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('Hallway Pre + team only uses before the game against', () async {
+  test('Hallway Pre + team only uses before playing against', () async {
     SharedPreferences.setMockInitialValues({
       'custom_verbs_hockey': jsonEncode([
         {
@@ -57,18 +57,18 @@ void main() {
     expect(
       body,
       contains(
-        'walks the hallway tunnel before the game against the Utah Mammoth',
+        'walks the hallway tunnel before playing against the Utah Mammoth',
       ),
     );
     expect(body, isNot(contains('against the Utah Mammoth before the game')));
     expect(
-      'before the game'.allMatches(body).length,
+      RegExp(r'\bbefore\b').allMatches(body).length,
       1,
       reason: 'must not stack a second before the game after the opponent',
     );
     expect(
       controller.buildCaptionSentence(),
-      contains('before the game against the Utah Mammoth'),
+      contains('before playing against the Utah Mammoth'),
     );
     expect(
       controller.buildCaptionSentence(),
@@ -76,7 +76,7 @@ void main() {
     );
   });
 
-  test('Hallway Post + team only uses after the game against', () async {
+  test('Hallway Post + team only uses after playing against', () async {
     SharedPreferences.setMockInitialValues({
       'custom_verbs_hockey': jsonEncode([
         {
@@ -116,19 +116,19 @@ void main() {
     expect(
       body,
       contains(
-        'walks the hallway tunnel after the game against the Utah Mammoth',
+        'walks the hallway tunnel after playing against the Utah Mammoth',
       ),
     );
     expect(body, isNot(contains('against the Utah Mammoth after the game')));
     expect(body, isNot(contains('following the game')));
     expect(
-      'after the game'.allMatches(body).length,
+      RegExp(r'\bafter\b').allMatches(body).length,
       1,
       reason: 'must not stack a second after the game after the opponent',
     );
     expect(
       controller.buildCaptionSentence(),
-      contains('after the game against the Utah Mammoth'),
+      contains('after playing against the Utah Mammoth'),
     );
     expect(
       controller.buildCaptionSentence(),
@@ -183,7 +183,7 @@ void main() {
     );
     expect(body, contains('walk the hallway tunnel before the game'));
     expect(body, isNot(contains('against')));
-    expect(body, isNot(contains('before the game against')));
+    expect(body, isNot(contains('before playing against')));
     expect(body, isNot(contains('before playing')));
     expect('before the game'.allMatches(body).length, 1);
   });
@@ -235,7 +235,7 @@ void main() {
     );
     expect(body, contains('walk the hallway tunnel after the game'));
     expect(body, isNot(contains('against')));
-    expect(body, isNot(contains('after the game against')));
+    expect(body, isNot(contains('after playing against')));
     expect(body, isNot(contains('after defeating')));
     expect(body, isNot(contains('following the game')));
     expect('after the game'.allMatches(body).length, 1);

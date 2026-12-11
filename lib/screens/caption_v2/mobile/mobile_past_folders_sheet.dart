@@ -74,7 +74,8 @@ class _MobilePastFoldersSheet extends StatefulWidget {
   final String? selectedPath;
 
   @override
-  State<_MobilePastFoldersSheet> createState() => _MobilePastFoldersSheetState();
+  State<_MobilePastFoldersSheet> createState() =>
+      _MobilePastFoldersSheetState();
 }
 
 class _MobilePastFoldersSheetState extends State<_MobilePastFoldersSheet> {
@@ -362,9 +363,8 @@ class _FolderRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final photos = folder.photoCount == 1
-        ? '1 photo'
-        : '${folder.photoCount} photos';
+    final photos =
+        folder.photoCount == 1 ? '1 photo' : '${folder.photoCount} photos';
     return Material(
       color: selected ? FfTokens.sessionOnSoft : FfTokens.sessionEl,
       borderRadius: BorderRadius.circular(12),

@@ -591,15 +591,18 @@ class DefaultVerbAccordionState extends State<DefaultVerbAccordion> {
           child: LayoutBuilder(
             builder: (context, constraints) {
               final bodyH = constraints.maxHeight;
-              var verbRowH = DefaultVerbAccordion.verbRowH * controller.verbFontScale;
-              var headerH = DefaultVerbAccordion.headerH * controller.verbFontScale;
+              var verbRowH =
+                  DefaultVerbAccordion.verbRowH * controller.verbFontScale;
+              var headerH =
+                  DefaultVerbAccordion.headerH * controller.verbFontScale;
 
               // Tighten metrics when the body is short.
-              final worstOneUp = headerH * categories.length +
-                  openVerbs.length * verbRowH;
+              final worstOneUp =
+                  headerH * categories.length + openVerbs.length * verbRowH;
               if (worstOneUp > bodyH && bodyH > 0) {
                 headerH = 28 * controller.verbFontScale;
-                verbRowH = DefaultVerbAccordion.verbRowH * controller.verbFontScale;
+                verbRowH =
+                    DefaultVerbAccordion.verbRowH * controller.verbFontScale;
               }
 
               // Always show the pinned bar (title + verb on one row).
@@ -900,7 +903,10 @@ class _VerbCascadeLimitMenuState extends State<_VerbCascadeLimitMenu> {
     final box = context.findRenderObject() as RenderBox?;
     final overlayState = Overlay.maybeOf(context);
     final overlayBox = overlayState?.context.findRenderObject() as RenderBox?;
-    if (box == null || !box.hasSize || overlayBox == null || !overlayBox.hasSize) {
+    if (box == null ||
+        !box.hasSize ||
+        overlayBox == null ||
+        !overlayBox.hasSize) {
       return;
     }
     final origin = overlayBox.globalToLocal(box.localToGlobal(Offset.zero));
@@ -1168,8 +1174,8 @@ class _VerbSettingsCard extends StatelessWidget {
                               _VsSegItem(
                                 label: 'Category',
                                 selected: controller.verbIndexSortByCategory,
-                                onTap: () => controller
-                                    .setVerbIndexSortByCategory(true),
+                                onTap: () =>
+                                    controller.setVerbIndexSortByCategory(true),
                               ),
                               _VsSegItem(
                                 label: 'Letter',
@@ -1600,8 +1606,7 @@ class _VsAaBtnState extends State<_VsAaBtn> {
       message: widget.tooltip,
       waitDuration: const Duration(milliseconds: 400),
       child: MouseRegion(
-        cursor:
-            enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+        cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
         onEnter: enabled ? (_) => setState(() => _hovered = true) : null,
         onExit: (_) => setState(() => _hovered = false),
         child: GestureDetector(
@@ -1843,16 +1848,15 @@ class _StepButtonState extends State<_StepButton> {
     final hot = _hovered && widget.enabled;
     final color = hot ? FfTokens.nocturneTx : FfTokens.nocturneT2;
     return MouseRegion(
-      cursor: widget.enabled
-          ? SystemMouseCursors.click
-          : SystemMouseCursors.basic,
+      cursor:
+          widget.enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
         onTap: widget.enabled ? widget.onTap : null,
         child: Opacity(
           opacity: widget.enabled ? 1 : 0.3,
-            child: AnimatedContainer(
+          child: AnimatedContainer(
             duration: const Duration(milliseconds: 80),
             width: 30,
             height: 30,
@@ -2001,7 +2005,8 @@ class _VerbSortMenu extends StatelessWidget {
               color: tokens.text.withValues(alpha: 0.62),
             ),
           ),
-          PhosphorIcon(PhosphorIconsRegular.caretDown,
+          PhosphorIcon(
+            PhosphorIconsRegular.caretDown,
             size: 16,
             color: tokens.text.withValues(alpha: 0.55),
           ),
@@ -2053,9 +2058,8 @@ class _AccordionSection extends StatelessWidget {
         label: displayName,
         open: open,
         height: headerH,
-        fontSize: DefaultVerbAccordion.verbFontSize *
-                controller.verbFontScale +
-            1,
+        fontSize:
+            DefaultVerbAccordion.verbFontSize * controller.verbFontScale + 1,
         tokens: tokens,
         onTap: onOpen,
         gold: category == 'Favorites',
@@ -2132,8 +2136,7 @@ class _PinnedVerbSlot extends StatelessWidget {
     final armed = hasVerb && controller.selectedVerb == verb!.key;
     final showRbi = armed && controller.verbNeedsRbi(verb!.key);
     final showBase = armed && controller.verbNeedsBase(verb!.key);
-    final showCelebration =
-        armed && controller.verbNeedsCelebration(verb!.key);
+    final showCelebration = armed && controller.verbNeedsCelebration(verb!.key);
 
     final bar = Container(
       height: height,
@@ -2191,8 +2194,7 @@ class _PinnedVerbSlot extends StatelessWidget {
                     child: PinModeButton(
                       noun: 'verb',
                       active: controller.isPinModeFor(PinModeTarget.verb),
-                      onTap: () =>
-                          controller.togglePinMode(PinModeTarget.verb),
+                      onTap: () => controller.togglePinMode(PinModeTarget.verb),
                     ),
                   ),
           ),
@@ -2252,9 +2254,8 @@ class _CategoryHeaderState extends State<_CategoryHeader> {
     final t = widget.tokens;
     final open = widget.open;
     final gold = widget.gold;
-    final labelColor = gold
-        ? FfTokens.favoritesLight
-        : (open ? t.text : t.textSecondary);
+    final labelColor =
+        gold ? FfTokens.favoritesLight : (open ? t.text : t.textSecondary);
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
@@ -2287,7 +2288,9 @@ class _CategoryHeaderState extends State<_CategoryHeader> {
           child: Row(
             children: [
               Icon(
-                open ? PhosphorIconsRegular.caretDown : PhosphorIconsRegular.caretRight,
+                open
+                    ? PhosphorIconsRegular.caretDown
+                    : PhosphorIconsRegular.caretRight,
                 size: 11,
                 color: labelColor,
               ),
@@ -2504,6 +2507,7 @@ class _AccordionVerbRow extends StatefulWidget {
   final VoidCallback? onVerbArmed;
   final bool showDragHandle;
   final bool gold;
+
   /// Inline A–Z marker on the first verb of a letter band (`''` = empty lane).
   final String? bandLetter;
 
@@ -2532,9 +2536,7 @@ class _AccordionVerbRowState extends State<_AccordionVerbRow> {
         PopupMenuItem(
           value: 'favorite',
           child: Text(
-            verb.isFavorite
-                ? 'Remove from Favorites'
-                : 'Add to Favorites',
+            verb.isFavorite ? 'Remove from Favorites' : 'Add to Favorites',
           ),
         ),
         PopupMenuItem(
@@ -2568,83 +2570,84 @@ class _AccordionVerbRowState extends State<_AccordionVerbRow> {
     final showCelebration = armed && controller.verbNeedsCelebration(verb.key);
 
     final label = Row(
-                  children: [
-                    if (widget.bandLetter != null) ...[
-                      VerbBandLetter(
-                        letter: widget.bandLetter,
-                        tokens: tokens,
-                      ),
-                      const SizedBox(width: 4),
-                    ],
-                    if (widget.showDragHandle)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 4),
-                        child: PhosphorIcon(PhosphorIconsRegular.dotsSixVertical,
-                          size: 14,
-                          color: tokens.text.withValues(alpha: 0.40),
-                        ),
-                      )
-                    else
-                      SizedBox(
-                        width: 16,
-                        child: controller.isVerbPinned(verb.key)
-                            ? Padding(
-                                padding: const EdgeInsets.only(right: 4),
-                                child: PhosphorIcon(PhosphorIconsFill.pushPin,
-                                  size: 10,
-                                  color: FfTokens.pinned,
-                                ),
-                              )
-                            : null,
-                      ),
-                    Expanded(
-                      child: Text(
-                        verb.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: FfTokens.rosterName(
-                          color: widget.gold ? FfTokens.favoritesVerb : tokens.text,
-                          selected: armed,
-                        ).copyWith(
-                          fontSize: DefaultVerbAccordion.verbFontSize *
-                              controller.verbFontScale,
-                          fontWeight: FontWeight.w400,
-                          fontVariations: [
-                            const FontVariation('wght', 400),
-                            FontVariation(
-                              'opsz',
-                              (DefaultVerbAccordion.verbFontSize *
-                                      controller.verbFontScale)
-                                  .clamp(14.0, 32.0),
-                            ),
-                          ],
-                          height: 1.05,
-                        ),
-                      ),
+      children: [
+        if (widget.bandLetter != null) ...[
+          VerbBandLetter(
+            letter: widget.bandLetter,
+            tokens: tokens,
+          ),
+          const SizedBox(width: 4),
+        ],
+        if (widget.showDragHandle)
+          Padding(
+            padding: const EdgeInsets.only(right: 4),
+            child: PhosphorIcon(
+              PhosphorIconsRegular.dotsSixVertical,
+              size: 14,
+              color: tokens.text.withValues(alpha: 0.40),
+            ),
+          )
+        else
+          SizedBox(
+            width: 16,
+            child: controller.isVerbPinned(verb.key)
+                ? Padding(
+                    padding: const EdgeInsets.only(right: 4),
+                    child: PhosphorIcon(
+                      PhosphorIconsFill.pushPin,
+                      size: 10,
+                      color: FfTokens.pinned,
                     ),
-                    if (controller.verbSortMode == VerbSortMode.mostUsed &&
-                        controller.verbUsageCount(verb.key) > 0)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 4),
-                        child: Text(
-                          '${controller.verbUsageCount(verb.key)}',
-                          style: TextStyle(
-                            fontFamily: FfTokens.monoFamily,
-                            fontSize: 9.5,
-                            color: tokens.text.withValues(alpha: 0.45),
-                          ),
-                        ),
-                      ),
-                    if (armed)
-                      Text(
-                        '⏎',
-                        style: TextStyle(
-                          fontFamily: FfTokens.monoFamily,
-                          fontSize: 9.5,
-                          color: tokens.accent,
-                        ),
-                      ),
-                  ],
+                  )
+                : null,
+          ),
+        Expanded(
+          child: Text(
+            verb.label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: FfTokens.rosterName(
+              color: widget.gold ? FfTokens.favoritesVerb : tokens.text,
+              selected: armed,
+            ).copyWith(
+              fontSize:
+                  DefaultVerbAccordion.verbFontSize * controller.verbFontScale,
+              fontWeight: FontWeight.w400,
+              fontVariations: [
+                const FontVariation('wght', 400),
+                FontVariation(
+                  'opsz',
+                  (DefaultVerbAccordion.verbFontSize * controller.verbFontScale)
+                      .clamp(14.0, 32.0),
+                ),
+              ],
+              height: 1.05,
+            ),
+          ),
+        ),
+        if (controller.verbSortMode == VerbSortMode.mostUsed &&
+            controller.verbUsageCount(verb.key) > 0)
+          Padding(
+            padding: const EdgeInsets.only(right: 4),
+            child: Text(
+              '${controller.verbUsageCount(verb.key)}',
+              style: TextStyle(
+                fontFamily: FfTokens.monoFamily,
+                fontSize: 9.5,
+                color: tokens.text.withValues(alpha: 0.45),
+              ),
+            ),
+          ),
+        if (armed)
+          Text(
+            '⏎',
+            style: TextStyle(
+              fontFamily: FfTokens.monoFamily,
+              fontSize: 9.5,
+              color: tokens.accent,
+            ),
+          ),
+      ],
     );
 
     final extras = armed && (showRbi || showBase || showCelebration)
@@ -2659,9 +2662,7 @@ class _AccordionVerbRowState extends State<_AccordionVerbRow> {
           )
         : null;
 
-    final leftPad = armed
-        ? 8.0
-        : (widget.bandLetter != null ? 8.0 : 12.0);
+    final leftPad = armed ? 8.0 : (widget.bandLetter != null ? 8.0 : 12.0);
     return Padding(
       padding: EdgeInsets.symmetric(
         horizontal: armed ? 4 : 0,
@@ -2689,8 +2690,7 @@ class _AccordionVerbRowState extends State<_AccordionVerbRow> {
                   widget.onVerbArmed?.call();
                   controller.toggleVerbPin(verb.key);
                 },
-                onSecondaryTapDown: (details) =>
-                    _contextMenu(context, details),
+                onSecondaryTapDown: (details) => _contextMenu(context, details),
                 child: SizedBox(
                   height: armed ? 34 : widget.rowHeight,
                   child: label,
@@ -2747,57 +2747,56 @@ class VerbExtrasPanel extends StatelessWidget {
     }
 
     final body = Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (showRbi) ...[
-              Text(
-                homeRun ? 'RUNNERS ON' : 'RBI',
-                style: TextStyle(
-                  fontFamily: FfTokens.labelFamily,
-                  fontWeight: FontWeight.w600,
-                  fontSize: 9,
-                  letterSpacing: 0.8,
-                  color: tokens.text.withValues(alpha: 0.55),
-                ),
-              ),
-              const SizedBox(height: 5),
-              RbiRow(
-                value: controller.rbi,
-                compact: true,
-                homeRunStyle: homeRun,
-                onChanged: controller.setRbi,
-              ),
-            ],
-            if (showRbi && (showBase || showCelebration))
-              const SizedBox(height: 8),
-            if (showBase) ...[
-              Text(
-                'BASE',
-                style: TextStyle(
-                  fontFamily: FfTokens.labelFamily,
-                  fontWeight: FontWeight.w600,
-                  fontSize: 9,
-                  letterSpacing: 0.8,
-                  color: tokens.text.withValues(alpha: 0.55),
-                ),
-              ),
-              const SizedBox(height: 5),
-              BaseRow(
-                value: controller.selectedBase,
-                compact: true,
-                onChanged: controller.setSelectedBase,
-              ),
-            ],
-            if (showBase && showCelebration) const SizedBox(height: 8),
-            if (showCelebration)
-              CelebrationDropdown(
-                compact: true,
-                reactions: reactionChips,
-                celebrations: celebrationTypes,
-                selected: controller.celebrationType,
-                onChanged: controller.setCelebrationType,
-              ),
-          ],
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (showRbi) ...[
+          Text(
+            homeRun ? 'RUNNERS ON' : 'RBI',
+            style: TextStyle(
+              fontFamily: FfTokens.labelFamily,
+              fontWeight: FontWeight.w600,
+              fontSize: 9,
+              letterSpacing: 0.8,
+              color: tokens.text.withValues(alpha: 0.55),
+            ),
+          ),
+          const SizedBox(height: 5),
+          RbiRow(
+            value: controller.rbi,
+            compact: true,
+            homeRunStyle: homeRun,
+            onChanged: controller.setRbi,
+          ),
+        ],
+        if (showRbi && (showBase || showCelebration)) const SizedBox(height: 8),
+        if (showBase) ...[
+          Text(
+            'BASE',
+            style: TextStyle(
+              fontFamily: FfTokens.labelFamily,
+              fontWeight: FontWeight.w600,
+              fontSize: 9,
+              letterSpacing: 0.8,
+              color: tokens.text.withValues(alpha: 0.55),
+            ),
+          ),
+          const SizedBox(height: 5),
+          BaseRow(
+            value: controller.selectedBase,
+            compact: true,
+            onChanged: controller.setSelectedBase,
+          ),
+        ],
+        if (showBase && showCelebration) const SizedBox(height: 8),
+        if (showCelebration)
+          CelebrationDropdown(
+            compact: true,
+            reactions: reactionChips,
+            celebrations: celebrationTypes,
+            selected: controller.celebrationType,
+            onChanged: controller.setCelebrationType,
+          ),
+      ],
     );
 
     if (embedded) {

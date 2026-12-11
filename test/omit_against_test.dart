@@ -50,7 +50,7 @@ void main() {
     );
   });
 
-  test('preGame forces before the game against joiner', () {
+  test('preGame forces before playing against joiner', () {
     expect(
       CaptionV2CaptionDomain.withOpponent(
         verb: 'Hallway',
@@ -59,15 +59,15 @@ void main() {
         opponentJoiner: 'before playing',
         preGame: true,
       ),
-      'takes part in player introductions before the game against the Utah Mammoth',
+      'takes part in player introductions before playing against the Utah Mammoth',
     );
     expect(
       CaptionV2CaptionDomain.preGameOpponentJoiner,
-      'before the game against',
+      'before playing against',
     );
   });
 
-  test('postGame forces after the game against joiner', () {
+  test('postGame forces after playing against joiner', () {
     expect(
       CaptionV2CaptionDomain.withOpponent(
         verb: 'Hallway',
@@ -76,11 +76,11 @@ void main() {
         opponentJoiner: 'after defeating',
         postGame: true,
       ),
-      'takes part in player introductions after the game against the Utah Mammoth',
+      'takes part in player introductions after playing against the Utah Mammoth',
     );
     expect(
       CaptionV2CaptionDomain.postGameOpponentJoiner,
-      'after the game against',
+      'after playing against',
     );
   });
 

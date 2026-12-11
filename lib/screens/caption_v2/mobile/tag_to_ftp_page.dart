@@ -9,6 +9,9 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import '../../../services/card_ingest_service.dart';
 import '../../../services/cloud_folder_service.dart';
 import '../../../services/tag_to_ftp_storage.dart';
+import '../../../theme/ff_backdrop.dart';
+import '../../../theme/ff_glass_sheen.dart';
+import '../../../theme/ff_panel.dart';
 import '../../../utils/camera_ingest_bridge.dart';
 import '../../../utils/live_activity_bridge.dart';
 import '../../../utils/native_file_picker.dart';
@@ -296,38 +299,83 @@ class _TagToFtpPageState extends State<TagToFtpPage> {
       canPop: true,
       child: Scaffold(
         backgroundColor: MobileDesign.bg,
-        body: Column(
+        body: Stack(
+          fit: StackFit.expand,
           children: [
-            MobileSafeHeader(
-              height: 48,
-              background: MobileDesign.bg,
-              child: Row(
-                children: [
-                  // Mac: clear the window's close / minimise / zoom buttons.
-                  if (!kIsWeb && Platform.isMacOS) const SizedBox(width: 72),
-                  IconButton(
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(
-                      PhosphorIconsRegular.caretLeft,
-                      color: MobileDesign.text,
-                      size: 22,
-                    ),
-                  ),
-                  Expanded(
-                    child: Text(
-                      'Tag → FTP',
-                      style: MobileDesign.textStyle(
-                        size: 16,
-                        weight: FontWeight.w700,
+            // The app's colour-washed backdrop; the glass cards blur it.
+            const Positioned.fill(child: FfBackdrop()),
+            Column(
+              children: [
+                MobileSafeHeader(
+                  height: 48,
+                  child: Row(
+                    children: [
+                      // Mac: clear the window's close / minimise / zoom buttons.
+                      if (!kIsWeb && Platform.isMacOS)
+                        const SizedBox(width: 72),
+                      IconButton(
+                        onPressed: () => Navigator.pop(context),
+                        icon: const Icon(
+                          PhosphorIconsRegular.caretLeft,
+                          color: MobileDesign.text,
+                          size: 22,
+                        ),
                       ),
-                    ),
+                      Expanded(
+                        child: Text(
+                          'Tag → FTP',
+                          style: MobileDesign.textStyle(
+                            size: 16,
+                            weight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+                Expanded(child: body),
+              ],
             ),
-            Expanded(child: body),
           ],
         ),
+      ),
+    );
+  }
+
+  /// No scrollbar gutter: it would leave the cards short on the right.
+  Widget _noBar(BuildContext context, Widget child) => ScrollConfiguration(
+        behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+        child: child,
+      );
+
+  /// Tint the frosted panels on this page pick up.
+  static const _glassTint = Color(0xFF1C3242);
+
+  /// Small see-through tile (no blur of its own, so long lists stay cheap):
+  /// a milky fill with the frosted sheen and rim painted over it.
+  Widget _glassTile({
+    required Widget child,
+    Color? glow,
+    EdgeInsetsGeometry? padding,
+    double radius = 12,
+  }) {
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: glow == null
+            ? Colors.white.withValues(alpha: 0.06)
+            : Color.alphaBlend(
+                glow.withValues(alpha: 0.14),
+                Colors.white.withValues(alpha: 0.05),
+              ),
+        borderRadius: BorderRadius.circular(radius),
+        border: glow == null
+            ? null
+            : Border.all(color: glow.withValues(alpha: 0.5)),
+      ),
+      child: CustomPaint(
+        foregroundPainter: glow == null ? FfGlassSheen(radius: radius) : null,
+        child: Padding(padding: padding ?? EdgeInsets.zero, child: child),
       ),
     );
   }
@@ -367,19 +415,29 @@ class _TagToFtpPageState extends State<TagToFtpPage> {
         children: [
           Expanded(
             child: LayoutBuilder(
-              builder: (context, box) => SingleChildScrollView(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: box.maxHeight),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      hero,
-                      if (error != null && error.isNotEmpty) ...[
-                        const SizedBox(height: 20),
-                        _errorBox(error),
+              builder: (context, box) => _noBar(
+                context,
+                SingleChildScrollView(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: box.maxHeight),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        FfPanel(
+                          color: _glassTint,
+                          radius: 24,
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(12, 14, 12, 22),
+                            child: hero,
+                          ),
+                        ),
+                        if (error != null && error.isNotEmpty) ...[
+                          const SizedBox(height: 20),
+                          _errorBox(error),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
               ),
@@ -591,12 +649,15 @@ class _TagToFtpPageState extends State<TagToFtpPage> {
               child: _cloudStatus(copied.length),
             ),
           Expanded(
-            child: ListView.separated(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-              itemCount: items.length,
-              separatorBuilder: (context, index) => const SizedBox(height: 6),
-              itemBuilder: (context, index) =>
-                  _row(items[index], ftpBusy: ftpBusy),
+            child: _noBar(
+              context,
+              ListView.separated(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                itemCount: items.length,
+                separatorBuilder: (context, index) => const SizedBox(height: 6),
+                itemBuilder: (context, index) =>
+                    _row(items[index], ftpBusy: ftpBusy),
+              ),
             ),
           ),
           if (!busy && declined > 0)
@@ -699,15 +760,10 @@ class _TagToFtpPageState extends State<TagToFtpPage> {
     Widget tile(String label, int count, Color color, IconData icon) {
       final active = count > 0;
       return Expanded(
-        child: Container(
+        child: _glassTile(
           padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
-          decoration: BoxDecoration(
-            color: active ? color.withValues(alpha: 0.10) : MobileDesign.chip,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: active ? color.withValues(alpha: 0.45) : MobileDesign.line,
-            ),
-          ),
+          glow: active ? color : null,
+          radius: 14,
           child: Column(
             children: [
               Row(
@@ -784,88 +840,87 @@ class _TagToFtpPageState extends State<TagToFtpPage> {
 
   Widget _cloudSetting() {
     final name = _cloudName;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
-      decoration: BoxDecoration(
-        color: MobileDesign.chip,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: MobileDesign.line),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              const Icon(
-                PhosphorIconsRegular.cloudArrowUp,
-                size: 18,
-                color: MobileDesign.accentBright,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Also save to',
-                      style: MobileDesign.textStyle(
-                        size: 11,
-                        weight: FontWeight.w600,
-                        color: MobileDesign.textMuted,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      name ?? 'Off · Dropbox or Google Drive',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: MobileDesign.textStyle(
-                        size: 13.5,
-                        weight: FontWeight.w600,
-                        color: name == null
-                            ? MobileDesign.textSecondary
-                            : MobileDesign.text,
-                      ),
-                    ),
-                  ],
+    return FfPanel(
+      color: _glassTint,
+      radius: 16,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Icon(
+                  PhosphorIconsRegular.cloudArrowUp,
+                  size: 18,
+                  color: MobileDesign.accentBright,
                 ),
-              ),
-              TextButton(
-                onPressed: _busy ? null : () => unawaited(_pickCloud()),
-                child: Text(name == null ? 'Choose' : 'Change'),
-              ),
-              if (name != null)
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Also save to',
+                        style: MobileDesign.textStyle(
+                          size: 11,
+                          weight: FontWeight.w600,
+                          color: MobileDesign.textMuted,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        name ?? 'Off · Dropbox or Google Drive',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: MobileDesign.textStyle(
+                          size: 13.5,
+                          weight: FontWeight.w600,
+                          color: name == null
+                              ? MobileDesign.textSecondary
+                              : MobileDesign.text,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
                 TextButton(
-                  onPressed: _busy ? null : () => unawaited(_clearCloud()),
-                  child: const Text('Off'),
+                  onPressed: _busy ? null : () => unawaited(_pickCloud()),
+                  child: Text(name == null ? 'Choose' : 'Change'),
                 ),
+                if (name != null)
+                  TextButton(
+                    onPressed: _busy ? null : () => unawaited(_clearCloud()),
+                    child: const Text('Off'),
+                  ),
+              ],
+            ),
+            if (name != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                'Copies go into ${TagToFtpStorage.cloudSubfolder()} there. '
+                'The ${_providerWord(name)} app uploads them.',
+                style: MobileDesign.textStyle(
+                  size: 11.5,
+                  weight: FontWeight.w500,
+                  color: MobileDesign.textMuted,
+                  height: 1.3,
+                ),
+              ),
             ],
-          ),
-          if (name != null) ...[
-            const SizedBox(height: 4),
-            Text(
-              'Copies go into ${TagToFtpStorage.cloudSubfolder()} there. '
-              'The ${_providerWord(name)} app uploads them.',
-              style: MobileDesign.textStyle(
-                size: 11.5,
-                weight: FontWeight.w500,
-                color: MobileDesign.textMuted,
-                height: 1.3,
+            if (_cloudError != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                _cloudError!,
+                style: MobileDesign.textStyle(
+                  size: 12,
+                  weight: FontWeight.w600,
+                  color: MobileDesign.danger,
+                ),
               ),
-            ),
+            ],
           ],
-          if (_cloudError != null) ...[
-            const SizedBox(height: 6),
-            Text(
-              _cloudError!,
-              style: MobileDesign.textStyle(
-                size: 12,
-                weight: FontWeight.w600,
-                color: MobileDesign.danger,
-              ),
-            ),
-          ],
-        ],
+        ),
       ),
     );
   }
@@ -969,17 +1024,8 @@ class _TagToFtpPageState extends State<TagToFtpPage> {
         ? MobileDesign.ok.withValues(alpha: 0.14)
         : MobileDesign.accentBright.withValues(alpha: 0.22);
 
-    return Container(
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: MobileDesign.chip,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: uploading != null
-              ? MobileDesign.accentBright.withValues(alpha: 0.6)
-              : MobileDesign.line,
-        ),
-      ),
+    return _glassTile(
+      glow: uploading != null ? MobileDesign.accentBright : null,
       child: Stack(
         children: [
           Positioned.fill(
@@ -1241,8 +1287,8 @@ class _CameraHeroState extends State<_CameraHero>
                         shape: BoxShape.circle,
                         gradient: RadialGradient(
                           colors: [
-                            tint.withValues(alpha: connected ? 0.28 : 0.16),
-                            MobileDesign.chip,
+                            tint.withValues(alpha: connected ? 0.30 : 0.18),
+                            Colors.white.withValues(alpha: 0.05),
                           ],
                         ),
                         border: Border.all(
