@@ -48,8 +48,8 @@ class FfGlassSheen extends CustomPainter {
   static Color tint(Color c, {bool selected = false}) => ffLightMode.value
       ? (selected ? const Color(0xFFE3EFF5) : const Color(0xFFFFFFFF))
       : selected
-      ? const Color(0xFF08141D).withValues(alpha: 0.86)
-      : c.withValues(alpha: 0.09);
+          ? const Color(0xFF08141D).withValues(alpha: 0.86)
+          : c.withValues(alpha: 0.09);
 
   /// Drop shadow for see-through chips: an opaque chip's shadow would
   /// show through its own fill as a dark smudge, so keep it faint.
@@ -63,18 +63,18 @@ class FfGlassSheen extends CustomPainter {
               offset: const Offset(0, 1),
             )
           : selected
-          ? BoxShadow(
-              color: accent.withValues(alpha: hovered ? 0.5 : 0.38),
-              blurRadius: 14,
-              spreadRadius: -1,
-              offset: const Offset(0, 2),
-            )
-          : BoxShadow(
-              color: Colors.black.withValues(alpha: hovered ? 0.28 : 0.18),
-              blurRadius: hovered ? 12 : 6,
-              spreadRadius: -3,
-              offset: Offset(0, hovered ? 5 : 3),
-            );
+              ? BoxShadow(
+                  color: accent.withValues(alpha: hovered ? 0.5 : 0.38),
+                  blurRadius: 14,
+                  spreadRadius: -1,
+                  offset: const Offset(0, 2),
+                )
+              : BoxShadow(
+                  color: Colors.black.withValues(alpha: hovered ? 0.28 : 0.18),
+                  blurRadius: hovered ? 12 : 6,
+                  spreadRadius: -3,
+                  offset: Offset(0, hovered ? 5 : 3),
+                );
 
   final double radius;
 
@@ -102,7 +102,8 @@ class FfGlassSheen extends CustomPainter {
           ..strokeWidth = 1
           ..color = selected
               ? const Color(0xFF9CC2D6)
-              : const Color(0xFF18212B).withValues(alpha: pressed ? 0.20 : 0.12),
+              : const Color(0xFF18212B)
+                  .withValues(alpha: pressed ? 0.20 : 0.12),
       );
       return;
     }

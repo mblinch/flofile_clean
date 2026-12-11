@@ -12,8 +12,12 @@ class ColorManagedPreviewChannel {
     'caption_writer/color_managed_preview',
   );
 
+  /// macOS and iOS (ImageIO scaled decode; far faster than package:image on
+  /// a phone).
   static bool get supported =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.macOS ||
+          defaultTargetPlatform == TargetPlatform.iOS);
 
   /// Returns PNG bytes, or null on failure / unsupported platform.
   static Future<Uint8List?> decodePng({

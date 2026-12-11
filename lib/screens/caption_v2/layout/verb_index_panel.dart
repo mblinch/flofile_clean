@@ -13,12 +13,12 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import '../widgets/verb_extras_card.dart';
 import '../../../caption_style/verb_index_filter_mode.dart';
 import '../../../services/bluetooth_remote/wheel_categories.dart';
-import '../../../theme/ff_glass_sheen.dart';
 import '../../../theme/ff_tokens.dart';
 import '../caption_v2_shortcuts.dart';
 import '../data/caption_v2_controller.dart';
 import '../data/effective_verb_catalog.dart';
 import '../../../widgets/ff_menu.dart';
+import '../../../widgets/teal_action_button.dart';
 import 'caption_v2_verb_editor.dart';
 import 'verb_accordion.dart';
 import '../widgets/letter_keycap.dart';
@@ -3930,18 +3930,15 @@ Color _indexVerbColor(
   }
 }
 
-/// Frosted-glass tones for Suggest mode: white at different strengths, so
-/// the strip reads as glass over the panel rather than another grey band.
+/// Neutral tones for Suggest mode: white (ink in light mode) at different
+/// strengths. No accent blue here.
 Color _glassInk(double a) => ffLightMode.value
     ? const Color(0xFF14202B).withValues(alpha: a)
     : Colors.white.withValues(alpha: a);
 
-/// Blue glass tint for Suggest mode: the app's own steel-blue accent.
-Color _glassBlue(double a) => FfTokens.accentHover.withValues(alpha: a);
-
-/// Suggest mode strip at the top of the Verb Index: frosted glass bar with a
-/// "SUGGESTED" heading and a glass "Write caption" button, then the
-/// suggested verbs with their probability.
+/// Suggest mode strip at the top of the Verb Index. Laid out like one more
+/// verb category (heading, then plain words on the same left edges), with
+/// "Write caption" on the right and a hairline below. No box of its own.
 class _SuggestedStrip extends StatelessWidget {
   const _SuggestedStrip({
     required this.claude,
@@ -3973,108 +3970,74 @@ class _SuggestedStrip extends StatelessWidget {
     return m == null ? null : int.tryParse(m.group(1)!);
   }
 
-  static const _radius = 12.0;
-
   @override
   Widget build(BuildContext context) {
     final picks = writePicks;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(_kListSidePad, 8, _kListSidePad, 4),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(_radius),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.35),
-              blurRadius: 18,
-              offset: const Offset(0, 6),
-            ),
-            BoxShadow(
-              color: _glassBlue(0.22),
-              blurRadius: 16,
-              spreadRadius: -2,
-            ),
-          ],
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(_radius),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-            child: CustomPaint(
-              painter: const FfGlassSheen(radius: _radius, strength: 1.2),
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(12, 8, 8, 10),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [_glassBlue(0.26), _glassBlue(0.10)],
+    return Container(
+      margin: const EdgeInsets.fromLTRB(_kListSidePad, 4, _kListSidePad, 4),
+      padding: const EdgeInsets.fromLTRB(11, 4, 0, 8),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: _glassInk(0.10))),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'SUGGESTED',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: FfTokens.fontFamily,
+                    fontSize: _categoryHeadSize(fontSize),
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.8,
+                    height: 1.6,
+                    color: _glassInk(0.55),
                   ),
-                  borderRadius: BorderRadius.circular(_radius),
-                  border: Border.all(color: _glassBlue(0.55)),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.auto_awesome_rounded,
-                          size: 11,
-                          color: _glassBlue(1),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          'SUGGESTED',
-                          style: TextStyle(
-                            fontFamily: FfTokens.fontFamily,
-                            fontSize: _categoryHeadSize(fontSize),
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 1.1,
-                            height: 1.4,
-                            color: _glassInk(0.78),
-                          ),
-                        ),
-                        const Spacer(),
-                        if (picks != null)
-                          _WriteCaptionLink(picks: picks, onWrite: onWrite),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    if (suggestions.isEmpty)
-                      Text(
-                        emptyReason ?? '',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: _verbIndexTextStyle(
-                          fontSize: 12.5,
-                          color: _glassInk(0.55),
-                          height: 1.35,
-                        ),
-                      )
-                    else
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: [
-                          for (final s in suggestions)
-                            _SuggestedWord(
-                              fontSize: fontSize,
-                              verb: s.verb,
-                              reason: s.reason,
-                              percent: _percent(s.reason),
-                              selected: s.verb.key == selectedKey,
-                              onPick: onPick,
-                            ),
-                        ],
+                if (suggestions.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 5),
+                    child: Text(
+                      emptyReason ?? '',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: _verbIndexTextStyle(
+                        fontSize: 12.5,
+                        color: _glassInk(0.55),
+                        height: 1.35,
                       ),
-                  ],
-                ),
-              ),
+                    ),
+                  )
+                else
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 2,
+                    children: [
+                      for (final (i, s) in suggestions.indexed)
+                        _SuggestedWord(
+                          fontSize: fontSize,
+                          verb: s.verb,
+                          reason: s.reason,
+                          percent: _percent(s.reason),
+                          selected: s.verb.key == selectedKey,
+                          lead: i == 0,
+                          onPick: onPick,
+                        ),
+                    ],
+                  ),
+              ],
             ),
           ),
-        ),
+          if (picks != null) ...[
+            const SizedBox(width: 8),
+            _WriteCaptionLink(picks: picks, onWrite: onWrite),
+          ],
+        ],
       ),
     );
   }
@@ -4227,7 +4190,7 @@ class _ClaudeRow extends StatelessWidget {
   }
 }
 
-/// Small blue glass text button (same look as Write caption).
+/// Small neutral text button.
 class _GlassTextButton extends StatefulWidget {
   const _GlassTextButton({
     required this.icon,
@@ -4259,9 +4222,9 @@ class _GlassTextButtonState extends State<_GlassTextButton> {
           duration: const Duration(milliseconds: 140),
           padding: const EdgeInsets.fromLTRB(8, 4, 10, 4),
           decoration: BoxDecoration(
-            color: _glassBlue(_hover ? 0.48 : 0.32),
+            color: _glassInk(_hover ? 0.14 : 0.07),
             borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: _glassBlue(_hover ? 0.95 : 0.7)),
+            border: Border.all(color: _glassInk(_hover ? 0.40 : 0.20)),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -4286,7 +4249,8 @@ class _GlassTextButtonState extends State<_GlassTextButton> {
   }
 }
 
-/// One suggested verb as a small glass chip: name, then its probability.
+/// One suggested verb: plain word like the list, then its probability. The
+/// wash only shows on hover, the outline only when picked.
 class _SuggestedWord extends StatefulWidget {
   const _SuggestedWord({
     required this.fontSize,
@@ -4295,6 +4259,7 @@ class _SuggestedWord extends StatefulWidget {
     required this.percent,
     required this.selected,
     required this.onPick,
+    this.lead = false,
   });
 
   final double fontSize;
@@ -4302,6 +4267,9 @@ class _SuggestedWord extends StatefulWidget {
   final String reason;
   final int? percent;
   final bool selected;
+
+  /// The most likely verb, drawn brighter than the others.
+  final bool lead;
   final Future<void> Function(EffectiveVerb verb, {Offset? origin}) onPick;
 
   @override
@@ -4330,20 +4298,11 @@ class _SuggestedWordState extends State<_SuggestedWord> {
           },
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 140),
-            padding: const EdgeInsets.fromLTRB(10, 5, 6, 5),
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
             decoration: BoxDecoration(
-              color: selected
-                  ? FfGlassSheen.tint(Colors.white, selected: true)
-                  : _glassBlue(_hover ? 0.32 : 0.18),
-              borderRadius: BorderRadius.circular(9),
-              border: Border.all(
-                color: selected
-                    ? FfGlassSheen.accent.withValues(alpha: 0.9)
-                    : _glassBlue(_hover ? 0.75 : 0.45),
-              ),
-              boxShadow: [
-                FfGlassSheen.chipShadow(hovered: _hover, selected: selected),
-              ],
+              color: _glassInk(selected ? 0.12 : (_hover ? 0.08 : 0)),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: _glassInk(selected ? 0.75 : 0)),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -4354,28 +4313,23 @@ class _SuggestedWordState extends State<_SuggestedWord> {
                   style: _verbIndexTextStyle(
                     fontSize: widget.fontSize,
                     thinFace: true,
-                    color: _hover || selected ? _glassInk(1) : _kVerbInk,
+                    color: _hover || selected || widget.lead
+                        ? _glassInk(1)
+                        : _kVerbInk,
                     height: 1.2,
                   ),
                 ),
                 if (pct != null) ...[
-                  const SizedBox(width: 7),
-                  Container(
-                    padding: const EdgeInsets.fromLTRB(5, 2, 5, 2),
-                    decoration: BoxDecoration(
-                      color: _glassBlue(0.30),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      '$pct%',
-                      style: TextStyle(
-                        fontFamily: FfTokens.fontFamily,
-                        fontSize: (widget.fontSize * 0.68).clamp(9.0, 13.0),
-                        fontWeight: FontWeight.w600,
-                        height: 1.1,
-                        color: _glassInk(0.85),
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
+                  const SizedBox(width: 6),
+                  Text(
+                    '$pct%',
+                    style: TextStyle(
+                      fontFamily: FfTokens.fontFamily,
+                      fontSize: (widget.fontSize * 0.68).clamp(10.0, 13.0),
+                      fontWeight: FontWeight.w600,
+                      height: 1.1,
+                      color: _glassInk(_hover || selected ? 0.75 : 0.55),
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                 ],
@@ -4388,23 +4342,16 @@ class _SuggestedWordState extends State<_SuggestedWord> {
   }
 }
 
-/// Glass button: fill in the jersey-reader players and top verb.
-class _WriteCaptionLink extends StatefulWidget {
+/// App button: fill in the jersey-reader players and top verb.
+class _WriteCaptionLink extends StatelessWidget {
   const _WriteCaptionLink({required this.picks, required this.onWrite});
 
   final ({List<JerseyOcrSuggestion> players, EffectiveVerb? verb}) picks;
   final VoidCallback onWrite;
 
-  @override
-  State<_WriteCaptionLink> createState() => _WriteCaptionLinkState();
-}
-
-class _WriteCaptionLinkState extends State<_WriteCaptionLink> {
-  bool _hover = false;
-
   String get _tip {
     final lines = <String>[];
-    for (final p in widget.picks.players) {
+    for (final p in picks.players) {
       final number = p.jersey.isEmpty ? '' : '#${p.jersey} ';
       final how = p.confirmed
           ? 'number and name read'
@@ -4415,7 +4362,7 @@ class _WriteCaptionLinkState extends State<_WriteCaptionLink> {
       lines.add('Player: $number${p.player.fullName} · $side ($how, '
           '${(p.confidence * 100).round()}%)');
     }
-    final v = widget.picks.verb;
+    final v = picks.verb;
     if (v != null) lines.add('Verb: ${v.label}');
     lines.add('Only fills what is empty. Undo is in the toast.');
     return lines.join('\n');
@@ -4426,40 +4373,11 @@ class _WriteCaptionLinkState extends State<_WriteCaptionLink> {
     return Tooltip(
       message: _tip,
       waitDuration: const Duration(milliseconds: 300),
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hover = true),
-        onExit: (_) => setState(() => _hover = false),
-        child: GestureDetector(
-          onTap: widget.onWrite,
-          behavior: HitTestBehavior.opaque,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 140),
-            padding: const EdgeInsets.fromLTRB(8, 4, 10, 4),
-            decoration: BoxDecoration(
-              color: _glassBlue(_hover ? 0.48 : 0.32),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: _glassBlue(_hover ? 0.95 : 0.7)),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.edit_note_rounded, size: 14, color: _glassInk(0.95)),
-                const SizedBox(width: 4),
-                Text(
-                  'Write caption',
-                  style: TextStyle(
-                    fontFamily: FfTokens.fontFamily,
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    height: 1.2,
-                    color: _glassInk(0.95),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
+      child: TealActionButton(
+        compact: true,
+        label: 'Write caption',
+        icon: const Icon(Icons.edit_note_rounded, size: 15, color: Colors.white),
+        onPressed: onWrite,
       ),
     );
   }

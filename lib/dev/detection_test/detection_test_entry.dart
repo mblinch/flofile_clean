@@ -90,10 +90,21 @@ Future<void> maybeRunHeadlessDetectionTest() async {
       engine: engine.isEmpty ? defaults.engine : engine,
     );
     stdout.writeln('[detection-test] folder: $folder');
+    // Re-scores an earlier run's saved reads in seconds, without Vision.
+    final replay = _option('', 'FLOFILE_DETECTION_REPLAY');
+    final focusRatio = double.tryParse(
+        Platform.environment['FLOFILE_DETECTION_FOCUS_RATIO'] ?? '');
+    if (focusRatio != null) {
+      CaptionV2Controller.jerseyFocusKeepRatio = focusRatio;
+      stdout.writeln('[detection-test] focus ratio: $focusRatio');
+    }
     var lastShown = -1;
     final result = await runDetectionTest(
       rootPath: folder,
       settings: settings,
+      backend: replay.isEmpty
+          ? const VisionDetectionBackend()
+          : ReplayDetectionBackend(replay),
       appBuild: await _appBuildLabel(),
       onProgress: (done, total, label) {
         if (done == lastShown || (done % 25 != 0 && done != total)) return;

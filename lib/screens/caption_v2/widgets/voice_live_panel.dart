@@ -1,14 +1,17 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../../services/voice_pick_channel.dart';
 import '../../../services/voice_pick_parser.dart';
 import '../../../services/voice_print.dart';
+import '../../../theme/ff_panel.dart';
 import '../../../theme/ff_tokens.dart';
 import '../caption_v2_shortcuts.dart';
 import '../data/caption_v2_controller.dart';
@@ -35,8 +38,18 @@ class VoiceLivePanel extends StatefulWidget {
     this.onSend,
     this.compact = false,
     this.typing,
+    this.typingWithWave,
     this.typingActive = false,
+    this.trailing,
   });
+
+  /// Desktop type-or-talk bar: a top line above the mic and typing (the
+  /// period picker in the Firebar layout).
+  final Widget? trailing;
+
+  /// Phone: builds [typing] with the sound wave inside it, so the wave sits
+  /// in the middle of the bar right after what's typed.
+  final Widget Function(Widget wave)? typingWithWave;
 
   /// Firebar layout: the Firebar itself, drawn bare. The panel becomes one
   /// type-or-talk bar around it: typing on the left, the wave and mic on the
@@ -83,7 +96,7 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
 
   /// A pause this long ends an utterance.
   /// Silence that ends a phrase.
-  static const _pause = Duration(milliseconds: 600);
+  static const _pause = Duration(milliseconds: 450);
 
   /// Shorter for a whole command ("save", "next", "last caption").
   static const _commandPause = Duration(milliseconds: 300);
@@ -120,6 +133,12 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
   /// Bumped per phrase, so each one's dropped words animate afresh.
   int _heardSeq = 0;
 
+  /// Desktop type-or-talk bar: what was heard shows for a few seconds after
+  /// it lands, then the line goes.
+  Timer? _heardFade;
+  int _heardShownSeq = 0;
+  bool _heardFresh = false;
+
   /// Words in [_heard] that weren't used for the caption (shown with ✗).
   Set<String> _unused = const {};
   List<String> _notes = const [];
@@ -146,6 +165,30 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
   StreamSubscription<VoiceUtterance>? _endedSub;
   StreamSubscription<double>? _levelSub;
   StreamSubscription<void>? _deviceSub;
+  StreamSubscription<({double music, double crowd, double speech})>? _soundSub;
+
+  /// What the classifier heard since the last phrase ended: a phrase that
+  /// came with music or crowd noise and no speech is the arena, not you.
+  bool _phraseNoise = false;
+  bool _phraseSpeech = false;
+
+  /// How much of the last few seconds was noisy (0…1, smoothed), and
+  /// whether that's enough to warn.
+  double _noiseScore = 0;
+  bool _tooNoisy = false;
+
+  void _onSound(({double music, double crowd, double speech}) s) {
+    if (!mounted) return;
+    if (s.speech > 0.35) _phraseSpeech = true;
+    final noise = s.music > 0.5 || s.crowd > 0.5;
+    if (noise) _phraseNoise = true;
+    // Noisy: music or crowd, or a loud steady room level, for a few
+    // seconds running (about four readings a second).
+    final loud = noise || _floor > 0.55;
+    _noiseScore += ((loud ? 1.0 : 0.0) - _noiseScore) * 0.12;
+    final warn = _tooNoisy ? _noiseScore > 0.25 : _noiseScore > 0.75;
+    if (warn != _tooNoisy) setState(() => _tooNoisy = warn);
+  }
 
   /// The Mac's current microphone, shown beside Voice ID.
   String? _inputName;
@@ -171,6 +214,7 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
       // Still listening, now on the new mic: just show its name.
       unawaited(_refreshInput());
     });
+    _soundSub = VoicePickChannel.sounds.listen(_onSound);
     _endedSub = VoicePickChannel.endedUtterances.listen((u) {
       if (!_live) return;
       _pauseTimer?.cancel();
@@ -190,6 +234,7 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
     if (_fused) {
       _chipCount = widget.controller.firebarCommitted.length;
       _chipPath = widget.controller.currentPath;
+      _pickKeys = _currentPickKeys();
       widget.controller.addListener(_onController);
     }
     WidgetsBinding.instance.addPostFrameCallback((_) => _startMic());
@@ -197,6 +242,16 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
 
   @override
   void dispose() {
+    final drafts = widget.controller.firebarVoiceDraft;
+    if (drafts.value != null) {
+      SchedulerBinding.instance
+          .addPostFrameCallback((_) => drafts.value = null);
+    }
+    final micLive = widget.controller.firebarMicLive;
+    if (micLive.value) {
+      SchedulerBinding.instance
+          .addPostFrameCallback((_) => micLive.value = false);
+    }
     _levelTick.dispose();
     HardwareKeyboard.instance.removeHandler(_onKey);
     widget.controller.removeListener(_onController);
@@ -205,8 +260,10 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
     _lifecycle?.dispose();
     _pauseTimer?.cancel();
     _idleTimer?.cancel();
+    _heardFade?.cancel();
     _partialSub?.cancel();
     _endedSub?.cancel();
+    _soundSub?.cancel();
     _levelSub?.cancel();
     _deviceSub?.cancel();
     _tick.dispose();
@@ -231,6 +288,7 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
   void _toggleTalk() {
     // Mic going off with typing off: back to typing.
     if (!_userPaused && !_typeOn) setState(() => _typeOn = true);
+    if (widget.compact) _typeOn = true;
     _togglePause();
   }
 
@@ -239,6 +297,19 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
   int _chipCount = 0;
   String? _chipPath;
 
+  /// The picks (players and verb) last seen on this photo: when one goes
+  /// (its chip deleted), the ticked "what you said" line goes with it.
+  Set<String> _pickKeys = const {};
+
+  Set<String> _currentPickKeys() {
+    final c = widget.controller;
+    return {
+      for (final r in c.firebarCaptionPlayers) r.key,
+      for (final r in c.firebarCommitted) r.key,
+      if (c.selectedVerb != null) 'verb:${c.selectedVerb}',
+    };
+  }
+
   void _onController() {
     if (!mounted) return;
     final c = widget.controller;
@@ -246,6 +317,28 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
     final path = c.currentPath;
     final grew = path == _chipPath && n > _chipCount;
     final gone = path != _chipPath || (n == 0 && _chipCount > 0);
+    final picks = _currentPickKeys();
+    final removed =
+        path == _chipPath && _pickKeys.any((k) => !picks.contains(k));
+    _pickKeys = picks;
+    if (removed && (_heard != null || _notes.isNotEmpty)) {
+      void clearHeard() {
+        if (!mounted) return;
+        setState(() {
+          _heard = null;
+          _unused = const {};
+          _notes = const [];
+          _heardMatched = false;
+        });
+      }
+
+      if (SchedulerBinding.instance.schedulerPhase ==
+          SchedulerPhase.persistentCallbacks) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => clearHeard());
+      } else {
+        clearHeard();
+      }
+    }
     _chipCount = n;
     _chipPath = path;
     final bool? ask = grew && _askSide == null ? true : (gone ? false : null);
@@ -300,12 +393,9 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
     if (_appActive == active) return;
     _appActive = active;
     if (active) {
-      // Coming back to the window counts as being here: undo an idle
-      // shut-off (a pause you clicked stays).
-      if (_idleOff) {
-        _idleOff = false;
-        _userPaused = false;
-      }
+      // Coming back to the window (or clicking into the bar) never turns
+      // the mic on: only the mic button or ⌘T does. A mic that was on
+      // before you left picks up again.
       unawaited(_startMic());
     } else {
       unawaited(_stopMic());
@@ -314,7 +404,14 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
 
   Future<void> _startMic() async {
     unawaited(_refreshInput());
-    if (!mounted || _live || _starting || !_shouldListen) return;
+    if (!mounted || _live) return;
+    if (_starting) {
+      // Asked again while opening (e.g. coming back from the permission
+      // prompt): check once this start settles.
+      _restartPending = true;
+      return;
+    }
+    if (!_shouldListen) return;
     setState(() {
       _starting = true;
       _error = null;
@@ -348,7 +445,20 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
         _error = e.message ?? 'Could not start the microphone';
       });
     }
+    // The first tap brings up iOS's permission prompts, which briefly make
+    // the app inactive: the mic can open while "away" and shut again, and
+    // the return to the app lands while it was still opening. Try again
+    // now, so the bar doesn't say "Say a name…" with the mic closed.
+    if (_restartPending) {
+      _restartPending = false;
+      if (mounted && !_live && _error == null && _shouldListen) {
+        unawaited(_startMic());
+      }
+    }
   }
+
+  /// [_startMic] was asked for while a start was still in flight.
+  bool _restartPending = false;
 
   Future<void> _stopMic() async {
     _pauseTimer?.cancel();
@@ -492,7 +602,16 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
     if (_partial.trim() == heard || heard.isEmpty) {
       setState(() => _partial = '');
     }
+    // Music detector: a phrase that came with music and no speech is the
+    // arena's music, not you. Drop it, so lyrics can't become picks.
+    final noiseOnly = _phraseNoise && !_phraseSpeech;
+    _phraseNoise = false;
+    _phraseSpeech = false;
     if (heard.isEmpty) return;
+    if (noiseOnly) {
+      setState(() => _partial = '');
+      return;
+    }
     final blocked = _voiceIdBlock(u);
     if (blocked == null) _lastVoiceAt = DateTime.now();
     if (blocked != null) {
@@ -661,6 +780,19 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
 
   /// [text] with a green ✓ after each run of words that was used, and a
   /// red ✗ on each word that wasn't (those then drop out).
+  /// The words of what was heard that didn't turn into anything (fillers
+  /// like "and" or "the" left out); empty when every word was used.
+  String _unmatchedWords(String text) {
+    final out = <String>[];
+    for (final piece in text.split(RegExp(r'\s+'))) {
+      if (piece.isEmpty) continue;
+      final words = VoicePickParser.tokenize(piece);
+      if (words.isEmpty || words.every(VoicePickParser.isFiller)) continue;
+      if (!_heardMatched || words.every(_unused.contains)) out.add(piece);
+    }
+    return out.join(' ');
+  }
+
   List<InlineSpan> _markUnused(String text, Color color) {
     final spans = <InlineSpan>[];
     // Used words waiting for their ✓ (a verb like "celebrates a goal" gets
@@ -769,14 +901,14 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
     send();
   }
 
-  /// Superbar: ⌘J turns the mic on and off. With typing switched off,
+  /// Superbar: ⌘T turns the mic on and off. With typing switched off,
   /// letters and digits don't reach the Firebar (Enter, Backspace, arrows
   /// and shortcuts still do).
   bool _onSuperbarKey(KeyEvent event) {
     if (ModalRoute.of(context)?.isCurrent == false) return false;
     final keys = HardwareKeyboard.instance;
     final command = keys.isMetaPressed || keys.isControlPressed;
-    if (event.logicalKey == LogicalKeyboardKey.keyJ &&
+    if (event.logicalKey == LogicalKeyboardKey.keyT &&
         command &&
         !keys.isShiftPressed &&
         !keys.isAltPressed) {
@@ -855,7 +987,8 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
     } else if (speaking) {
       mainText = _partial;
       mainColor = ink;
-    } else if (_idleOff) {
+    } else if (_idleOff && !widget.compact) {
+      // Phone: no room for this; the mic switch shows it's off.
       mainText =
           'Mic off after a minute without your voice — click the mic to resume';
       mainColor = ink.withValues(alpha: 0.5);
@@ -912,76 +1045,94 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
         );
     // Top line, edge to edge: what you can say on the left, the mic and
     // Voice ID on the right. Quiet, so the wave and your words lead.
-    final topLine = SizedBox(
-      height: 24,
-      child: Row(
-        children: [
-          Text(
-            'SAY',
-            style: TextStyle(
-              fontFamily: FfTokens.fontFamily,
-              fontSize: 9.5,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 1.4,
-              height: 1,
-              color: ink.withValues(alpha: 0.38),
-            ),
-          ),
-          const SizedBox(width: 10),
-          if (widget.onLast != null) ...[
-            _SayHint(label: 'use last caption', onTap: widget.onLast!),
-            dot(),
-          ],
-          if (widget.onCopy != null) ...[
-            _SayHint(label: 'copy', onTap: widget.onCopy!),
-            dot(),
-          ],
-          if (widget.onPaste != null) ...[
-            _SayHint(label: 'paste', onTap: widget.onPaste!),
-            dot(),
-          ],
-          _SayHint(label: 'clear', onTap: widget.onClear),
-          const Spacer(),
-          if (widget.clipboard != null)
-            ValueListenableBuilder<String?>(
-              valueListenable: widget.clipboard!,
-              builder: (context, copied, _) => copied == null
-                  ? const SizedBox.shrink()
-                  : Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: _ClipboardBadge(
-                        key: ValueKey(copied),
-                        text: copied,
-                        onTap: widget.onPaste,
+    Widget buildTopLine({
+      List<Widget> trailing = const [],
+      bool showInput = true,
+    }) =>
+        SizedBox(
+          height: 24,
+          child: Row(
+            children: [
+              // The hints give way (clipped) when the bar is narrow.
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  physics: const NeverScrollableScrollPhysics(),
+                  child: Row(
+                    children: [
+                      Text(
+                        'SAY',
+                        style: TextStyle(
+                          fontFamily: FfTokens.fontFamily,
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.4,
+                          height: 1,
+                          color: ink.withValues(alpha: 0.38),
+                        ),
                       ),
-                    ),
-            ),
-          if (_inputName != null) ...[
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 230),
-              child: _VoiceIdPill(
-                icon: Icons.mic_none_rounded,
-                label: _inputName!,
-                on: false,
-                tooltip: 'Microphone in use — click to change it '
-                    'in Sound settings',
-                onTap: () => unawaited(
-                  VoicePickChannel.openSoundSettings(),
+                      const SizedBox(width: 10),
+                      if (widget.onLast != null) ...[
+                        _SayHint(
+                            label: 'use last caption', onTap: widget.onLast!),
+                        dot(),
+                      ],
+                      if (widget.onCopy != null) ...[
+                        _SayHint(label: 'copy', onTap: widget.onCopy!),
+                        dot(),
+                      ],
+                      if (widget.onPaste != null) ...[
+                        _SayHint(label: 'paste', onTap: widget.onPaste!),
+                        dot(),
+                      ],
+                      _SayHint(label: 'clear', onTap: widget.onClear),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: 6),
-          ],
-          _VoiceIdPill(
-            label: voiceId == null
-                ? 'Set up Voice ID'
-                : (voiceId.enabled ? 'Voice ID on' : 'Voice ID off'),
-            on: voiceId?.enabled == true,
-            onTap: () => unawaited(_openVoiceId()),
+              const SizedBox(width: 8),
+              if (widget.clipboard != null)
+                ValueListenableBuilder<String?>(
+                  valueListenable: widget.clipboard!,
+                  builder: (context, copied, _) => copied == null
+                      ? const SizedBox.shrink()
+                      : Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: _ClipboardBadge(
+                            key: ValueKey(copied),
+                            text: copied,
+                            onTap: widget.onPaste,
+                          ),
+                        ),
+                ),
+              if (showInput && _inputName != null) ...[
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 230),
+                  child: _VoiceIdPill(
+                    icon: Icons.mic_none_rounded,
+                    label: _inputName!,
+                    on: false,
+                    tooltip: 'Microphone in use — click to change it '
+                        'in Sound settings',
+                    onTap: () => unawaited(
+                      VoicePickChannel.openSoundSettings(),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+              _VoiceIdPill(
+                label: voiceId == null
+                    ? 'Set up Voice ID'
+                    : (voiceId.enabled ? 'Voice ID on' : 'Voice ID off'),
+                on: voiceId?.enabled == true,
+                onTap: () => unawaited(_openVoiceId()),
+              ),
+              ...trailing,
+            ],
           ),
-        ],
-      ),
-    );
+        );
+    final topLine = buildTopLine();
     final waveRow = SizedBox(
       height: 56,
       child: RepaintBoundary(
@@ -1066,20 +1217,21 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
       final c = widget.controller;
       final sideOpen = c.firebarJerseySideChoiceOpen;
       final Color edge;
+      // Voice Bar colours: violet edge while listening or typing, magenta
+      // when asking to save, a faint lilac hairline at rest.
       if (_askSave && !sideOpen) {
-        edge = _green.withValues(alpha: 0.7);
-      } else if (speaking) {
-        edge = _pink.withValues(alpha: 0.7);
-      } else if (widget.typingActive) {
-        edge = FfTokens.firebar.withValues(alpha: 0.55);
+        edge = _pink.withValues(alpha: 0.75);
+      } else if (listening || widget.typingActive) {
+        edge = _violet.withValues(alpha: 0.55);
       } else {
-        edge = FfTokens.nocturneLn2;
+        edge = const Color(0x22F1ECFA);
       }
+      final glow = listening || (widget.typingActive && !_askSave);
       final micOn = listening || _starting;
       final showLine = sideOpen ||
           micOn ||
           _error != null ||
-          _idleOff ||
+          (_idleOff && !widget.compact) ||
           _heard != null ||
           _notes.isNotEmpty;
       final quiet = TextStyle(
@@ -1149,156 +1301,508 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
           ? null
           : (_askSide != null
               ? prompt
-              : (_askSave
-                  ? _SavePrompt(
-                      tokens: t,
-                      ink: ink,
-                      bare: true,
-                      canSend: widget.onSend != null,
-                      onSave: _save,
-                      onSend: _send,
-                      onNotYet: () => setState(() => _askSave = false),
-                    )
-                  : null));
-      return AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(16),
-          color: const Color(0xFF14181C).withValues(alpha: 0.9),
-          border: Border.all(width: 1.2, color: edge),
-        ),
-        child: LayoutBuilder(builder: (context, box) {
-          // The wave is only there while the mic is on, and gives way to a
-          // question or a narrow window.
-          // With typing off the wave takes the room the typing would.
-          final waveW = !listening || fusedPrompt != null || box.maxWidth < 600
-              ? 0.0
-              : (_typeOn
-                  ? (box.maxWidth * 0.2).clamp(90.0, 220.0).toDouble()
-                  : box.maxWidth * 0.5);
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
+              // Saving is the dock's (or Return, or saying "save"), on the
+              // desktop and the phone: no second set of buttons in the bar.
+              : null);
+      final fusedDecoration = BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        gradient: _voiceBarGradient,
+        border: Border.all(width: 1.2, color: edge),
+        boxShadow: [
+          if (glow)
+            BoxShadow(
+              color: _violet.withValues(alpha: listening ? 0.22 : 0.14),
+              blurRadius: 30,
+              spreadRadius: -4,
+            ),
+        ],
+      );
+      // What you said shows in the Firebar's chip row (desktop and phone):
+      // only the words that matched nothing, crossed out, then dropped.
+      if (_heardSeq != _heardShownSeq) {
+        _heardShownSeq = _heardSeq;
+        _heardFresh = true;
+        _heardFade?.cancel();
+        _heardFade = Timer(const Duration(seconds: 3), () {
+          if (mounted) setState(() => _heardFresh = false);
+        });
+      }
+      // No line underneath: what you say types out in the chip row,
+      // where you'd type, and its chip takes its place once it matches.
+      // Words that matched nothing (and mic notes) linger there, dim.
+      final FirebarVoiceDraft? draft;
+      if (sideOpen) {
+        draft = const FirebarVoiceDraft(
+          'Press H or V, or say “home” or “away”',
+          dim: true,
+        );
+      } else if (_error != null) {
+        draft = FirebarVoiceDraft(_error!, dim: true);
+      } else if (_idleOff) {
+        draft = const FirebarVoiceDraft(
+          'Mic off after a minute without your voice — click the mic',
+          dim: true,
+        );
+      } else if (_heardFresh &&
+          _heard != null &&
+          _unmatchedWords(_heard!).isNotEmpty) {
+        // Only what didn't match: matched words became their chips.
+        draft = FirebarVoiceDraft(
+          _unmatchedWords(_heard!),
+          dim: true,
+          miss: true,
+        );
+      } else if (_heardFresh && _notes.isNotEmpty) {
+        draft = FirebarVoiceDraft(_notes.join(' · '), dim: true);
+      } else {
+        draft = null;
+      }
+      final micLive = widget.controller.firebarMicLive;
+      if (micLive.value != listening) {
+        SchedulerBinding.instance.addPostFrameCallback((_) {
+          if (mounted) micLive.value = listening;
+        });
+      }
+      final drafts = widget.controller.firebarVoiceDraft;
+      if (drafts.value != draft) {
+        SchedulerBinding.instance.addPostFrameCallback((_) {
+          if (mounted) drafts.value = draft;
+        });
+      }
+      if (!widget.compact) {
+        // Desktop: as plain as it gets. The mic, then the Firebar's chips
+        // and typing; the wave and the save question only when needed, and
+        // a line underneath only when there is something to read.
+        final mic = _error != null
+            ? _RoundButton(
+                tooltip: 'Try the mic again',
+                icon: Icons.refresh_rounded,
+                color: _red,
+                onTap: () => unawaited(_startMic()),
+              )
+            : _MicButton(
+                live: listening,
+                tooltip: listening
+                    ? 'Mic on — click to turn it off  ⌘T'
+                    : (_userPaused
+                        ? 'Mic off — click to turn it on  ⌘T'
+                        : status),
+                onTap: _togglePause,
+              );
+        // The outline is alive: white lines run round it and the rim
+        // breathes; quicker while you talk or type.
+        return _LiveOutline(
+          radius: 16,
+          lively: listening || widget.typingActive,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 220),
+            decoration: fusedDecoration,
+            clipBehavior: Clip.antiAlias,
+            child: LayoutBuilder(builder: (context, box) {
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(
-                    child: IgnorePointer(
-                      ignoring: !_typeOn,
-                      child: widget.typing!,
-                    ),
-                  ),
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 220),
-                    curve: Curves.easeOutCubic,
-                    width: waveW,
-                    height: 30,
-                    child: waveW == 0
-                        ? null
-                        : IgnorePointer(
-                            child: RepaintBoundary(
-                              child: CustomPaint(
-                                painter: _BarsPainter(
-                                  levels: _levels,
-                                  live: listening,
-                                  repaint: _levelTick,
-                                  idle: const Color(0x00000000),
-                                ),
-                              ),
-                            ),
-                          ),
-                  ),
-                  // Phone: the question gets its own line (no room here).
-                  if (fusedPrompt != null && !widget.compact) ...[
-                    const SizedBox(width: 8),
-                    fusedPrompt,
-                  ],
-                  const SizedBox(width: 8),
-                  if (_error != null)
-                    _RoundButton(
-                      tooltip: 'Try the mic again',
-                      icon: Icons.refresh_rounded,
-                      color: _red,
-                      onTap: () => unawaited(_startMic()),
-                    )
-                  else
-                    _TypeTalkSwitch(
-                      typeOn: _typeOn,
-                      talkOn: !_userPaused,
-                      live: listening,
-                      onType: _toggleType,
-                      onTalk: _toggleTalk,
-                    ),
-                  const SizedBox(width: 8),
-                ],
-              ),
-              if (widget.compact)
-                AnimatedSize(
-                  duration: const Duration(milliseconds: 200),
-                  curve: Curves.easeOutCubic,
-                  alignment: Alignment.topCenter,
-                  child: fusedPrompt == null
-                      ? const SizedBox(width: double.infinity)
-                      : Padding(
-                          padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
-                          child: Center(
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: fusedPrompt,
-                            ),
-                          ),
+                  // Top bar, edge to edge: the period picker on a
+                  // matte magenta-purple strip.
+                  if (widget.trailing != null)
+                    Container(
+                      height: 40,
+                      // Hot magenta on the left melting into the bar's violet,
+                      // and a glowing magenta seam
+                      // underneath.
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.centerLeft,
+                          end: Alignment.centerRight,
+                          colors: [
+                            Color(0xFFB0247E),
+                            Color(0xFF6A1F6E),
+                            Color(0xFF2E1450),
+                          ],
+                          stops: [0, 0.45, 1],
                         ),
-                ),
-              AnimatedSize(
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOutCubic,
-                alignment: Alignment.topCenter,
-                child: !showLine
-                    ? const SizedBox(width: double.infinity)
-                    : Padding(
-                        padding: widget.compact
-                            ? const EdgeInsets.fromLTRB(14, 0, 8, 6)
-                            : const EdgeInsets.fromLTRB(53, 0, 6, 8),
-                        child: SizedBox(
-                          height: 22,
+                        border: Border(
+                          bottom: BorderSide(color: Color(0xCCFF4F9A)),
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Color(0x66FF4F9A),
+                            blurRadius: 10,
+                            offset: Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      // Matte: flat colour, no gloss.
+                      child: DecoratedBox(
+                        decoration: const BoxDecoration(),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
                           child: Row(
                             children: [
-                              Expanded(child: lineText),
-                              if (micOn && box.maxWidth >= 700) ...[
-                                if (_inputName != null)
-                                  ConstrainedBox(
-                                    constraints:
-                                        const BoxConstraints(maxWidth: 190),
-                                    child: link(
-                                      _inputName!,
-                                      'Microphone in use — click to change '
-                                      'it in Sound settings',
-                                      () => unawaited(
-                                        VoicePickChannel.openSoundSettings(),
-                                      ),
-                                    ),
-                                  ),
-                                link(
-                                  voiceId == null
-                                      ? 'Set up Voice ID'
-                                      : (voiceId.enabled
-                                          ? 'Voice ID on'
-                                          : 'Voice ID off'),
-                                  'Voice ID settings',
-                                  () => unawaited(_openVoiceId()),
-                                  color: voiceId?.enabled == true
-                                      ? _pink.withValues(alpha: 0.85)
-                                      : null,
+                              // The sport's own unit: PERIOD, INNING, QUARTER…
+                              Text(
+                                c.timingUnitNoun.toUpperCase(),
+                                style: const TextStyle(
+                                  fontFamily: FfTokens.fontFamily,
+                                  fontSize: 10,
+                                  height: 1,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 1.4,
+                                  color: Color(0xB3FFE6F4),
                                 ),
-                              ],
+                              ),
+                              const SizedBox(width: 12),
+                              // One segmented control: a dark inset track with
+                              // the periods in it; the lit one is a white tab.
+                              Container(
+                                padding: const EdgeInsets.all(2),
+                                decoration: BoxDecoration(
+                                  color: const Color(0x4D0A0E14),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: const Color(0x2EFFFFFF),
+                                  ),
+                                ),
+                                child: widget.trailing!,
+                              ),
+                              const Spacer(),
+                              // Too much background noise: a warning,
+                              // only while the mic is on.
+                              AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 250),
+                                child: listening && _tooNoisy
+                                    ? const _NoiseWarning()
+                                    : const SizedBox.shrink(),
+                              ),
+                              const SizedBox(width: 12),
+                              _FirebarWordmark(
+                                active: widget.typingActive || listening,
+                              ),
+                              const SizedBox(width: 10),
+                              _StripIconButton(
+                                icon: PhosphorIconsBold.gearSix,
+                                tooltip: 'Voice settings',
+                                onTap: () => unawaited(_openVoiceId()),
+                              ),
                             ],
                           ),
                         ),
                       ),
-              ),
+                    ),
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      10,
+                      widget.trailing != null ? 6 : 8,
+                      14,
+                      6,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SizedBox(
+                          height: 50,
+                          child: Stack(
+                            children: [
+                              // The wave runs the whole length of the bar,
+                              // behind the chips, while the mic is live.
+                              Positioned(
+                                left: 58,
+                                right: 0,
+                                top: 2,
+                                bottom: 2,
+                                child: IgnorePointer(
+                                  child: AnimatedOpacity(
+                                    duration: const Duration(milliseconds: 220),
+                                    opacity: listening ? 0.55 : 0,
+                                    child: waveRow,
+                                  ),
+                                ),
+                              ),
+                              Row(
+                                children: [
+                                  mic,
+                                  const SizedBox(width: 14),
+                                  Expanded(child: widget.typing!),
+                                  AnimatedSize(
+                                    duration: const Duration(milliseconds: 220),
+                                    curve: Curves.easeOutCubic,
+                                    child: fusedPrompt == null
+                                        ? const SizedBox(width: 0)
+                                        : Padding(
+                                            padding:
+                                                const EdgeInsets.only(left: 12),
+                                            child: fusedPrompt,
+                                          ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              );
+            }),
+          ),
+        );
+      }
+      // Phone: Info's navy glass and a blue edge; magenta only while you're
+      // in the bar (typing or talking).
+      final inBar = listening || widget.typingActive;
+      final phoneEdge = inBar
+          ? const Color(0xFFFF4F9A).withValues(alpha: 0.6)
+          : const Color(0x3394B3DA);
+      // The same frosted blue glass as the caption and roster panels
+      // (FfPanel): the backdrop blurred, tinted charcoal.
+      const panelBase = Color(0xFF18202C); // phone panel charcoal
+      const panelTop = Color(0xFF1D2530);
+      return _LiveOutline(
+        radius: 14,
+        lively: inBar,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            boxShadow: [
+              if (inBar)
+                BoxShadow(
+                  color: const Color(0xFFFF4F9A)
+                      .withValues(alpha: listening ? 0.20 : 0.14),
+                  blurRadius: 26,
+                  spreadRadius: -6,
+                ),
             ],
-          );
-        }),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(14),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 34, sigmaY: 34),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                clipBehavior: Clip.antiAlias,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(14),
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      panelTop.withValues(alpha: 0.50 * FfPanel.tintScale),
+                      panelBase.withValues(alpha: 0.68 * FfPanel.tintScale),
+                    ],
+                    stops: const [0, 0.6],
+                  ),
+                  border: Border.all(width: 1.2, color: phoneEdge),
+                ),
+                child: LayoutBuilder(builder: (context, box) {
+                  // The wave is only there while the mic is on, and gives way to a
+                  // question or a narrow window.
+                  // With typing off the wave takes the room the typing would.
+                  // Phone: a small wave beside the mic, so you can see it hearing you.
+                  // (The phone's Save / Send prompt has its own line.)
+                  // Phone: the wave goes inside the typing, in the middle of the bar.
+                  final waveInside =
+                      widget.compact && widget.typingWithWave != null;
+                  final waveW = !listening ||
+                          waveInside ||
+                          (fusedPrompt != null && !widget.compact)
+                      ? 0.0
+                      : widget.compact
+                          ? 56.0
+                          : box.maxWidth < 600
+                              ? 0.0
+                              : (_typeOn
+                                  ? (box.maxWidth * 0.2)
+                                      .clamp(90.0, 220.0)
+                                      .toDouble()
+                                  : box.maxWidth * 0.5);
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (waveInside)
+                        // Phone: typing centred across the whole bar, the wave the
+                        // length of it behind, and the mic over the right end.
+                        Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            Positioned(
+                              left: 10,
+                              right: 52,
+                              top: 6,
+                              bottom: 6,
+                              child: IgnorePointer(
+                                child: AnimatedOpacity(
+                                  duration: const Duration(milliseconds: 220),
+                                  opacity: listening ? 0.55 : 0,
+                                  child: waveRow,
+                                ),
+                              ),
+                            ),
+                            Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 50),
+                              child: widget
+                                  .typingWithWave!(const SizedBox.shrink()),
+                            ),
+                            Positioned(
+                              right: 8,
+                              child: _error != null
+                                  ? _RoundButton(
+                                      tooltip: 'Try the mic again',
+                                      icon: Icons.refresh_rounded,
+                                      color: _red,
+                                      onTap: () => unawaited(_startMic()),
+                                    )
+                                  : _TypeTalkSwitch(
+                                      typeOn: _typeOn,
+                                      talkOn: !_userPaused,
+                                      live: listening,
+                                      onType: _toggleType,
+                                      onTalk: _toggleTalk,
+                                      showType: false,
+                                    ),
+                            ),
+                          ],
+                        )
+                      else
+                        Row(
+                          children: [
+                            Expanded(
+                              child: IgnorePointer(
+                                ignoring: !_typeOn,
+                                child: widget.typing!,
+                              ),
+                            ),
+                            AnimatedContainer(
+                              duration: const Duration(milliseconds: 220),
+                              curve: Curves.easeOutCubic,
+                              width: waveW,
+                              height: 30,
+                              child: waveW == 0
+                                  ? null
+                                  : IgnorePointer(
+                                      child: RepaintBoundary(
+                                        child: CustomPaint(
+                                          painter: _BarsPainter(
+                                            levels: _levels,
+                                            live: listening,
+                                            repaint: _levelTick,
+                                            idle: const Color(0x00000000),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                            ),
+                            // Phone: the question gets its own line (no room here).
+                            if (fusedPrompt != null && !widget.compact) ...[
+                              const SizedBox(width: 8),
+                              fusedPrompt,
+                            ],
+                            const SizedBox(width: 8),
+                            if (_error != null)
+                              _RoundButton(
+                                tooltip: 'Try the mic again',
+                                icon: Icons.refresh_rounded,
+                                color: _red,
+                                onTap: () => unawaited(_startMic()),
+                              )
+                            else
+                              _TypeTalkSwitch(
+                                typeOn: _typeOn,
+                                talkOn: !_userPaused,
+                                live: listening,
+                                onType: _toggleType,
+                                onTalk: _toggleTalk,
+                                // Phone: typing is always on; just the mic.
+                                showType: !widget.compact,
+                              ),
+                            const SizedBox(width: 8),
+                          ],
+                        ),
+                      if (widget.compact)
+                        AnimatedSize(
+                          duration: const Duration(milliseconds: 200),
+                          curve: Curves.easeOutCubic,
+                          alignment: Alignment.topCenter,
+                          child: fusedPrompt == null
+                              ? const SizedBox(width: double.infinity)
+                              : Padding(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(8, 0, 8, 6),
+                                  child: Center(
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: fusedPrompt,
+                                    ),
+                                  ),
+                                ),
+                        ),
+                      AnimatedSize(
+                        duration: const Duration(milliseconds: 180),
+                        curve: Curves.easeOutCubic,
+                        alignment: Alignment.topCenter,
+                        child: !showLine || waveInside
+                            ? const SizedBox(width: double.infinity)
+                            : Padding(
+                                padding: widget.compact
+                                    ? const EdgeInsets.fromLTRB(14, 0, 8, 6)
+                                    : const EdgeInsets.fromLTRB(53, 0, 6, 8),
+                                child: SizedBox(
+                                  height: 22,
+                                  child: Row(
+                                    children: [
+                                      Expanded(child: lineText),
+                                      if (micOn && box.maxWidth >= 700) ...[
+                                        if (_inputName != null)
+                                          ConstrainedBox(
+                                            constraints: const BoxConstraints(
+                                                maxWidth: 190),
+                                            child: link(
+                                              _inputName!,
+                                              'Microphone in use — click to change '
+                                              'it in Sound settings',
+                                              () => unawaited(
+                                                VoicePickChannel
+                                                    .openSoundSettings(),
+                                              ),
+                                            ),
+                                          ),
+                                        link(
+                                          voiceId == null
+                                              ? 'Set up Voice ID'
+                                              : (voiceId.enabled
+                                                  ? 'Voice ID on'
+                                                  : 'Voice ID off'),
+                                          'Voice ID settings',
+                                          () => unawaited(_openVoiceId()),
+                                          color: voiceId?.enabled == true
+                                              ? _pink.withValues(alpha: 0.85)
+                                              : null,
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ),
+                      ),
+                      // Phone: the period picker along the bottom of the bar.
+                      if (waveInside && widget.trailing != null)
+                        _PhoneTitleStrip(
+                          picker: widget.trailing!,
+                          noisy: listening && _tooNoisy,
+                          active: widget.typingActive || listening,
+                        ),
+                    ],
+                  );
+                }),
+              ),
+            ),
+          ),
+        ),
       );
     }
 
@@ -1306,19 +1810,11 @@ class _VoiceLivePanelState extends State<VoiceLivePanel>
       duration: const Duration(milliseconds: 220),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(16),
-        gradient: LinearGradient(
-          begin: Alignment.centerLeft,
-          end: Alignment.centerRight,
-          colors: [
-            const Color(0xFF1A1030).withValues(alpha: 0.92),
-            const Color(0xFF120B20).withValues(alpha: 0.92),
-            const Color(0xFF22102A).withValues(alpha: 0.92),
-          ],
-        ),
+        gradient: _voiceBarGradient,
         border: Border.all(
           width: 1.2,
           color: _askSave
-              ? _green.withValues(alpha: 0.75)
+              ? _pink.withValues(alpha: 0.75)
               : (listening
                   ? _violet.withValues(alpha: 0.55)
                   : const Color(0x22F1ECFA)),
@@ -1428,7 +1924,11 @@ class _TypeTalkSwitch extends StatelessWidget {
     required this.live,
     required this.onType,
     required this.onTalk,
+    this.showType = true,
   });
+
+  /// The keyboard half; without it typing is always on.
+  final bool showType;
 
   final bool typeOn;
   final bool talkOn;
@@ -1461,7 +1961,11 @@ class _TypeTalkSwitch extends StatelessWidget {
                 child: Icon(
                   icon,
                   size: 18,
-                  color: on ? lit : const Color(0x73F1ECFA),
+                  color: on
+                      ? lit
+                      : showType
+                          ? const Color(0x73F1ECFA)
+                          : const Color(0xFFC3D2E2),
                 ),
               ),
             ),
@@ -1476,27 +1980,29 @@ class _TypeTalkSwitch extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          side(
-            Icons.keyboard_alt_outlined,
-            typeOn,
-            FfTokens.firebar,
-            typeOn
-                ? (talkOn
-                    ? 'Typing on — click to talk only'
-                    : 'Typing on — click to switch to talking')
-                : 'Typing off — click to type as well',
-            onType,
-          ),
-          const SizedBox(width: 2),
+          if (showType) ...[
+            side(
+              Icons.keyboard_alt_outlined,
+              typeOn,
+              FfTokens.firebar,
+              typeOn
+                  ? (talkOn
+                      ? 'Typing on — click to talk only'
+                      : 'Typing on — click to switch to talking')
+                  : 'Typing off — click to type as well',
+              onType,
+            ),
+            const SizedBox(width: 2),
+          ],
           side(
             talkOn ? Icons.mic_rounded : Icons.mic_none_rounded,
             talkOn,
             live ? _onAirRed : const Color(0xFFB08CFF),
             talkOn
                 ? (typeOn
-                    ? 'Mic on — click to type only  ⌘J'
-                    : 'Mic on — click to switch to typing  ⌘J')
-                : 'Mic off — click to talk as well  ⌘J',
+                    ? 'Mic on — click to type only  ⌘T'
+                    : 'Mic on — click to switch to typing  ⌘T')
+                : 'Mic off — click to talk as well  ⌘T',
             onTalk,
           ),
         ],
@@ -1507,6 +2013,14 @@ class _TypeTalkSwitch extends StatelessWidget {
 
 /// On-air red, like the lamp over a studio door.
 const _onAirRed = Color(0xFFFF3B30);
+
+/// The Voice Bar's deep violet ground, shared by the Firebar's type-or-talk
+/// bar.
+const _voiceBarGradient = LinearGradient(
+  begin: Alignment.centerLeft,
+  end: Alignment.centerRight,
+  colors: [Color(0xEB1A1030), Color(0xEB120B20), Color(0xEB22102A)],
+);
 
 /// The mic: pulses red while live, still and grey while off.
 class _MicButton extends StatefulWidget {
@@ -2127,8 +2641,9 @@ class _SavePrompt extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const green = _VoiceLivePanelState._green;
-    // The words to say, as quiet pills: Save leads in green, the rest ghost.
+    // Magenta, not green: the Voice Bar's accent.
+    const green = _VoiceLivePanelState._pink;
+    // The words to say, as quiet pills: Save leads in magenta, the rest ghost.
     Widget word(String label, VoidCallback onTap, {bool primary = false}) {
       final fg = primary ? green : ink.withValues(alpha: 0.82);
       return Material(
@@ -2220,6 +2735,592 @@ class _SavePrompt extends StatelessWidget {
             ],
             const SizedBox(width: 5),
             word('Not yet', onNotYet),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The Firebar's mark for its top strip: a hot flame and an italic
+/// FIREBAR wordmark, both in a white-to-pink fire gradient.
+class _FirebarWordmark extends StatefulWidget {
+  const _FirebarWordmark({
+    this.active = false,
+    this.flameOnly = false,
+    this.restBlue = false,
+  });
+
+  /// Phone: a blue flame until you're in the bar, then magenta.
+  final bool restBlue;
+
+  /// Phone: just the flame, no FIREBAR word.
+  final bool flameOnly;
+
+  /// You're in the bar (typing or talking): the flame lights up and
+  /// flickers gently.
+  final bool active;
+
+  @override
+  State<_FirebarWordmark> createState() => _FirebarWordmarkState();
+}
+
+class _FirebarWordmarkState extends State<_FirebarWordmark>
+    with TickerProviderStateMixin {
+  static const _fire = LinearGradient(
+    begin: Alignment.bottomLeft,
+    end: Alignment.topRight,
+    colors: [Color(0xFFFF8A3D), Color(0xFFFF4F9A), Color(0xFFFFD6EC)],
+    stops: [0, 0.55, 1],
+  );
+
+  /// Steady flicker while active.
+  late final AnimationController _flicker = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1600),
+  );
+
+  /// A little flare up when you click in.
+  late final AnimationController _ignite = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 520),
+  );
+
+  /// Eases the lit look in and out.
+  late final AnimationController _lit = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 300),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.active) {
+      _lit.value = 1;
+      _flicker.repeat();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _FirebarWordmark old) {
+    super.didUpdateWidget(old);
+    if (widget.active == old.active) return;
+    if (widget.active) {
+      _lit.forward();
+      _ignite.forward(from: 0);
+      _flicker.repeat();
+    } else {
+      _lit.reverse();
+      _flicker.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _flicker.dispose();
+    _ignite.dispose();
+    _lit.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: Listenable.merge([_flicker, _ignite, _lit]),
+      builder: (context, _) {
+        final lit = Curves.easeOut.transform(_lit.value);
+        final t = _flicker.value * 2 * math.pi;
+        // Two out-of-step waves, so the flicker never looks like a loop.
+        final wobble = (math.sin(t) * 0.6 + math.sin(t * 2.3 + 1.1) * 0.4);
+        final flare =
+            math.sin(_ignite.value * math.pi) * (1 - _ignite.value * 0.3);
+        final scaleY = 1 + lit * 0.05 * wobble + 0.18 * flare;
+        final scaleX = 1 - lit * 0.02 * wobble + 0.08 * flare;
+        final tilt = lit * 0.045 * math.sin(t * 1.3 + 0.4);
+        final glow = 0.4 + lit * (0.25 + 0.12 * wobble) + 0.4 * flare;
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // The flame in solid magenta, with a soft glow; it flickers
+            // from its base while you're in the bar.
+            Transform(
+              alignment: Alignment.bottomCenter,
+              transform: Matrix4.identity()
+                ..rotateZ(tilt)
+                ..scaleByDouble(scaleX, scaleY, 1, 1),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  boxShadow: [
+                    BoxShadow(
+                      color: (widget.restBlue
+                              ? Color.lerp(
+                                  const Color(0xFF5A9BD8),
+                                  const Color(0xFFFF2E9A),
+                                  lit,
+                                )!
+                              : const Color(0xFFFF2E9A))
+                          .withValues(alpha: glow.clamp(0.0, 1.0)),
+                      blurRadius: 8 + 6 * lit,
+                    ),
+                  ],
+                  shape: BoxShape.circle,
+                ),
+                child: PhosphorIcon(
+                  PhosphorIconsFill.fire,
+                  size: 17,
+                  color: Color.lerp(
+                    widget.restBlue
+                        ? Color.lerp(
+                            const Color(0xFF7FB6EA),
+                            const Color(0xFFFF2E9A),
+                            lit,
+                          )!
+                        : const Color(0xFFFF2E9A),
+                    const Color(0xFFFF5CB8),
+                    lit * (0.5 + 0.5 * wobble),
+                  ),
+                ),
+              ),
+            ),
+            if (!widget.flameOnly) const SizedBox(width: 4),
+            if (!widget.flameOnly)
+              Opacity(
+                opacity: 0.85 + 0.15 * lit,
+                child: ShaderMask(
+                  blendMode: BlendMode.srcIn,
+                  shaderCallback: (r) => _fire.createShader(r),
+                  child: const Text(
+                    'FIREBAR',
+                    style: TextStyle(
+                      fontFamily: FfTokens.fontFamily,
+                      fontSize: 13,
+                      height: 1,
+                      fontWeight: FontWeight.w900,
+                      fontStyle: FontStyle.italic,
+                      letterSpacing: 1.6,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// A small round glass button on the Firebar's top strip.
+class _StripIconButton extends StatefulWidget {
+  const _StripIconButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  State<_StripIconButton> createState() => _StripIconButtonState();
+}
+
+class _StripIconButtonState extends State<_StripIconButton> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: widget.tooltip,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            width: 28,
+            height: 28,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: _hover ? const Color(0x33FFFFFF) : const Color(0x1AFFFFFF),
+              border: Border.all(color: const Color(0x33FFFFFF)),
+            ),
+            child: PhosphorIcon(
+              widget.icon,
+              size: 15,
+              color: _hover ? Colors.white : const Color(0xD9FFE6F4),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Brings a bar's outline to life: two faint white lines wander round the
+/// border, each on its own: their own speed, now and then easing to a stop
+/// and heading back the other way. The rim breathes faintly.
+/// [lively] (talking or typing) speeds them up a little.
+class _LiveOutline extends StatefulWidget {
+  const _LiveOutline({
+    required this.child,
+    required this.radius,
+    this.lively = false,
+  });
+
+  final Widget child;
+  final double radius;
+  final bool lively;
+
+  @override
+  State<_LiveOutline> createState() => _LiveOutlineState();
+}
+
+/// One wandering line: where it is round the border (turns), how fast and
+/// which way it's going, and when it next changes its mind.
+class _Streak {
+  _Streak(this.pos, this.vel, this.target, this.nextTurn, this.length);
+
+  double pos;
+  double vel;
+  double target;
+  double nextTurn;
+
+  /// Tail length, as a share of the usual (0.7…1.3).
+  final double length;
+}
+
+class _LiveOutlineState extends State<_LiveOutline>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 60),
+  )..repeat();
+
+  final math.Random _rnd = math.Random();
+  late final List<_Streak> _streaks = [
+    for (var i = 0; i < 2; i++)
+      _Streak(
+        _rnd.nextDouble(),
+        0,
+        _pickSpeed(),
+        2 + _rnd.nextDouble() * 10,
+        0.7 + _rnd.nextDouble() * 0.6,
+      ),
+  ];
+  double _clock = 0;
+  double _breath = 0;
+  double _energy = 0;
+  Duration _last = Duration.zero;
+
+  /// A lap in roughly 30–60 s, either way round (a bit more often forward).
+  double _pickSpeed() {
+    final lap = 30 + _rnd.nextDouble() * 30;
+    final dir = _rnd.nextDouble() < 0.7 ? 1.0 : -1.0;
+    return dir / lap;
+  }
+
+  void _step(double dt) {
+    _clock += dt;
+    final boost = 1 + 0.4 * _energy;
+    for (final s in _streaks) {
+      if (_clock >= s.nextTurn) {
+        // Change its mind: a new pace, and maybe the other way round.
+        s.target = _rnd.nextDouble() < 0.35
+            ? -s.target.sign / (30 + _rnd.nextDouble() * 30)
+            : _pickSpeed();
+        s.nextTurn = _clock + 6 + _rnd.nextDouble() * 14;
+      }
+      // Ease toward it, so a reversal slows, stops and sets off again.
+      s.vel += (s.target - s.vel) * math.min(1.0, dt * 0.6);
+      s.pos = (s.pos + s.vel * boost * dt) % 1;
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _c,
+      child: widget.child,
+      builder: (context, child) {
+        final now = _c.lastElapsedDuration ?? Duration.zero;
+        var dt = (now - _last).inMicroseconds / 1e6;
+        _last = now;
+        if (dt <= 0 || dt > 0.1) dt = 1 / 60;
+        final target = widget.lively ? 1.0 : 0.0;
+        _energy += (target - _energy) * math.min(1.0, dt * 4);
+        _breath = (_breath + dt / 6) % 1;
+        _step(dt);
+        return CustomPaint(
+          foregroundPainter: _LiveOutlinePainter(
+            streaks: [
+              for (final s in _streaks)
+                (pos: s.pos, vel: s.vel, length: s.length),
+            ],
+            breath: _breath,
+            energy: _energy,
+            radius: widget.radius,
+          ),
+          child: child,
+        );
+      },
+    );
+  }
+}
+
+class _LiveOutlinePainter extends CustomPainter {
+  _LiveOutlinePainter({
+    required this.streaks,
+    required this.breath,
+    required this.energy,
+    required this.radius,
+  });
+
+  final List<({double pos, double vel, double length})> streaks;
+  final double breath;
+  final double energy;
+  final double radius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rrect = RRect.fromRectAndRadius(
+      (Offset.zero & size).deflate(0.6),
+      Radius.circular(radius),
+    );
+    const white = Color(0xFFFFFFFF);
+    Color w(double a) => white.withValues(alpha: a);
+    // Measured along the border, so the lines keep one speed and length
+    // on the long edges and round the corners alike.
+    final metric = (Path()..addRRect(rrect)).computeMetrics().first;
+    final total = metric.length;
+    const steps = 14;
+    final glow = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3
+      ..strokeCap = StrokeCap.round
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3);
+    final line = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.1
+      ..strokeCap = StrokeCap.round;
+    Iterable<Path> span(double from, double to) sync* {
+      // [from, to] along the border, wrapping past the start.
+      final len = (to - from).abs();
+      from %= total;
+      to = from + len;
+      if (to <= total) {
+        yield metric.extractPath(from, to);
+      } else {
+        yield metric.extractPath(from, total);
+        yield metric.extractPath(0, to - total);
+      }
+    }
+
+    for (final st in streaks) {
+      final head = st.pos * total;
+      // The tail trails behind the way it's moving; a line that's nearly
+      // stopped (mid-reversal) shrinks and dims.
+      final speed = (st.vel.abs() * 45).clamp(0.0, 1.0);
+      final dir = st.vel >= 0 ? 1.0 : -1.0;
+      final tailLen = (60.0 + 30.0 * energy) * st.length * (0.3 + 0.7 * speed);
+      final fade = 0.4 + 0.6 * speed;
+      for (var i = 0; i < steps; i++) {
+        final f0 = i / steps;
+        final f1 = (i + 1) / steps;
+        final a = math.pow(f1, 2.2).toDouble() * fade;
+        final p0 = head - dir * tailLen * (1 - f0);
+        final p1 = head - dir * tailLen * (1 - f1) + dir * 0.5;
+        for (final p
+            in span(math.min(p0, p1) + total, math.max(p0, p1) + total)) {
+          canvas.drawPath(p, glow..color = w(0.04 * a));
+          canvas.drawPath(p, line..color = w((0.12 + 0.04 * energy) * a));
+        }
+      }
+    }
+    // The whole rim breathes faintly.
+    final pulse = 0.5 - 0.5 * math.cos(breath * 2 * math.pi);
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..color = w(0.01 + 0.015 * pulse),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_LiveOutlinePainter old) => true;
+}
+
+/// "Noisy room" pill for the Firebar's top strip.
+class _NoiseWarning extends StatelessWidget {
+  const _NoiseWarning();
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Lots of background noise (music or crowd). '
+          'Music and crowd are tuned out, but speak close to the mic '
+          'so your words come through.',
+      child: Container(
+        height: 24,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: const Color(0x33F5A524),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0x99F5A524)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            PhosphorIcon(
+              PhosphorIconsFill.warning,
+              size: 13,
+              color: const Color(0xFFF5A524),
+            ),
+            const SizedBox(width: 6),
+            const Text(
+              'Noisy — speak close to the mic',
+              style: TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                height: 1,
+                color: Color(0xFFFFD58A),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Phone Firebar's period strip, along the bottom of the bar: the desktop's
+/// magenta strip, slimmer, with the period picker and the flame.
+/// Tells the period picker in the phone's strip whether the bar is at rest
+/// (blue) or in use (magenta).
+class FirebarStripTone extends InheritedWidget {
+  const FirebarStripTone({super.key, required this.rest, required super.child});
+
+  final bool rest;
+
+  static bool restOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<FirebarStripTone>()?.rest ??
+      false;
+
+  /// True inside the phone's strip, where the picker is finger-sized.
+  static bool isIn(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<FirebarStripTone>() != null;
+
+  @override
+  bool updateShouldNotify(FirebarStripTone old) => old.rest != rest;
+}
+
+class _PhoneTitleStrip extends StatelessWidget {
+  const _PhoneTitleStrip({
+    required this.picker,
+    required this.noisy,
+    required this.active,
+  });
+
+  final Widget picker;
+  final bool noisy;
+  final bool active;
+
+  static const _magenta = [
+    Color(0xFFB0247E),
+    Color(0xFF6A1F6E),
+    Color(0xFF2E1450),
+  ];
+
+  /// Resting: midnight, like the phone's panels; magenta only once
+  /// you're in the bar.
+  static const _blue = [
+    Color(0xFF1E2630),
+    Color(0xFF171E28),
+    Color(0xFF10161E),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: active ? 1 : 0),
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOut,
+      builder: (context, t, child) => Container(
+        height: 44,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.centerLeft,
+            end: Alignment.centerRight,
+            colors: [
+              for (var i = 0; i < 3; i++) Color.lerp(_blue[i], _magenta[i], t)!,
+            ],
+            stops: const [0, 0.45, 1],
+          ),
+          border: Border(
+            top: BorderSide(
+              color: Color.lerp(
+                const Color(0x2694B3DA),
+                const Color(0xCCFF4F9A),
+                t,
+              )!,
+            ),
+          ),
+        ),
+        child: child,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Container(
+                    padding: const EdgeInsets.all(2),
+                    decoration: BoxDecoration(
+                      color: const Color(0x4D0A0E14),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0x2EFFFFFF)),
+                    ),
+                    child: FirebarStripTone(rest: !active, child: picker),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            // Too noisy: just the warning sign (no room for words).
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 250),
+              child: noisy
+                  ? const Padding(
+                      padding: EdgeInsets.only(right: 8),
+                      child: Tooltip(
+                        message: 'Noisy — speak close to the mic',
+                        child: Icon(
+                          Icons.warning_rounded,
+                          size: 18,
+                          color: Color(0xFFF5A524),
+                        ),
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+            _FirebarWordmark(active: active, flameOnly: true, restBlue: true),
+            const SizedBox(width: 4),
           ],
         ),
       ),

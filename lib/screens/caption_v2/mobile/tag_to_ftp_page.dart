@@ -9,7 +9,6 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import '../../../services/card_ingest_service.dart';
 import '../../../services/cloud_folder_service.dart';
 import '../../../services/tag_to_ftp_storage.dart';
-import '../../../theme/ff_backdrop.dart';
 import '../../../theme/ff_panel.dart';
 import '../../../utils/camera_ingest_bridge.dart';
 import '../../../utils/live_activity_bridge.dart';
@@ -303,7 +302,7 @@ class _TagToFtpPageState extends State<TagToFtpPage> {
           fit: StackFit.expand,
           children: [
             // The app's colour-washed backdrop; the glass cards blur it.
-            const Positioned.fill(child: FfBackdrop()),
+            const Positioned.fill(child: MobileBackdrop()),
             Column(
               children: [
                 MobileSafeHeader(

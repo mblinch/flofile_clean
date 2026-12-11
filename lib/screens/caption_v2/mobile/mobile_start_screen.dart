@@ -11,6 +11,7 @@ import '../../../widgets/flo_boot_splash.dart';
 import '../../../widgets/flo_loading_rocket.dart';
 import '../data/team_abbrev.dart';
 import 'mobile_design.dart';
+import 'mobile_glass.dart';
 import 'mobile_past_folders_sheet.dart';
 
 /// Phone open hub — match `Mobile Start Screen.html` Redesign / First run.
@@ -263,25 +264,6 @@ class _MobileStartScreenState extends State<MobileStartScreen>
                                 ],
                               ),
                             ),
-                            // TEMP / DEV — replay boot rocket without app restart.
-                            TextButton(
-                              onPressed: _replayIntro,
-                              style: TextButton.styleFrom(
-                                foregroundColor: MobileDesign.accentBright,
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 8),
-                                minimumSize: const Size(0, 32),
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              ),
-                              child: const Text(
-                                'Replay intro',
-                                style: TextStyle(
-                                  fontFamily: MobileDesign.font,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
                             if (widget.onOpenSettings != null) ...[
                               const SizedBox(width: 4),
                               Material(
@@ -454,7 +436,7 @@ class _HeroNewSession extends StatelessWidget {
 
   final VoidCallback onTap;
 
-  static const _glassTint = Color(0xFF1C3242);
+  static const _glassTint = MobileGlass.tint;
   static const _iconFg = Color(0xFF9FC3D8);
   static const _subFg = Color(0xFF9FB4C2);
 

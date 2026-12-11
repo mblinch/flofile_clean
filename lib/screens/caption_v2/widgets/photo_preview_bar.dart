@@ -6,6 +6,7 @@ import '../../../photo_edit/photo_edit_session.dart';
 import '../../../theme/ff_tokens.dart';
 import '../data/caption_v2_controller.dart';
 import 'frame_status_dot.dart';
+import '../../../services/ai_features.dart';
 import 'ai_caption_review.dart';
 
 /// Capture time and exposure. Sits on the top of the photo.
@@ -142,6 +143,31 @@ String _takenLabel(CaptionV2Controller controller) {
   return '';
 }
 
+/// "ISO 500 · 1/1000 · f/5.6 · 121mm" for the current photo.
+String _exposureLabel(CaptionV2Controller controller) {
+  String meta(List<String> keys) {
+    for (final key in keys) {
+      final value = controller.currentIptcMeta[key]?.trim();
+      if (value != null && value.isNotEmpty) return value;
+    }
+    return '';
+  }
+
+  final iso = meta(const ['ISO']);
+  final shutter = _formatShutter(meta(const ['ShutterSpeed']));
+  final fNumber = double.tryParse(meta(const ['FNumber']));
+  final focalRaw =
+      meta(const ['FocalLength']).replaceAll(RegExp(r'm+$'), '').trim();
+  final focal = double.tryParse(focalRaw);
+  return [
+    if (iso.isNotEmpty) 'ISO $iso',
+    if (shutter.isNotEmpty) shutter,
+    if (fNumber != null) 'f/${fNumber.toStringAsFixed(1)}',
+    if (focalRaw.isNotEmpty)
+      focal == null ? '${focalRaw}mm' : '${focal.toInt()}mm',
+  ].join(' · ');
+}
+
 String _formatTaken(String raw) {
   final parts = raw.trim().split(RegExp(r'\s+'));
   if (parts.length < 2) return raw.trim();
@@ -221,19 +247,43 @@ class PhotoPreviewActionBar extends StatelessWidget {
             // Firebar footer: date · time | buttons (the file name and
             // exposure sit in the header above the photo).
             if (withInfo) ...[
+              // File name, then when it was taken and the exposure, quieter.
               Expanded(
-                child: Text(
-                  _takenLabel(controller),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  softWrap: false,
-                  style: TextStyle(
-                    fontFamily: FfTokens.fontFamily,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    height: 1.2,
-                    color: FfTokens.nocturneTx,
-                    fontFeatures: [FontFeature.tabularFigures()],
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(
+                          text: controller.currentFileName,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: FfTokens.nocturneTx,
+                          ),
+                        ),
+                        if (_takenLabel(controller).isNotEmpty)
+                          TextSpan(text: '    ${_takenLabel(controller)}'),
+                        if (_exposureLabel(controller).isNotEmpty)
+                          TextSpan(
+                            text: '    ${_exposureLabel(controller)}',
+                            style: TextStyle(
+                              color: ffAdapt(const Color(0xFF8A929A)),
+                            ),
+                          ),
+                      ],
+                    ),
+                    maxLines: 1,
+                    softWrap: false,
+                    style: TextStyle(
+                      fontFamily: FfTokens.fontFamily,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w500,
+                      height: 1.2,
+                      color: ffAdapt(const Color(0xFFA9B1B9)),
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
                 ),
               ),
@@ -265,7 +315,9 @@ class PhotoPreviewActionBar extends StatelessWidget {
   }
 
   List<Widget> _trailing(FfTokens tokens) => [
-        if (!editSession.editing && controller.captionNeedsReview(path)) ...[
+        if (kAiFeaturesEnabled &&
+            !editSession.editing &&
+            controller.captionNeedsReview(path)) ...[
           AiCaptionReviewPill(controller: controller, path: path),
           const SizedBox(width: 10),
         ],

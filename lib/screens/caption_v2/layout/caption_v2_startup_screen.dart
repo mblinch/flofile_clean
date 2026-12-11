@@ -18,6 +18,7 @@ import '../../../caption_style/game_info.dart';
 import '../../../caption_style/team_home_place.dart';
 import '../../../config/tank01_config.dart';
 import '../../../caption_style/wire_iptc_specs.dart';
+import '../../../services/ai_features.dart';
 import '../../../services/admin_service.dart';
 import '../../../services/api_manager.dart';
 import '../../../services/app_defaults_firestore_service.dart';
@@ -537,7 +538,7 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
         !AdminService.previewAsNonAdmin.value;
     if (!mounted) return;
     setState(() {
-      _aiFolderAvailable = api && admin;
+      _aiFolderAvailable = kAiFeaturesEnabled && api && admin;
       _aiFolderOnOpen =
           prefs.getBool(CaptionV2Controller.keyAiCaptionFolderOnOpen) ?? false;
     });

@@ -6,10 +6,8 @@ void main() {
   testWidgets(
     'ensureSemantics enables labels while the returned handle is held',
     (tester) async {
-      // Dart-side: main() keeps this handle for the process lifetime.
-      // macOS also needs FlutterEngine.semanticsEnabled (see
-      // MainFlutterWindow._enableFlutterSemantics) — framework-only
-      // ensureSemantics does not populate the native AX tree.
+      // Tests only: main() must not hold a handle like this. The macOS
+      // engine turns semantics on when VoiceOver asks (see main.dart).
       final handle = SemanticsBinding.instance.ensureSemantics();
       expect(SemanticsBinding.instance.semanticsEnabled, isTrue);
 

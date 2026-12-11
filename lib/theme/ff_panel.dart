@@ -35,6 +35,10 @@ class FfPanel extends StatelessWidget {
   final bool elevated;
   final Clip clipBehavior;
 
+  /// How strongly panels tint the blurred backdrop (1 = desktop). The
+  /// phone lowers it so its glass reads as see-through.
+  static double tintScale = 1.0;
+
   static const rimTop = Color(0x40FFFFFF); // white @ 25%
   static const rimBottom = Color(0x0FFFFFFF); // white @ 6%
 
@@ -112,8 +116,8 @@ class FfPanel extends StatelessWidget {
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
                   colors: [
-                    top.withValues(alpha: light ? 1.0 : 0.50),
-                    base.withValues(alpha: light ? 1.0 : 0.68),
+                    top.withValues(alpha: light ? 1.0 : 0.50 * tintScale),
+                    base.withValues(alpha: light ? 1.0 : 0.68 * tintScale),
                   ],
                   stops: const [0, 0.6],
                 ),

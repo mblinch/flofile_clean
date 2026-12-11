@@ -10,12 +10,16 @@ class TealActionButton extends StatefulWidget {
     required this.icon,
     required this.onPressed,
     this.enabled = true,
+    this.compact = false,
   });
 
   final String label;
   final Widget icon;
   final VoidCallback? onPressed;
   final bool enabled;
+
+  /// Smaller, with a neutral outline and no glow, for use inside a card or list.
+  final bool compact;
 
   @override
   State<TealActionButton> createState() => _TealActionButtonState();
@@ -65,7 +69,9 @@ class _TealActionButtonState extends State<TealActionButton> {
         ? FfTokens.nocturneLn
         : _hovered
             ? Colors.white.withValues(alpha: 0.92)
-            : FfTokens.nocturneAc.withValues(alpha: 0.95);
+            : widget.compact
+                ? Colors.white.withValues(alpha: 0.28)
+                : FfTokens.nocturneAc.withValues(alpha: 0.95);
     return MouseRegion(
       cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
       onEnter: enabled ? (_) => setState(() => _hovered = true) : null,
@@ -82,8 +88,8 @@ class _TealActionButtonState extends State<TealActionButton> {
         onTap: enabled ? widget.onPressed : null,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 100),
-          height: 36,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
+          height: widget.compact ? 28 : 36,
+          padding: EdgeInsets.symmetric(horizontal: widget.compact ? 10 : 14),
           decoration: BoxDecoration(
             color: enabled
                 ? null
@@ -97,7 +103,7 @@ class _TealActionButtonState extends State<TealActionButton> {
                         : _rest,
             borderRadius: BorderRadius.circular(FfTokens.radiusChip),
             border: Border.all(color: border),
-            boxShadow: enabled
+            boxShadow: enabled && !widget.compact
                 ? FfTokens.accentButtonGlow(
                     _hovered ? Colors.white : FfTokens.nocturneAc,
                   )
@@ -107,12 +113,12 @@ class _TealActionButtonState extends State<TealActionButton> {
             mainAxisSize: MainAxisSize.min,
             children: [
               widget.icon,
-              const SizedBox(width: 6),
+              SizedBox(width: widget.compact ? 5 : 6),
               Text(
                 widget.label,
                 style: TextStyle(
                   fontFamily: FfTokens.fontFamily,
-                  fontSize: 13,
+                  fontSize: widget.compact ? 12 : 13,
                   fontWeight: FontWeight.w500,
                   letterSpacing: -0.2,
                   color: enabled

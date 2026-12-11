@@ -80,12 +80,25 @@ const double _kMinActionSpacer = 16;
 
 // Dock look shared with the Firebar layout: a dark tray, solid quiet
 // buttons for Save / FTP, borderless tools that light up on hover.
-Color get _kDockTrayBg => ffAdapt(const Color(0xFF0F1215));
-Color get _kDockBtnBg => ffAdapt(const Color(0xFF171E27));
-Color get _kDockBtnBgHover => ffAdapt(const Color(0xFF1E2429));
-Color get _kDockBtnInk => ffAdapt(const Color(0xFFA9B1B9));
+Color get _kDockTrayBg => _onPhoneDark
+    ? const Color(0xFF1E2630)
+    : ffAdapt(const Color(0xFF0F1215));
+Color get _kDockBtnBg => _onPhoneDark
+    ? const Color(0xFF1A212B)
+    : ffAdapt(const Color(0xFF171E27));
+Color get _kDockBtnBgHover => _onPhoneDark
+    ? const Color(0xFF242D39)
+    : ffAdapt(const Color(0xFF1E2429));
+// The phone's caption screen thins its glass ([FfPanel.tintScale]) over
+// blue, where these greys are hard to read: light ink there.
+bool get _onPhoneBlue => FfPanel.tintScale < 1;
+// Charcoal fills for the phone's dock; light mode keeps its own greys.
+bool get _onPhoneDark => _onPhoneBlue && !ffLightMode.value;
+Color get _kDockBtnInk =>
+    ffAdapt(_onPhoneBlue ? const Color(0xFFE3ECF5) : const Color(0xFFA9B1B9));
 Color get _kDockBtnInkHover => ffAdapt(const Color(0xFFE8EEF4));
-Color get _kDockToolInk => ffAdapt(const Color(0xFF858D95));
+Color get _kDockToolInk =>
+    ffAdapt(_onPhoneBlue ? const Color(0xFFC3D2E2) : const Color(0xFF858D95));
 Color get _kActionSecondaryBg => ffAdapt(const Color(0xFF161C25));
 Color get _kActionHairline =>
     ffAdapt(const Color(0x12FFFFFF)); // rgba(255,255,255,.07)
@@ -515,7 +528,7 @@ class CaptionV2ActionRow extends StatelessWidget {
           width: double.infinity,
           child: FfPanel(
             color: _kDockTrayBg,
-            radius: 16,
+            radius: _onPhoneBlue ? 14 : 16,
             child: Padding(
               padding: EdgeInsets.all(singleRow ? 4 : 5),
               child: child,
@@ -707,10 +720,11 @@ class CaptionDock extends StatelessWidget {
                     ),
                   );
         rows.add(Row(children: [
+          // "‹ Save", as on the desktop.
           _SavePrevButton(
             tooltip: 'Save & previous',
             onPressed: onSavePrevious,
-            iconOnly: true,
+            tight: true,
           ),
           const SizedBox(width: _kActionGap),
           // Icons scale down to whatever room is left, never overflow.
@@ -721,7 +735,11 @@ class CaptionDock extends StatelessWidget {
             ),
           ),
           const SizedBox(width: _kActionGap),
-          next,
+          _SaveNextButton(
+            tooltip: 'Save & next',
+            onPressed: onSaveNext,
+            tight: true,
+          ),
           if (phoneFtp != null) ...[
             const SizedBox(width: _kActionGap),
             phoneFtp,
@@ -1922,6 +1940,7 @@ class _SavePrevButton extends StatelessWidget {
     required this.tooltip,
     required this.onPressed,
     this.iconOnly = false,
+    this.tight = false,
   });
 
   final String tooltip;
@@ -1929,6 +1948,9 @@ class _SavePrevButton extends StatelessWidget {
 
   /// Phone one-row dock: just the ‹.
   final bool iconOnly;
+
+  /// Phone one-row dock: less padding, so the tools keep their size.
+  final bool tight;
 
   @override
   Widget build(BuildContext context) {
@@ -1943,7 +1965,9 @@ class _SavePrevButton extends StatelessWidget {
           height: _kActionRowHeight,
           padding: iconOnly
               ? const EdgeInsets.symmetric(horizontal: 12)
-              : const EdgeInsets.fromLTRB(14, 0, 16, 0),
+              : tight
+                  ? const EdgeInsets.fromLTRB(6, 0, 10, 0)
+                  : const EdgeInsets.fromLTRB(14, 0, 16, 0),
           background: bg,
           radius: 12,
           outline: FfTokens.nocturneLn2,
@@ -1958,7 +1982,7 @@ class _SavePrevButton extends StatelessWidget {
                 color: ink,
               ),
               if (!iconOnly) ...[
-                const SizedBox(width: 5),
+                SizedBox(width: tight ? 2 : 5),
                 Text(
                   'Save',
                   style: _barLabel(ink, size: 13, weight: FontWeight.w600),
@@ -1977,11 +2001,15 @@ class _SaveNextButton extends StatelessWidget {
     required this.tooltip,
     required this.onPressed,
     this.enabled = true,
+    this.tight = false,
   });
 
   final String tooltip;
   final VoidCallback? onPressed;
   final bool enabled;
+
+  /// Phone one-row dock: less padding, so the tools keep their size.
+  final bool tight;
 
   @override
   Widget build(BuildContext context) {
@@ -1994,7 +2022,9 @@ class _SaveNextButton extends StatelessWidget {
         final ink = hovered || pressed ? _kDockBtnInkHover : _kDockBtnInk;
         return _BarShell(
           height: _kActionRowHeight,
-          padding: const EdgeInsets.fromLTRB(16, 0, 14, 0),
+          padding: tight
+              ? const EdgeInsets.fromLTRB(10, 0, 6, 0)
+              : const EdgeInsets.fromLTRB(16, 0, 14, 0),
           background: bg,
           radius: 12,
           outline: FfTokens.nocturneLn2,
@@ -2007,7 +2037,7 @@ class _SaveNextButton extends StatelessWidget {
                 'Save',
                 style: _barLabel(ink, size: 13, weight: FontWeight.w600),
               ),
-              const SizedBox(width: 5),
+              SizedBox(width: tight ? 2 : 5),
               Icon(Icons.chevron_right_rounded, size: 16, color: ink),
             ],
           ),
@@ -3379,9 +3409,13 @@ class FtpInfoBar extends StatelessWidget {
     this.height,
     this.radius,
     this.plain = false,
+    this.fill = false,
   });
 
   final FtpInfoSummary info;
+
+  /// Stretch to the width given, History button at the far end.
+  final bool fill;
 
   /// No fill of its own (sits in a tray that has one); hover still shows.
   final bool plain;
@@ -3391,8 +3425,13 @@ class FtpInfoBar extends StatelessWidget {
   final double? radius;
 
   @override
-  Widget build(BuildContext context) =>
-      _FtpInfoFit(info: info, height: height, radius: radius, plain: plain);
+  Widget build(BuildContext context) => _FtpInfoFit(
+        info: info,
+        height: height,
+        radius: radius,
+        plain: plain,
+        fill: fill,
+      );
 }
 
 enum _FtpHistoryButtonSize { none, icon }
@@ -3419,10 +3458,18 @@ class _FtpInfoBox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hasProfile = info.profile.trim().isNotEmpty;
-    return _build(hasProfile, _countsSpan(info));
+    return _build(hasProfile, _countsSpan(info, phone: _phone));
   }
 
-  static TextStyle _style(Color color, {FontWeight weight = FontWeight.w500}) =>
+  /// The phone's blue bar: light words, no etching (grey vanished on it).
+  static const _phoneWord = Color(0xFFC3D2E2);
+  static const _phoneName = Color(0xFFF2F7FC);
+
+  static TextStyle _style(
+    Color color, {
+    FontWeight weight = FontWeight.w500,
+    bool phone = false,
+  }) =>
       TextStyle(
         fontFamily: FfTokens.fontFamily,
         fontSize: 12,
@@ -3432,29 +3479,43 @@ class _FtpInfoBox extends StatelessWidget {
         fontFeatures: const [FontFeature.tabularFigures()],
         // Etched into the bar: a dark lip above the glyphs and a faint
         // light catch below, as if cut into the surface.
-        shadows: [
-          Shadow(
-              color: ffAdapt(const Color(0xCC000000)), offset: Offset(0, -1)),
-          Shadow(color: ffAdapt(const Color(0x1FFFFFFF)), offset: Offset(0, 1)),
-        ],
+        shadows: phone
+            ? null
+            : [
+                Shadow(
+                    color: ffAdapt(const Color(0xCC000000)),
+                    offset: Offset(0, -1)),
+                Shadow(
+                    color: ffAdapt(const Color(0x1FFFFFFF)),
+                    offset: Offset(0, 1)),
+              ],
       );
 
   static String _profileText(FtpInfoSummary info) =>
       info.profile.trim().isNotEmpty ? info.profile.trim() : 'No profile';
 
   /// "FTP:" quiet, profile name bright.
-  static TextSpan _profileSpan(FtpInfoSummary info) {
+  static TextSpan _profileSpan(FtpInfoSummary info, {bool phone = false}) {
     final hasProfile = info.profile.trim().isNotEmpty;
     return TextSpan(children: [
       TextSpan(
         text: 'FTP: ',
-        style: _style(FfTokens.nocturneT3, weight: FontWeight.w600),
+        style: _style(
+          phone ? _phoneWord : FfTokens.nocturneT3,
+          weight: FontWeight.w600,
+          phone: phone,
+        ),
       ),
       TextSpan(
         text: _profileText(info),
         style: _style(
-          hasProfile ? FfTokens.nocturneTx : FfTokens.nocturneT2,
+          phone
+              ? _phoneName
+              : hasProfile
+                  ? FfTokens.nocturneTx
+                  : FfTokens.nocturneT2,
           weight: FontWeight.w600,
+          phone: phone,
         ),
       ),
     ]);
@@ -3488,18 +3549,19 @@ class _FtpInfoBox extends StatelessWidget {
     return (shownProfile + 21 + counts + 14).ceilToDouble() + 1;
   }
 
-  static TextSpan _countsSpan(FtpInfoSummary info) {
+  static TextSpan _countsSpan(FtpInfoSummary info, {bool phone = false}) {
     TextStyle style(Color color, {FontWeight weight = FontWeight.w500}) =>
-        _style(color, weight: weight);
+        _style(color, weight: weight, phone: phone);
+    final word3 = phone ? _phoneWord : FfTokens.nocturneT3;
     // Numbers bright, words quiet: one color, no traffic lights.
     InlineSpan count(int n, String word) => TextSpan(children: [
           TextSpan(
             text: '$n',
             style: style(FfTokens.nocturneTx, weight: FontWeight.w600),
           ),
-          TextSpan(text: ' $word', style: style(FfTokens.nocturneT3)),
+          TextSpan(text: ' $word', style: style(word3)),
         ]);
-    final sep = TextSpan(text: '  ·  ', style: style(FfTokens.nocturneT3));
+    final sep = TextSpan(text: '  ·  ', style: style(word3));
     final counts = <InlineSpan>[
       count(info.sent, 'sent'),
       sep,
@@ -3538,6 +3600,9 @@ class _FtpInfoBox extends StatelessWidget {
       ),
     );
   }
+
+  /// The bar across the phone's header.
+  bool get _phone => fill && plain;
 
   Widget _build(bool hasProfile, TextSpan counts) {
     TextStyle style(Color color, {FontWeight weight = FontWeight.w500}) =>
@@ -3579,7 +3644,7 @@ class _FtpInfoBox extends StatelessWidget {
                       // Profile gives way (ellipsis) before the counts do.
                       Flexible(
                         child: Text.rich(
-                          _profileSpan(info),
+                          _profileSpan(info, phone: _phone),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -3596,7 +3661,7 @@ class _FtpInfoBox extends StatelessWidget {
                 ),
                 if (history != _FtpHistoryButtonSize.none) ...[
                   const SizedBox(width: 10),
-                  _FtpHistoryChip(lit: hovered),
+                  _FtpHistoryChip(lit: hovered, phone: _phone),
                 ],
               ],
             ),
@@ -3743,7 +3808,10 @@ class _JustSentSwapState extends State<_JustSentSwap> {
 /// container. Visual only: the whole panel is the tap target, so hovering
 /// anywhere lights it.
 class _FtpHistoryChip extends StatelessWidget {
-  const _FtpHistoryChip({required this.lit});
+  const _FtpHistoryChip({required this.lit, this.phone = false});
+
+  /// On the phone's blue bar: blue glass, light icon.
+  final bool phone;
 
   final bool lit;
 
@@ -3751,11 +3819,15 @@ class _FtpHistoryChip extends StatelessWidget {
   Widget build(BuildContext context) {
     return AnimatedContainer(
       duration: const Duration(milliseconds: 120),
-      width: 36,
-      height: 26,
+      width: phone ? 34 : 36,
+      height: phone ? 20 : 26,
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: lit ? FfTokens.nocturneBg : FfTokens.nocturneSunken,
+        color: phone
+            ? const Color(0x3394C3E8)
+            : lit
+                ? FfTokens.nocturneBg
+                : FfTokens.nocturneSunken,
         borderRadius: BorderRadius.circular(13),
         border: Border.all(
           color: lit
@@ -3766,7 +3838,11 @@ class _FtpHistoryChip extends StatelessWidget {
       child: Icon(
         PhosphorIconsRegular.clockCounterClockwise,
         size: 14,
-        color: lit ? FfTokens.nocturneTx : FfTokens.nocturneT2,
+        color: phone
+            ? _FtpInfoBox._phoneName
+            : lit
+                ? FfTokens.nocturneTx
+                : FfTokens.nocturneT2,
         semanticLabel: 'View history',
       ),
     );
@@ -4194,7 +4270,6 @@ class _BarShell extends StatelessWidget {
       height: height,
       width: width,
       padding: padding,
-      alignment: Alignment.center,
       decoration: BoxDecoration(
         color: gradient == null ? background : null,
         gradient: gradient,
@@ -4210,7 +4285,10 @@ class _BarShell extends StatelessWidget {
                 ),
               ],
       ),
-      child: child,
+      // Hug the content when no width is given: a plain centre alignment
+      // made Save ‹ / Save › stretch edge to edge under the loose width of
+      // the narrow (wrapping) dock, e.g. beside the Firebar.
+      child: Center(widthFactor: width == null ? 1 : null, child: child),
     );
   }
 }

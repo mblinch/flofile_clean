@@ -10,6 +10,7 @@ import 'package:dropdown_flutter/custom_dropdown.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../screens/caption_v2/caption_v2_flag.dart';
+import '../services/ai_features.dart';
 import '../services/training_print_service.dart';
 import '../services/admin_service.dart';
 import '../services/claude_connector_server.dart';
@@ -1604,45 +1605,48 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
                     ),
                   ),
                 ),
-                _buildPrefRow(
-                  icon: PhosphorIconsRegular.plugsConnected,
-                  title: 'Claude connector',
-                  description:
-                      'Lets the Claude desktop app see the open photo and '
-                      'pick players and the verb, on the user\'s own Claude '
-                      'plan (no API key). Takes effect when Preferences '
-                      'closes. Copy setup adds FloFile to Claude.',
-                  onTap: () =>
-                      unawaited(_setClaudeConnector(!_claudeConnector)),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      TextButton(
-                        onPressed: () => unawaited(_copyClaudeSetup()),
-                        child: const Text('Copy setup'),
-                      ),
-                      const SizedBox(width: 6),
-                      _PrefsToggle(
-                        value: _claudeConnector,
-                        onChanged: (on) => unawaited(_setClaudeConnector(on)),
-                      ),
-                    ],
+                if (kAiFeaturesEnabled) ...[
+                  _buildPrefRow(
+                    icon: PhosphorIconsRegular.plugsConnected,
+                    title: 'Claude connector',
+                    description:
+                        'Lets the Claude desktop app see the open photo and '
+                        'pick players and the verb, on the user\'s own Claude '
+                        'plan (no API key). Takes effect when Preferences '
+                        'closes. Copy setup adds FloFile to Claude.',
+                    onTap: () =>
+                        unawaited(_setClaudeConnector(!_claudeConnector)),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        TextButton(
+                          onPressed: () => unawaited(_copyClaudeSetup()),
+                          child: const Text('Copy setup'),
+                        ),
+                        const SizedBox(width: 6),
+                        _PrefsToggle(
+                          value: _claudeConnector,
+                          onChanged: (on) => unawaited(_setClaudeConnector(on)),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                _buildPrefRow(
-                  icon: PhosphorIconsRegular.floppyDisk,
-                  title: 'Let AI save',
-                  description: 'Claude (connector) and AI captioning may save '
-                      'captions into the photo files. Off: they only '
-                      'fill in the caption, and you save.',
-                  onTap: () => unawaited(
-                    _setClaudeConnectorSave(!_claudeConnectorSave),
+                  _buildPrefRow(
+                    icon: PhosphorIconsRegular.floppyDisk,
+                    title: 'Let AI save',
+                    description:
+                        'Claude (connector) and AI captioning may save '
+                        'captions into the photo files. Off: they only '
+                        'fill in the caption, and you save.',
+                    onTap: () => unawaited(
+                      _setClaudeConnectorSave(!_claudeConnectorSave),
+                    ),
+                    trailing: _PrefsToggle(
+                      value: _claudeConnectorSave,
+                      onChanged: (on) => unawaited(_setClaudeConnectorSave(on)),
+                    ),
                   ),
-                  trailing: _PrefsToggle(
-                    value: _claudeConnectorSave,
-                    onChanged: (on) => unawaited(_setClaudeConnectorSave(on)),
-                  ),
-                ),
+                ],
                 _buildPrefRow(
                   icon: PhosphorIconsRegular.baseball,
                   title: 'MLB inning timezone',

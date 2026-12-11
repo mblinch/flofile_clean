@@ -10,7 +10,6 @@ import '../../../utils/camera_ingest_bridge.dart';
 import '../data/caption_v2_controller.dart';
 import 'mobile_card_ingest_widgets.dart';
 import 'mobile_card_review_page.dart';
-import '../../../theme/ff_backdrop.dart';
 import 'mobile_design.dart';
 import 'mobile_glass.dart';
 
@@ -120,7 +119,7 @@ class _MobileCardIngestPageState extends State<MobileCardIngestPage> {
         body: Stack(
           fit: StackFit.expand,
           children: [
-            const Positioned.fill(child: FfBackdrop()),
+            const Positioned.fill(child: MobileBackdrop()),
             Column(
               children: [
                 MobileSafeHeader(

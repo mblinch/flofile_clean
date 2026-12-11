@@ -14,6 +14,7 @@ import '../../../photo_edit/photo_crop.dart';
 import '../../../photo_edit/photo_crop_overlay.dart';
 import '../../../photo_edit/photo_edit_panel.dart';
 import '../../../photo_edit/photo_edit_session.dart';
+import '../../../services/ai_features.dart';
 import '../../../services/jersey_ocr_channel.dart';
 import '../../../theme/ff_glow.dart';
 import '../../../theme/ff_icons.dart';
@@ -539,7 +540,7 @@ class _PhotoCard extends StatelessWidget {
     // Verticals keep their full size; the strip sits over the top of them.
     final landscape = image.width >= image.height;
     var inset = EdgeInsets.zero;
-    if (shown != null && landscape) {
+    if (shown != null && landscape && !minimal) {
       final fitted = _contain(image, full);
       if (fitted.top < controlBarHeight) {
         inset = const EdgeInsets.only(top: controlBarHeight);
@@ -603,13 +604,15 @@ class _PhotoCard extends StatelessWidget {
               ),
             ),
           ),
-          Positioned(
-            left: 12,
-            right: 12,
-            top: math.max(0.0, photoRect.top - controlBarHeight),
-            height: controlBarHeight,
-            child: _controls(shownIndex),
-          ),
+          // Firebar layout: the controls are the card's top bar instead.
+          if (!minimal)
+            Positioned(
+              left: 12,
+              right: 12,
+              top: math.max(0.0, photoRect.top - controlBarHeight),
+              height: controlBarHeight,
+              child: _controls(shownIndex),
+            ),
         ],
       ],
     );
@@ -640,6 +643,7 @@ class _PhotoCard extends StatelessWidget {
 
     return Row(
       children: [
+        _ArrivalScanStatus(controller: controller, tokens: tokens),
         // Player matches fill the left of the strip, reading outward from
         // the buttons; scroll sideways if there are more than fit.
         Expanded(
@@ -697,7 +701,21 @@ class _PhotoCard extends StatelessWidget {
                 threshold: controller.resolutionWarningThreshold,
                 tokens: tokens,
               ),
-            if (path != null)
+            // Firebar layout: player matches, Scan and the frame counter run
+            // along the top; the file name moves to the footer.
+            if (path != null && minimal)
+              Container(
+                height: 50,
+                padding: const EdgeInsets.fromLTRB(14, 0, 12, 0),
+                decoration: BoxDecoration(
+                  color: FfTokens.glassBar,
+                  border: Border(
+                    bottom: BorderSide(color: FfTokens.glassLine),
+                  ),
+                ),
+                child: _controls(shownIndex),
+              )
+            else if (path != null)
               PhotoPreviewInfoBar(
                 controller: controller,
                 showExposure: MediaQuery.sizeOf(context).width >= 1100,
@@ -2025,6 +2043,88 @@ class _OcrMatchChip extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// "Scanning 3 of 12 new photos": shown while photos that just landed in the
+/// folder have their jersey numbers read, and briefly once they're done.
+class _ArrivalScanStatus extends StatelessWidget {
+  const _ArrivalScanStatus({required this.controller, required this.tokens});
+
+  final CaptionV2Controller controller;
+  final FfTokens tokens;
+
+  @override
+  Widget build(BuildContext context) {
+    final total = controller.arrivalScanTotal;
+    final active = controller.arrivalScanActive;
+    final String label;
+    if (active) {
+      label = total == 1
+          ? 'Scanning new photo'
+          : 'Scanning ${math.min(controller.arrivalScanDone + 1, total)}'
+              ' of $total new photos';
+    } else {
+      label = total == 1 ? 'New photo scanned' : '$total new photos scanned';
+    }
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOut,
+      alignment: Alignment.centerLeft,
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 200),
+        child: total == 0
+            ? const SizedBox.shrink()
+            : Tooltip(
+                key: const ValueKey('arrival-scan'),
+                message: active
+                    ? 'New photos landed in the folder. Reading their jersey '
+                        'numbers so the player chips are ready.'
+                    : 'Jersey numbers read for the photos that just landed.',
+                child: Container(
+                  margin: const EdgeInsets.only(right: 8),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: FfTokens.viewerChrome,
+                    borderRadius: BorderRadius.circular(7),
+                    border: Border.all(color: tokens.divider),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        width: 13,
+                        height: 13,
+                        child: active
+                            ? CircularProgressIndicator(
+                                strokeWidth: 1.6,
+                                color: tokens.accent,
+                              )
+                            : PhosphorIcon(
+                                PhosphorIconsBold.check,
+                                size: 13,
+                                color: tokens.accent,
+                              ),
+                      ),
+                      const SizedBox(width: 7),
+                      Text(
+                        label,
+                        maxLines: 1,
+                        softWrap: false,
+                        style: tokens.labelStyle.copyWith(
+                          fontSize: 11,
+                          height: 1.1,
+                          color: tokens.text,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
       ),
     );
   }
@@ -3422,7 +3522,8 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
                             fit: BoxFit.contain,
                             cacheWidth: _thumbCacheWidth,
                           ),
-                          if (controller.captionNeedsReview(path))
+                          if (kAiFeaturesEnabled &&
+                              controller.captionNeedsReview(path))
                             const Positioned(
                               top: 4,
                               left: 4,

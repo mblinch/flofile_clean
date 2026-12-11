@@ -1,5 +1,7 @@
 import Flutter
+import ImageIO
 import UIKit
+import UniformTypeIdentifiers
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -27,6 +29,7 @@ import UIKit
     CloudFolder.shared.register(messenger: messenger)
     FTPLiveActivity.shared.register(messenger: messenger)
     VoicePickPlugin.register(messenger: messenger)
+    ScaledImageDecoder.register(messenger: messenger)
     let channel = FlutterMethodChannel(
       name: "caption_writer/incoming_files",
       binaryMessenger: messenger
@@ -232,5 +235,82 @@ class IncomingFilesSceneDelegate: FlutterSceneDelegate {
     if !remaining.isEmpty {
       super.scene(scene, openURLContexts: remaining)
     }
+  }
+}
+
+/// Phone thumbnails and previews through ImageIO, as the Mac does: the JPEG
+/// is decoded at a reduced scale (with EXIF orientation applied) instead of
+/// the whole 20–45 MP frame in Dart, which took seconds a photo and held
+/// sessions on "Building thumbnails". Returns JPEG bytes in sRGB.
+enum ScaledImageDecoder {
+  static func register(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(
+      name: "caption_writer/color_managed_preview",
+      binaryMessenger: messenger
+    )
+    let queue = DispatchQueue(
+      label: "caption_writer.scaled_decode",
+      qos: .userInitiated,
+      attributes: .concurrent
+    )
+    channel.setMethodCallHandler { call, result in
+      guard call.method == "decodePng",
+            let args = call.arguments as? [String: Any],
+            let path = args["path"] as? String else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      let maxPx = (args["maxPixelDimension"] as? NSNumber)?.intValue ?? 4096
+      queue.async {
+        let data = autoreleasepool { decode(path: path, maxPixelDimension: maxPx) }
+        DispatchQueue.main.async {
+          if let data {
+            result(FlutterStandardTypedData(bytes: data))
+          } else {
+            result(FlutterError(code: "decode_failed", message: "Could not decode image", details: path))
+          }
+        }
+      }
+    }
+  }
+
+  private static func decode(path: String, maxPixelDimension: Int) -> Data? {
+    let cap = max(64, min(maxPixelDimension, 16384))
+    let url = URL(fileURLWithPath: path) as CFURL
+    guard let src = CGImageSourceCreateWithURL(url, [kCGImageSourceShouldCache: false] as CFDictionary)
+    else { return nil }
+    let opts: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceThumbnailMaxPixelSize: cap,
+      kCGImageSourceShouldCacheImmediately: true,
+    ]
+    guard let scaled = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary),
+          let srgb = drawIntoSRGB(scaled) else { return nil }
+    let quality = cap <= 400 ? 0.85 : (cap >= 4096 ? 0.95 : 0.92)
+    let out = NSMutableData()
+    guard let dest = CGImageDestinationCreateWithData(
+      out, UTType.jpeg.identifier as CFString, 1, nil
+    ) else { return nil }
+    CGImageDestinationAddImage(
+      dest, srgb,
+      [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary
+    )
+    guard CGImageDestinationFinalize(dest) else { return nil }
+    return out as Data
+  }
+
+  /// Draws into sRGB so embedded ICC profiles (Adobe RGB, P3) are applied.
+  private static func drawIntoSRGB(_ image: CGImage) -> CGImage? {
+    guard image.width > 0, image.height > 0,
+          let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
+          let ctx = CGContext(
+            data: nil, width: image.width, height: image.height,
+            bitsPerComponent: 8, bytesPerRow: 0, space: sRGB,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+          ) else { return nil }
+    ctx.interpolationQuality = .high
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    return ctx.makeImage()
   }
 }

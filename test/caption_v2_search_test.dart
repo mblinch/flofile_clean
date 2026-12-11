@@ -72,6 +72,79 @@ void main() {
     expect(controller.selectedPlayers.last.player.fullName, 'Claude Giroux');
   });
 
+  testWidgets('typing a name picks the player once, as one chip that shrinks',
+      (tester) async {
+    final mccabe = _player('Jake McCabe', '22');
+    final controller = CaptionV2Controller()
+      ..sport = 'hockey'
+      ..homeTeam = 'Toronto Maple Leafs'
+      ..awayTeam = 'Calgary Flames'
+      ..homeRoster = [mccabe, _player('Auston Matthews', '34')]
+      ..setSearchOpen(true);
+    final focusNode = FocusNode();
+    final textController = TextEditingController();
+    addTearDown(focusNode.dispose);
+    addTearDown(textController.dispose);
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 390,
+            height: 120,
+            child: AnimatedBuilder(
+              animation: controller,
+              builder: (context, _) => CaptionV2SearchBar(
+                controller: controller,
+                focusNode: focusNode,
+                textController: textController,
+                palette: true,
+                minimal: true,
+                bare: true,
+                shortChips: true,
+                onActivate: () => controller.setSearchOpen(true),
+                onExit: () => controller.setSearchOpen(false),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    focusNode.requestFocus();
+    await tester.pump();
+
+    FirebarChipFace onlyChip() =>
+        tester.widget<FirebarChipFace>(find.byType(FirebarChipFace));
+
+    const name = 'mccabe';
+    for (var i = 1; i <= name.length; i++) {
+      controller.setSearchQuery(name.substring(0, i));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(controller.selectedPlayers, hasLength(1));
+    expect(onlyChip().short, isFalse);
+
+    await tester.pump(const Duration(milliseconds: 1500));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(onlyChip().short, isTrue);
+
+    // Space finishes the word: still one chip, still short.
+    controller.setSearchQuery('$name ');
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(controller.selectedPlayers, hasLength(1));
+    expect(onlyChip().short, isTrue);
+
+    // Typed a second time: not added again.
+    for (var i = 1; i <= name.length; i++) {
+      controller.setSearchQuery(name.substring(0, i));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(controller.selectedPlayers, hasLength(1));
+    expect(find.byType(FirebarChipFace), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('first completed player starts the caption like a roster click',
       (tester) async {
     final matthews = _player('Auston Matthews', '34');
@@ -113,7 +186,8 @@ void main() {
     await tester.pump();
     expect(controller.isPlayerSelected(matthews, isHome: true), isTrue);
     expect(controller.firebarCommitted, hasLength(1));
-    expect(controller.firebarCommitted.single.player?.fullName, 'Auston Matthews');
+    expect(
+        controller.firebarCommitted.single.player?.fullName, 'Auston Matthews');
     expect(controller.searchQuery, isEmpty);
   });
 
@@ -507,7 +581,8 @@ void main() {
 
     expect(controller.firebarMenuOpen, isTrue);
     expect(controller.firebarMenuResults.length, greaterThan(1));
-    expect(find.byKey(const Key('firebar_suggestions_overlay')), findsOneWidget);
+    expect(
+        find.byKey(const Key('firebar_suggestions_overlay')), findsOneWidget);
     expect(
       tester.getTopLeft(find.byKey(const Key('board_marker'))),
       boardBefore,

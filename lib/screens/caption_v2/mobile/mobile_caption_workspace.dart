@@ -15,7 +15,6 @@ import '../../../services/admin_service.dart';
 import '../../../services/mlb_api_service.dart';
 import '../../../services/preferences_service.dart';
 import '../../../services/share_session_photos.dart';
-import '../../../theme/ff_backdrop.dart';
 import '../../../theme/ff_glass_sheen.dart';
 import '../../../theme/ff_panel.dart';
 import '../../../theme/ff_tokens.dart';
@@ -32,7 +31,8 @@ import '../data/staff_line.dart';
 import '../widgets/caption_strip.dart'
     show GameTimePicker, TimingCheck, captionTypedRange;
 import '../widgets/frame_status_dot.dart';
-import '../widgets/transmit_dock.dart' show CaptionDock, FtpInfoSummary;
+import '../widgets/transmit_dock.dart'
+    show CaptionDock, FtpInfoBar, FtpInfoSummary;
 import '../widgets/ftp_history_dialog.dart';
 import 'mobile_bluetooth_remote.dart';
 import 'mobile_card_ingest_page.dart';
@@ -47,15 +47,25 @@ import '../../../widgets/top_toast.dart';
 // Remote-card tokens (match mobile_bluetooth_remote.dart).
 const _hairline = Color(0x12FFFFFF);
 const _barWash = Color(0x08FFFFFF);
-const _rosterChip = Color(0xFF242B32);
+const _rosterChip = Color(0xFF1C232D);
 
 /// Coaching-staff chips: player chip, a tad lighter.
-const _coachChip = Color(0xFF2A3139);
-const _rosterCardBg = Color(0x990B1420);
+const _coachChip = Color(0xFF232B36);
+const _rosterCardBg = Color(0x990A1019);
 const _cardRadius = 14.0;
 
-/// Slate for the bars above and below the photo (header + tool bar).
-const _photoBarBg = Color(0x99121C2A);
+/// Space beside and between the cards: the same everywhere.
+const _cardGap = 6.0;
+
+/// Charcoal for the bars above and below the photo (header + tool bar).
+const _photoBarBg = Color(0x991C232D);
+
+/// Quiet text on the blue panels: the app's greys disappear on them.
+const _softText = Color(0xFFC0C9D3);
+const _mutedText = Color(0xFF98A4B1);
+
+/// Phone glass panels: charcoal, a step above the ground.
+const _phonePanel = Color(0xFF232B36);
 
 class MobileCaptionWorkspace extends StatelessWidget {
   const MobileCaptionWorkspace({
@@ -75,6 +85,7 @@ class MobileCaptionWorkspace extends StatelessWidget {
     required this.onSaveNext,
     required this.onFtp,
     this.voiceBar,
+    this.barTapGroup,
     this.captionHistory = const [],
     this.onCaptionHistorySelect,
     this.onEditRosters,
@@ -101,6 +112,9 @@ class MobileCaptionWorkspace extends StatelessWidget {
   final VoidCallback onSaveNext;
   final VoidCallback? onFtp;
   final Widget? voiceBar;
+
+  /// [voiceBar]'s tap group: taps in it don't close the Firebar.
+  final Object? barTapGroup;
   final List<CaptionHistoryEntry> captionHistory;
   final ValueChanged<CaptionHistoryEntry>? onCaptionHistorySelect;
   final VoidCallback? onEditRosters;
@@ -113,6 +127,8 @@ class MobileCaptionWorkspace extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Phone: see-through glass, so Info's gradient shows through the panels.
+    FfPanel.tintScale = 0.8;
     return AnimatedBuilder(
       animation: Listenable.merge([controller, editSession]),
       builder: (context, _) {
@@ -121,7 +137,7 @@ class MobileCaptionWorkspace extends StatelessWidget {
         return Stack(
           fit: StackFit.expand,
           children: [
-            const Positioned.fill(child: FfBackdrop()),
+            const Positioned.fill(child: MobileBackdrop()),
             _MobileLayoutBody(
               controller: controller,
               editSession: editSession,
@@ -138,6 +154,7 @@ class MobileCaptionWorkspace extends StatelessWidget {
               onSaveNext: onSaveNext,
               onFtp: showFtp ? onFtp : null,
               voiceBar: voiceBar,
+              barTapGroup: barTapGroup,
               captionHistory: captionHistory,
               onCaptionHistorySelect: onCaptionHistorySelect,
               onEditRosters: onEditRosters,
@@ -178,6 +195,7 @@ class _MobileLayoutBody extends StatefulWidget {
     required this.onSaveNext,
     required this.onFtp,
     this.voiceBar,
+    this.barTapGroup,
     required this.captionHistory,
     required this.onCaptionHistorySelect,
     required this.onEditRosters,
@@ -203,6 +221,9 @@ class _MobileLayoutBody extends StatefulWidget {
   final VoidCallback onSaveNext;
   final VoidCallback? onFtp;
   final Widget? voiceBar;
+
+  /// [voiceBar]'s tap group: taps in it don't close the Firebar.
+  final Object? barTapGroup;
   final List<CaptionHistoryEntry> captionHistory;
   final ValueChanged<CaptionHistoryEntry>? onCaptionHistorySelect;
   final VoidCallback? onEditRosters;
@@ -216,7 +237,38 @@ class _MobileLayoutBody extends StatefulWidget {
   State<_MobileLayoutBody> createState() => _MobileLayoutBodyState();
 }
 
-class _MobileLayoutBodyState extends State<_MobileLayoutBody> {
+class _MobileLayoutBodyState extends State<_MobileLayoutBody>
+    with WidgetsBindingObserver {
+  /// An on-screen keyboard is up. Read from the window, since the Scaffold
+  /// hides the keyboard's height from its body. None comes up with a
+  /// hardware keyboard or in iPhone Mirroring.
+  bool _keyboardUp = false;
+
+  bool _readKeyboardUp() {
+    final view = View.maybeOf(context);
+    if (view == null) return false;
+    return view.viewInsets.bottom / view.devicePixelRatio > 80;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeMetrics() {
+    if (!mounted) return;
+    final up = _readKeyboardUp();
+    if (up != _keyboardUp) setState(() => _keyboardUp = up);
+  }
+
   /// Max lines for folded caption (4 → 3 when roster needs room).
   int _captionMaxLines = 4;
   bool _hidePersonality = false;
@@ -257,6 +309,7 @@ class _MobileLayoutBodyState extends State<_MobileLayoutBody> {
   /// Rosters / verbs pager: hidden while typing but kept alive, so it comes
   /// back on the same page.
   final _swipeKey = GlobalKey();
+  final _voiceBarKey = GlobalKey(debugLabel: 'mobile-voice-bar');
 
   /// The pager's height when last shown; it keeps it while hidden.
   double _swipeHeight = 400;
@@ -269,10 +322,13 @@ class _MobileLayoutBodyState extends State<_MobileLayoutBody> {
       builder: (context, _) => _buildBody(
         context,
         // Typing in the Firebar (tapping it brings up the keyboard): the
-        // dock steps aside (the bar saves) and the photo and caption scroll,
-        // with the caption kept just above the bar. (The Scaffold hides the
+        // rosters step aside and the photo shrinks to fit, with the caption,
+        // bar and dock just above the keyboard. (The Scaffold hides the
         // keyboard's height from us, so this goes by the bar being open.)
-        typing: c.searchOpen && widget.voiceBar != null,
+        // Only once an on-screen keyboard is really up: with a hardware
+        // keyboard (or iPhone Mirroring) none comes, and the bar stays under
+        // the caption with the rosters below.
+        typing: c.searchOpen && widget.voiceBar != null && _keyboardUp,
       ),
     );
   }
@@ -294,36 +350,46 @@ class _MobileLayoutBodyState extends State<_MobileLayoutBody> {
         scrollToPath: scrollToPath,
       ),
     );
-    final photo = MobilePhotoCaptionSection(
-      key: _photoKey,
-      controller: c,
-      editSession: widget.editSession,
-      onOpen: () => _MobileFullscreenViewer.open(
-        context,
-        controller: c,
-        editSession: widget.editSession,
-      ),
-      onEdit: widget.onEditPhoto,
-      onViewIptc: widget.onViewIptc,
-      onViewThumbs: _viewThumbs,
-      onViewNew: () => _openCardIngestNew(
-        context,
-        controller: c,
-        onViewThumbs: (scrollToPath) => _openPhotoGrid(
-          context,
+    Widget photo({double? room}) => MobilePhotoCaptionSection(
+          room: room,
+          key: _photoKey,
           controller: c,
+          editSession: widget.editSession,
+          onOpen: () => _MobileFullscreenViewer.open(
+            context,
+            controller: c,
+            editSession: widget.editSession,
+          ),
           onEdit: widget.onEditPhoto,
-          onOpenPhotos: widget.onOpenPhotos,
-          scrollToPath: scrollToPath,
-        ),
-      ),
-      captionMaxLines: _captionMaxLines,
-      hidePersonality: _hidePersonality,
-      captionExpanded: _captionExpanded,
-      onToggleCaptionExpand: () {
-        setState(() => _captionExpanded = !_captionExpanded);
-      },
-    );
+          onViewIptc: widget.onViewIptc,
+          onViewThumbs: _viewThumbs,
+          onViewNew: () => _openCardIngestNew(
+            context,
+            controller: c,
+            onViewThumbs: (scrollToPath) => _openPhotoGrid(
+              context,
+              controller: c,
+              onEdit: widget.onEditPhoto,
+              onOpenPhotos: widget.onOpenPhotos,
+              scrollToPath: scrollToPath,
+            ),
+          ),
+          captionMaxLines: _captionMaxLines,
+          hidePersonality: _hidePersonality,
+          captionExpanded: _captionExpanded,
+          onToggleCaptionExpand: () {
+            setState(() => _captionExpanded = !_captionExpanded);
+          },
+        );
+    // Type-or-talk bar: right under the caption, typing or not. Keyed so it
+    // keeps its mic and focus as it moves between the two layouts.
+    final bar = widget.voiceBar == null
+        ? null
+        : Padding(
+            key: _voiceBarKey,
+            padding: const EdgeInsets.fromLTRB(_cardGap, _cardGap, _cardGap, 0),
+            child: widget.voiceBar!,
+          );
     final swipe = MobileSwipeBody(
       key: _swipeKey,
       controller: c,
@@ -333,106 +399,127 @@ class _MobileLayoutBodyState extends State<_MobileLayoutBody> {
       onEditVerbs: widget.onEditVerbs,
       onNeedsMoreRoom: _requestMoreRoom,
     );
+    // Keep clear of the home bar and the display's rounded corners. Read
+    // from the screen itself: the MediaQuery here can have it stripped.
+    final homeInset = math.max(
+      14.0,
+      math.max(
+            MediaQuery.viewPaddingOf(context).bottom,
+            View.of(context).viewPadding.bottom /
+                View.of(context).devicePixelRatio,
+          ) -
+          12,
+    );
+    // The desktop Info layout's dock. Under the rosters; while the Firebar is
+    // in use it moves up under it, to stay in reach above the keyboard. In
+    // the bar's tap group: pressing a button doesn't close the Firebar first.
+    final barActive = c.searchOpen && widget.voiceBar != null;
+    final dock = TapRegion(
+      key: const ValueKey('mobile-dock'),
+      groupId: widget.barTapGroup,
+      child: Padding(
+        padding: barActive
+            ? EdgeInsets.fromLTRB(_cardGap, _cardGap, _cardGap, typing ? _cardGap : 0)
+            : EdgeInsets.fromLTRB(_cardGap, _cardGap, _cardGap, homeInset),
+        child: ListenableBuilder(
+          listenable: c,
+          builder: (context, _) => CaptionDock(
+              oneRow: true,
+              onSavePrevious: widget.onSavePrevious,
+              onSaveNext: widget.onSaveNext,
+              onCopy: widget.onCopy,
+              onPaste: widget.onPaste,
+              onPasteLast: widget.onPasteLast,
+              captionHistory: widget.captionHistory,
+              onCaptionHistorySelect: widget.onCaptionHistorySelect,
+              showTransmit: widget.onFtp != null,
+              transmitLabel: widget.ftpLabel,
+              onTransmit: widget.onFtp,
+              onFtpHistory: () => showFtpHistoryDialog(context, c),
+              ftpInfo: widget.onFtp == null
+                  ? null
+                  : FtpInfoSummary(
+                      profile: c.ftpProfileName ?? '',
+                      sent: c.sentCount,
+                      toSend: c.savedNotSentCount,
+                      failed: c.ftpUnresolvedFailedPaths.length,
+                      onTap: () => showFtpHistoryDialog(context, c),
+                      justSentCount: c.ftpJustSentCount,
+                      justSentAt: c.ftpJustSentAt,
+                      justSentPath: c.ftpJustSentPath,
+                      justSentElapsed: c.ftpJustSentElapsed,
+                    ),
+              ftpActive: c.transmitting,
+              ftpProgress: c.transmitProgress,
+              ftpBatchIndex: c.ftpBatchIndex,
+              ftpBatchTotal: c.ftpBatchTotal,
+              ftpStopping: c.ftpStopping,
+              ftpThumbPath: c.ftpPreviewPath,
+              onFtpCancel: c.transmitting ? c.cancelFtp : null,
+          ),
+        ),
+      ),
+    );
+    // The bar keeps the same place in the tree typing or not (only what's
+    // above and below it changes): moving it would drop the text field's
+    // keyboard connection, so tapping it wouldn't bring the keyboard up.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Expanded(
-          key: const ValueKey('mobile-top'),
-          child: typing
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(
-                      child: SingleChildScrollView(
-                        // Not the shared controller: the pages' scrollbars
-                        // already use it.
-                        primary: false,
-                        reverse: true,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [header, photo],
-                        ),
-                      ),
-                    ),
-                    Offstage(
-                      child: SizedBox(height: _swipeHeight, child: swipe),
-                    ),
-                  ],
-                )
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    header,
-                    photo,
-                    Expanded(
-                      child: LayoutBuilder(builder: (context, box) {
-                        _swipeHeight = box.maxHeight;
-                        return swipe;
-                      }),
-                    ),
-                  ],
-                ),
-        ),
-        // Type-or-talk bar (when the phone can listen), just above the dock.
-        if (widget.voiceBar != null)
-          Padding(
-            key: const ValueKey('mobile-voice-bar'),
-            padding: EdgeInsets.fromLTRB(6, 4, 6, typing ? 6 : 0),
-            child: widget.voiceBar!,
-          ),
-        // Same dock as the desktop Info layout, sitting just above the home
-        // bar rather than a full safe-area inset away from it.
-        if (!typing)
-          Padding(
-            key: const ValueKey('mobile-dock'),
-            padding: EdgeInsets.only(
-              bottom: math.max(
-                6.0,
-                MediaQuery.viewPaddingOf(context).bottom - 16,
-              ),
-            ),
-            child: ListenableBuilder(
-              listenable: c,
-              builder: (context, _) => Padding(
-                padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
-                child: CaptionDock(
-                  oneRow: true,
-                  onSavePrevious: widget.onSavePrevious,
-                  onSaveNext: widget.onSaveNext,
-                  onCopy: widget.onCopy,
-                  onPaste: widget.onPaste,
-                  onPasteLast: widget.onPasteLast,
-                  captionHistory: widget.captionHistory,
-                  onCaptionHistorySelect: widget.onCaptionHistorySelect,
-                  showTransmit: widget.onFtp != null,
-                  transmitLabel: widget.ftpLabel,
-                  onTransmit: widget.onFtp,
-                  onFtpHistory: () => showFtpHistoryDialog(context, c),
-                  ftpInfo: widget.onFtp == null
-                      ? null
-                      : FtpInfoSummary(
-                          profile: c.ftpProfileName ?? '',
-                          sent: c.sentCount,
-                          toSend: c.savedNotSentCount,
-                          failed: c.ftpUnresolvedFailedPaths.length,
-                          onTap: () => showFtpHistoryDialog(context, c),
-                          justSentCount: c.ftpJustSentCount,
-                          justSentAt: c.ftpJustSentAt,
-                          justSentPath: c.ftpJustSentPath,
-                          justSentElapsed: c.ftpJustSentElapsed,
-                        ),
-                  ftpActive: c.transmitting,
-                  ftpProgress: c.transmitProgress,
-                  ftpBatchIndex: c.ftpBatchIndex,
-                  ftpBatchTotal: c.ftpBatchTotal,
-                  ftpStopping: c.ftpStopping,
-                  ftpThumbPath: c.ftpPreviewPath,
-                  onFtpCancel: c.transmitting ? c.cancelFtp : null,
+        // Caption and photo: scrolled up out of the keyboard's way while
+        // typing.
+        // The photo stays at the top: only when there's too little room
+        // does it scroll up, keeping the caption just above the bar.
+        // The top bar never leaves: it would slide under the status bar.
+        if (typing) header,
+        if (typing)
+          Flexible(
+            key: const ValueKey('mobile-top-typing'),
+            // No scrollbar: the app's scrollbar keeps a gutter on the right,
+            // which made the photo and caption narrower than the bar.
+            child: ScrollConfiguration(
+              behavior:
+                  ScrollConfiguration.of(context).copyWith(scrollbars: false),
+              child: LayoutBuilder(
+                builder: (context, box) => SingleChildScrollView(
+                  // Not the shared controller: the pages' scrollbars already
+                  // use it.
+                  primary: false,
+                  reverse: true,
+                  // The photo gets smaller to fit instead of being cut off.
+                  child: photo(room: box.maxHeight),
                 ),
               ),
             ),
+          )
+        else
+          Column(
+            key: const ValueKey('mobile-top'),
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [header, photo()],
           ),
+        // Right under the caption; while typing, just above the keyboard.
+        bar ?? const SizedBox.shrink(key: ValueKey('mobile-no-bar')),
+        if (barActive) dock,
+        // Rosters / verbs: hidden while typing but kept alive.
+        if (typing)
+          Offstage(
+            key: const ValueKey('mobile-swipe-typing'),
+            child: SizedBox(height: _swipeHeight, child: swipe),
+          )
+        else
+          Expanded(
+            key: const ValueKey('mobile-swipe'),
+            child: Padding(
+              padding: EdgeInsets.only(bottom: barActive ? homeInset : 0),
+              child: LayoutBuilder(builder: (context, box) {
+                _swipeHeight = box.maxHeight;
+                return swipe;
+              }),
+            ),
+          ),
+        if (!barActive) dock,
       ],
     );
   }
@@ -462,97 +549,150 @@ class MobileCaptionHeader extends StatelessWidget {
     // Header row is the top of the photo card (rounded top corners only);
     // the photo card below supplies the bottom corners.
     return MobileSafeHeader(
-      height: MobileDesign.dockH + 12,
+      // Two rows: Ingest / Share / Settings, then the desktop's FTP bar.
+      height: MobileDesign.dockH + 4 + _ftpRowH,
       // Tuck the top bar right up under the Dynamic Island.
       topInsetSlack: 12,
       child: Container(
-        margin: const EdgeInsets.fromLTRB(4, 2, 4, 0),
+        margin: const EdgeInsets.fromLTRB(_cardGap, 2, _cardGap, 0),
         padding: const EdgeInsets.fromLTRB(4, 0, 2, 0),
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
-          // Navy glass with Info's blue bar wash on top.
+          // Charcoal glass with the bar wash on top.
           color: Color.alphaBlend(FfTokens.glassBar, _photoBarBg),
           borderRadius: const BorderRadius.vertical(
             top: Radius.circular(_cardRadius),
           ),
           border: Border.all(color: FfTokens.glassLine),
         ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
+        child: Column(
           children: [
-            ValueListenableBuilder<ConnectedCamera?>(
-              valueListenable: CameraIngestBridge.connected,
-              builder: (context, camera, _) => _IngestPill(
-                controller: controller,
-                camera: camera,
-                onIngest: () => unawaited(
-                  _ingestFromCard(context, controller),
-                ),
-              ),
-            ),
-            const SizedBox(width: 6),
             Expanded(
-              child: _FtpStatusPill(controller: controller),
-            ),
-            if (shareSessionPhotosSupported) ...[
-              const SizedBox(width: 6),
-              Builder(
-                builder: (buttonContext) {
-                  return Tooltip(
-                    message: 'Share',
-                    child: Material(
-                      color: Colors.transparent,
-                      child: InkWell(
-                        onTap: () async {
-                          final paths =
-                              controller.orderedSelectedImagePaths.isNotEmpty
-                                  ? controller.orderedSelectedImagePaths
-                                  : [
-                                      if (controller.currentPath != null)
-                                        controller.currentPath!,
-                                    ];
-                          final ok = await shareSessionPhotos(
-                            buttonContext,
-                            paths,
-                            editSession: editSession,
-                          );
-                          if (!ok && context.mounted) {
-                            final err = editSession.error;
-                            ScaffoldMessenger.of(context).showTopSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  err == null || err.isEmpty
-                                      ? 'Nothing to share'
-                                      : err,
-                                ),
-                                behavior: SnackBarBehavior.floating,
-                              ),
-                            );
-                          }
-                        },
-                        borderRadius: BorderRadius.circular(8),
-                        child: SizedBox(
-                          width: MobileDesign.dockH,
-                          height: MobileDesign.dockH,
-                          child: const Center(
-                            child: Icon(
-                              PhosphorIconsRegular.export,
-                              size: 22,
-                              color: MobileDesign.text,
-                            ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: ValueListenableBuilder<ConnectedCamera?>(
+                        valueListenable: CameraIngestBridge.connected,
+                        builder: (context, camera, _) => _IngestPill(
+                          controller: controller,
+                          camera: camera,
+                          onIngest: () => unawaited(
+                            _ingestFromCard(context, controller),
                           ),
                         ),
+                      ),
+                    ),
+                  ),
+                  if (shareSessionPhotosSupported) ...[
+                    const SizedBox(width: 6),
+                    Builder(
+                      builder: (buttonContext) {
+                        return Tooltip(
+                          message: 'Share',
+                          child: Material(
+                            color: Colors.transparent,
+                            child: InkWell(
+                              onTap: () async {
+                                final paths = controller
+                                        .orderedSelectedImagePaths.isNotEmpty
+                                    ? controller.orderedSelectedImagePaths
+                                    : [
+                                        if (controller.currentPath != null)
+                                          controller.currentPath!,
+                                      ];
+                                final ok = await shareSessionPhotos(
+                                  buttonContext,
+                                  paths,
+                                  editSession: editSession,
+                                );
+                                if (!ok && context.mounted) {
+                                  final err = editSession.error;
+                                  ScaffoldMessenger.of(context).showTopSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        err == null || err.isEmpty
+                                            ? 'Nothing to share'
+                                            : err,
+                                      ),
+                                      behavior: SnackBarBehavior.floating,
+                                    ),
+                                  );
+                                }
+                              },
+                              borderRadius: BorderRadius.circular(8),
+                              child: SizedBox(
+                                width: MobileDesign.dockH,
+                                height: MobileDesign.dockH,
+                                child: const Center(
+                                  child: Icon(
+                                    PhosphorIconsRegular.export,
+                                    size: 22,
+                                    color: MobileDesign.text,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                  const SizedBox(width: 6),
+                  _GearMenu(
+                    onSettings: onSettings,
+                    onNewSession: onNewSession,
+                    onGameInfo: onGameInfo,
+                  ),
+                ],
+              ),
+            ),
+            // The desktop's FTP bar: status dot, destination, sent / to
+            // send / failed and History. While a send runs (or stopped
+            // part-way) the phone's progress pill takes its place.
+            Container(
+              height: _ftpRowH,
+              padding: const EdgeInsets.only(bottom: 2, right: 2),
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: FfTokens.glassLine)),
+              ),
+              child: ListenableBuilder(
+                listenable: controller,
+                builder: (context, _) {
+                  final c = controller;
+                  if (c.transmitting || c.ftpStoppedPending) {
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: _FtpStatusPill(controller: c),
+                    );
+                  }
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 1),
+                    child: FtpInfoBar(
+                      fill: true,
+                      plain: true,
+                      height: _ftpRowH - 4,
+                      radius: 8,
+                      info: FtpInfoSummary(
+                        profile: c.ftpProfileName ?? '',
+                        sent: c.sentCount,
+                        toSend: c.savedNotSentCount,
+                        failed: c.ftpUnresolvedFailedPaths.length,
+                        onTap: () => c.ftpUnresolvedFailedPaths.isNotEmpty
+                            ? _showFtpFailedSheet(context, c)
+                            : showFtpHistoryDialog(context, c),
+                        justSentCount: c.ftpJustSentCount,
+                        justSentAt: c.ftpJustSentAt,
+                        justSentPath: c.ftpJustSentPath,
+                        justSentElapsed: c.ftpJustSentElapsed,
                       ),
                     ),
                   );
                 },
               ),
-            ],
-            const SizedBox(width: 6),
-            _GearMenu(
-              onSettings: onSettings,
-              onNewSession: onNewSession,
-              onGameInfo: onGameInfo,
             ),
           ],
         ),
@@ -560,6 +700,9 @@ class MobileCaptionHeader extends StatelessWidget {
     );
   }
 }
+
+/// The FTP row under the top bar.
+const _ftpRowH = 28.0;
 
 class _IngestPill extends StatelessWidget {
   const _IngestPill({
@@ -606,26 +749,26 @@ class _IngestPill extends StatelessWidget {
       label = matched > 0 ? '$copied / $matched' : 'Scan…';
       onTap = null;
     } else if (camera != null) {
-      // Camera plugged in: ready to import from it.
-      fill = MobileDesign.accentSoft;
-      border = MobileDesign.accentEdge;
+      // Camera plugged in: green, and it says which camera.
+      fill = const Color(0xFF1B4034);
+      border = MobileDesign.ok.withValues(alpha: 0.55);
       iconColor = MobileDesign.ok;
       labelColor = MobileDesign.text;
-      icon = PhosphorIconsBold.camera;
+      icon = PhosphorIconsFill.camera;
       label = 'Ingest';
       onTap = onIngest;
     } else {
-      // Idle: sits straight on the bar — no fill, no border.
-      fill = Colors.transparent;
-      border = null;
-      iconColor = MobileDesign.accentBright;
+      // Idle: a lit glass button, same family as the dock's.
+      fill = const Color(0xFF27303B);
+      border = const Color(0x2EE8EEF4);
+      iconColor = const Color(0xFFC9D6E4);
       labelColor = MobileDesign.text;
-      icon = PhosphorIconsRegular.trayArrowDown;
+      icon = PhosphorIconsFill.camera;
       label = 'Ingest';
       onTap = onIngest;
     }
 
-    const radius = 8.0;
+    const radius = 9.0;
     return Tooltip(
       message: camera != null && !busy
           ? 'Import locked photos from ${camera!.name}'
@@ -636,9 +779,19 @@ class _IngestPill extends StatelessWidget {
           onTap: onTap,
           borderRadius: BorderRadius.circular(radius),
           child: Ink(
-            height: 32,
+            height: 28,
             decoration: BoxDecoration(
-              color: fill,
+              // Lit from above, so it reads as something to press.
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Color.lerp(fill, const Color(0xFF8CC4F0), 0.22)!,
+                  fill,
+                  Color.lerp(fill, const Color(0xFF0A1422), 0.25)!,
+                ],
+                stops: const [0, 0.5, 1],
+              ),
               borderRadius: BorderRadius.circular(radius),
               border: border == null ? null : Border.all(color: border),
             ),
@@ -682,8 +835,8 @@ class _IngestPill extends StatelessWidget {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(icon, size: 17, color: iconColor),
-                        const SizedBox(width: 5),
+                        Icon(icon, size: 16, color: iconColor),
+                        const SizedBox(width: 6),
                         Text(
                           label,
                           style: MobileDesign.textStyle(
@@ -692,6 +845,22 @@ class _IngestPill extends StatelessWidget {
                             color: labelColor,
                           ),
                         ),
+                        if (camera != null && !busy) ...[
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              '${camera!.name} attached',
+                              maxLines: 1,
+                              softWrap: false,
+                              overflow: TextOverflow.ellipsis,
+                              style: MobileDesign.textStyle(
+                                size: 12,
+                                weight: FontWeight.w600,
+                                color: MobileDesign.ok,
+                              ),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -869,7 +1038,7 @@ class _FtpStatusPillState extends State<_FtpStatusPill>
                   style: MobileDesign.textStyle(
                     size: 12,
                     weight: FontWeight.w500,
-                    color: MobileDesign.textMuted,
+                    color: _mutedText,
                   ),
                 ),
             ],
@@ -966,7 +1135,7 @@ class _FtpStatusPillState extends State<_FtpStatusPill>
       case _FtpPillKind.idle:
         fill = Colors.transparent;
         border = null;
-        contentColor = MobileDesign.textMuted;
+        contentColor = _mutedText;
         leading = const SizedBox.shrink();
         // Same read as the desktop FTP info box:
         // "FTP: Profile | 12 sent · 3 to send · 1 failed".
@@ -1087,7 +1256,7 @@ class _FtpStatusPillState extends State<_FtpStatusPill>
                         const Icon(
                           PhosphorIconsRegular.caretDown,
                           size: 11,
-                          color: MobileDesign.textMuted,
+                          color: _mutedText,
                         ),
                       ],
                     ],
@@ -1213,6 +1382,7 @@ class _GearMenu extends StatelessWidget {
 class MobilePhotoCaptionSection extends StatefulWidget {
   const MobilePhotoCaptionSection({
     super.key,
+    this.room,
     required this.controller,
     required this.editSession,
     required this.onOpen,
@@ -1225,6 +1395,9 @@ class MobilePhotoCaptionSection extends StatefulWidget {
     this.captionExpanded = false,
     this.onToggleCaptionExpand,
   });
+
+  /// Height to fit in while typing; null for the normal layout.
+  final double? room;
 
   final CaptionV2Controller controller;
   final PhotoEditSession editSession;
@@ -1378,18 +1551,23 @@ class _MobilePhotoCaptionSectionState extends State<MobilePhotoCaptionSection> {
         final screenH = MediaQuery.sizeOf(context).height;
         // Full width on top; height follows aspect so the whole frame fits.
         // Keep the band compact so roster/actions stay usable.
-        // Photo + tool bar sit in their own rounded card (4pt margin, 1pt
+        // Photo + tool bar sit in their own rounded card (6pt margin, 1pt
         // hairline each side), like the roster card below.
-        final w = constraints.maxWidth - 10;
+        final w = constraints.maxWidth - 2 * _cardGap - 2;
         final naturalH = w / aspect;
         // Info bar + filmstrip are gone, so the photo gets that height.
         final maxH = screenH * 0.26;
         // 4px go to the taller header above.
-        final h = naturalH.clamp(100.0, maxH) - 4;
+        var h = naturalH.clamp(100.0, maxH) - 4;
+        // Typing: leave room for the tool bar and a full caption card.
+        final room = widget.room;
+        if (room != null) {
+          h = math.min(h, math.max(96.0, room - MobileDesign.dockH - 94));
+        }
         // Bottom half of the header's card: square top, rounded bottom.
         // Nudged up 1pt so its top line lands on the header's bottom line.
         final photoCard = Container(
-          margin: const EdgeInsets.fromLTRB(4, 0, 4, 0),
+          margin: const EdgeInsets.symmetric(horizontal: _cardGap),
           clipBehavior: Clip.antiAlias,
           transform: Matrix4.translationValues(0, -1, 0),
           decoration: BoxDecoration(
@@ -1440,7 +1618,12 @@ class _MobilePhotoCaptionSectionState extends State<MobilePhotoCaptionSection> {
           children: [
             photoCard,
             Padding(
-              padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
+              padding: const EdgeInsets.fromLTRB(
+                _cardGap,
+                _cardGap - 1, // the photo card sits 1pt up
+                _cardGap,
+                0,
+              ),
               child: MobileCaptionContent(
                 controller: c,
                 maxLines: widget.captionMaxLines,
@@ -1487,8 +1670,7 @@ class _PhotoToolBar extends StatelessWidget {
             Icon(
               icon,
               size: 19,
-              color:
-                  enabled ? MobileDesign.accentBright : MobileDesign.textMuted,
+              color: enabled ? MobileDesign.accentBright : _mutedText,
             ),
             const SizedBox(width: 6),
             Text(
@@ -1496,7 +1678,7 @@ class _PhotoToolBar extends StatelessWidget {
               style: MobileDesign.textStyle(
                 size: 14,
                 weight: FontWeight.w600,
-                color: enabled ? MobileDesign.text : MobileDesign.textMuted,
+                color: enabled ? MobileDesign.text : _mutedText,
               ),
             ),
           ],
@@ -1533,7 +1715,7 @@ class _PhotoToolBar extends StatelessWidget {
                       size: 12,
                       height: 1.1,
                       weight: FontWeight.w500,
-                      color: MobileDesign.textSecondary,
+                      color: _softText,
                     ),
                   ),
                 if (total > 0)
@@ -1555,7 +1737,7 @@ class _PhotoToolBar extends StatelessWidget {
                             size: 13,
                             height: 1.1,
                             weight: FontWeight.w600,
-                            color: MobileDesign.textSecondary,
+                            color: _softText,
                           ),
                         ),
                       ],
@@ -1743,7 +1925,7 @@ class _PhotoFrameState extends State<_PhotoFrame> {
                   child: Icon(
                     PhosphorIconsRegular.image,
                     size: 36,
-                    color: MobileDesign.textMuted,
+                    color: _mutedText,
                   ),
                 )
               else
@@ -1840,7 +2022,7 @@ class _PhotoOverlayButton extends StatelessWidget {
             width: 32,
             height: 32,
             decoration: BoxDecoration(
-              color: const Color(0xD1101418),
+              color: const Color(0xD10A1019),
               borderRadius: BorderRadius.circular(8),
               border: Border.all(color: const Color(0x24E8EEF4)),
             ),
@@ -1872,7 +2054,7 @@ class _NewPhotosTag extends StatelessWidget {
           decoration: BoxDecoration(
             color: Color.alphaBlend(
               MobileDesign.newWord.withValues(alpha: 0.16),
-              const Color(0xD1101418),
+              const Color(0xD10A1019),
             ),
             borderRadius: BorderRadius.circular(8),
             border: Border.all(
@@ -1924,8 +2106,7 @@ class _FrameCounterTag extends StatelessWidget {
     final border = highlightNew
         ? MobileDesign.newWord.withValues(alpha: 0.70)
         : const Color(0x24E8EEF4); // rgba(232,238,244,.14)
-    final iconColor =
-        highlightNew ? MobileDesign.newWord : MobileDesign.textSecondary;
+    final iconColor = highlightNew ? MobileDesign.newWord : _softText;
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -1935,7 +2116,7 @@ class _FrameCounterTag extends StatelessWidget {
           height: 28,
           padding: const EdgeInsets.only(left: 8, right: 10),
           decoration: BoxDecoration(
-            color: const Color(0xD1101418),
+            color: const Color(0xD10A1019),
             borderRadius: BorderRadius.circular(8),
             border: Border.all(color: border),
           ),
@@ -1998,7 +2179,7 @@ class MobileCaptionContent extends StatelessWidget {
     // Headerless card: caption text with a Freeform pencil in the corner,
     // period strip as the footer. Frosted glass, as in the app.
     return FfPanel(
-      color: ffAdapt(const Color(0xFF13171A)),
+      color: ffAdapt(_phonePanel),
       radius: _cardRadius,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2020,7 +2201,7 @@ class MobileCaptionContent extends StatelessWidget {
                         style: MobileDesign.textStyle(
                           size: 11.5,
                           weight: FontWeight.w600,
-                          color: MobileDesign.textSecondary,
+                          color: _softText,
                         ),
                       ),
                       const SizedBox(height: 3),
@@ -2080,9 +2261,7 @@ class MobileCaptionContent extends StatelessWidget {
                         child: Icon(
                           PhosphorIconsRegular.pencilSimple,
                           size: 16,
-                          color: ff
-                              ? MobileDesign.accentBright
-                              : MobileDesign.textSecondary,
+                          color: ff ? MobileDesign.accentBright : _softText,
                         ),
                       ),
                     ),
@@ -2247,12 +2426,12 @@ class _MobileCaptionText extends StatelessWidget {
     final secondary = MobileDesign.textStyle(
       size: _styleSize,
       height: _styleHeight,
-      color: MobileDesign.textSecondary,
+      color: _softText,
     );
     final muted = MobileDesign.textStyle(
       size: _styleSize,
       height: _styleHeight,
-      color: MobileDesign.textMuted,
+      color: _mutedText,
     );
 
     if (c.freeformFrozen) {
@@ -2338,7 +2517,7 @@ class _MobileCaptionText extends StatelessWidget {
       final muted = MobileDesign.textStyle(
         size: _styleSize,
         height: _styleHeight,
-        color: MobileDesign.textMuted,
+        color: _mutedText,
       );
       final parts = rendered.split(_playerSlot);
       return Text.rich(
@@ -2385,7 +2564,7 @@ class _MobileCaptionText extends StatelessWidget {
             style: MobileDesign.textStyle(
               size: _styleSize,
               height: _styleHeight,
-              color: MobileDesign.textMuted,
+              color: _mutedText,
             ),
           );
     }
@@ -2490,7 +2669,7 @@ TextSpan _buildCaptionSpan(CaptionV2Controller c, String full) {
     size: 12,
     height: 15 / 12,
     weight: FontWeight.w500,
-    color: MobileDesign.textSecondary,
+    color: _softText,
   );
   final bodyStyle = MobileDesign.textStyle(
     size: 12,
@@ -2499,7 +2678,8 @@ TextSpan _buildCaptionSpan(CaptionV2Controller c, String full) {
     color: MobileDesign.text,
   );
   final playerStyle = bodyStyle.copyWith(fontWeight: FontWeight.w600);
-  final verbStyle = bodyStyle.copyWith(color: MobileDesign.warm);
+  // White like the names: the caption sticks to grey and white.
+  final verbStyle = playerStyle;
 
   final body = c.buildCaptionBody().trim();
   final verb = c.verbChipLabel.trim();
@@ -2719,7 +2899,7 @@ class MobilePeriodRow extends StatelessWidget {
               weight: FontWeight.w700,
               letterSpacing: 1.4,
               height: 1,
-              color: MobileDesign.textMuted,
+              color: _mutedText,
             ),
           ),
           const SizedBox(width: 8),
@@ -2790,7 +2970,7 @@ class _MobileHalfQuarterToggle extends StatelessWidget {
           style: MobileDesign.textStyle(
             size: 11,
             weight: selected ? FontWeight.w600 : FontWeight.w500,
-            color: selected ? MobileDesign.text : MobileDesign.textSecondary,
+            color: selected ? MobileDesign.text : _softText,
           ),
         ),
       ),
@@ -2840,8 +3020,7 @@ class _PeriodChipButton extends StatelessWidget {
                   size: 14,
                   weight: FontWeight.w600,
                   height: 1,
-                  color:
-                      selected ? MobileDesign.text : MobileDesign.textSecondary,
+                  color: selected ? MobileDesign.text : _softText,
                 ),
               ),
             ),
@@ -2937,8 +3116,8 @@ class _MobileSwipeBodyState extends State<MobileSwipeBody> {
         dot: false,
       ),
       (
-        label: '',
-        icon: PhosphorIconsRegular.lightning,
+        label: 'VERBS',
+        icon: null,
         badge: 0,
         dot: focus != 1 && verbOn,
       ),
@@ -2953,15 +3132,15 @@ class _MobileSwipeBodyState extends State<MobileSwipeBody> {
 
     // Near-black roster card like the remote: tab bar on top, pages below.
     return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 6, 4, 4),
+      padding: const EdgeInsets.fromLTRB(_cardGap, _cardGap, _cardGap, 0),
       child: FfPanel(
-        color: ffAdapt(const Color(0xFF13171A)),
+        color: ffAdapt(_phonePanel),
         radius: _cardRadius,
         child: Column(
           children: [
             Container(
               height: 38,
-              padding: const EdgeInsets.symmetric(horizontal: 1),
+              padding: const EdgeInsets.symmetric(horizontal: 4),
               // Info's glass bar: a cool blue-white wash over the panel.
               decoration: BoxDecoration(
                 color: FfTokens.glassBar,
@@ -2994,14 +3173,6 @@ class _MobileSwipeBodyState extends State<MobileSwipeBody> {
                     ),
                   ],
                 ],
-              ),
-            ),
-            // Info layout's game-time picker, under the tabs.
-            Padding(
-              padding: const EdgeInsets.only(bottom: 2),
-              child: ListenableBuilder(
-                listenable: c,
-                builder: (context, _) => mobileGameTimePicker(c),
               ),
             ),
             Expanded(
@@ -3085,7 +3256,7 @@ class _SegmentTab extends StatelessWidget {
   final VoidCallback? onEdit;
   final String editTooltip;
 
-  static const _muted = Color(0xFF6A6E73);
+  static const _muted = MobileDesign.textMuted;
   static const _gold = Color(0xFFF2C14E);
 
   Widget _corner({
@@ -3103,10 +3274,10 @@ class _SegmentTab extends StatelessWidget {
         onTap: onPressed,
         borderRadius: BorderRadius.circular(12),
         child: SizedBox(
-          width: 28,
+          width: 30,
           height: 30,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 1),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
             child: Align(
               alignment: align,
               child: Icon(icon, size: size, color: color),
@@ -3119,7 +3290,7 @@ class _SegmentTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ink = selected ? MobileDesign.text : MobileDesign.textSecondary;
+    final ink = selected ? MobileDesign.text : _softText;
     return Material(
       color: selected ? MobileDesign.accentSoft : Colors.transparent,
       borderRadius: BorderRadius.circular(6),
@@ -3139,7 +3310,7 @@ class _SegmentTab extends StatelessWidget {
             children: [
               Padding(
                 padding: EdgeInsets.symmetric(
-                  horizontal: onToggleFaves != null || onEdit != null ? 24 : 0,
+                  horizontal: onToggleFaves != null || onEdit != null ? 26 : 0,
                 ),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -3403,26 +3574,39 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
             : wash.withValues(alpha: 0.08),
       ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
+        padding: const EdgeInsets.symmetric(horizontal: 1.5, vertical: 1),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                top.toUpperCase(),
-                maxLines: 1,
-                textAlign: TextAlign.center,
-                style: MobileDesign.textStyle(
-                  size: nameSize * 0.92,
-                  weight: FontWeight.w600,
-                  letterSpacing: 0.6,
-                  height: 1,
-                  color: nameColor,
+            // Same height whatever the name's length, so the numbers line up
+            // across a row. Long names shrink to fit; only the very
+            // longest trail off.
+            SizedBox(
+              height: nameSize,
+              child: LayoutBuilder(
+                builder: (context, box) => FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: box.maxWidth / 0.5),
+                    child: Text(
+                      top.toUpperCase(),
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: MobileDesign.textStyle(
+                        size: nameSize * 0.92,
+                        weight: FontWeight.w600,
+                        letterSpacing: top.length > 5 ? 0 : 0.4,
+                        height: 1,
+                        color: nameColor,
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
-            const SizedBox(height: 1),
+            const SizedBox(height: 2),
             // Flexible gives the FittedBox a bounded height so the number
             // scales down on short tiles instead of overflowing by a pixel
             // or two.
@@ -3442,11 +3626,15 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
                     color: numberColor,
                   ).copyWith(
                     fontFeatures: MobileDesign.tabular,
-                    shadows: FfTokens.jerseyGlow(
-                      color: numberColor,
-                      selected: selected,
-                      favourite: favourite,
-                    ),
+                    // Only picked and favourite numbers glow; on every tile
+                    // it made the whole roster look soft.
+                    shadows: selected || favourite
+                        ? FfTokens.jerseyGlow(
+                            color: numberColor,
+                            selected: selected,
+                            favourite: favourite,
+                          )
+                        : null,
                   ),
                 ),
               ),
@@ -3486,8 +3674,7 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
                       size: 10,
                       weight: FontWeight.w700,
                       letterSpacing: 0.6, // .06em
-                      color:
-                          on ? MobileDesign.text : MobileDesign.textSecondary,
+                      color: on ? MobileDesign.text : _softText,
                     ),
                   ),
                   const SizedBox(height: 3),
@@ -3496,8 +3683,7 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
                     style: MobileDesign.textStyle(
                       size: 9,
                       weight: FontWeight.w600,
-                      color:
-                          on ? const Color(0xFF9FC3D8) : MobileDesign.textMuted,
+                      color: on ? const Color(0xFF9FC3D8) : _mutedText,
                     ),
                   ),
                 ],
@@ -3545,7 +3731,7 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
           'No players',
           style: MobileDesign.textStyle(
             size: 13,
-            color: MobileDesign.textMuted,
+            color: _mutedText,
           ),
         ),
       );
@@ -3660,7 +3846,7 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
           'No favourite players',
           style: MobileDesign.textStyle(
             size: 14,
-            color: MobileDesign.textSecondary,
+            color: _softText,
           ),
         ),
       );
@@ -3671,7 +3857,7 @@ class _MobilePlayerPaneState extends State<MobilePlayerPane> {
           'No roster',
           style: MobileDesign.textStyle(
             size: 14,
-            color: MobileDesign.textSecondary,
+            color: _softText,
           ),
         ),
       );
@@ -3881,9 +4067,14 @@ class MobileActionsPane extends StatelessWidget {
   List<EffectiveVerb> _allVerbs() {
     final out = <EffectiveVerb>[];
     final seen = <String>{};
+    final phase = controller.gamePhase;
+    final picked = controller.selectedVerb;
     for (final cat in controller.verbCategories) {
       for (final v in controller.verbDefinitionsByCategory[cat] ??
           const <EffectiveVerb>[]) {
+        // Only verbs for this photo's time of game (warm-ups before the
+        // game, celebrations after…); the one already picked always stays.
+        if (!v.fitsPhase(phase) && v.key != picked) continue;
         if (seen.add(v.key)) out.add(v);
       }
     }
@@ -3917,34 +4108,32 @@ class MobileActionsPane extends StatelessWidget {
           favouritesOnly ? 'No favourite verbs' : 'No verbs',
           style: MobileDesign.textStyle(
             size: 14,
-            color: MobileDesign.textSecondary,
+            color: _softText,
           ),
         ),
       );
     }
     if (remoteStyle) {
       // Same lettered A–Z list as the remote's verb page.
-      return ColoredBox(
-        color: const Color(0xFF0F1316),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          child: RemoteVerbIndexList(
-            verbs: [
-              for (final v in verbs) RemoteVerbInfo(key: v.key, label: v.label),
-            ],
-            selectedKey: selected,
-            pinnedKey: controller.pinnedVerb,
-            onTap: (key) {
-              if (controller.selectedVerb == key) {
-                controller.clearSelectedVerb();
-              } else {
-                controller.selectVerb(key);
-              }
-            },
-            onLongPress: controller.toggleVerbPin,
-            columns: 4,
-            wrapLongLabels: true,
-          ),
+      // No fill of its own: the blue glass panel shows, as on the rosters.
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: RemoteVerbIndexList(
+          verbs: [
+            for (final v in verbs) RemoteVerbInfo(key: v.key, label: v.label),
+          ],
+          selectedKey: selected,
+          pinnedKey: controller.pinnedVerb,
+          onTap: (key) {
+            if (controller.selectedVerb == key) {
+              controller.clearSelectedVerb();
+            } else {
+              controller.selectVerb(key);
+            }
+          },
+          onLongPress: controller.toggleVerbPin,
+          columns: 4,
+          wrapLongLabels: true,
         ),
       );
     }
@@ -4386,7 +4575,7 @@ Future<void> _showFtpFailedSheet(
                               height: 18 / 13,
                               color: shared == null
                                   ? MobileDesign.text
-                                  : MobileDesign.textSecondary,
+                                  : _softText,
                             ),
                           ),
                           if (shared == null)
@@ -4409,7 +4598,7 @@ Future<void> _showFtpFailedSheet(
                         textAlign: TextAlign.center,
                         style: MobileDesign.textStyle(
                           size: 12,
-                          color: MobileDesign.textMuted,
+                          color: _mutedText,
                         ),
                       ),
                     ),
@@ -4546,7 +4735,7 @@ class _DockTools extends StatelessWidget {
   final ValueChanged<CaptionHistoryEntry>? onHistorySelect;
 
   static Widget _face(IconData icon, String label, {bool enabled = true}) {
-    final fg = enabled ? MobileDesign.textSecondary : MobileDesign.textMuted;
+    final fg = enabled ? _softText : _mutedText;
     return SizedBox(
       height: _dockBarH,
       child: Column(
@@ -4647,7 +4836,7 @@ class _DockTools extends StatelessWidget {
                             formatCaptionHistoryAgo(recent[i].savedAt),
                             style: MobileDesign.textStyle(
                               size: 11,
-                              color: MobileDesign.textSecondary,
+                              color: _softText,
                             ),
                           ),
                         ],

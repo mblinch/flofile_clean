@@ -24,9 +24,12 @@ class JerseyOcrPlugin: NSObject, FlutterPlugin {
     label: "caption_writer.jersey_ocr.loupe",
     qos: .userInteractive
   )
+  /// Several pre-scan reads run side by side (FloFile asks for four at a
+  /// time); the frame and loupe lanes still come first.
   private let prescanQueue = DispatchQueue(
     label: "caption_writer.jersey_ocr.prescan",
-    qos: .utility
+    qos: .utility,
+    attributes: .concurrent
   )
   /// Batch lane — the AI pass reading a folder's numbers ahead: several
   /// photos at once, at normal priority, never cancelled by (or
@@ -64,7 +67,8 @@ class JerseyOcrPlugin: NSObject, FlutterPlugin {
     generationLock.lock()
     defer { generationLock.unlock() }
     if prescan {
-      prescanGeneration += 1
+      // Pre-scan reads don't cancel each other (several run at once); only
+      // cancelPrescan stops them.
       return Ticket(frame: nil, loupe: nil, prescan: prescanGeneration)
     }
     if loupe {
@@ -343,6 +347,7 @@ class JerseyOcrPlugin: NSObject, FlutterPlugin {
     // Fabric colour around each number, for telling home from away.
     // One sample per spot: candidates and variants of a read share its box.
     var toneBySpot: [String: FabricSample] = [:]
+    var focusBySpot: [String: Double] = [:]
     return merged.map { hit in
       guard isJerseyDigits(hit["text"] as? String ?? "") else { return hit }
       let box = hit["boundingBox"] as? [String: Double] ?? [:]
@@ -368,8 +373,75 @@ class JerseyOcrPlugin: NSObject, FlutterPlugin {
         copy["jerseyGreen"] = tone.green
         copy["jerseyBlue"] = tone.blue
       }
+      let focus: Double?
+      if let known = focusBySpot[spot] {
+        focus = known
+      } else {
+        let box = CGRect(x: cx - w / 2, y: cy - h / 2, width: w, height: h)
+        focus = measureFocus(native, rect: box)
+        if let focus { focusBySpot[spot] = focus }
+      }
+      if let focus { copy["focus"] = focus }
       return copy
     }
+  }
+
+  /// How sharp the edges inside [rect] are (Vision coordinates), on the
+  /// photo's own pixels: the steepest brightness steps divided by the
+  /// contrast, so about 0.5 for a crisp edge and under 0.2 for one blurred
+  /// across several pixels. Contrast and lighting cancel out; only the
+  /// edge width counts. Nil when the spot is too small or flat to judge.
+  private static func measureFocus(_ image: CGImage, rect: CGRect) -> Double? {
+    let imgW = CGFloat(image.width)
+    let imgH = CGFloat(image.height)
+    let px = CGRect(
+      x: rect.minX * imgW,
+      y: (1.0 - rect.minY - rect.height) * imgH,
+      width: rect.width * imgW,
+      height: rect.height * imgH
+    ).integral.intersection(CGRect(x: 0, y: 0, width: imgW, height: imgH))
+    guard px.width >= 8, px.height >= 8, let cut = image.cropping(to: px) else {
+      return nil
+    }
+    // Native pixels up to a cap: shrinking a big number would make its
+    // edges look sharper than they are.
+    let cap = 160.0
+    let scale = min(1.0, cap / Double(max(cut.width, cut.height)))
+    let w = max(8, Int((Double(cut.width) * scale).rounded()))
+    let h = max(8, Int((Double(cut.height) * scale).rounded()))
+    guard let ctx = CGContext(
+      data: nil,
+      width: w,
+      height: h,
+      bitsPerComponent: 8,
+      bytesPerRow: w,
+      space: CGColorSpaceCreateDeviceGray(),
+      bitmapInfo: CGImageAlphaInfo.none.rawValue
+    ) else { return nil }
+    ctx.interpolationQuality = .medium
+    ctx.draw(cut, in: CGRect(x: 0, y: 0, width: w, height: h))
+    guard let data = ctx.data else { return nil }
+    let buf = data.bindMemory(to: UInt8.self, capacity: w * h)
+    var lum: [Double] = []
+    lum.reserveCapacity(w * h)
+    for i in 0..<(w * h) { lum.append(Double(buf[i]) / 255) }
+    let sorted = lum.sorted()
+    let contrast = sorted[sorted.count * 95 / 100] - sorted[sorted.count * 5 / 100]
+    guard contrast > 0.12 else { return nil }
+    var grads: [Double] = []
+    grads.reserveCapacity(w * h)
+    for y in 1..<(h - 1) {
+      for x in 1..<(w - 1) {
+        let i = y * w + x
+        let gx = (lum[i + 1] - lum[i - 1]) / 2
+        let gy = (lum[i + w] - lum[i - w]) / 2
+        grads.append((gx * gx + gy * gy).squareRoot())
+      }
+    }
+    guard !grads.isEmpty else { return nil }
+    grads.sort()
+    let steep = grads[grads.count * 98 / 100]
+    return min(1.0, steep / contrast)
   }
 
   /// Image-load time for one [recognizeText] call (detection test only).
@@ -1777,10 +1849,40 @@ class JerseyOcrPlugin: NSObject, FlutterPlugin {
     return CharacterSet.letters.contains(scalar)
   }
 
+  /// Cyrillic letters Vision returns for a digit even when asked for English
+  /// only: jersey "43" comes back as "4З".
+  private static let lookAlikeDigits: [Character: Character] = [
+    "З": "3", "з": "3", "Э": "3", "Б": "6", "б": "6", "О": "0", "о": "0",
+  ]
+
+  /// Repairs "4З" to "43". Only in a word that already has a real digit: "АЗ"
+  /// is part of a board or a blurred name, not a number.
+  private static func fixLookAlikeDigits(_ text: String) -> String {
+    guard text.contains(where: { lookAlikeDigits[$0] != nil }) else { return text }
+    return text
+      .split(separator: " ", omittingEmptySubsequences: false)
+      .map { word in
+        guard word.contains(where: { $0.isASCII && $0.isNumber }) else {
+          return String(word)
+        }
+        return String(word.map { lookAlikeDigits[$0] ?? $0 })
+      }
+      .joined(separator: " ")
+  }
+
   private static func normalizeOcrText(_ raw: String) -> String {
-    var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    var text = fixLookAlikeDigits(raw)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
     while text.hasPrefix("#") {
       text = String(text.dropFirst()).trimmingCharacters(in: .whitespaces)
+    }
+    // "=43" / "43." : a stripe or fold beside the number, not part of it.
+    // Not ":", which marks a game clock ("5:" is not jersey 5).
+    if text.range(
+      of: #"^[=\-–—~•.,'’"“”°_]*\s*\d{1,2}\s*[=\-–—~•.,'’"“”°_]*$"#,
+      options: .regularExpression
+    ) != nil {
+      text = text.filter { $0.isASCII && $0.isNumber }
     }
     return text
   }

@@ -2,29 +2,31 @@ import 'package:flutter/material.dart';
 
 /// Nocturne tokens / sizes from `design/mobile/screens/Mobile Caption Viewer.html`.
 abstract final class MobileDesign {
-  static const bg = Color(0xFF0B0E10);
-  static const panel = Color(0xFF181D22);
-  static const chip = Color(0xFF1E242A);
-  static const hover = Color(0xFF2A3035);
-  static const input = Color(0xFF262D35);
+  /// Midnight: the starfield's near-black. The surfaces below are
+  /// charcoal, lifted a step at a time, with only a trace of its blue.
+  static const bg = Color(0xFF0A1019);
+  static const panel = Color(0xFF12171F);
+  static const chip = Color(0xFF181E27);
+  static const hover = Color(0xFF232B36);
+  static const input = Color(0xFF1D242E);
   static const photoChrome = Color(0xFF0B0D0F);
 
   static const text = Color(0xFFE8EEF4);
-  static const textSecondary = Color(0xFF959AA0);
-  static const textMuted = Color(0xFF6A6E73);
+  static const textSecondary = Color(0xFFA3ADB9);
+  static const textMuted = Color(0xFF7A8592);
 
   static const line = Color(0x1EE8EEF4); // .12
   static const line2 = Color(0x2EE8EEF4); // .18
 
   static const accent = Color(0xFF4A7A96);
-  static const accentSoft = Color(0xFF20313C);
+  static const accentSoft = Color(0xFF1B2A37);
   static const accentEdge = Color(0xFF3A6076);
   static const accentBright = Color(0xFF5A8EAB);
   static const gold = Color(0xFFE8C547);
   static const ok = Color(0xFF7FD6A0);
   static const warm = Color(0xFFE8763A);
   static const danger = Color(0xFFF07167);
-  static const windowBg = Color(0xFF07090A);
+  static const windowBg = Color(0xFF05080D);
   static const sentMount = Color(0xFF1B3125);
   static const captionedWord = Color(0xFF6FA3C2);
   static const newWord = Color(0xFF8FB8E8);
@@ -34,10 +36,10 @@ abstract final class MobileDesign {
 
   /// Legacy aliases used by sibling mobile screens.
   static const surface = panel;
-  static const surfaceBorder = Color(0xFF23272D);
+  static const surfaceBorder = Color(0xFF1F2731);
   static const button = chip;
   static const divider = line;
-  static const otherBorder = Color(0xFF2C3138);
+  static const otherBorder = Color(0xFF29323E);
   static const barBg = bg;
   static const chipOn = hover;
   static const textDim = textMuted;
@@ -45,7 +47,7 @@ abstract final class MobileDesign {
   static const textIdle = textSecondary;
   static const otherText = text;
   static const letter = textMuted;
-  static const dotIdle = Color(0xFF3A4048);
+  static const dotIdle = Color(0xFF3A4450);
   static const selectedBg = accentSoft;
   static const selectedFg = text;
   static const link = accent;

@@ -1,3 +1,4 @@
+import 'dev/number_labeller.dart';
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart'
     show FirebaseFirestore, Settings;
@@ -5,7 +6,6 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:io';
@@ -41,16 +41,13 @@ import 'widgets/app_styled_dialogs.dart';
 // Global navigator key so native menus / dialogs can reach the app context.
 final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
 
-/// Kept alive for the process lifetime. Dropping the handle turns semantics off
-/// again (GC finalizer), which is why Accessibility Inspector only saw chrome.
-SemanticsHandle? _keptSemanticsHandle;
-
 Future<void> main() async {
   FloWidgetsBinding.ensureInitialized();
-  // Framework semantics tree (widget tests / VoiceOver once the embedder is
-  // armed). Keep the handle for process life — disposing it turns the tree off.
-  _keptSemanticsHandle = SemanticsBinding.instance.ensureSemantics();
-  assert(_keptSemanticsHandle != null);
+  // Do not call ensureSemantics() here. The macOS engine turns semantics on
+  // itself when VoiceOver (or another assistive app) asks, and then gets the
+  // whole tree. Turned on earlier from Dart, that first tree is dropped, the
+  // engine only sees changes to nodes it never had, and it can crash
+  // (AccessibilityBridge::CreateRemoveReparentedNodesUpdate).
   tz_data.initializeTimeZones();
 
   // Developer detection test (debug builds only): when a test folder is given
@@ -95,6 +92,9 @@ Future<void> main() async {
   await _initFirebaseIfConfigured();
   FloLaunchRoot.setStatus('Checking account…');
   await AuthService.instance.initialize();
+  // Developer number labelling (debug builds only): runs when the launch
+  // environment names an input list, then quits.
+  if (kDebugMode) await maybeRunNumberLabelling();
   _tuneMobileImageCache();
   // Sentry covers macOS + Windows (Crashlytics does not support Flutter Windows).
   FloLaunchRoot.setStatus('Starting crash reporting…');
@@ -166,10 +166,11 @@ Future<void> main() async {
     return null;
   });
 
-  // macOS embedder keeps its own semanticsEnabled flag (VoiceOver /
-  // AXEnhancedUserInterface). ensureSemantics alone leaves native AX empty —
-  // arm the engine after it is running so Accessibility Inspector sees labels.
-  if (Platform.isMacOS) {
+  // VoiceOver turns semantics on by itself. Accessibility Inspector does not,
+  // so a debug run can ask for it with FLOFILE_SEMANTICS=1.
+  if (kDebugMode &&
+      Platform.isMacOS &&
+      Platform.environment['FLOFILE_SEMANTICS'] == '1') {
     try {
       await lifecycleChannel.invokeMethod<void>('enableSemantics');
     } catch (_) {
@@ -267,7 +268,8 @@ class DmgWarningApp extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const PhosphorIcon(PhosphorIconsRegular.warning,
+                const PhosphorIcon(
+                  PhosphorIconsRegular.warning,
                   size: 64,
                   color: Colors.orange,
                 ),
@@ -489,11 +491,15 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
               size: FfIcons.size,
               color: ff.text,
             ),
-            textTheme: ThemeData(brightness: light ? Brightness.light : Brightness.dark).textTheme.apply(
+            textTheme: ThemeData(
+                    brightness: light ? Brightness.light : Brightness.dark)
+                .textTheme
+                .apply(
                   fontFamily: FfTokens.fontFamily,
                   bodyColor: ff.text,
                   displayColor: ff.text,
-                ).copyWith(
+                )
+                .copyWith(
                   bodyLarge: const TextStyle(
                     fontFamily: FfTokens.fontFamily,
                     letterSpacing: 0,
@@ -533,7 +539,6 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     );
   }
 }
-
 
 /// Completes once the UI has drawn a run of smooth frames in a row (or after
 /// a cap), so the rocket never flies in on top of leftover startup work.

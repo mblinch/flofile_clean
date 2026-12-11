@@ -75,6 +75,16 @@ class VoicePickChannel {
   /// Mic loudness 0…1, about 25 a second, while the mic is open.
   static Stream<double> get levels => _levels.stream;
 
+  /// What the sound classifier hears in the last second, a few times a
+  /// second while the mic is open (macOS): how sure it is of music, crowd
+  /// noise (cheering, horns, chatter) and speech, 0…1.
+  static Stream<({double music, double crowd, double speech})> get sounds =>
+      _sounds.stream;
+  static final StreamController<
+          ({double music, double crowd, double speech})> _sounds =
+      StreamController<({double music, double crowd, double speech})>
+          .broadcast();
+
   static void _ensureHandler() {
     if (_listening) return;
     _listening = true;
@@ -92,6 +102,15 @@ class VoicePickChannel {
           _ended.add(VoiceUtterance.from(call.arguments));
         case 'deviceChanged':
           _deviceChanges.add(null);
+        case 'music':
+          final m = call.arguments;
+          if (m is Map) {
+            _sounds.add((
+              music: (m['music'] as num?)?.toDouble() ?? 0,
+              crowd: (m['crowd'] as num?)?.toDouble() ?? 0,
+              speech: (m['speech'] as num?)?.toDouble() ?? 0,
+            ));
+          }
       }
       return null;
     });

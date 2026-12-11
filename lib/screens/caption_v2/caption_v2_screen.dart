@@ -18,6 +18,7 @@ import '../../photo_edit/photo_edit_session.dart';
 import '../../dev/detection_test/detection_test_entry.dart';
 import '../../services/ai_captioner.dart';
 import '../../services/admin_service.dart';
+import '../../services/ai_features.dart';
 import '../../services/training_print_service.dart';
 import '../../services/verb_classifier_channel.dart';
 import '../../caption_style/sport_verb_categories.dart';
@@ -364,26 +365,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
           context: context,
           icon: PhosphorIconsRegular.paperPlaneTilt,
           title: 'Send to “$profileName”?',
-          body: [
-            MobileGlassTile(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 10,
-              ),
-              child: SizedBox(
-                width: double.infinity,
-                child: Text(
-                  destination,
-                  textAlign: TextAlign.center,
-                  style: MobileDesign.textStyle(
-                    size: 14,
-                    height: 20 / 14,
-                    color: MobileDesign.textMuted,
-                  ),
-                ),
-              ),
-            ),
-          ],
+          message: destination,
           confirmLabel: 'FTP',
         );
       }
@@ -2127,7 +2109,9 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     // The Firebar's full list closes with the bar.
     if (_minimalListOpen == true) setState(() => _minimalListOpen = false);
     _searchText.clear();
-    _controller.setSearchQuery('');
+    // A finished name or verb still in the field (no Space yet) is in the
+    // caption already: closing keeps it. Anything unfinished is dropped.
+    if (_controller.firebarHeldChip == null) _controller.setSearchQuery('');
     _controller.setSearchOpen(false);
     // Drop focus immediately so Escape isn't delivered again into the
     // TextField (macOS beeps on unhandled Esc in an editable).
@@ -3781,7 +3765,11 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
         onEditVerbs: () => unawaited(_editVerbs(c)),
       );
     }
-    if (_desktopSuperbarLayout) return _buildSuperbarWorkspace(c, t);
+    // Firebar: the Voice Bar layout, with the type-or-talk bar in place of
+    // the Voice Bar.
+    if (_desktopSuperbarLayout) {
+      return _buildVoiceWorkspace(c, t, combined: true);
+    }
     if (_desktopFirebarLayout) return _buildMinimalFirebarWorkspace(c, t);
     if (_desktopVoiceLayout) return _buildVoiceWorkspace(c, t);
     const pad = 10.0;
@@ -3935,45 +3923,6 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
   /// Widest the Firebar layout's caption, bar and buttons grow.
   static const double _kMinimalBandMax = 1440;
 
-  /// Superbar screen: the Voice Bar's verb rail down the left (what you can
-  /// say, always in view) and the Firebar screen beside it, with the
-  /// type-or-talk bar in place of the Firebar.
-  Widget _buildSuperbarWorkspace(CaptionV2Controller c, FfTokens t) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 10, 0, 14),
-      child: LayoutBuilder(builder: (context, box) {
-        final railW = (box.maxWidth * 0.19).clamp(250.0, 330.0).toDouble();
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SizedBox(
-              width: railW,
-              child: FfPanel(
-                color: ffAdapt(const Color(0xFF13171A)),
-                radius: 16,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(16),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-                    child: _VoiceVerbWheel(
-                      controller: c,
-                      // The period panel by the bar sets the timing.
-                      showTimingTabs: false,
-                      onPick: c.pickVerbIntoFirebar,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            Expanded(
-              child: _buildMinimalFirebarWorkspace(c, t, superbar: true),
-            ),
-          ],
-        );
-      }),
-    );
-  }
-
   Widget _buildMinimalFirebarWorkspace(
     CaptionV2Controller c,
     FfTokens t, {
@@ -4100,7 +4049,12 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
                               },
                             ),
                           ),
-                          if (showThumbs) ...[
+                          // Firebar: the Voice Bar's single strip of
+                          // thumbs down the photo's right side.
+                          if (showThumbs && superbar) ...[
+                            const SizedBox(width: 8),
+                            _MinimalFilmstrip(controller: c, vertical: true),
+                          ] else if (showThumbs) ...[
                             const SizedBox(width: 10),
                             SizedBox(
                               width: thumbsW,
@@ -4266,7 +4220,14 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
   /// and under it a full-width "on air" bar that is always listening. Each
   /// pause turns what you said into picks; then it asks to save ("save"
   /// saves and moves to the next photo). Caption and Save dock below.
-  Widget _buildVoiceWorkspace(CaptionV2Controller c, FfTokens t) {
+  /// [combined]: the Firebar layout. Same screen, with the type-or-talk bar
+  /// (Firebar and mic in one) where the Voice Bar sits, and verbs picked
+  /// from the wheel going into that bar.
+  Widget _buildVoiceWorkspace(
+    CaptionV2Controller c,
+    FfTokens t, {
+    bool combined = false,
+  }) {
     return ColoredBox(
       color: Colors.transparent,
       child: Padding(
@@ -4290,7 +4251,10 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
                           // Keep the letter keys and A–Z toggle off the edge.
                           child: Padding(
                             padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-                            child: _VoiceVerbWheel(controller: c),
+                            child: _VoiceVerbWheel(
+                              controller: c,
+                              onPick: combined ? c.pickVerbIntoFirebar : null,
+                            ),
                           ),
                         ),
                       ),
@@ -4329,12 +4293,16 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
                       ),
                     ),
                     const SizedBox(height: 10),
-                    _MinimalCaptionCard(
-                      controller: c,
-                      compact: true,
-                      showChips: false,
-                      minLines: 3,
-                      colorPicks: true,
+                    // Firebar matches show over the caption card.
+                    CompositedTransformTarget(
+                      link: _minimalBarLink,
+                      child: _MinimalCaptionCard(
+                        controller: c,
+                        compact: true,
+                        showChips: false,
+                        minLines: 3,
+                        colorPicks: true,
+                      ),
                     ),
                     if (c.hasInlineSaveWarning)
                       _IncompleteCaptionWarning(
@@ -4347,50 +4315,90 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
                       ),
                     const SizedBox(height: 12),
                     // Period picker, then a chip per pick (× takes it out).
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        SizedBox(
-                          width: 300,
-                          child: FfPanel(
-                            color: ffAdapt(const Color(0xFF13171A)),
-                            radius: 14,
-                            child: Padding(
-                              padding: const EdgeInsets.all(5),
-                              child: Row(
-                                children: [
-                                  for (final chip
-                                      in _minimalPeriodChips(c, fill: true))
-                                    Expanded(child: chip),
-                                ],
+                    // Firebar: the period picker lives in the bar instead.
+                    if (!combined) ...[
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          SizedBox(
+                            width: 300,
+                            child: FfPanel(
+                              color: ffAdapt(const Color(0xFF13171A)),
+                              radius: 14,
+                              child: Padding(
+                                padding: const EdgeInsets.all(5),
+                                child: Row(
+                                  children: [
+                                    for (final chip
+                                        in _minimalPeriodChips(c, fill: true))
+                                      Expanded(child: chip),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: SizedBox(
+                              height: 26,
+                              child: _PickChips(controller: c),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    // The Voice Bar spans the full width (the Firebar's
+                    // type-or-talk bar in the Firebar layout).
+                    if (combined)
+                      _typeOrTalkBar(
+                        c,
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: _minimalPeriodChips(c, onMetal: true),
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: SizedBox(
-                            height: 26,
-                            child: _PickChips(controller: c),
+                        (bare) => CaptionV2SearchBar(
+                          key: const ValueKey('firebar-voice-layout'),
+                          bare: bare,
+                          controller: c,
+                          focusNode: _searchFocus,
+                          textController: _searchText,
+                          onActivate: () {
+                            c.noteMouseAction(ShortcutTip.firebar);
+                            _openSearch();
+                          },
+                          onExit: _closeSearch,
+                          onSave: () => unawaited(_saveAndNext()),
+                          onTransmit: () => unawaited(_saveTransmitAndNext()),
+                          palette: true,
+                          minimal: true,
+                          overlayLink: _minimalBarLink,
+                          listOpen: _minimalListOpen == true,
+                          listTapGroup: _minimalBarLink,
+                          listTab: _minimalListTab ?? 'teams',
+                          listHeight: box.maxHeight * 0.5,
+                          onListTab: (t) => setState(() => _minimalListTab = t),
+                          overlayHeight: 240,
+                          onToggleList: () => setState(
+                            () =>
+                                _minimalListOpen = !(_minimalListOpen ?? false),
                           ),
                         ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    // The Voice Bar spans the full width.
-                    VoiceLivePanel(
-                      controller: c,
-                      onSave: () => unawaited(_saveAndNext()),
-                      onSend: c.ftpModeEnabled
-                          ? () => unawaited(_saveTransmitAndNext())
-                          : null,
-                      onClear: c.resetCurrentCaption,
-                      onSkip: () => c.nextFrame(keepSearchOpen: false),
-                      onLast: () => unawaited(_pastePreviousSelection()),
-                      onCopy: () => unawaited(_copySelection()),
-                      onPaste: () => unawaited(_pasteSelection()),
-                      clipboard: _copiedCaption,
-                    ),
+                      )
+                    else
+                      VoiceLivePanel(
+                        controller: c,
+                        onSave: () => unawaited(_saveAndNext()),
+                        onSend: c.ftpModeEnabled
+                            ? () => unawaited(_saveTransmitAndNext())
+                            : null,
+                        onClear: c.resetCurrentCaption,
+                        onSkip: () => c.nextFrame(keepSearchOpen: false),
+                        onLast: () => unawaited(_pastePreviousSelection()),
+                        onCopy: () => unawaited(_copySelection()),
+                        onPaste: () => unawaited(_pasteSelection()),
+                        clipboard: _copiedCaption,
+                      ),
                     const SizedBox(height: 12),
                     _buildSearchBlock(c),
                   ],
@@ -4408,14 +4416,16 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
   /// it is the plain Firebar.
   Widget _typeOrTalkBar(
     CaptionV2Controller c,
-    Widget Function(bool bare) firebar,
-  ) {
+    Widget Function(bool bare) firebar, {
+    Widget? trailing,
+  }) {
     if (!_desktopSuperbarLayout) return firebar(false);
     return VoiceLivePanel(
       key: const ValueKey('type-or-talk-bar'),
       controller: c,
       typing: firebar(true),
       typingActive: c.searchOpen,
+      trailing: trailing,
       onSave: () => unawaited(_saveAndNext()),
       onSend: c.ftpModeEnabled ? () => unawaited(_saveTransmitAndNext()) : null,
       onClear: c.resetCurrentCaption,
@@ -4445,7 +4455,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
 
   /// Phone Firebar, drawn bare inside the type-or-talk bar. Tapping it
   /// opens the keyboard; matches pop up just above where you type.
-  Widget _mobileFirebar(CaptionV2Controller c) {
+  Widget _mobileFirebar(CaptionV2Controller c, {Widget? wave}) {
     return CaptionV2SearchBar(
       key: const ValueKey('firebar-mobile'),
       bare: true,
@@ -4459,12 +4469,19 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       palette: true,
       minimal: true,
       listTapGroup: _minimalBarLink,
+      // Phone: picked players shrink to "H 34" to leave room.
+      shortChips: true,
+      trailing: wave,
     );
   }
 
   Widget _buildMobileWorkspace(CaptionV2Controller c) {
     final pageController = _pageController;
     if (pageController == null) return const SizedBox.shrink();
+    // Like the desktop Firebar: the type-or-talk bar wears the Voice Bar's
+    // violet, not the old Firebar orange.
+    FfTokens.superbarAccent =
+        VoicePickChannel.supportedOnPhone ? FfTokens.superbarViolet : null;
 
     return MobileCaptionWorkspace(
       controller: c,
@@ -4485,6 +4502,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
           onEditRosters: _editRosters,
         ),
       ),
+      barTapGroup: _minimalBarLink,
       voiceBar: VoicePickChannel.supportedOnPhone
           // A tap outside the bar (and its matches) closes the Firebar and
           // the keyboard; picks already made stay on the caption.
@@ -4499,6 +4517,16 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
                 controller: c,
                 // Firebar: one bar to type or talk into, like the desktop.
                 typing: _mobileFirebar(c),
+                typingWithWave: (wave) => _mobileFirebar(c, wave: wave),
+                // The period picker sits in the bar's title strip, like
+                // the desktop Firebar.
+                trailing: ListenableBuilder(
+                  listenable: c,
+                  builder: (context, _) => Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: _minimalPeriodChips(c, onMetal: true),
+                  ),
+                ),
                 typingActive: c.searchOpen,
                 onSave: () => unawaited(_saveAndNext()),
                 onSend: c.ftpModeEnabled
@@ -4775,7 +4803,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
         mainAxisSize: MainAxisSize.min,
         children: [
           // AI captioning (API mode, admin): hides itself otherwise.
-          _TitleAiCaptionChip(controller: c),
+          if (kAiFeaturesEnabled) _TitleAiCaptionChip(controller: c),
           if (VoicePickChannel.supported) ...[
             VoicePickButton(controller: c, height: 24),
             const SizedBox(width: 8),
@@ -5249,8 +5277,10 @@ class _UnifiedTitleBar extends StatelessWidget {
                 ),
                 _TitleTeamColorQuestion(controller: controller),
                 _TitlePrescanStatus(controller: controller),
-                _TitleAiModePicker(controller: controller),
-                _TitleClaudeConnectorChip(controller: controller),
+                if (kAiFeaturesEnabled) ...[
+                  _TitleAiModePicker(controller: controller),
+                  _TitleClaudeConnectorChip(controller: controller),
+                ],
                 _TitleRemoteReadyButton(controller: controller),
                 const SizedBox(width: 12),
                 _TitleLayoutToggle(
@@ -10067,7 +10097,7 @@ class _BigPictureThumb extends StatelessWidget {
                     child: FrameStatusDot(state: state, size: 9),
                   ),
                 ),
-                if (controller.captionNeedsReview(path))
+                if (kAiFeaturesEnabled && controller.captionNeedsReview(path))
                   const Positioned(
                     left: 5,
                     top: 5,
@@ -11088,13 +11118,19 @@ class _MinimalCaptionLineState extends State<_MinimalCaptionLine>
 }
 
 /// Pre · 1…n · extra · Post chips, lit from the current game timing.
-List<Widget> _minimalPeriodChips(CaptionV2Controller c, {bool fill = false}) {
+List<Widget> _minimalPeriodChips(
+  CaptionV2Controller c, {
+  bool fill = false,
+  bool onMetal = false,
+}) {
   // Lit from the game timing, like Info's period row, so a click shows.
   final reg = c.timingRegulationCount;
   final between = !c.preGame && !c.postGame;
   return [
     _MinimalPeriodChip(
       fill: fill,
+      onMetal: onMetal,
+      tight: reg > 5,
       label: 'Pre',
       on: c.preGame,
       onTap: () => c.setPre(!c.preGame),
@@ -11102,18 +11138,24 @@ List<Widget> _minimalPeriodChips(CaptionV2Controller c, {bool fill = false}) {
     for (var p = 1; p <= reg; p++)
       _MinimalPeriodChip(
         fill: fill,
+        onMetal: onMetal,
+        tight: reg > 5,
         label: '$p',
         on: between && c.pickedInning == p,
         onTap: () => c.pickInning(p),
       ),
     _MinimalPeriodChip(
       fill: fill,
+      onMetal: onMetal,
+      tight: reg > 5,
       label: c.timingExtraLabel,
       on: between && c.pickedInning > reg,
       onTap: () => c.pickInning(reg + 1),
     ),
     _MinimalPeriodChip(
       fill: fill,
+      onMetal: onMetal,
+      tight: reg > 5,
       label: 'Post',
       on: c.postGame,
       onTap: () => c.setPost(!c.postGame),
@@ -11124,6 +11166,8 @@ List<Widget> _minimalPeriodChips(CaptionV2Controller c, {bool fill = false}) {
 class _MinimalPeriodChip extends StatefulWidget {
   const _MinimalPeriodChip({
     this.fill = false,
+    this.onMetal = false,
+    this.tight = false,
     required this.label,
     required this.on,
     required this.onTap,
@@ -11131,6 +11175,13 @@ class _MinimalPeriodChip extends StatefulWidget {
 
   /// Period card: taller, bigger, centred in its share of the row.
   final bool fill;
+
+  /// On the Firebar's magenta top bar: light pink ink, white when lit.
+  final bool onMetal;
+
+  /// Many periods (baseball): less side room in the phone's strip, so the
+  /// row doesn't have to shrink its numbers to fit.
+  final bool tight;
   final String label;
   final bool on;
   final VoidCallback onTap;
@@ -11145,6 +11196,7 @@ class _MinimalPeriodChipState extends State<_MinimalPeriodChip> {
   @override
   Widget build(BuildContext context) {
     final on = widget.on;
+    if (widget.onMetal) return _metal(on);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
@@ -11163,11 +11215,15 @@ class _MinimalPeriodChipState extends State<_MinimalPeriodChip> {
             vertical: widget.fill ? 0 : 3,
           ),
           decoration: BoxDecoration(
-            color: on
-                ? ffAdapt(const Color(0x26E8EEF4))
-                : (_hover
-                    ? ffAdapt(const Color(0x14E8EEF4))
-                    : Colors.transparent),
+            color: widget.onMetal
+                ? (on
+                    ? const Color(0x40FFFFFF)
+                    : (_hover ? const Color(0x1FFFFFFF) : Colors.transparent))
+                : on
+                    ? ffAdapt(const Color(0x26E8EEF4))
+                    : (_hover
+                        ? ffAdapt(const Color(0x14E8EEF4))
+                        : Colors.transparent),
             borderRadius: BorderRadius.circular(6),
           ),
           child: Text(
@@ -11178,11 +11234,83 @@ class _MinimalPeriodChipState extends State<_MinimalPeriodChip> {
             style: TextStyle(
               fontSize: widget.fill ? 13.5 : 11.5,
               fontWeight: on ? FontWeight.w600 : FontWeight.w500,
+              color: widget.onMetal
+                  ? (on
+                      ? Colors.white
+                      : (_hover
+                          ? const Color(0xF2FFE6F4)
+                          : const Color(0xB3FFD6EC)))
+                  : on
+                      ? ffAdapt(const Color(0xFFE8EEF4))
+                      : (_hover
+                          ? ffAdapt(const Color(0xFFA9B1B9))
+                          : ffAdapt(const Color(0xFF5C636A))),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Firebar title bar: the game time decides which verbs are up, so it
+  /// reads loud. Big bold numbers; the lit one is a white pill with magenta
+  /// ink and a glow.
+  Widget _metal(bool on) {
+    // Phone strip at rest: blue instead of magenta.
+    final rest = FirebarStripTone.restOf(context);
+    // Phone strip: finger-sized.
+    final phone = FirebarStripTone.isIn(context);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOutCubic,
+          height: phone ? 34 : 26,
+          constraints: BoxConstraints(
+            minWidth: !phone ? 36 : (widget.tight ? 25 : 42),
+          ),
+          alignment: Alignment.center,
+          padding: EdgeInsets.symmetric(
+            horizontal: !phone ? 11 : (widget.tight ? 6 : 15),
+          ),
+          // Segment in the title bar's track: no outline of its own; the lit
+          // one is a white tab with a soft magenta glow.
+          decoration: BoxDecoration(
+            color: on
+                ? Colors.white
+                : (_hover ? const Color(0x24FFFFFF) : Colors.transparent),
+            borderRadius: BorderRadius.circular(8),
+            boxShadow: on
+                ? [
+                    BoxShadow(
+                      color: rest
+                          ? const Color(0x8C5A9BD8)
+                          : const Color(0x8CFF4F9A),
+                      blurRadius: 10,
+                    ),
+                  ]
+                : null,
+          ),
+          child: Text(
+            widget.label,
+            maxLines: 1,
+            softWrap: false,
+            style: TextStyle(
+              fontFamily: FfTokens.fontFamily,
+              fontSize: phone ? 17 : 15,
+              height: 1,
+              fontWeight: on ? FontWeight.w800 : FontWeight.w700,
               color: on
-                  ? ffAdapt(const Color(0xFFE8EEF4))
+                  ? (rest ? const Color(0xFF1F4E7A) : const Color(0xFF8A1A66))
                   : (_hover
-                      ? ffAdapt(const Color(0xFFA9B1B9))
-                      : ffAdapt(const Color(0xFF5C636A))),
+                      ? Colors.white
+                      : (rest
+                          ? const Color(0xE6E3EEF9)
+                          : const Color(0xE6FFE6F4))),
             ),
           ),
         ),

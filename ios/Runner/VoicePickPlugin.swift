@@ -1,5 +1,6 @@
 import AVFoundation
 import Flutter
+import SoundAnalysis
 import Speech
 import UIKit
 
@@ -60,6 +61,15 @@ final class VoicePickPlugin: NSObject {
   private var features: VoiceFeatureExtractor?
   /// Last time a mic level went to Dart (tap thread only).
   private var lastLevelAt: CFTimeInterval = 0
+
+  /// Music detector: Apple's built-in sound classifier, run on the same mic
+  /// audio. Reports how sure it is that music and speech are in the last
+  /// second, so Dart can tune out arena music.
+  private var musicAnalyzer: SNAudioStreamAnalyzer?
+  private var musicObserver: MusicObserver?
+  private var musicFormat: AVAudioFormat?
+  private var musicFrame: AVAudioFramePosition = 0
+  private let musicQueue = DispatchQueue(label: "flofile.voice.music")
 
   init(channel: FlutterMethodChannel) {
     self.channel = channel
@@ -130,8 +140,16 @@ final class VoicePickPlugin: NSObject {
           done("speech-denied")
           return
         }
-        AVAudioSession.sharedInstance().requestRecordPermission { granted in
-          DispatchQueue.main.async { done(granted ? nil : "mic-denied") }
+        // The current iOS permission API (the old AVAudioSession one can say
+        // "granted" while iOS still records only silence).
+        if #available(iOS 17.0, *) {
+          AVAudioApplication.requestRecordPermission { granted in
+            DispatchQueue.main.async { done(granted ? nil : "mic-denied") }
+          }
+        } else {
+          AVAudioSession.sharedInstance().requestRecordPermission { granted in
+            DispatchQueue.main.async { done(granted ? nil : "mic-denied") }
+          }
         }
       }
     }
@@ -167,6 +185,18 @@ final class VoicePickPlugin: NSObject {
     // reused one keeps the old mic's format after headphones connect.
     if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
     stopAudio()
+    // iOS sets up an engine's input for the session it was made under: put
+    // the session in record mode first, or the new engine's mic delivers
+    // only silence.
+    do {
+      try Self.configureSession()
+    } catch {
+      result(FlutterError(
+        code: "audio",
+        message: "Could not start the microphone: \(error.localizedDescription)",
+        details: nil))
+      return
+    }
     audioEngine = AVAudioEngine()
     configObserver = NotificationCenter.default.addObserver(
       forName: .AVAudioEngineConfigurationChange,
@@ -214,14 +244,26 @@ final class VoicePickPlugin: NSObject {
       ?? session.availableInputs?.first?.portName
   }
 
-  /// Taps the current input in its current format and starts the engine.
-  private func startEngineTap() throws {
-    // iOS: the app must claim the microphone before the engine can open it.
+  /// Record mode, active; mixes with music and other apps.
+  private static func configureSession() throws {
     let session = AVAudioSession.sharedInstance()
     try session.setCategory(
       .playAndRecord, mode: .measurement,
       options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
     try session.setActive(true, options: .notifyOthersOnDeactivation)
+    // iOS 17+ keeps a per-app input mute (AirPods press, call controls)
+    // that turns the mic into silence: make sure it's off.
+    if #available(iOS 17.0, *) {
+      if AVAudioApplication.shared.isInputMuted {
+        try? AVAudioApplication.shared.setInputMuted(false)
+      }
+    }
+  }
+
+  /// Taps the current input in its current format and starts the engine.
+  private func startEngineTap() throws {
+    // iOS: the app must claim the microphone before the engine can open it.
+    try Self.configureSession()
     let input = audioEngine.inputNode
     // The hardware's own format. A Bluetooth headset in mic mode runs at
     // 16 or 24 kHz while the node can still claim 44.1 kHz; tapping with a
@@ -243,6 +285,7 @@ final class VoicePickPlugin: NSObject {
       self.lock.unlock()
       request?.append(buffer)
       self.sendLevel(buffer)
+      self.analyzeMusic(buffer)
       // Voiceprint maths follows the rate the audio really has.
       let rate = buffer.format.sampleRate
       if self.featureRate != rate {
@@ -255,6 +298,64 @@ final class VoicePickPlugin: NSObject {
     }
     audioEngine.prepare()
     try audioEngine.start()
+  }
+
+  /// Feeds the mic audio to the sound classifier (tap thread). Built on the
+  /// first buffer, and again if the format changes (a new mic).
+  private func analyzeMusic(_ buffer: AVAudioPCMBuffer) {
+    if musicFormat != buffer.format || musicAnalyzer == nil {
+      musicFormat = buffer.format
+      musicFrame = 0
+      let analyzer = SNAudioStreamAnalyzer(format: buffer.format)
+      let observer = MusicObserver { [weak self] music, crowd, speech in
+        DispatchQueue.main.async {
+          self?.channel.invokeMethod(
+            "music", arguments: ["music": music, "crowd": crowd, "speech": speech])
+        }
+      }
+      do {
+        let request = try SNClassifySoundRequest(classifierIdentifier: .version1)
+        request.windowDuration = CMTimeMakeWithSeconds(1.0, preferredTimescale: 48_000)
+        request.overlapFactor = 0.75
+        try analyzer.add(request, withObserver: observer)
+      } catch {
+        musicAnalyzer = nil
+        musicObserver = nil
+        return
+      }
+      musicAnalyzer = analyzer
+      musicObserver = observer
+    }
+    guard let analyzer = musicAnalyzer, let copy = Self.copy(buffer) else { return }
+    let at = musicFrame
+    musicFrame += AVAudioFramePosition(buffer.frameLength)
+    // The tap reuses its buffer once this returns: analyse a copy.
+    musicQueue.async {
+      analyzer.analyze(copy, atAudioFramePosition: at)
+    }
+  }
+
+  private static func copy(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+    guard let out = AVAudioPCMBuffer(
+      pcmFormat: buffer.format, frameCapacity: buffer.frameLength),
+      let src = buffer.floatChannelData, let dst = out.floatChannelData
+    else { return nil }
+    out.frameLength = buffer.frameLength
+    let n = Int(buffer.frameLength)
+    let channels = Int(buffer.format.channelCount)
+    let stride = buffer.stride
+    for ch in 0..<(buffer.format.isInterleaved ? 1 : channels) {
+      dst[ch].update(from: src[ch], count: n * (buffer.format.isInterleaved ? stride : 1))
+    }
+    return out
+  }
+
+  private func stopMusic() {
+    let analyzer = musicAnalyzer
+    musicAnalyzer = nil
+    musicObserver = nil
+    musicFormat = nil
+    musicQueue.async { analyzer?.completeAnalysis() }
   }
 
   /// Mic loudness 0…1 for the sound bars, about 25 times a second.
@@ -388,6 +489,7 @@ final class VoicePickPlugin: NSObject {
       audioEngine.stop()
     }
     audioEngine.inputNode.removeTap(onBus: 0)
+    stopMusic()
     // Hand the audio session back so music and other apps carry on.
     try? AVAudioSession.sharedInstance().setActive(
       false, options: .notifyOthersOnDeactivation)
@@ -415,4 +517,40 @@ final class VoicePickPlugin: NSObject {
       }
     }
   }
+}
+
+/// Hears the sound classifier's verdicts: the confidence (0…1) that music,
+/// crowd noise and speech are in each window.
+private final class MusicObserver: NSObject, SNResultsObserving {
+  private let onResult: (Double, Double, Double) -> Void
+
+  init(onResult: @escaping (Double, Double, Double) -> Void) {
+    self.onResult = onResult
+  }
+
+  func request(_ request: SNRequest, didProduce result: SNResult) {
+    guard let result = result as? SNClassificationResult else { return }
+    var music = 0.0
+    var crowd = 0.0
+    var speech = 0.0
+    for c in result.classifications {
+      switch c.identifier {
+      case "music", "singing", "musical_instrument", "pop_music", "rock_music",
+        "electronic_music", "organ", "electric_organ", "hammond_organ":
+        music = max(music, c.confidence)
+      case "crowd", "cheering", "applause", "clapping", "booing", "chatter",
+        "hubbub", "children_shouting", "whistling", "air_horn", "vehicle_horn",
+        "foghorn", "siren", "buzzer", "alarm", "bell", "whistle":
+        crowd = max(crowd, c.confidence)
+      case "speech", "shout", "yell", "conversation", "male_speech",
+        "female_speech", "whispering", "narration":
+        speech = max(speech, c.confidence)
+      default:
+        break
+      }
+    }
+    onResult(music, crowd, speech)
+  }
+
+  func request(_ request: SNRequest, didFailWithError error: Error) {}
 }

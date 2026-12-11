@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
-import '../../../theme/ff_backdrop.dart';
 import 'mobile_design.dart';
 import 'mobile_glass.dart';
 
@@ -74,7 +73,7 @@ class MobileCameraUsbGuidePage extends StatelessWidget {
       body: Stack(
         fit: StackFit.expand,
         children: [
-          const Positioned.fill(child: FfBackdrop()),
+          const Positioned.fill(child: MobileBackdrop()),
           Column(
             children: [
               MobileSafeHeader(

@@ -89,6 +89,7 @@ Map<String, dynamic> _hitToMap(JerseyOcrHit h) => {
       if (h.jerseyBlue != null) 'jerseyBlue': h.jerseyBlue,
       if (h.region != null) 'region': h.region,
       if (h.onPerson) 'onPerson': true,
+      if (h.focus != null) 'focus': h.focus,
     };
 
 /// Replays the raw reads saved in an earlier report's hits.json, so a change

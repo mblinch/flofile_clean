@@ -19,6 +19,7 @@ class JerseyOcrHit {
     this.jerseyBlue,
     this.region,
     this.onPerson = false,
+    this.focus,
   });
 
   final String text;
@@ -56,6 +57,10 @@ class JerseyOcrHit {
   /// True when the read came from a detected person crop (not boards/crowd).
   final bool onPerson;
 
+  /// How sharp the number's edges are, about 0.5 crisp and under 0.2
+  /// blurred. Null when not measured (names, loupe reads, flat spots).
+  final double? focus;
+
   bool get isDarkJersey => jerseyTone == 'dark';
   bool get isLightJersey => jerseyTone == 'light';
 
@@ -83,8 +88,23 @@ class JerseyOcrHit {
       jerseyBlue: channel('jerseyBlue'),
       region: region.isEmpty ? null : region,
       onPerson: map['onPerson'] == true,
+      focus: (map['focus'] as num?)?.toDouble(),
     );
   }
+
+  /// Same shape [JerseyOcrHit.fromMap] reads.
+  Map<String, dynamic> toMap() => {
+        'text': text,
+        'confidence': confidence,
+        'boundingBox': {'x': x, 'y': y, 'width': width, 'height': height},
+        if (jerseyTone != null) 'jerseyTone': jerseyTone,
+        if (jerseyRed != null) 'jerseyRed': jerseyRed,
+        if (jerseyGreen != null) 'jerseyGreen': jerseyGreen,
+        if (jerseyBlue != null) 'jerseyBlue': jerseyBlue,
+        if (region != null) 'region': region,
+        if (onPerson) 'onPerson': true,
+        if (focus != null) 'focus': focus,
+      };
 }
 
 /// Normalized Vision ROI (origin bottom-left).

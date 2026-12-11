@@ -2,17 +2,19 @@ import 'package:flutter/material.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../../theme/ff_glass_sheen.dart';
+import '../../../theme/ff_backdrop.dart';
 import '../../../theme/ff_panel.dart';
+import '../../../theme/ff_tokens.dart' show ffLightMode;
 import 'mobile_design.dart';
 
 /// Frosted-glass pieces shared by the phone's Tag → FTP, FTP, import and
 /// confirmation / warning sheets, so they all match the start screen.
 abstract final class MobileGlass {
-  /// Navy the frosted panels lean toward (same as the start screen hero).
-  static const tint = Color(0xFF1C3242);
+  /// Charcoal the frosted panels lean toward (same as the start screen hero).
+  static const tint = Color(0xFF232B36);
 
   /// Modal barrier behind glass sheets.
-  static const barrier = Color(0xA6050708);
+  static const barrier = Color(0xA605080D);
 
   /// Track behind progress bars on glass.
   static const track = Color(0x1FFFFFFF);
@@ -29,9 +31,30 @@ abstract final class MobileGlass {
     BoxShadow(color: Color(0x404A7A96), blurRadius: 18),
   ];
 
-  /// Near-opaque navy under see-through buttons, so whatever sits behind
+  /// Near-opaque charcoal under see-through buttons, so whatever sits behind
   /// a sheet never shows through them.
-  static const buttonBase = Color(0xEB101820);
+  static const buttonBase = Color(0xEB10151D);
+}
+
+/// Ground behind the phone's screens: [MobileDesign.bg] midnight, a breath
+/// lighter at the top so the frosted panels have something to catch.
+class MobileBackdrop extends StatelessWidget {
+  const MobileBackdrop({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    if (ffLightMode.value) return const FfBackdrop();
+    return const DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF0D131C), MobileDesign.bg, Color(0xFF080C13)],
+          stops: [0, 0.45, 1],
+        ),
+      ),
+    );
+  }
 }
 
 /// Large frosted panel: blurs what is behind it (one per screen or sheet).

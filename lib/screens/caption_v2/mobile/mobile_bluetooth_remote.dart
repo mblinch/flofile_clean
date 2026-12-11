@@ -173,7 +173,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
   static const _barWash = Color(0x08FFFFFF);
 
   /// Player / verb / ALSO chips — one step lighter than the card.
-  static const _rosterChip = Color(0xFF242B32);
+  static const _rosterChip = Color(0xFF1C232D);
   static const _selectedLabel = Color(0xFFCFE7F3);
   static const _selectedName = Color(0xFF9FC7DB);
   static const _verbTabPin = Color(0xFF7FB4CF);
@@ -2268,7 +2268,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
               ? null
               : DecoratedBox(
                   decoration: BoxDecoration(
-                    color: const Color(0xFF161C21),
+                    color: const Color(0xFF12171F),
                     borderRadius: BorderRadius.circular(7),
                   ),
                   child: SizedBox(
@@ -3132,7 +3132,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
         : (pinned ? s.lastCustomVerb.trim() : s.customVerb.trim());
     final radius = BorderRadius.circular(8);
     return Material(
-      color: active ? MobileDesign.accentSoft : const Color(0xFF242B32),
+      color: active ? MobileDesign.accentSoft : const Color(0xFF1C232D),
       borderRadius: radius,
       child: InkWell(
         onTap: () => unawaited(_openCustomVerbEditor()),
@@ -3803,7 +3803,7 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     }
 
     Color fillFor(bool hovered) => held
-        ? const Color(0xFF16232C)
+        ? const Color(0xFF18242F)
         : _isLocal
             ? (on
                 ? FfTokens.accentHover.withValues(alpha: 0.18)
@@ -4568,7 +4568,7 @@ class _AlsoChip extends StatelessWidget {
       );
     }
     return Material(
-      color: selected ? MobileDesign.accentSoft : const Color(0xFF242B32),
+      color: selected ? MobileDesign.accentSoft : const Color(0xFF1C232D),
       borderRadius: BorderRadius.circular(9),
       child: InkWell(
         onTap: onTap,
@@ -4781,7 +4781,7 @@ class _TabPin extends StatelessWidget {
       height: large ? 24 : 20,
       padding: const EdgeInsets.only(left: 5),
       decoration: BoxDecoration(
-        color: const Color(0xFF16232C),
+        color: const Color(0xFF18242F),
         borderRadius: BorderRadius.circular(5),
         border: Border.all(color: MobileDesign.accentEdge),
       ),
@@ -6311,7 +6311,7 @@ class _HoldVerbUiSeg extends StatelessWidget {
       message: 'Hold verb picker: $label',
       waitDuration: const Duration(milliseconds: 280),
       child: Material(
-        color: selected ? const Color(0xFF16232C) : Colors.transparent,
+        color: selected ? const Color(0xFF18242F) : Colors.transparent,
         borderRadius: BorderRadius.circular(6),
         child: InkWell(
           onTap: onTap,
@@ -6639,7 +6639,7 @@ class _VerbListOverlayState extends State<_VerbListOverlay>
                 height: tileLocal.height,
                 child: DecoratedBox(
                   decoration: BoxDecoration(
-                    color: const Color(0xFF16232C),
+                    color: const Color(0xFF18242F),
                     borderRadius: BorderRadius.circular(9),
                     border: Border.all(
                       color: const Color(0xFF8FD3F5),
@@ -6757,7 +6757,7 @@ class _VerbListOverlayState extends State<_VerbListOverlay>
                         alignment: Alignment.center,
                         padding: const EdgeInsets.symmetric(horizontal: 8),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF0E1215),
+                          color: const Color(0xFF0A1019),
                           borderRadius: BorderRadius.circular(14),
                           border: Border.all(
                             color: const Color(0x595A8EAB),
@@ -6818,7 +6818,7 @@ class _VerbListCatPiece extends StatelessWidget {
         height: 26,
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: on ? const Color(0xFF16232C) : const Color(0xFF161C21),
+            color: on ? const Color(0xFF18242F) : const Color(0xFF12171F),
             borderRadius: BorderRadius.circular(7),
             border: fingerOn
                 ? Border.all(color: const Color(0xFF8FD3F5), width: 1.5)
@@ -6906,13 +6906,13 @@ class _VerbListRow extends StatelessWidget {
         child: DecoratedBox(
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(8),
-            color: const Color(0xFF161C21),
+            color: const Color(0xFF12171F),
             gradient: hot
                 ? const LinearGradient(
                     colors: [
                       Color(0x615AC8FA), // 38%
                       Color(0x0F5AC8FA), // 6%
-                      Color(0xFF161C21),
+                      Color(0xFF12171F),
                     ],
                     stops: [0.0, 0.75, 0.75],
                   )
@@ -7294,7 +7294,7 @@ class _VerbWheelOverlayState extends State<_VerbWheelOverlay>
                       alignment: Alignment.center,
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF0E1215),
+                        color: const Color(0xFF0A1019),
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(
                           color: const Color(0x595A8EAB), // .35
@@ -7410,8 +7410,8 @@ class _HudVerbWheelPainter extends CustomPainter {
   final String surname;
   final String jersey;
 
-  static const _piece = Color(0xFF161C21);
-  static const _pieceActive = Color(0xFF16232C);
+  static const _piece = Color(0xFF12171F);
+  static const _pieceActive = Color(0xFF18242F);
   static const _labelIdle = Color(0xFFB7C1C9);
   static const _catIdle = Color(0xFF7F8A93);
   static const _catActive = Color(0xFFE6F6FF);

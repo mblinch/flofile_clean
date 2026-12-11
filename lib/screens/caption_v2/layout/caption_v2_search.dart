@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
@@ -41,7 +42,16 @@ class CaptionV2SearchBar extends StatefulWidget {
     this.listTab,
     this.onListTab,
     this.listHeight,
+    this.shortChips = false,
+    this.trailing,
   });
+
+  /// Phone: a player chip shows its full name when picked, then shrinks to
+  /// the team letter and number ("H 34") to leave room in the bar.
+  final bool shortChips;
+
+  /// Shown right after the typing (the phone's sound wave).
+  final Widget? trailing;
 
   /// Minimal Firebar layout: only the input is in the tree. Matches and the
   /// player / verb list fill the slot the screen reserves at [overlayLink]
@@ -120,6 +130,27 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
 
   final OverlayPortalController _menuPortal = OverlayPortalController();
 
+  /// [CaptionV2SearchBar.shortChips]: player chips already shrunk, and the
+  /// timers that will shrink the fresh ones.
+  final Set<String> _shortChips = {};
+  final Map<String, Timer> _shrinkTimers = {};
+
+  /// Whether chip [key] shows short now; a fresh one gets a moment at full
+  /// length first.
+  bool _chipShort(String key, {bool fresh = true}) {
+    if (!widget.shortChips) return false;
+    if (_shortChips.contains(key)) return true;
+    if (!fresh) {
+      _shortChips.add(key);
+      return true;
+    }
+    _shrinkTimers[key] ??= Timer(const Duration(milliseconds: 1400), () {
+      _shrinkTimers.remove(key);
+      if (mounted) setState(() => _shortChips.add(key));
+    });
+    return false;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -130,6 +161,30 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
     widget.controller.addListener(_syncText);
     widget.focusNode.addListener(_onFocusOrController);
     widget.controller.addListener(_onFocusOrController);
+  }
+
+  /// Whether this bar listens to [CaptionV2Controller.firebarVoiceDraft]
+  /// (hooked up on first build).
+  CaptionV2Controller? _draftSource;
+
+  void _listenToVoiceDraft() {
+    if (identical(_draftSource, widget.controller)) return;
+    _draftSource?.firebarVoiceDraft.removeListener(_onVoiceDraft);
+    _draftSource?.firebarMicLive.removeListener(_onVoiceDraft);
+    _draftSource = widget.controller;
+    widget.controller.firebarVoiceDraft.addListener(_onVoiceDraft);
+    widget.controller.firebarMicLive.addListener(_onVoiceDraft);
+  }
+
+  void _onVoiceDraft() {
+    if (mounted) setState(() {});
+  }
+
+  /// Spoken words to show where you'd type (only while nothing's typed).
+  FirebarVoiceDraft? get _voiceDraft {
+    if (!widget.bare || widget.textController.text.isNotEmpty) return null;
+    final d = widget.controller.firebarVoiceDraft.value;
+    return d == null || d.text.trim().isEmpty ? null : d;
   }
 
   @override
@@ -151,8 +206,13 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
   void dispose() {
     widget.controller.removeListener(_syncText);
     widget.controller.removeListener(_onFocusOrController);
+    _draftSource?.firebarVoiceDraft.removeListener(_onVoiceDraft);
+    _draftSource?.firebarMicLive.removeListener(_onVoiceDraft);
     widget.focusNode.removeListener(_onFocusOrController);
     if (_menuPortal.isShowing) _menuPortal.hide();
+    for (final t in _shrinkTimers.values) {
+      t.cancel();
+    }
     _ambNudge.dispose();
     super.dispose();
   }
@@ -457,6 +517,7 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
 
   @override
   Widget build(BuildContext context) {
+    _listenToVoiceDraft();
     if (widget.palette && widget.minimal) return _buildMinimal(context);
     if (widget.palette) return _buildPalette(context);
     final controller = widget.controller;
@@ -1115,10 +1176,13 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
             key: _firebarBarKey,
             duration: const Duration(milliseconds: 220),
             curve: Curves.easeOutCubic,
-            height: minimal ? 54 : 64,
-            padding: widget.bare
-                ? const EdgeInsets.fromLTRB(13, 0, 4, 0)
-                : const EdgeInsets.fromLTRB(15, 0, 14, 0),
+            // Phone: compact.
+            height: widget.shortChips ? 38 : (minimal ? 54 : 64),
+            padding: widget.shortChips
+                ? EdgeInsets.zero
+                : widget.bare
+                    ? const EdgeInsets.fromLTRB(13, 0, 4, 0)
+                    : const EdgeInsets.fromLTRB(15, 0, 14, 0),
             decoration: widget.bare
                 ? const BoxDecoration()
                 : BoxDecoration(
@@ -1162,78 +1226,117 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
                   ),
             child: Row(
               children: [
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 220),
-                  width: minimal ? 30 : 36,
-                  height: minimal ? 30 : 36,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: active
-                        ? FfTokens.firebar.withValues(alpha: 0.14)
-                        : const Color(0xFF1C2227),
-                    boxShadow: active && !widget.bare
-                        ? [
-                            BoxShadow(
-                              color: FfTokens.firebar.withValues(alpha: 0.35),
-                              blurRadius: 14,
-                            ),
-                          ]
-                        : null,
-                  ),
-                  child: Center(
-                    child: Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        PhosphorIcon(
-                          PhosphorIconsFill.fire,
-                          size: minimal ? 16 : 19,
-                          color: active && !amb
-                              ? FfTokens.firebar
-                              : const Color(0xFF6A6E73),
-                        ),
-                        // Type-or-talk bar: a little mic on the flame.
-                        if (widget.bare)
-                          Positioned(
-                            right: -5,
-                            bottom: -4,
-                            child: Container(
-                              width: 11,
-                              height: 11,
-                              decoration: const BoxDecoration(
-                                color: Color(0xFF14181C),
-                                shape: BoxShape.circle,
+                // Type-or-talk bar: no fire icon, the mic beside it says it.
+                if (!widget.bare) ...[
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    width: minimal ? 30 : 36,
+                    height: minimal ? 30 : 36,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: active
+                          ? FfTokens.firebar.withValues(alpha: 0.14)
+                          : const Color(0xFF1C2227),
+                      boxShadow: active && !widget.bare
+                          ? [
+                              BoxShadow(
+                                color: FfTokens.firebar.withValues(alpha: 0.35),
+                                blurRadius: 14,
                               ),
-                              alignment: Alignment.center,
-                              child: Icon(
-                                Icons.mic_rounded,
-                                size: 8.5,
-                                color: active && !amb
-                                    ? FfTokens.firebar
-                                    : const Color(0xFF8A9198),
-                              ),
-                            ),
+                            ]
+                          : null,
+                    ),
+                    child: Center(
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          PhosphorIcon(
+                            PhosphorIconsFill.fire,
+                            size: minimal ? 16 : 19,
+                            color: active && !amb
+                                ? FfTokens.firebar
+                                : const Color(0xFF6A6E73),
                           ),
-                      ],
+                          // Type-or-talk bar: a little mic on the flame.
+                          if (widget.bare)
+                            Positioned(
+                              right: -5,
+                              bottom: -4,
+                              child: Container(
+                                width: 11,
+                                height: 11,
+                                decoration: const BoxDecoration(
+                                  color: Color(0xFF14181C),
+                                  shape: BoxShape.circle,
+                                ),
+                                alignment: Alignment.center,
+                                child: Icon(
+                                  Icons.mic_rounded,
+                                  size: 8.5,
+                                  color: active && !amb
+                                      ? FfTokens.firebar
+                                      : const Color(0xFF8A9198),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
-                SizedBox(width: minimal ? 10 : 14),
+                  SizedBox(width: minimal ? 10 : 14),
+                ],
                 if (minimal && !amb && controller.firebarOptions.isEmpty)
                   Expanded(
                     // Chips and typing start at the left, after the fire icon.
                     child: LayoutBuilder(builder: (context, box) {
-                      final fromCaption = active
-                          ? controller.firebarCaptionPlayers
+                      // Phone: always, so a name you say shows as a chip
+                      // even when you aren't typing.
+                      // The name just typed is already in the caption; its
+                      // own chip shows it, so it isn't listed twice.
+                      final heldKey = controller.firebarHeldChip?.key;
+                      final fromCaption = active || widget.shortChips
+                          ? [
+                              for (final r in controller.firebarCaptionPlayers)
+                                if (r.key != heldKey) r,
+                            ]
                           : const <FirebarResult>[];
                       if (committed.isEmpty &&
                           controller.firebarHeldChip == null) {
                         _poppedChips.clear();
                       }
+                      // A player who left shows their full name again the
+                      // next time they're added.
+                      final shownKeys = {
+                        if (heldKey != null) heldKey,
+                        for (final r in fromCaption) r.key,
+                        for (final r in committed) r.key,
+                      };
+                      _shortChips.retainAll(shownKeys);
+                      _shrinkTimers.removeWhere((key, timer) {
+                        if (shownKeys.contains(key)) return false;
+                        timer.cancel();
+                        return true;
+                      });
                       // Names already in the caption don't pop.
                       for (final r in fromCaption) {
                         _poppedChips.add(r.key);
                       }
+                      // Phone and the desktop type-or-talk bar: an empty
+                      // bar says it takes typing or voice.
+                      final phoneHint = (widget.shortChips || widget.bare) &&
+                          committed.isEmpty &&
+                          fromCaption.isEmpty &&
+                          controller.firebarHeldChip == null &&
+                          widget.textController.text.isEmpty &&
+                          _voiceDraft == null &&
+                          // Mic on: the wave says it's listening.
+                          !(widget.bare && controller.firebarMicLive.value);
                       return Row(
+                        // Phone: chips, typing and the wave sit in the
+                        // middle of the bar.
+                        mainAxisAlignment: widget.shortChips
+                            ? MainAxisAlignment.center
+                            : MainAxisAlignment.start,
                         children: [
                           if (committed.isNotEmpty ||
                               fromCaption.isNotEmpty) ...[
@@ -1264,28 +1367,34 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
                                         controller: controller,
                                         tokens: tokens,
                                         readOnly: true,
+                                        navy: widget.shortChips,
+                                        short: _chipShort(
+                                            r.key), // full name first
                                       ),
                                       const SizedBox(width: 6),
                                     ],
-                                    for (var i = 0;
-                                        i < committed.length;
-                                        i++) ...[
-                                      if (i > 0) const SizedBox(width: 6),
-                                      _pop(
-                                        committed[i].key,
-                                        _FirebarChip(
-                                          large: true,
-                                          result: committed[i],
-                                          controller: controller,
-                                          tokens: tokens,
-                                          selected:
-                                              i == controller.firebarChipCursor,
-                                          dimmed: amb,
-                                          onSelect: () =>
-                                              controller.selectFirebarChip(i),
+                                    for (var i = 0; i < committed.length; i++)
+                                      // Typed again: its chip in the field
+                                      // stands for both.
+                                      if (committed[i].key != heldKey) ...[
+                                        if (i > 0) const SizedBox(width: 6),
+                                        _pop(
+                                          committed[i].key,
+                                          _FirebarChip(
+                                            large: true,
+                                            result: committed[i],
+                                            controller: controller,
+                                            tokens: tokens,
+                                            short: _chipShort(committed[i].key),
+                                            navy: widget.shortChips,
+                                            selected: i ==
+                                                controller.firebarChipCursor,
+                                            dimmed: amb,
+                                            onSelect: () =>
+                                                controller.selectFirebarChip(i),
+                                          ),
                                         ),
-                                      ),
-                                    ],
+                                      ],
                                   ],
                                 ),
                               ),
@@ -1296,7 +1405,12 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
                             child: CompositedTransformTarget(
                               link: _typingLink,
                               child: SizedBox(
-                                width: _typedWidth(controller),
+                                width: math.max(
+                                  _typedWidth(controller),
+                                  !phoneHint
+                                      ? 0.0
+                                      : (widget.shortChips ? 128.0 : 520.0),
+                                ),
                                 child: _buildTypingField(
                                   controller: controller,
                                   tokens: tokens,
@@ -1304,11 +1418,17 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
                                   amb: false,
                                   fontSize: 20,
                                   fieldHeight: 30,
-                                  hint: false,
+                                  hint: phoneHint,
+                                  voiceDraft: _voiceDraft,
+                                  center: widget.shortChips,
+                                  hintText: widget.shortChips
+                                      ? 'Talk or type'
+                                      : 'Talk or type numbers, names, and verbs',
                                 ),
                               ),
                             ),
                           ),
+                          if (widget.trailing != null) widget.trailing!,
                         ],
                       );
                     }),
@@ -1455,7 +1575,9 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
   /// Width of what's typed (plus grey completion) at the minimal bar's 20pt,
   /// with room for the caret, so the field hugs its text.
   double _typedWidth(CaptionV2Controller controller) {
-    final text = widget.textController.text + (_ghostSuffix(controller) ?? '');
+    final text = widget.textController.text.isEmpty && _voiceDraft != null
+        ? _voiceDraft!.text
+        : widget.textController.text + (_ghostSuffix(controller) ?? '');
     final painter = TextPainter(
       text: TextSpan(
         text: text,
@@ -1469,7 +1591,10 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
       maxLines: 1,
       textDirection: TextDirection.ltr,
     )..layout();
-    final w = painter.width + 6;
+    final miss =
+        widget.textController.text.isEmpty && (_voiceDraft?.miss ?? false);
+    // Missed words draw smaller (0.75), with an X after them.
+    final w = miss ? painter.width * 0.75 + 30 : painter.width + 6;
     painter.dispose();
     return math.max(w, _heldChipWidth(controller));
   }
@@ -1504,16 +1629,22 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
       return w;
     }
 
-    var w = 11 + measure(name, 15) + 2 + 22 + 5; // pad, name, gap, ×, pad
+    // Matches [FirebarChipFace] at its large size: 13 + … + 6, ×, 4, rims.
+    final jersey = isVerb ? '' : (p?.jerseyNumber ?? '').trim();
+    const ends = 13 + 6 + 22 + 4 + 2;
+    if (jersey.isNotEmpty && _shortChips.contains(held.key)) {
+      return ends + measure('H', 11) + 1 + 5 + measure(jersey, 13) + 3;
+    }
+    final shown = name.toUpperCase();
+    var w = ends + measure(shown, 13) + shown.length * 1.1;
+    if (jersey.isNotEmpty) w += measure(jersey, 17) + 9 + 1 + 9;
     if (!isVerb) {
-      final jersey = (p?.jerseyNumber ?? '').trim();
-      if (jersey.isNotEmpty) w += measure(jersey, 15) + 7;
       final abbr =
           (held.isHome == true ? controller.homeAbbr : controller.awayAbbr)
               .toUpperCase();
-      if (abbr.isNotEmpty) w += measure(abbr, 11.5) + 7;
+      if (abbr.isNotEmpty) w += 7 + measure(abbr, 9.5) + abbr.length * 0.9;
     }
-    return w + 4;
+    return w + 3;
   }
 
   /// Tight width for the typed # while the H/V chooser owns the bar.
@@ -1532,6 +1663,8 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
         result: held,
         controller: controller,
         tokens: tokens,
+        navy: widget.shortChips,
+        short: _chipShort(held.key),
         onRemove: () {
           controller.setSearchQuery('');
           _syncFieldFromController();
@@ -1549,8 +1682,11 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
     double fieldHeight = 24,
     bool center = false,
     bool hint = true,
+    String hintText = 'Type a jersey #, name or verb…',
+    FirebarVoiceDraft? voiceDraft,
   }) {
     return _FirebarTypingField(
+      voiceDraft: voiceDraft,
       center: center,
       fontSize: fontSize,
       fieldHeight: fieldHeight,
@@ -1566,7 +1702,7 @@ class _CaptionV2SearchBarState extends State<CaptionV2SearchBar>
       // Hint only on an empty bar: gone once you've typed or picked anything.
       placeholder: !hint || amb || controller.firebarCommitted.isNotEmpty
           ? null
-          : 'Type a jersey #, name or verb…',
+          : hintText,
       onKey: _handleKey,
       onChanged: (value) {
         controller.setSearchQuery(value);
@@ -1670,7 +1806,11 @@ class _FirebarTypingField extends StatelessWidget {
     this.fontSize = 13,
     this.fieldHeight = 24,
     this.heldChip,
+    this.voiceDraft,
   });
+
+  /// Spoken words, typed out where you'd type until their chip lands.
+  final FirebarVoiceDraft? voiceDraft;
 
   /// Finished verb/name waiting for Space: shown as a chip, not text.
   final Widget? heldChip;
@@ -1743,15 +1883,32 @@ class _FirebarTypingField extends StatelessWidget {
     );
 
     final spans = <InlineSpan>[];
-    if (lineTokens.isEmpty || typed.isEmpty) {
+    if (typed.isEmpty && voiceDraft != null) {
+      spans.add(
+        TextSpan(
+          text: voiceDraft!.text,
+          style: baseStyle.copyWith(
+            color:
+                voiceDraft!.dim ? FfTokens.nocturneT3 : const Color(0xFFF1ECFA),
+            fontWeight: voiceDraft!.dim ? FontWeight.w400 : FontWeight.w500,
+            fontSize: voiceDraft!.dim
+                ? (baseStyle.fontSize ?? 13) * 0.72
+                : baseStyle.fontSize,
+          ),
+        ),
+      );
+    } else if (lineTokens.isEmpty || typed.isEmpty) {
       spans.add(
         TextSpan(
           text: typed.isEmpty ? (placeholder ?? (active ? '' : ' ')) : typed,
           style: typed.isEmpty && placeholder != null
               ? baseStyle.copyWith(
-                  color: FfTokens.nocturneT3,
+                  // Phone (centred): light enough to read on the blue bar.
+                  color: center ? const Color(0xFFA9BCD0) : FfTokens.nocturneT3,
                   fontWeight: FontWeight.w400,
-                  fontSize: (baseStyle.fontSize ?? 13) * 0.72,
+                  // The desktop bar's hint reads bigger; the phone's stays
+                  // small to fit.
+                  fontSize: (baseStyle.fontSize ?? 13) * (center ? 0.72 : 0.9),
                 )
               : baseStyle,
         ),
@@ -1791,6 +1948,14 @@ class _FirebarTypingField extends StatelessWidget {
           field,
           if (heldChip != null)
             heldChip!
+          else if (typed.isEmpty && voiceDraft != null && voiceDraft!.miss)
+            IgnorePointer(
+              child: _MissedWords(
+                key: ValueKey('miss-${voiceDraft!.text}'),
+                text: voiceDraft!.text,
+                fontSize: fontSize,
+              ),
+            )
           else
             IgnorePointer(
               child: Text.rich(
@@ -1818,10 +1983,18 @@ class _FirebarChip extends StatelessWidget {
     this.readOnly = false,
     this.onRemove,
     this.large = false,
+    this.short = false,
+    this.navy = false,
   });
+
+  /// Phone: chips on Info's navy.
+  final bool navy;
 
   /// Sized to the Firebar layout's taller bar; verbs and players alike.
   final bool large;
+
+  /// Player: just the team letter and number ("H 34").
+  final bool short;
 
   /// From the caption text, not picked in the bar (× drops the name).
   final bool readOnly;
@@ -1851,10 +2024,13 @@ class _FirebarChip extends StatelessWidget {
             '')
         : _firebarLastName(player?.fullName ?? '');
 
-    return FirebarChipFace(
+    final face = FirebarChipFace(
+      navy: navy,
       jersey: jersey,
       name: name,
       abbr: abbr,
+      side: isVerb ? '' : (isHome ? 'H' : 'V'),
+      short: short && !isVerb && jersey.isNotEmpty,
       isVerb: isVerb,
       selected: selected,
       dimmed: dimmed,
@@ -1868,6 +2044,13 @@ class _FirebarChip extends StatelessWidget {
           : readOnly
               ? controller.dropFirebarCaptionPlayer(result)
               : controller.removeFirebarChip(result),
+    );
+    // Shrinks smoothly from the full name to "H 34".
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.centerLeft,
+      child: face,
     );
   }
 }
@@ -1887,7 +2070,17 @@ class FirebarChipFace extends StatelessWidget {
     this.large = false,
     this.text = Colors.white,
     this.onSelect,
+    this.side = '',
+    this.short = false,
+    this.navy = false,
   });
+
+  /// Phone: chips on Info's navy instead of the desktop's violet.
+  final bool navy;
+
+  /// "H" or "V" for a player; shown in place of the name when [short].
+  final String side;
+  final bool short;
 
   final String jersey;
   final String name;
@@ -1909,15 +2102,36 @@ class FirebarChipFace extends StatelessWidget {
     final hasJersey = !isVerb && jersey.isNotEmpty;
     final on = selected && !dimmed;
     final accent = dimmed ? muted : FfTokens.firebar;
-    final nameColor = dimmed ? muted : (isVerb ? FfTokens.firebarSoft : text);
+    // Phone ([navy]): verbs are white like the names.
+    final nameColor =
+        dimmed ? muted : (isVerb && !navy ? FfTokens.firebarSoft : text);
 
     return Container(
       height: h,
       padding: EdgeInsets.fromLTRB(large ? 13 : 9, 0, large ? 4 : 3, 0),
       decoration: BoxDecoration(
-        color: on
-            ? FfTokens.firebar.withValues(alpha: 0.12)
-            : Colors.black.withValues(alpha: dimmed ? 0.25 : 0.45),
+        // Bar chips (large) are solid with a dark halo, so the voice wave
+        // running behind them really dims under and around them.
+        color: large
+            ? Color.alphaBlend(
+                on
+                    ? FfTokens.firebar.withValues(alpha: 0.12)
+                    : Colors.black.withValues(alpha: dimmed ? 0.1 : 0.2),
+                navy ? const Color(0xFF13202F) : const Color(0xFF160C24),
+              )
+            : (on
+                ? FfTokens.firebar.withValues(alpha: 0.12)
+                : Colors.black.withValues(alpha: dimmed ? 0.25 : 0.45)),
+        boxShadow: large
+            ? [
+                BoxShadow(
+                  color:
+                      navy ? const Color(0xE60C1622) : const Color(0xE6120820),
+                  blurRadius: 12,
+                  spreadRadius: 3,
+                ),
+              ]
+            : null,
         borderRadius: BorderRadius.circular(h / 2),
         border: Border.all(
           color: on
@@ -1934,53 +2148,82 @@ class FirebarChipFace extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (hasJersey) ...[
+                if (short && hasJersey) ...[
                   Text(
-                    jersey,
+                    side,
                     style: TextStyle(
                       fontFamily: FfTokens.fontFamily,
-                      fontSize: large ? 17 : 13,
-                      fontWeight: FontWeight.w300,
+                      fontSize: large ? 11 : 9,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.6,
+                      height: 1,
+                      color:
+                          Colors.white.withValues(alpha: dimmed ? 0.25 : 0.5),
+                    ),
+                  ),
+                  SizedBox(width: large ? 5 : 4),
+                  Text(
+                    jersey,
+                    // Same size as the names and verbs beside it.
+                    style: TextStyle(
+                      fontFamily: FfTokens.fontFamily,
+                      fontSize: large ? 13 : 10.5,
+                      fontWeight: FontWeight.w600,
                       height: 1,
                       color: accent,
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
-                  SizedBox(width: large ? 9 : 6),
-                  CustomPaint(
-                    size: Size(1, h * 0.55),
-                    painter: _PerforationPainter(
-                      Colors.white.withValues(alpha: dimmed ? 0.12 : 0.28),
+                ] else ...[
+                  if (hasJersey) ...[
+                    Text(
+                      jersey,
+                      style: TextStyle(
+                        fontFamily: FfTokens.fontFamily,
+                        fontSize: large ? 17 : 13,
+                        fontWeight: FontWeight.w300,
+                        height: 1,
+                        color: accent,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
                     ),
-                  ),
-                  SizedBox(width: large ? 9 : 6),
-                ],
-                Text(
-                  isVerb ? name : name.toUpperCase(),
-                  maxLines: 1,
-                  style: TextStyle(
-                    fontFamily: FfTokens.fontFamily,
-                    fontSize: large ? 13 : 10.5,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: isVerb ? 0.1 : 1.1,
-                    height: 1,
-                    color: nameColor,
-                  ),
-                ),
-                if (!isVerb && abbr.isNotEmpty) ...[
-                  SizedBox(width: large ? 7 : 5),
+                    SizedBox(width: large ? 9 : 6),
+                    CustomPaint(
+                      size: Size(1, h * 0.55),
+                      painter: _PerforationPainter(
+                        Colors.white.withValues(alpha: dimmed ? 0.12 : 0.28),
+                      ),
+                    ),
+                    SizedBox(width: large ? 9 : 6),
+                  ],
                   Text(
-                    abbr,
+                    // Verbs set like names: capitals, same spacing.
+                    name.toUpperCase(),
+                    maxLines: 1,
                     style: TextStyle(
                       fontFamily: FfTokens.fontFamily,
-                      fontSize: large ? 9.5 : 8,
-                      fontWeight: FontWeight.w500,
-                      letterSpacing: 0.9,
+                      fontSize: large ? 13 : 10.5,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 1.1,
                       height: 1,
-                      color:
-                          Colors.white.withValues(alpha: dimmed ? 0.2 : 0.38),
+                      color: nameColor,
                     ),
                   ),
+                  if (!isVerb && abbr.isNotEmpty) ...[
+                    SizedBox(width: large ? 7 : 5),
+                    Text(
+                      abbr,
+                      style: TextStyle(
+                        fontFamily: FfTokens.fontFamily,
+                        fontSize: large ? 9.5 : 8,
+                        fontWeight: FontWeight.w500,
+                        letterSpacing: 0.9,
+                        height: 1,
+                        color:
+                            Colors.white.withValues(alpha: dimmed ? 0.2 : 0.38),
+                      ),
+                    ),
+                  ],
                 ],
               ],
             ),
@@ -2703,8 +2946,9 @@ class _SaveKeysHint extends StatelessWidget {
   }
 }
 
-/// Plays once when a chip locks in: it springs up, flashes orange and
-/// throws off a fading ring.
+/// Plays once when a chip locks in, typed or spoken: a band of fire sweeps
+/// through it left to right, hot yellow at the front with an orange-to-magenta
+/// tail; the rim glows, then cools.
 class _ChipPop extends StatefulWidget {
   const _ChipPop({super.key, required this.animate, required this.child});
 
@@ -2719,22 +2963,9 @@ class _ChipPopState extends State<_ChipPop>
     with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 650),
+    duration: const Duration(milliseconds: 480),
     value: widget.animate ? 0 : 1,
   );
-
-  static final _scale = TweenSequence<double>([
-    TweenSequenceItem(
-      tween: Tween(begin: 0.6, end: 1.14)
-          .chain(CurveTween(curve: Curves.easeOutCubic)),
-      weight: 35,
-    ),
-    TweenSequenceItem(
-      tween: Tween(begin: 1.14, end: 1.0)
-          .chain(CurveTween(curve: Curves.easeInOutCubic)),
-      weight: 65,
-    ),
-  ]);
 
   @override
   void initState() {
@@ -2753,55 +2984,103 @@ class _ChipPopState extends State<_ChipPop>
     return AnimatedBuilder(
       animation: _c,
       child: widget.child,
-      builder: (context, child) {
-        final t = _c.value;
-        if (t >= 1) return child!;
-        final glow = (1 - t) * (1 - t);
-        final ringT = Curves.easeOutCubic.transform(t);
-        return Stack(
-          clipBehavior: Clip.none,
-          children: [
-            // Ring that spreads out and fades.
-            Positioned.fill(
-              child: IgnorePointer(
-                child: Transform.scale(
-                  scaleX: 1 + ringT * 0.35,
-                  scaleY: 1 + ringT * 0.9,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(
-                        color: FfTokens.firebar
-                            .withValues(alpha: 0.8 * (1 - ringT)),
-                        width: 1.5,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            Transform.scale(
-              scale: _scale.transform(t),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(5),
-                  color: FfTokens.firebar.withValues(alpha: 0.35 * glow),
-                  boxShadow: [
-                    BoxShadow(
-                      color: FfTokens.firebar.withValues(alpha: 0.7 * glow),
-                      blurRadius: 16,
-                      spreadRadius: 1,
-                    ),
-                  ],
-                ),
-                child: child,
-              ),
-            ),
-          ],
-        );
-      },
+      builder: (context, child) => fireSweepFrame(_c.value, child!),
     );
   }
+}
+
+/// One frame of the chip's fire sweep at [t] (0…1) around [child].
+@visibleForTesting
+Widget fireSweepFrame(double t, Widget child) {
+  if (t >= 1) return child;
+  // The front of the band crosses in the first 80%.
+  final front = Curves.easeInOutCubic.transform((t / 0.8).clamp(0.0, 1.0));
+  // Rim heat: up fast, then cools.
+  final double heat =
+      t < 0.25 ? t / 0.25 : math.pow(1 - (t - 0.25) / 0.75, 2).toDouble();
+  const clip = ShapeBorderClipper(shape: StadiumBorder());
+  return DecoratedBox(
+    decoration: ShapeDecoration(
+      shape: const StadiumBorder(),
+      shadows: [
+        BoxShadow(
+          color: const Color(0xFFFF7A2E).withValues(alpha: 0.45 * heat),
+          blurRadius: 12,
+        ),
+      ],
+    ),
+    child: Stack(
+      children: [
+        child,
+        Positioned.fill(
+          child: IgnorePointer(
+            child: ClipPath(
+              clipper: clip,
+              child: CustomPaint(
+                painter: _FireSweepPainter(front: front, t: t, heat: heat),
+              ),
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _FireSweepPainter extends CustomPainter {
+  _FireSweepPainter({required this.front, required this.t, required this.heat});
+
+  /// 0…1: where the white-hot front is across the chip.
+  final double front;
+  final double t;
+  final double heat;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final rect = Offset.zero & size;
+    // The band runs a little past both ends so it enters and leaves cleanly.
+    final tail = math.max(34.0, w * 0.55);
+    final x = -8 + front * (w + 16);
+    final fade = t < 0.8 ? 1.0 : 1 - (t - 0.8) / 0.2;
+    if (fade > 0) {
+      // Only where the band is: a long cool tail, a hot soft front.
+      final band = Rect.fromLTRB(x - tail, 0, x + 14, size.height);
+      canvas.drawRect(
+        band.intersect(rect),
+        Paint()
+          ..blendMode = BlendMode.plus
+          ..shader = LinearGradient(
+            colors: [
+              const Color(0x00FF2E8A),
+              const Color(0xFFFF2E8A).withValues(alpha: 0.22 * fade),
+              const Color(0xFFFF6A2A).withValues(alpha: 0.5 * fade),
+              const Color(0xFFFFB347).withValues(alpha: 0.75 * fade),
+              const Color(0xFFFFE9A8).withValues(alpha: 0.8 * fade),
+              const Color(0x00FFE9A8),
+            ],
+            stops: const [0, 0.35, 0.68, 0.84, 0.9, 1],
+          ).createShader(band),
+      );
+    }
+    // Rim glow.
+    if (heat > 0.02) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          rect.deflate(0.75),
+          Radius.circular(size.height / 2),
+        ),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5
+          ..color = const Color(0xFFFF8A3D).withValues(alpha: 0.85 * heat),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_FireSweepPainter old) =>
+      old.front != front || old.t != t || old.heat != heat;
 }
 
 /// Shows [_TypingPopover] while there are matches. When they go away it
@@ -5141,6 +5420,89 @@ class _FrostBehind extends StatelessWidget {
         ),
         child,
       ],
+    );
+  }
+}
+
+/// Spoken words that matched nothing: they sit after the chips with a red
+/// X for a moment, then drop away.
+class _MissedWords extends StatefulWidget {
+  const _MissedWords({super.key, required this.text, required this.fontSize});
+
+  final String text;
+  final double fontSize;
+
+  @override
+  State<_MissedWords> createState() => _MissedWordsState();
+}
+
+class _MissedWordsState extends State<_MissedWords>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _drop = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+  );
+  Timer? _wait;
+
+  @override
+  void initState() {
+    super.initState();
+    _wait = Timer(const Duration(milliseconds: 700), () {
+      if (mounted) _drop.forward();
+    });
+  }
+
+  @override
+  void dispose() {
+    _wait?.cancel();
+    _drop.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = widget.fontSize * 0.75;
+    return AnimatedBuilder(
+      animation: _drop,
+      builder: (context, child) {
+        final t = Curves.easeInCubic.transform(_drop.value);
+        return Opacity(
+          opacity: 1 - t,
+          child: Transform.translate(
+            offset: Offset(0, 12 * t),
+            child: child,
+          ),
+        );
+      },
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Text(
+              widget.text,
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.fade,
+              style: TextStyle(
+                fontFamily: FfTokens.fontFamily,
+                fontSize: size,
+                height: 1.15,
+                fontWeight: FontWeight.w500,
+                color: Colors.white,
+                decoration: TextDecoration.lineThrough,
+                decorationColor: const Color(0xFFFF5A6E),
+                decorationThickness: 2,
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Icon(
+            Icons.close_rounded,
+            size: size * 0.9,
+            color: const Color(0xFFFF5A6E),
+          ),
+        ],
+      ),
     );
   }
 }

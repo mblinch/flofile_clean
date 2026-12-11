@@ -33,6 +33,7 @@ import '../../../metadata/jpeg/dart_jpeg_caption_writer.dart';
 import '../../../metadata/jpeg/dart_jpeg_metadata_reader.dart';
 import '../../../metadata/jpeg/jpeg_pick_flags.dart';
 import '../../../services/user_preferences_firestore_service.dart';
+import '../../../services/ai_features.dart';
 import '../../../services/api_manager.dart';
 import '../../../services/flofile_storage_service.dart';
 import '../../../services/burst_detection_sound.dart';
@@ -47,6 +48,7 @@ import '../../../services/flo_caption_mark.dart';
 import '../../../services/iptc_template_apply_service.dart';
 import '../../../services/iptc_template_import_service.dart';
 import '../../../services/jersey_ocr_channel.dart';
+import '../../../services/jersey_scan_store.dart';
 import '../layout/ai_folder_options_dialog.dart' show AiFolderOptions;
 import '../../../services/ai_captioner.dart';
 import '../../../services/training_print_service.dart';
@@ -636,6 +638,28 @@ class _FtpSendJob {
   final String renameAs;
   final String duplicateFolder;
   final String profileName;
+}
+
+/// Spoken words shown in the Firebar's typing spot; [dim] for words that
+/// didn't match anything, or a mic note.
+class FirebarVoiceDraft {
+  const FirebarVoiceDraft(this.text, {this.dim = false, this.miss = false});
+
+  final String text;
+  final bool dim;
+
+  /// Heard words that matched nothing: shown with an X, then dropped.
+  final bool miss;
+
+  @override
+  bool operator ==(Object other) =>
+      other is FirebarVoiceDraft &&
+      other.text == text &&
+      other.dim == dim &&
+      other.miss == miss;
+
+  @override
+  int get hashCode => Object.hash(text, dim, miss);
 }
 
 class CaptionV2Controller extends ChangeNotifier {
@@ -1393,6 +1417,10 @@ class CaptionV2Controller extends ChangeNotifier {
   /// must not force another Vision pass when the user changes frames.
   final Map<String, List<JerseyOcrHit>> _jerseyOcrByPath = {};
 
+  /// This folder's reads on disk, so opening the session again doesn't scan
+  /// it a second time.
+  JerseyScanStore? _jerseyScanStore;
+
   /// Full-frame results for every image in the session can live here, so a
   /// pre-scanned folder never evicts itself (hit lists are tiny).
   static const int _jerseyOcrCacheMax = 1200;
@@ -1400,14 +1428,31 @@ class CaptionV2Controller extends ChangeNotifier {
   /// Background pre-scan: warms the OCR cache for upcoming frames while the
   /// user works, so each frame's suggestions appear instantly.
   bool _jerseyOcrPrescanRunning = false;
+
+  /// The folder scan in progress, so a load can wait for it.
+  Future<void>? _jerseyOcrPrescanRun;
   final Set<String> _jerseyOcrPrescanned = {};
   int jerseyOcrPrescanDone = 0;
   int jerseyOcrPrescanTotal = 0;
   bool get jerseyOcrPrescanActive =>
       _jerseyOcrPrescanRunning && jerseyOcrPrescanDone < jerseyOcrPrescanTotal;
 
+  /// Photos that landed in the folder and are having their jersey numbers
+  /// read: [arrivalScanDone] of [arrivalScanTotal] in this batch. The total
+  /// stays up for a moment after the last one, then goes back to 0.
+  bool arrivalScanActive = false;
+  int arrivalScanDone = 0;
+  int arrivalScanTotal = 0;
+  final List<String> _arrivalQueue = [];
+
+  /// Queued or being read.
+  final Set<String> _arrivalScans = {};
+  int _arrivalReaders = 0;
+  Timer? _arrivalScanDoneTimer;
+
   /// User pressed Stop. Holds for this session so a later kick does not resume.
   bool _jerseyOcrPrescanStop = false;
+  Completer<void> _jerseyOcrStopSignal = Completer<void>();
 
   /// Preference gate for jersey OCR (UI + auto/loupe scans).
   /// Default off until the user enables it via the header OCR toggle.
@@ -1822,6 +1867,25 @@ class CaptionV2Controller extends ChangeNotifier {
   /// that name (nothing left to rebuild the caption from).
   final Map<String?, Set<String>> _dismissedCaptionChips = {};
 
+  /// What the mic is hearing right now, shown in the Firebar where you'd
+  /// type, so spoken words type out in the chip row and the chip takes
+  /// their place. Empty when nothing's being said.
+  final ValueNotifier<FirebarVoiceDraft?> firebarVoiceDraft =
+      ValueNotifier(null);
+
+  /// Whether the Firebar's mic is on: its "talk or type" hint steps aside.
+  final ValueNotifier<bool> firebarMicLive = ValueNotifier(false);
+
+  /// Frames where a chip was deleted in the Firebar: the caption saved in
+  /// the file no longer shows behind the bar's picks, so what you deleted
+  /// leaves the caption too. Cleared when you leave the frame.
+  final Set<String> _barClearedFileCaption = {};
+
+  void _hideFileCaptionForBar() {
+    final path = currentPath;
+    if (path != null) _barClearedFileCaption.add(path);
+  }
+
   /// × on a caption-player chip: the other players named in the caption
   /// become the bar's picks, so the caption is rebuilt without this one.
   /// With no one else to keep, the chip just closes for this frame.
@@ -1832,10 +1896,12 @@ class CaptionV2Controller extends ChangeNotifier {
     ];
     if (keep.isEmpty) {
       (_dismissedCaptionChips[currentPath] ??= <String>{}).add(drop.key);
+      _hideFileCaptionForBar();
       notifyListeners();
       return;
     }
     _pushFirebarUndoSnapshot();
+    _hideFileCaptionForBar();
     _adoptFirebarCaptionPlayers(exceptKey: drop.key);
     selectedPlayers.removeWhere(
       (row) =>
@@ -1853,9 +1919,16 @@ class CaptionV2Controller extends ChangeNotifier {
   void _adoptFirebarCaptionPlayers({String? exceptKey}) {
     final players = firebarCaptionPlayers;
     if (players.isEmpty) return;
+    // Someone the line being typed just put in the caption isn't an earlier
+    // pick: adopting them would add them twice.
+    final typed = {
+      for (final t in _firebarLine?.tokens ?? const <FirebarShorthandToken>[])
+        if (t.completed && !t.error && t.resolved != null)
+          _firebarResultFromMatch(t.resolved!).key,
+    };
     var at = 0;
     for (final r in players) {
-      if (r.key == exceptKey) continue;
+      if (r.key == exceptKey || typed.contains(r.key)) continue;
       if (_firebarCommitted.any((c) => c.key == r.key)) continue;
       _firebarCommitted.insert(at++, r);
       if (!isPlayerSelected(r.player!, isHome: r.isHome!)) {
@@ -2518,10 +2591,10 @@ class CaptionV2Controller extends ChangeNotifier {
     ].take(4).toList();
   }
 
-  /// Suggest mode: this player was read in the photo (one of the players
-  /// Write caption would pick). Drives the roster tiles' "Detected" tag.
+  /// This player was read in the photo by the jersey scan. Drives the roster
+  /// tiles' "Detected" tag.
   bool isPlayerDetected(Player player, {required bool isHome}) {
-    if (!showPhotoVerbSuggestions) return false;
+    if (!jerseyOcrEnabled) return false;
     return suggestedCaptionPlayers.any(
       (m) => m.isHome == isHome && _samePlayer(m.player, player),
     );
@@ -2600,6 +2673,7 @@ class CaptionV2Controller extends ChangeNotifier {
   }
 
   void _onClaudeConnectorToggled() {
+    if (!kAiFeaturesEnabled) return;
     final on = ClaudeConnectorServer.enabled.value;
     if (on == claudeConnectorEnabled) return;
     // Switched in Preferences: the picker follows, one mode at a time.
@@ -2620,7 +2694,8 @@ class CaptionV2Controller extends ChangeNotifier {
     await _prefs?.saveClaudeConnector(enabled);
   }
 
-  Future<void> _applyClaudeConnector(bool enabled) async {
+  Future<void> _applyClaudeConnector(bool on) async {
+    final enabled = on && kAiFeaturesEnabled;
     claudeConnectorEnabled = enabled;
     // Admin-only while it is being tested.
     if (enabled && AdminService.isActuallyAdminSync()) {
@@ -2728,28 +2803,6 @@ class CaptionV2Controller extends ChangeNotifier {
   }
 
   final Map<String, Future<void>> _connectorReading = {};
-
-  /// Reads the numbers of the photos the AI is about to caption, in its
-  /// order, from the moment the folder opens: by the time the AI reaches a
-  /// photo its numbers are usually ready.
-  Future<void> _aiReadNumbersAhead(int generation) async {
-    final todo = <String>[
-      for (var k = 0; k < imagePaths.length; k++)
-        if (_connectorNeedsCaption((currentIndex + k) % imagePaths.length))
-          imagePaths[(currentIndex + k) % imagePaths.length],
-    ];
-    var next = 0;
-    // Four readers in step with the native batch lane's four slots.
-    Future<void> reader() async {
-      while (next < todo.length) {
-        if (generation != _folderWatchGeneration) return;
-        if (!aiCaptioner.running && !_aiRunOnLoad && !sessionLoading) return;
-        await _connectorReadNumbers(todo[next++]);
-      }
-    }
-
-    await Future.wait([for (var i = 0; i < 4; i++) reader()]);
-  }
 
   Future<void> _connectorReadNumbersNow(String path) async {
     try {
@@ -2865,6 +2918,12 @@ class CaptionV2Controller extends ChangeNotifier {
 
   /// The saved mode; before the picker existed, whichever was switched on.
   Future<void> _loadAiMode() async {
+    // Hidden: nothing runs, and the saved choice is kept for later.
+    if (!kAiFeaturesEnabled) {
+      aiMode = AiMode.off;
+      aiCaptioner.stop();
+      return;
+    }
     final saved = (await SharedPreferences.getInstance()).getString(_keyAiMode);
     aiMode = AiMode.values.where((m) => m.name == saved).firstOrNull ??
         (ClaudeConnectorServer.enabled.value
@@ -2877,7 +2936,7 @@ class CaptionV2Controller extends ChangeNotifier {
   }
 
   Future<void> setAiMode(AiMode mode) async {
-    if (mode == aiMode) return;
+    if (!kAiFeaturesEnabled || mode == aiMode) return;
     aiMode = mode;
     notifyListeners();
     await (await SharedPreferences.getInstance())
@@ -5237,6 +5296,7 @@ class CaptionV2Controller extends ChangeNotifier {
     if (freeformMode) return false;
     if (_connectorCustomActive != null) return false;
     if (manualCaptionOverride != null) return false;
+    if (_barClearedFileCaption.contains(currentPath)) return false;
     // Real frame picks (not just restored pins) compose over the file caption.
     if (_frameHasUserClicks || hasTeamPlayersSubject) {
       if (hasCaptionSubject && hasVerbSelection) return false;
@@ -6779,7 +6839,8 @@ class CaptionV2Controller extends ChangeNotifier {
     serialBylinesEnabled = await prefs.getSerialNumberBylines();
     if (!serialBylinesEnabled) _releaseSerialBylinesGate();
     burstDetectionEnabled = await prefs.getBurstDetectionEnabled();
-    photoVerbSuggestionsEnabled = await prefs.getPhotoVerbSuggestions();
+    photoVerbSuggestionsEnabled =
+        kVerbSuggestionsEnabled && await prefs.getPhotoVerbSuggestions();
     _listenForClaudeConnector();
     ClaudeConnectorServer.enabled.value = await prefs.getClaudeConnector();
     await _applyClaudeConnector(ClaudeConnectorServer.enabled.value);
@@ -6816,6 +6877,7 @@ class CaptionV2Controller extends ChangeNotifier {
     _ftpDestinationConfirmedThisSession = false;
     unawaited(NumberSequenceService.instance.resetForNewSession());
     _jerseyOcrPrescanStop = false;
+    _jerseyOcrStopSignal = Completer<void>();
     _serialBylinesHandled.clear();
     _serialBylinesPromptDismissed.clear();
     _releaseSerialBylinesGate();
@@ -6918,6 +6980,7 @@ class CaptionV2Controller extends ChangeNotifier {
     await _refreshJerseyOcrEnabled();
     await _preloadSessionDuringLoad();
     await applyDatedRosterHistory(chooseOlderRoster: chooseOlderRoster);
+    await _prescanAllDuringLoad();
     await _aiCaptionDuringLoad();
 
     UserPreferencesFirestoreService.holdUploadsFor(
@@ -6936,6 +6999,29 @@ class CaptionV2Controller extends ChangeNotifier {
     }
   }
 
+  /// Every photo's jersey numbers read on the loading screen, four at a
+  /// time, so the workspace (and the AI) open with them ready. Stop on the
+  /// loading screen opens with what's read; the rest isn't read later.
+  Future<void> _prescanAllDuringLoad() async {
+    if (!jerseyOcrEnabled || imagePaths.isEmpty || !sessionLoading) return;
+    if (_jerseyOcrPrescanStop) return;
+    _beginLoadStage(_loadScanStart, 0.99);
+    _setSessionLoadingLabel('Reading jersey numbers…');
+    // A scan left over from the folder before moves on to this one's photos.
+    final running = _jerseyOcrPrescanRun;
+    if (running != null) await running;
+    if (!sessionLoading ||
+        _jerseyOcrPrescanStop ||
+        _nextJerseyOcrPrescanPath() == null) {
+      return;
+    }
+    await _runJerseyOcrPrescan();
+  }
+
+  /// Where the jersey scan starts on the loading bar. Reading every photo
+  /// is the longest part of a load, so it gets the biggest share.
+  static const double _loadScanStart = 0.55;
+
   /// Blocking warm while [sessionLoading] is true — first-wave thumbs, the
   /// current preview, optional jersey pick, and OCR for the opening frame.
   Future<void> _preloadSessionDuringLoad() async {
@@ -6943,13 +7029,15 @@ class CaptionV2Controller extends ChangeNotifier {
     final generation = sessionGeneration;
 
     // 1) Enough strip thumbs that the filmstrip isn't all spinners.
-    _beginLoadStage(0.40, 0.82);
+    // With the jersey scan on, these make room for it on the bar.
+    final scan = jerseyOcrEnabled && !_jerseyOcrPrescanStop;
+    _beginLoadStage(0.40, scan ? 0.50 : 0.82);
     await _preloadThumbsDuringLoad(generation);
     if (generation != sessionGeneration || !sessionLoading) return;
 
     // 2) Current + neighbor main previews. Cap wait so a slow decode can't
     // hang session open (and the Bluetooth remote) forever.
-    _beginLoadStage(0.82, 0.92);
+    _beginLoadStage(scan ? 0.50 : 0.82, scan ? 0.53 : 0.92);
     _setSessionLoadingLabel('Getting the first photo ready…');
     final previewGen = ++_previewWarmGeneration;
     try {
@@ -6961,9 +7049,9 @@ class CaptionV2Controller extends ChangeNotifier {
     if (generation != sessionGeneration || !sessionLoading) return;
 
     // 3) Text recognition for the frame they'll see first. The rest of the
-    // folder keeps scanning after the session opens.
-    if (jerseyOcrEnabled) {
-      _beginLoadStage(0.92, 0.99);
+    // folder follows in [_prescanAllDuringLoad].
+    if (scan) {
+      _beginLoadStage(0.53, _loadScanStart);
       await _prescanJerseyOcrDuringLoad(generation);
       _setLoadStageFraction(1.0);
     } else {
@@ -7055,7 +7143,8 @@ class CaptionV2Controller extends ChangeNotifier {
         sportKey: sportKey,
         customWords: customWords,
       );
-      if (!_jerseyOcrCache.containsKey(key)) {
+      if (!_jerseyOcrCache.containsKey(key) &&
+          !_jerseyOcrPrescanned.contains(path)) {
         List<JerseyOcrHit> hits;
         try {
           hits = await JerseyOcrChannel.recognize(
@@ -8178,11 +8267,13 @@ class CaptionV2Controller extends ChangeNotifier {
       _fileLength.clear();
       _fileModifiedMs.clear();
       _fileChangedMs.clear();
+      await _restoreJerseyScans(dirPath, generation);
+      if (generation != _folderWatchGeneration) return;
       _startFolderWatch(dirPath, generation);
       // Wait for saved/uploaded marks + preview EXIF before revealing the UI,
       // so header/footer and status icons don't pop in later.
       if (blockingLoad) {
-        _beginLoadStage(0.25, 0.85);
+        _beginLoadStage(0.25, jerseyOcrEnabled ? _loadScanStart : 0.85);
       } else if (startupLoad) {
         _beginLoadStage(0.20, 0.40);
       }
@@ -8195,7 +8286,9 @@ class CaptionV2Controller extends ChangeNotifier {
       }
       if (generation != _folderWatchGeneration) return;
       if (blockingLoad) {
-        _beginLoadStage(0.85, 1.0);
+        await _prescanAllDuringLoad();
+        if (generation != _folderWatchGeneration) return;
+        _beginLoadStage(0.99, 1.0);
         _setLoadStageFraction(1.0);
       }
       unawaited(_ingestFolderAdditions(generation));
@@ -8304,7 +8397,6 @@ class CaptionV2Controller extends ChangeNotifier {
         // Captioned on the loading screen before the workspace opens
         // ([_aiCaptionDuringLoad]). Jersey numbers get a head start.
         _aiRunOnLoad = true;
-        unawaited(_aiReadNumbersAhead(generation));
       } else if (n > 0) {
         aiFolderOfferCount = n;
         aiFolderAutoStart = aiCaptionFolderOnOpen;
@@ -9101,13 +9193,7 @@ class CaptionV2Controller extends ChangeNotifier {
     }
     // Scan the new frame as soon as it lands — thumb + OCR (if on).
     warmThumbnailPaths([path]);
-    if (path == currentPath) {
-      // User is already on this frame (or just jumped to it): run the real
-      // frame scan now so chips appear immediately.
-      _scheduleJerseyOcr();
-    } else if (jerseyOcrEnabled) {
-      unawaited(_ocrScanOnArrival(path));
-    }
+    _ocrScanOnArrival(path);
     unawaited(() async {
       final readMeta = await FloCaptionMark.readMeta([path]);
       floCaptionMetaByPath.addAll(readMeta);
@@ -13467,6 +13553,11 @@ class CaptionV2Controller extends ChangeNotifier {
       }
       if (match.player == null || match.isHome == null) continue;
       final hit = RosterHit(player: match.player!, isHome: match.isHome!);
+      // Already picked and typed again: named once.
+      if ([...subjects, ...opponents].any(
+          (h) => h.isHome == hit.isHome && _samePlayer(h.player, hit.player))) {
+        continue;
+      }
       if (actionIndex < 0 || i < actionIndex) {
         subjects.add(hit);
       } else {
@@ -14707,6 +14798,7 @@ class CaptionV2Controller extends ChangeNotifier {
     final removed = _firebarCommitted.any((item) => item.key == result.key);
     if (!removed) return;
     _pushFirebarUndoSnapshot();
+    _hideFileCaptionForBar();
     _firebarCommitted.removeWhere((item) => item.key == result.key);
     if (result.kind == FirebarResultKind.player) {
       selectedPlayers.removeWhere(
@@ -15261,6 +15353,7 @@ class CaptionV2Controller extends ChangeNotifier {
     final previousBurstId = _burstSoundIdFor(currentPath);
     _rememberLeavingFrame(currentPath);
     _connectorTimingOnLeave(currentPath);
+    _barClearedFileCaption.clear();
     currentIndex = index.clamp(0, imagePaths.length - 1);
     _clearCaptionSelection();
     _restoreRememberedClicks();
@@ -15480,12 +15573,42 @@ class CaptionV2Controller extends ChangeNotifier {
     if (clearCache) {
       _jerseyOcrCache.clear();
       _jerseyOcrByPath.clear();
+      unawaited(_jerseyScanStore?.flush());
+      _jerseyScanStore = null;
+      _clearArrivalScans();
     }
+  }
+
+  /// Brings back the reads saved the last time this folder was open. Photos
+  /// that changed since, or were never read, are left for the scan.
+  Future<void> _restoreJerseyScans(String dirPath, int generation) async {
+    unawaited(_jerseyScanStore?.flush());
+    _jerseyScanStore = null;
+    if (!JerseyOcrChannel.supported) return;
+    final store = await JerseyScanStore.open(
+      folder: dirPath,
+      gameKey: [sport, homeTeam, awayTeam]
+          .map((part) => part.trim().toLowerCase())
+          .join('|'),
+    );
+    if (generation != _folderWatchGeneration) return;
+    for (final path in List<String>.from(imagePaths)) {
+      final read = await store.readFor(path);
+      if (generation != _folderWatchGeneration) return;
+      if (read == null) continue;
+      _jerseyOcrByPath[path] = read.hits;
+      _jerseyOcrPrescanned.add(path);
+    }
+    _jerseyScanStore = store;
+    jerseyOcrPrescanTotal = imagePaths.length;
+    jerseyOcrPrescanDone = _jerseyOcrPrescanned.length;
+    _refreshTeamColorChoices();
   }
 
   void _invalidateJerseyOcrCacheFor(String path) {
     _jerseyOcrCache.removeWhere((key, _) => key.startsWith('$path|'));
     _jerseyOcrByPath.remove(path);
+    _jerseyScanStore?.remove(path);
   }
 
   void _onJerseyOcrPreferenceChanged() {
@@ -15732,7 +15855,12 @@ class CaptionV2Controller extends ChangeNotifier {
     if (full.hasMatch(key)) {
       final path = key.split('|full|').first;
       final pipe = path.lastIndexOf('|');
-      if (pipe > 0) _jerseyOcrByPath[path.substring(0, pipe)] = hits;
+      if (pipe > 0) {
+        final photo = path.substring(0, pipe);
+        _jerseyOcrByPath[photo] = hits;
+        final mtimeMs = int.tryParse(path.substring(pipe + 1)) ?? 0;
+        if (mtimeMs > 0) _jerseyScanStore?.put(photo, mtimeMs, hits);
+      }
       _refreshTeamColorChoices();
     }
     while (_jerseyOcrCache.length > _jerseyOcrCacheMax) {
@@ -15750,6 +15878,7 @@ class CaptionV2Controller extends ChangeNotifier {
   void stopJerseyOcrPrescan() {
     if (_jerseyOcrPrescanStop) return;
     _jerseyOcrPrescanStop = true;
+    if (!_jerseyOcrStopSignal.isCompleted) _jerseyOcrStopSignal.complete();
     unawaited(JerseyOcrChannel.cancelPrescan());
     notifyListeners();
   }
@@ -15762,21 +15891,71 @@ class CaptionV2Controller extends ChangeNotifier {
     unawaited(_runJerseyOcrPrescan());
   }
 
-  /// OCR a single newly-arrived frame into the cache right away (no
-  /// full-folder badge). Uses the normal Vision lane — not the slow
-  /// background pre-scan queue — so chips are ready when you open it.
-  Future<void> _ocrScanOnArrival(String path) async {
+  /// Queues a photo that just landed in the folder for a jersey-number read,
+  /// so its chips are ready when you open it. A burst is read a few at a
+  /// time on the batch lane: on the frame lane each read would cancel the
+  /// one before it (and the scan of the photo you're looking at).
+  void _ocrScanOnArrival(String path) {
     if (!jerseyOcrEnabled || !sessionReady) return;
-    if (_jerseyOcrPrescanned.contains(path)) return;
+    if (_jerseyOcrPrescanned.contains(path) || !_arrivalScans.add(path)) return;
+    _arrivalScanDoneTimer?.cancel();
+    _arrivalScanDoneTimer = null;
+    if (!arrivalScanActive) {
+      // First of a new batch: count from zero.
+      arrivalScanDone = 0;
+      arrivalScanTotal = 0;
+      arrivalScanActive = true;
+    }
+    arrivalScanTotal++;
+    // The photo on screen goes first.
+    if (path == currentPath) {
+      _arrivalQueue.insert(0, path);
+    } else {
+      _arrivalQueue.add(path);
+    }
+    notifyListeners();
+    if (_arrivalReaders < _jerseyOcrPrescanReaders) {
+      unawaited(_readArrivals(_folderWatchGeneration));
+    }
+  }
 
-    int mtimeMs = 0;
+  Future<void> _readArrivals(int generation) async {
+    _arrivalReaders++;
+    while (generation == _folderWatchGeneration && _arrivalQueue.isNotEmpty) {
+      final path = _arrivalQueue.removeAt(0);
+      try {
+        await _readArrival(path, generation);
+      } catch (e) {
+        debugPrint('Arrival scan failed for $path: $e');
+      }
+      // Another folder opened meanwhile: its counts aren't this reader's.
+      if (generation != _folderWatchGeneration) return;
+      _arrivalScans.remove(path);
+      arrivalScanDone++;
+      notifyListeners();
+    }
+    if (generation != _folderWatchGeneration) return;
+    _arrivalReaders--;
+    if (_arrivalReaders > 0 || !arrivalScanActive) return;
+    arrivalScanActive = false;
+    // Leaves "scanned" up for a moment, then clears.
+    _arrivalScanDoneTimer = Timer(const Duration(seconds: 2), () {
+      _arrivalScanDoneTimer = null;
+      arrivalScanTotal = 0;
+      arrivalScanDone = 0;
+      notifyListeners();
+    });
+    notifyListeners();
+  }
+
+  Future<void> _readArrival(String path, int generation) async {
+    final int mtimeMs;
     try {
       mtimeMs = (await File(path).lastModified()).millisecondsSinceEpoch;
     } catch (_) {
       _jerseyOcrPrescanned.add(path);
       return;
     }
-
     final customWords = _ocrCustomWords();
     final sportKey = sport.trim().toLowerCase();
     final key = _jerseyOcrCacheKey(
@@ -15787,14 +15966,19 @@ class CaptionV2Controller extends ChangeNotifier {
       customWords: customWords,
     );
     if (!_jerseyOcrCache.containsKey(key)) {
-      final hits = await JerseyOcrChannel.recognize(
-        path: path,
-        customWords: customWords,
-        sport: sportKey,
-        // Normal lane — land-and-scan should not sit behind utility pre-scan.
-        prescan: false,
-      );
-      if (!jerseyOcrEnabled) return;
+      final List<JerseyOcrHit> hits;
+      try {
+        hits = await JerseyOcrChannel.recognize(
+          path: path,
+          customWords: customWords,
+          sport: sportKey,
+          batch: true,
+        ).timeout(_loadOcrTimeout);
+      } on TimeoutException {
+        // Left unread: it's scanned when you open it.
+        return;
+      }
+      if (!jerseyOcrEnabled || generation != _folderWatchGeneration) return;
       _putJerseyOcrCache(key, hits);
     }
     _jerseyOcrPrescanned.add(path);
@@ -15808,7 +15992,20 @@ class CaptionV2Controller extends ChangeNotifier {
     }
   }
 
+  /// Forgets arrivals waiting for a scan (the folder closed or changed).
+  void _clearArrivalScans() {
+    _arrivalScanDoneTimer?.cancel();
+    _arrivalScanDoneTimer = null;
+    _arrivalQueue.clear();
+    _arrivalScans.clear();
+    _arrivalReaders = 0;
+    arrivalScanActive = false;
+    arrivalScanDone = 0;
+    arrivalScanTotal = 0;
+  }
+
   void _resetJerseyOcrPrescan() {
+    _clearArrivalScans();
     _jerseyOcrPrescanned.clear();
     jerseyOcrPrescanDone = 0;
     jerseyOcrPrescanTotal = 0;
@@ -15816,18 +16013,34 @@ class CaptionV2Controller extends ChangeNotifier {
 
   /// Next frame to pre-scan: walk forward from the current frame (the ones
   /// the user will hit next), then wrap to the start.
-  String? _nextJerseyOcrPrescanPath() {
+  String? _nextJerseyOcrPrescanPath({Set<String> skip = const {}}) {
     final n = imagePaths.length;
     if (n == 0) return null;
     final start = currentIndex.clamp(0, n - 1);
     for (var step = 0; step < n; step++) {
       final path = imagePaths[(start + step) % n];
-      if (!_jerseyOcrPrescanned.contains(path)) return path;
+      if (!_jerseyOcrPrescanned.contains(path) &&
+          !_arrivalScans.contains(path) &&
+          !skip.contains(path)) {
+        return path;
+      }
     }
     return null;
   }
 
-  Future<void> _runJerseyOcrPrescan() async {
+  /// Photos the background pre-scan reads at once (the native pre-scan
+  /// lane runs them side by side).
+  static const _jerseyOcrPrescanReaders = 4;
+
+  Future<void> _runJerseyOcrPrescan() {
+    final run = _readJerseyNumbersAhead();
+    _jerseyOcrPrescanRun = run;
+    return run.whenComplete(() {
+      if (identical(_jerseyOcrPrescanRun, run)) _jerseyOcrPrescanRun = null;
+    });
+  }
+
+  Future<void> _readJerseyNumbersAhead() async {
     _jerseyOcrPrescanRunning = true;
     final generation = sessionGeneration;
     jerseyOcrPrescanTotal = imagePaths.length;
@@ -15835,7 +16048,9 @@ class CaptionV2Controller extends ChangeNotifier {
         _jerseyOcrPrescanned.intersection(imagePaths.toSet()).length;
     notifyListeners();
     var lastNotify = DateTime.now();
-    try {
+    // Several readers side by side, each taking the next photo no one has.
+    final claimed = <String>{};
+    Future<void> reader() async {
       while (jerseyOcrEnabled &&
           generation == sessionGeneration &&
           !_jerseyOcrPrescanStop) {
@@ -15845,8 +16060,9 @@ class CaptionV2Controller extends ChangeNotifier {
           await Future<void>.delayed(const Duration(milliseconds: 200));
           continue;
         }
-        final path = _nextJerseyOcrPrescanPath();
+        final path = _nextJerseyOcrPrescanPath(skip: claimed);
         if (path == null) break;
+        claimed.add(path);
 
         int mtimeMs = 0;
         try {
@@ -15874,12 +16090,30 @@ class CaptionV2Controller extends ChangeNotifier {
         if (!_jerseyOcrCache.containsKey(key)) {
           // First notify so the Pre-scan badge appears before Vision starts.
           notifyListeners();
-          final hits = await JerseyOcrChannel.recognize(
+          final read = JerseyOcrChannel.recognize(
             path: path,
             customWords: customWords,
             sport: sportKey,
-            prescan: true,
+            // On the loading screen the scan is the work, so it runs at
+            // normal priority: about twice as fast as the background lane.
+            prescan: !sessionLoading,
+            batch: sessionLoading,
           );
+          final List<JerseyOcrHit> hits;
+          try {
+            // A stuck photo must not hold the loading screen; it is left
+            // unread and the background scan tries it again.
+            hits = sessionLoading
+                ? await Future.any([
+                    read.timeout(_loadOcrTimeout),
+                    // Stop opens the session now, not after these reads.
+                    _jerseyOcrStopSignal.future
+                        .then((_) => const <JerseyOcrHit>[]),
+                  ])
+                : await read;
+          } on TimeoutException {
+            continue;
+          }
           if (generation != sessionGeneration ||
               !jerseyOcrEnabled ||
               _jerseyOcrPrescanStop) {
@@ -15900,15 +16134,30 @@ class CaptionV2Controller extends ChangeNotifier {
             _jerseyOcrPrescanned.intersection(imagePaths.toSet()).length;
         jerseyOcrPrescanTotal = imagePaths.length;
 
+        if (sessionLoading && jerseyOcrPrescanTotal > 0) {
+          _setLoadStageFraction(jerseyOcrPrescanDone / jerseyOcrPrescanTotal);
+        }
         final now = DateTime.now();
         if (now.difference(lastNotify).inMilliseconds > 400 ||
             jerseyOcrPrescanDone >= jerseyOcrPrescanTotal) {
           lastNotify = now;
+          if (sessionLoading) {
+            _setSessionLoadingLabel('Reading jersey numbers · '
+                '$jerseyOcrPrescanDone of $jerseyOcrPrescanTotal');
+          }
           notifyListeners();
         }
         // Breathe between frames so UI work (thumbnails, EXIF) stays smooth.
-        await Future<void>.delayed(const Duration(milliseconds: 60));
+        // Not needed on the loading screen, where the scan is the work.
+        if (!sessionLoading) {
+          await Future<void>.delayed(const Duration(milliseconds: 60));
+        }
       }
+    }
+
+    try {
+      await Future.wait(
+          [for (var i = 0; i < _jerseyOcrPrescanReaders; i++) reader()]);
     } finally {
       _jerseyOcrPrescanRunning = false;
       notifyListeners();
@@ -15980,8 +16229,50 @@ class CaptionV2Controller extends ChangeNotifier {
 
   List<String> ocrCustomWordsForDetectionTest() => _ocrCustomWords();
 
-  List<JerseyOcrSuggestion> _matchJerseyOcrHits(List<JerseyOcrHit> hits) {
-    if (hits.isEmpty) return const [];
+  /// A number read whose edges are less sharp than this share of the
+  /// sharpest number in the photo is left out: it is on someone in the
+  /// soft background, not the subject.
+  static double jerseyFocusKeepRatio = 0.7;
+
+  /// The sharpest number has to be at least this crisp before anything is
+  /// dropped, so a photo that is soft all over keeps its reads.
+  static const double _jerseyFocusFloor = 0.25;
+
+  /// With [rosterNumbers], only a number someone wears sets how sharp the
+  /// subject is: a crisp "78" off a sign must not hide a goalie's #25.
+  @visibleForTesting
+  static List<JerseyOcrHit> dropOutOfFocusHits(
+    List<JerseyOcrHit> hits, {
+    Set<String>? rosterNumbers,
+  }) {
+    var sharpest = 0.0;
+    for (final h in hits) {
+      if (rosterNumbers != null &&
+          !rosterNumbers.contains(_normalizeJerseyKey(h.text))) {
+        continue;
+      }
+      final f = h.focus;
+      if (f != null && f > sharpest) sharpest = f;
+    }
+    if (sharpest < _jerseyFocusFloor || jerseyFocusKeepRatio <= 0) {
+      return hits;
+    }
+    final cut = sharpest * jerseyFocusKeepRatio;
+    return [
+      for (final h in hits)
+        if (h.focus == null || h.focus! >= cut) h,
+    ];
+  }
+
+  List<JerseyOcrSuggestion> _matchJerseyOcrHits(List<JerseyOcrHit> allHits) {
+    if (allHits.isEmpty) return const [];
+    final hits = dropOutOfFocusHits(
+      allHits,
+      rosterNumbers: {
+        for (final player in [...homeRoster, ...awayRoster])
+          if (_normalizeJerseyKey(player.jerseyNumber) case final n?) n,
+      },
+    );
 
     final bestByPlayerKey = <String, JerseyOcrSuggestion>{};
     // Players that got both a jersey and a nearby name hit — boost later.
@@ -16787,6 +17078,11 @@ class CaptionV2Controller extends ChangeNotifier {
     moveKey(floCaptionMetaByPath);
     moveKey(captionClassByPath);
     moveKey(fileCaptionByPath);
+    moveKey(_jerseyOcrByPath);
+    if (_jerseyOcrPrescanned.remove(oldPath)) {
+      _jerseyOcrPrescanned.add(nextPath);
+    }
+    _jerseyScanStore?.rename(oldPath, nextPath);
     moveKey(_imageContentStamp);
     moveKey(_fileLength);
     moveKey(_fileModifiedMs);
@@ -19902,6 +20198,8 @@ class CaptionV2Controller extends ChangeNotifier {
     _sessionLoadNotifyTimer = null;
     _jerseyOcrTimer?.cancel();
     _jerseyOcrTimer = null;
+    _arrivalScanDoneTimer?.cancel();
+    unawaited(_jerseyScanStore?.flush());
     _prefs?.captionFieldVisibilityRevision.removeListener(
       _onCaptionFieldVisibilityChanged,
     );
