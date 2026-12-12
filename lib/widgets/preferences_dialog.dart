@@ -1582,6 +1582,54 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
             ],
           ),
         ),
+        if (kClaudeConnectorAvailable) ...[
+          const SizedBox(height: 26),
+          _buildPrefSection(
+            label: 'Claude',
+            child: _buildPrefCard(
+              rows: [
+              _buildPrefRow(
+                icon: PhosphorIconsRegular.plugsConnected,
+                title: 'Claude connector',
+                description:
+                    'Lets the Claude desktop app see the open photo and '
+                    'caption it, on your own Claude plan. Copy setup, add '
+                    'it to Claude, then ask Claude to caption with you.',
+                onTap: () =>
+                    unawaited(_setClaudeConnector(!_claudeConnector)),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextButton(
+                      onPressed: () => unawaited(_copyClaudeSetup()),
+                      child: const Text('Copy setup'),
+                    ),
+                    const SizedBox(width: 6),
+                    _PrefsToggle(
+                      value: _claudeConnector,
+                      onChanged: (on) => unawaited(_setClaudeConnector(on)),
+                    ),
+                  ],
+                ),
+              ),
+              _buildPrefRow(
+                icon: PhosphorIconsRegular.floppyDisk,
+                title: 'Let Claude save',
+                description:
+                    'Claude may save captions into the photo files. Off: '
+                    'it only fills in the caption, and you save.',
+                onTap: () => unawaited(
+                  _setClaudeConnectorSave(!_claudeConnectorSave),
+                ),
+                trailing: _PrefsToggle(
+                  value: _claudeConnectorSave,
+                  onChanged: (on) => unawaited(_setClaudeConnectorSave(on)),
+                ),
+              ),
+              ],
+            ),
+          ),
+        ],
         if (_isAdmin) ...[
           const SizedBox(height: 26),
           _buildPrefSection(
@@ -1605,48 +1653,6 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
                     ),
                   ),
                 ),
-                if (kAiFeaturesEnabled) ...[
-                  _buildPrefRow(
-                    icon: PhosphorIconsRegular.plugsConnected,
-                    title: 'Claude connector',
-                    description:
-                        'Lets the Claude desktop app see the open photo and '
-                        'pick players and the verb, on the user\'s own Claude '
-                        'plan (no API key). Takes effect when Preferences '
-                        'closes. Copy setup adds FloFile to Claude.',
-                    onTap: () =>
-                        unawaited(_setClaudeConnector(!_claudeConnector)),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        TextButton(
-                          onPressed: () => unawaited(_copyClaudeSetup()),
-                          child: const Text('Copy setup'),
-                        ),
-                        const SizedBox(width: 6),
-                        _PrefsToggle(
-                          value: _claudeConnector,
-                          onChanged: (on) => unawaited(_setClaudeConnector(on)),
-                        ),
-                      ],
-                    ),
-                  ),
-                  _buildPrefRow(
-                    icon: PhosphorIconsRegular.floppyDisk,
-                    title: 'Let AI save',
-                    description:
-                        'Claude (connector) and AI captioning may save '
-                        'captions into the photo files. Off: they only '
-                        'fill in the caption, and you save.',
-                    onTap: () => unawaited(
-                      _setClaudeConnectorSave(!_claudeConnectorSave),
-                    ),
-                    trailing: _PrefsToggle(
-                      value: _claudeConnectorSave,
-                      onChanged: (on) => unawaited(_setClaudeConnectorSave(on)),
-                    ),
-                  ),
-                ],
                 _buildPrefRow(
                   icon: PhosphorIconsRegular.baseball,
                   title: 'MLB inning timezone',
@@ -2337,9 +2343,9 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
           ),
         _buildPrefRow(
           icon: PhosphorIconsRegular.frameCorners,
-          title: 'Switch to Big Picture on connect',
+          title: 'Switch to Big Picture for phone remote',
           description:
-              'Enter the review layout while the phone remote is connected, then return when it disconnects.',
+              'Enter the review layout when you open Remote on your phone, then return when the phone disconnects.',
           isOn: bigPictureOnRemoteConnect,
           onTap: () => unawaited(_setApplicationPref(
             'bigPictureOnRemoteConnect',

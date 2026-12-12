@@ -197,8 +197,13 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     _iptcWindowTick.value++;
   }
 
-  /// "AI-caption whole folder" by Go time: shown to admins in API mode.
-  bool _aiFolderAvailable = false;
+  /// "AI-caption whole folder" by Go time: always shown to admins on the
+  /// Mac, whichever AI is picked; on the phone only once one is.
+  bool get _aiFolderAvailable =>
+      kAiFeaturesEnabled &&
+      !AdminService.previewAsNonAdmin.value &&
+      (Platform.isMacOS || _aiFolderModePicked);
+  bool _aiFolderModePicked = false;
   bool _aiFolderOnOpen = false;
   bool _aiConnect = false;
   bool _usingCustomRosters = false;
@@ -534,11 +539,9 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     final prefs = await SharedPreferences.getInstance();
     final mode = prefs.getString('ai_mode');
     final api = mode == 'api' || mode == 'connector';
-    final admin = AdminService.isCurrentUserAdminSync() &&
-        !AdminService.previewAsNonAdmin.value;
     if (!mounted) return;
     setState(() {
-      _aiFolderAvailable = kAiFeaturesEnabled && api && admin;
+      _aiFolderModePicked = api;
       _aiFolderOnOpen =
           prefs.getBool(CaptionV2Controller.keyAiCaptionFolderOnOpen) ?? false;
     });
@@ -2513,8 +2516,15 @@ class _CaptionV2StartupScreenState extends State<CaptionV2StartupScreen> {
     }
 
     setState(() => _going = true);
-    CaptionV2Controller.aiCaptionFolderOnOpen =
-        _aiFolderAvailable && _aiFolderOnOpen;
+    final aiFolder = _aiFolderAvailable && _aiFolderOnOpen;
+    if (aiFolder) {
+      // The switch works whichever AI was picked before.
+      final connect = (await AiFolderOptions.load()).connect;
+      await widget.onAiModeChanged
+          ?.call(connect ? AiMode.connector : AiMode.api);
+      if (!mounted) return;
+    }
+    CaptionV2Controller.aiCaptionFolderOnOpen = aiFolder;
     await _prefs?.saveUseOfficialLeagueApis(_useOfficialLeagueApis);
     if (_sport != null) {
       try {

@@ -295,7 +295,9 @@ class PreferencesService {
 
   /// Admin-only: show photo-model verb suggestions in the Verb Index.
   static const String _keyPhotoVerbSuggestions = 'photo_verb_suggestions';
-  static const String _keyClaudeConnector = 'claude_connector';
+  // Not the older 'claude_connector': the AI picker switched that one off
+  // whenever another AI was picked.
+  static const String _keyClaudeConnector = 'claude_connector_available';
 
   /// When true, jersey/name OCR may run in caption V2 (macOS).
   /// Default off — even admins must opt in.
@@ -675,9 +677,10 @@ class PreferencesService {
   }
 
   /// FloFile connector for the Claude desktop app (local bridge on/off).
+  /// On unless switched off in Preferences.
   Future<bool> getClaudeConnector() async {
     final prefs = await _getPrefs();
-    return prefs.getBool(_keyClaudeConnector) ?? false;
+    return prefs.getBool(_keyClaudeConnector) ?? true;
   }
 
   Future<void> saveClaudeConnector(bool enabled) async {

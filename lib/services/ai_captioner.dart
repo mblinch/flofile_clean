@@ -12,7 +12,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'claude_connector_server.dart';
 
-/// Which AI helps with captions. One at a time.
+/// Which AI helps with captions. One at a time, except that the Claude
+/// connector stays reachable in every mode.
 enum AiMode {
   off('Off'),
 

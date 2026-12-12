@@ -990,6 +990,9 @@ class BluetoothRemoteClient extends ChangeNotifier {
   /// Tell the desktop the Remote UI is open (enter Big Picture).
   Future<void> notifyRemoteOpen() => send(RemoteCommand.remoteOpen);
 
+  /// Tell the desktop the Remote UI was left; the pair stays up.
+  Future<void> notifyRemoteClosed() => send(RemoteCommand.remoteClose);
+
   /// Tell the desktop which Remote page is showing so it can mirror it.
   Future<void> sendView(RemoteViewState view) => send(RemoteCommand.view(view));
 

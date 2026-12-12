@@ -185,6 +185,13 @@ class NhlApiService {
       jerseyNumber: jerseyNumber,
       displayName: displayName,
       playerId: playerId,
+      // The NHL sends bare "L" / "R" for the wings.
+      position: switch (playerJson['positionCode']?.toString().trim()) {
+        null || '' => null,
+        'L' => 'LW',
+        'R' => 'RW',
+        final code => code,
+      },
     );
   }
 

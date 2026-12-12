@@ -3522,7 +3522,7 @@ class _ThumbnailGridState extends State<_ThumbnailGrid> {
                             fit: BoxFit.contain,
                             cacheWidth: _thumbCacheWidth,
                           ),
-                          if (kAiFeaturesEnabled &&
+                          if (kClaudeConnectorAvailable &&
                               controller.captionNeedsReview(path))
                             const Positioned(
                               top: 4,

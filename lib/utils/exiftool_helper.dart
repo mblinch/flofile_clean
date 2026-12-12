@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as path;
 
 import '../services/crash_reporting_service.dart';
+import 'photo_write_queue.dart';
 
 class ExiftoolResult {
   final int exitCode;
@@ -170,7 +172,35 @@ class ExiftoolHelper {
     );
   }
 
-  static Future<ExiftoolResult> run(List<String> args) async {
+  /// Options whose value is the next argument, not a photo.
+  static const _optionsWithValue = {
+    '-config',
+    '-charset',
+    '-d',
+    '-tagsfromfile',
+  };
+
+  /// The photos [args] writes to; empty when it only reads.
+  @visibleForTesting
+  static List<String> writeTargets(List<String> args) {
+    if (!args.contains('-overwrite_original')) return const [];
+    final out = <String>[];
+    for (var i = 0; i < args.length; i++) {
+      final arg = args[i];
+      if (_optionsWithValue.contains(arg.toLowerCase())) {
+        i++;
+      } else if (!arg.startsWith('-')) {
+        out.add(arg);
+      }
+    }
+    return out;
+  }
+
+  /// Runs ExifTool. Writes wait for earlier writes to the same photo.
+  static Future<ExiftoolResult> run(List<String> args) =>
+      PhotoWriteQueue.run(writeTargets(args), () => _run(args));
+
+  static Future<ExiftoolResult> _run(List<String> args) async {
     final exiftoolPath = await _resolveExiftoolPath();
     if (exiftoolPath == null) {
       final missing = ExiftoolResult(

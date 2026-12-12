@@ -18,7 +18,6 @@ import '../caption_v2_shortcuts.dart';
 import '../data/caption_v2_controller.dart';
 import '../data/effective_verb_catalog.dart';
 import '../../../widgets/ff_menu.dart';
-import '../../../widgets/teal_action_button.dart';
 import 'caption_v2_verb_editor.dart';
 import 'verb_accordion.dart';
 import '../widgets/letter_keycap.dart';
@@ -301,12 +300,16 @@ class _UndoSnap {
     required this.history,
     required this.burstMemory,
     required this.hadSelected,
+    this.timing,
   });
 
   final String? selectedVerb;
   final List<String> history;
   final String? burstMemory;
   final bool hadSelected;
+
+  /// The game time before a suggested verb that may have moved it.
+  final CaptionTimingState? timing;
 }
 
 /// Scrollable Verb Index body (Quick verbs + letter / category rows).
@@ -1304,22 +1307,15 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
     }
   }
 
-  void _writeSuggestedCaption(CaptionV2Controller c) {
-    final before = c.writeSuggestedCaption();
-    if (before == null || !mounted) return;
-    ScaffoldMessenger.maybeOf(context)?.showTopSnackBar(
-      SnackBar(
-        content: const Text('Caption written from suggestions'),
-        duration: const Duration(seconds: 4),
-        action: SnackBarAction(
-          label: 'Undo',
-          onPressed: () => c.restoreCaptionUndoSnapshot(before),
-        ),
-      ),
-    );
-  }
+  /// A suggested verb: also moves the game time when the verb needs it.
+  Future<void> _pickSuggested(EffectiveVerb verb, {Offset? origin}) =>
+      _pick(verb, origin: origin, suggested: true);
 
-  Future<void> _pick(EffectiveVerb verb, {Offset? origin}) async {
+  Future<void> _pick(
+    EffectiveVerb verb, {
+    Offset? origin,
+    bool suggested = false,
+  }) async {
     // Header 📌 pin mode: this tap pins instead of picking.
     if (c.consumePinModeVerb(verb.key)) return;
     _undo = _UndoSnap(
@@ -1327,6 +1323,7 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
       history: List<String>.from(c.verbIndexHistory),
       burstMemory: c.burstMemoryVerb,
       hadSelected: c.selectedVerb != null,
+      timing: suggested ? c.timingState : null,
     );
     setState(() => _pressing.add(verb.key));
     Future<void>.delayed(_kUiMs, () {
@@ -1334,7 +1331,11 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
     });
 
     // History updates on save/FTP only — selecting must not reorder History.
-    c.selectVerb(verb.key);
+    if (suggested) {
+      c.selectSuggestedVerb(verb);
+    } else {
+      c.selectVerb(verb.key);
+    }
     widget.onVerbArmed(verb);
 
     widget.filterController.clear();
@@ -1354,6 +1355,7 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
     final snap = _undo;
     if (snap == null) return;
     _undo = null;
+    if (snap.timing case final timing?) c.restoreTimingState(timing);
     if (snap.selectedVerb != null) {
       c.selectVerb(snap.selectedVerb!);
     } else {
@@ -1701,7 +1703,6 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
               ? const <({EffectiveVerb verb, String reason})>[]
               : c.verbIndexSuggestions();
           final showSuggestions = !searching && c.showPhotoVerbSuggestions;
-          final writePicks = showSuggestions ? c.suggestedCaptionPicks() : null;
 
           _scheduleDots();
 
@@ -1742,8 +1743,6 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
                           emptyReason: suggestions.isEmpty
                               ? c.photoVerbEmptyReason()
                               : null,
-                          writePicks: writePicks,
-                          onWrite: () => _writeSuggestedCaption(c),
                           claude: (
                             pick: c.claudePick,
                             verb: c.claudePickVerb,
@@ -1754,7 +1753,7 @@ class VerbIndexPanelState extends State<VerbIndexPanel> {
                             sessionCalls: c.claudeSessionCalls,
                           ),
                           onAskClaude: () => unawaited(c.askClaudeForVerb()),
-                          onPick: _pick,
+                          onPick: _pickSuggested,
                           selectedKey: c.selectedVerb,
                         ),
                       Expanded(
@@ -3938,7 +3937,7 @@ Color _glassInk(double a) => ffLightMode.value
 
 /// Suggest mode strip at the top of the Verb Index. Laid out like one more
 /// verb category (heading, then plain words on the same left edges), with
-/// "Write caption" on the right and a hairline below. No box of its own.
+/// a hairline below. No box of its own.
 class _SuggestedStrip extends StatelessWidget {
   const _SuggestedStrip({
     required this.claude,
@@ -3946,8 +3945,6 @@ class _SuggestedStrip extends StatelessWidget {
     required this.fontSize,
     required this.suggestions,
     required this.emptyReason,
-    required this.writePicks,
-    required this.onWrite,
     required this.onPick,
     required this.selectedKey,
   });
@@ -3960,8 +3957,6 @@ class _SuggestedStrip extends StatelessWidget {
   final double fontSize;
   final List<({EffectiveVerb verb, String reason})> suggestions;
   final String? emptyReason;
-  final ({List<JerseyOcrSuggestion> players, EffectiveVerb? verb})? writePicks;
-  final VoidCallback onWrite;
   final Future<void> Function(EffectiveVerb verb, {Offset? origin}) onPick;
   final String? selectedKey;
 
@@ -3972,7 +3967,6 @@ class _SuggestedStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final picks = writePicks;
     return Container(
       margin: const EdgeInsets.fromLTRB(_kListSidePad, 4, _kListSidePad, 4),
       padding: const EdgeInsets.fromLTRB(11, 4, 0, 8),
@@ -4033,10 +4027,6 @@ class _SuggestedStrip extends StatelessWidget {
               ],
             ),
           ),
-          if (picks != null) ...[
-            const SizedBox(width: 8),
-            _WriteCaptionLink(picks: picks, onWrite: onWrite),
-          ],
         ],
       ),
     );
@@ -4337,47 +4327,6 @@ class _SuggestedWordState extends State<_SuggestedWord> {
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-/// App button: fill in the jersey-reader players and top verb.
-class _WriteCaptionLink extends StatelessWidget {
-  const _WriteCaptionLink({required this.picks, required this.onWrite});
-
-  final ({List<JerseyOcrSuggestion> players, EffectiveVerb? verb}) picks;
-  final VoidCallback onWrite;
-
-  String get _tip {
-    final lines = <String>[];
-    for (final p in picks.players) {
-      final number = p.jersey.isEmpty ? '' : '#${p.jersey} ';
-      final how = p.confirmed
-          ? 'number and name read'
-          : p.matchKind == JerseyOcrMatchKind.jersey
-              ? 'jersey number read'
-              : 'name read';
-      final side = p.isHome ? 'home' : 'away';
-      lines.add('Player: $number${p.player.fullName} · $side ($how, '
-          '${(p.confidence * 100).round()}%)');
-    }
-    final v = picks.verb;
-    if (v != null) lines.add('Verb: ${v.label}');
-    lines.add('Only fills what is empty. Undo is in the toast.');
-    return lines.join('\n');
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: _tip,
-      waitDuration: const Duration(milliseconds: 300),
-      child: TealActionButton(
-        compact: true,
-        label: 'Write caption',
-        icon: const Icon(Icons.edit_note_rounded, size: 15, color: Colors.white),
-        onPressed: onWrite,
       ),
     );
   }

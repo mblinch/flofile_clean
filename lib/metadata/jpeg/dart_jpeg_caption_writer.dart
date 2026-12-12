@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../../utils/photo_write_queue.dart';
 import '../caption_metadata_writer.dart';
 import 'iptc_iim.dart';
 import 'jpeg_segments.dart';
@@ -84,18 +85,22 @@ class DartJpegCaptionWriter implements CaptionMetadataWriter {
     Uint8List Function(Uint8List input) transform,
   ) async {
     if (!isJpegPath(path)) return false;
+    return PhotoWriteQueue.run([path], () => _rewriteFile(path, transform));
+  }
+
+  static Future<bool> _rewriteFile(
+    String path,
+    Uint8List Function(Uint8List input) transform,
+  ) async {
     final file = File(path);
     if (!await file.exists()) return false;
     final input = await file.readAsBytes();
     final output = transform(input);
     // Write via sibling temp + replace so a crash mid-write can't truncate the
-    // JPEG. delete+rename avoids platforms that refuse rename-over-existing.
+    // JPEG.
     final tmp = File('$path.flofile_meta_tmp');
     await tmp.writeAsBytes(output, flush: true);
-    if (await file.exists()) {
-      await file.delete();
-    }
-    await tmp.rename(path);
+    await PhotoWriteQueue.replace(tmp, path);
     return true;
   }
 

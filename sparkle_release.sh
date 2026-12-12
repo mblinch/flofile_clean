@@ -160,9 +160,22 @@ if [ -d "$LIB_SRC" ]; then
   rsync -a "$LIB_SRC/" "$RES_DIR/exiftool_lib/"
 fi
 
+# 3b) Claude connector program (the app copies it to its support folder).
+echo "Building the Claude connector..."
+mkdir -p "$APP_PATH/Contents/Helpers"
+dart compile exe tool/flofile_mcp.dart -o "$APP_PATH/Contents/Helpers/flofile-mcp"
+
 # 4) Developer ID sign + notarize (required for distribution outside App Store)
 echo "Signing and notarizing with Developer ID..."
 "$SCRIPT_DIR/tool/macos_sign_and_notarize.sh" "$APP_PATH"
+
+# The signed connector must start: macOS kills it when an entitlement is missing.
+if ! echo '{"jsonrpc":"2.0","id":1,"method":"ping"}' \
+    | "$APP_PATH/Contents/Helpers/flofile-mcp" 2>/dev/null | grep -q '"id":1'; then
+  echo "Error: the signed Claude connector does not run. Aborting release." >&2
+  exit 1
+fi
+echo "Claude connector runs."
 
 # 5) Zip (this exact zip is Sparkle-signed and copied to docs/)
 mkdir -p "$RELEASE_DIR"

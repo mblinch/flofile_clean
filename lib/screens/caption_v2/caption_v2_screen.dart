@@ -87,6 +87,7 @@ import 'mobile/mobile_settings.dart';
 import 'mobile/mobile_start_screen.dart';
 import 'mobile/mobile_design.dart';
 import 'mobile/mobile_glass.dart';
+import 'widgets/auto_caption_notice.dart';
 import 'widgets/caption_strip.dart';
 import 'widgets/frame_status_dot.dart';
 import 'widgets/freeform_pill.dart';
@@ -296,6 +297,13 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
 
   /// Enter Big Picture once the session is ready after a remote open.
   bool _pendingBigPictureForRemote = false;
+
+  /// The phone has its Remote page open. A Bluetooth pair alone (the phone
+  /// connects in the background) does not count.
+  bool _phoneRemoteOpen = false;
+
+  /// Big Picture was entered by the phone remote, not picked on the Mac.
+  bool _bigPictureFromRemote = false;
 
   /// Phone start hub remote tile — auto-reconnect when a desktop was paired.
   String? _hubRememberedPin;
@@ -770,8 +778,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     if (!_wasSessionReady && sessionReady && !_phoneUi) {
       // New session normally starts in captioning — unless the phone remote
       // is already open, in which case Big Picture takes priority.
-      if (BluetoothRemoteHost.instance.isConnected ||
-          _pendingBigPictureForRemote) {
+      if (_phoneRemoteOpen || _pendingBigPictureForRemote) {
         unawaited(_enterBigPictureForRemote());
       } else if (!_isFirebarMode(_desktopLayoutMode.value)) {
         _applyDesktopLayoutMode(DesktopLayoutMode.captioning);
@@ -1337,6 +1344,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     };
     host.onRemoteFtp = _saveAndFtpCurrent;
     host.onRemoteOpened = _onRemoteOpenedFromPhone;
+    host.onRemoteClosed = _onRemoteClosedFromPhone;
     host.onRemoteActivity = _onRemoteActivityFromPhone;
     final prefs = await PreferencesService.getInstance();
     final enabled = await prefs.getBluetoothRemoteHostEnabled();
@@ -1379,6 +1387,10 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       VoicePickChannel.supported &&
       _desktopLayoutModeValue == DesktopLayoutMode.voice;
 
+  /// Info layout: roster and caption details, no voice.
+  bool get _desktopInfoLayout =>
+      !_phoneUi && _desktopLayoutModeValue == DesktopLayoutMode.captioning;
+
   /// Photo the Firebar layout last auto-armed the palette for.
   String? _firebarAutoPath;
 
@@ -1418,6 +1430,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       _closeSearch();
     }
     _firebarAutoPath = null;
+    if (mode != DesktopLayoutMode.bigPicture) _bigPictureFromRemote = false;
     // Big Picture Save/FTP follow selection — never carry a sticky select-all.
     if (mode == DesktopLayoutMode.bigPicture) {
       _controller.clearSelectedImagePaths();
@@ -1480,7 +1493,14 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
   void _onRemoteOpenedFromPhone() {
     debugPrint('REMOTE: phone opened remote (phoneUi=$_phoneUi)');
     if (_phoneUi) return;
+    _phoneRemoteOpen = true;
     unawaited(_enterBigPictureForRemote());
+  }
+
+  void _onRemoteClosedFromPhone() {
+    debugPrint('REMOTE: phone closed remote');
+    _phoneRemoteOpen = false;
+    _pendingBigPictureForRemote = false;
   }
 
   /// Any phone press while not in Visual (e.g. switched to Info mid-game)
@@ -1507,7 +1527,10 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     debugPrint('REMOTE: entering Visual (Big Picture)');
     final wasVisual = _desktopBigPicture;
     await _setDesktopLayoutMode(DesktopLayoutMode.bigPicture);
-    if (!wasVisual && mounted) _showRemoteVisualNotice();
+    if (!wasVisual) {
+      _bigPictureFromRemote = true;
+      if (mounted) _showRemoteVisualNotice();
+    }
   }
 
   OverlayEntry? _remoteVisualNotice;
@@ -1549,21 +1572,20 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
     debugPrint('REMOTE: connected $previous -> $connected');
     if (mounted) setState(() {});
     if (_phoneUi) return;
-    // previous == null is the first pair this launch — still enter Big Picture.
-    final becameConnected = connected && previous != true;
-    final becameDisconnected = !connected && previous == true;
-    if (!becameConnected && !becameDisconnected) return;
-    if (becameDisconnected) {
-      _pendingBigPictureForRemote = false;
-      host.remoteView.value = null;
-      unawaited(() async {
-        final prefs = await PreferencesService.getInstance();
-        if (!await prefs.getBigPictureOnRemoteConnect()) return;
-        await _setDesktopLayoutMode(DesktopLayoutMode.captioning);
-      }());
-      return;
-    }
-    unawaited(_enterBigPictureForRemote());
+    // Connecting changes nothing on screen: the phone pairs in the background.
+    // Big Picture waits for the Remote page (_onRemoteOpenedFromPhone).
+    if (connected || previous != true) return;
+    _phoneRemoteOpen = false;
+    _pendingBigPictureForRemote = false;
+    host.remoteView.value = null;
+    // Only undo a switch the remote made; leave the user's own layout alone.
+    if (!_desktopBigPicture || !_bigPictureFromRemote) return;
+    unawaited(() async {
+      final prefs = await PreferencesService.getInstance();
+      if (!await prefs.getBigPictureOnRemoteConnect()) return;
+      if (!mounted || !_desktopBigPicture) return;
+      await _setDesktopLayoutMode(DesktopLayoutMode.captioning);
+    }());
   }
 
   bool _handleHardwareKey(KeyEvent event) {
@@ -1857,6 +1879,9 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       held.value = false;
       return true;
     }
+    // Info has no voice. Checked after the release above, so switching to
+    // Info with V down still lets go.
+    if (_desktopInfoLayout) return false;
     if (event is KeyRepeatEvent) return held.value;
     if (event is! KeyDownEvent) return false;
     final keys = HardwareKeyboard.instance;
@@ -4804,7 +4829,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
         children: [
           // AI captioning (API mode, admin): hides itself otherwise.
           if (kAiFeaturesEnabled) _TitleAiCaptionChip(controller: c),
-          if (VoicePickChannel.supported) ...[
+          if (VoicePickChannel.supported && !_desktopInfoLayout) ...[
             VoicePickButton(controller: c, height: 24),
             const SizedBox(width: 8),
           ],
@@ -4833,6 +4858,7 @@ class _CaptionV2ScreenState extends State<CaptionV2Screen>
       captionFocusRequest: _captionFocusRequest,
       captionIdentity: c.currentPath,
       captionFromFile: c.showsFileCaption,
+      autoCaption: _autoCaptionCheck(c),
       personality: c.personality,
       onPersonalityChanged: c.showPersonalityField ? c.setPersonality : null,
       headline: compact ? null : c.headline,
@@ -5277,10 +5303,10 @@ class _UnifiedTitleBar extends StatelessWidget {
                 ),
                 _TitleTeamColorQuestion(controller: controller),
                 _TitlePrescanStatus(controller: controller),
-                if (kAiFeaturesEnabled) ...[
+                if (kAiFeaturesEnabled)
                   _TitleAiModePicker(controller: controller),
+                if (kClaudeConnectorAvailable)
                   _TitleClaudeConnectorChip(controller: controller),
-                ],
                 _TitleRemoteReadyButton(controller: controller),
                 const SizedBox(width: 12),
                 _TitleLayoutToggle(
@@ -6202,7 +6228,9 @@ class _TitleAiModePicker extends StatelessWidget {
           padding: const EdgeInsets.only(right: 8),
           child: Tooltip(
             waitDuration: const Duration(milliseconds: 350),
-            message: '$status\nClick to change. One at a time. Admin only.',
+            message: '$status\n'
+                '${c.claudeConnectorRunning && mode != AiMode.connector ? 'The Claude desktop app can connect too.\n' : ''}'
+                'Click to change. One at a time. Admin only.',
             child: GestureDetector(
               onSecondaryTap: () => unawaited(_openModelFolder()),
               child: PopupMenuButton<Object>(
@@ -6463,13 +6491,10 @@ class _TitleClaudeConnectorChipState extends State<_TitleClaudeConnectorChip>
     return ListenableBuilder(
       listenable: Listenable.merge([c, AdminService.previewAsNonAdmin]),
       builder: (context, _) {
-        final admin = AdminService.isActuallyAdminSync() &&
-            !AdminService.previewAsNonAdmin.value;
         final active = c.claudeConnectorActive && !c.claudeConnectorPaused;
         final paused = c.claudeConnectorPaused;
         final toReview = c.aiCaptionsToReview;
-        final show = admin &&
-            (active || paused || toReview > 0) &&
+        final show = (active || paused || toReview > 0) &&
             (c.claudeConnectorEnabled || toReview > 0);
         if (active && !_pulse.isAnimating) {
           _pulse.repeat(reverse: true);
@@ -6478,12 +6503,19 @@ class _TitleClaudeConnectorChipState extends State<_TitleClaudeConnectorChip>
           _pulse.value = 0;
         }
         if (!show) return const SizedBox.shrink();
+        // Why Claude left the open photo to the photographer.
+        final note = active ? c.claudeNoteForCurrentPhoto : null;
         final label = paused
             ? 'Claude paused'
-            : active
-                ? 'Claude is captioning'
-                : 'Written by Claude';
+            : note != null
+                ? 'Claude: $note'
+                : active
+                    ? (c.claudeConnectorWaiting
+                        ? 'Claude is following you'
+                        : 'Claude is captioning')
+                    : 'Written by Claude';
         final tip = [
+          if (note != null) 'No caption from Claude here: $note',
           if (active)
             'Claude is working in FloFile through the connector. '
                 'Pause stops its next step.',
@@ -6491,7 +6523,6 @@ class _TitleClaudeConnectorChipState extends State<_TitleClaudeConnectorChip>
           if (toReview > 0)
             '$toReview caption${toReview == 1 ? '' : 's'} written by Claude '
                 'to check. Click to open the next one.',
-          'Admin only.',
         ].join('\n');
         final ink = paused ? t.textSecondary : _blue(1);
         return Padding(
@@ -6539,12 +6570,17 @@ class _TitleClaudeConnectorChipState extends State<_TitleClaudeConnectorChip>
                             Icon(Icons.auto_awesome_rounded,
                                 size: 13, color: ink),
                             const SizedBox(width: 5),
-                            Text(
-                              label,
-                              style: t.metaStyle.copyWith(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: ink,
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 260),
+                              child: Text(
+                                label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: t.metaStyle.copyWith(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: ink,
+                                ),
                               ),
                             ),
                             if (toReview > 0) ...[
@@ -10097,7 +10133,8 @@ class _BigPictureThumb extends StatelessWidget {
                     child: FrameStatusDot(state: state, size: 9),
                   ),
                 ),
-                if (kAiFeaturesEnabled && controller.captionNeedsReview(path))
+                if (kClaudeConnectorAvailable &&
+                    controller.captionNeedsReview(path))
                   const Positioned(
                     left: 5,
                     top: 5,
@@ -11502,6 +11539,15 @@ class _GlassClip extends StatelessWidget {
   }
 }
 
+AutoCaptionCheck? _autoCaptionCheck(CaptionV2Controller c) =>
+    c.autoCaptionNeedsCheck
+        ? AutoCaptionCheck(
+            evidence: c.autoCaptionEvidence,
+            onVerified: c.verifyAutoCaption,
+            onUndo: c.undoAutoCaption,
+          )
+        : null;
+
 /// Minimal Firebar: a simple card for the caption, period chips at the foot.
 class _MinimalCaptionCard extends StatelessWidget {
   const _MinimalCaptionCard({
@@ -11526,8 +11572,13 @@ class _MinimalCaptionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final auto = _autoCaptionCheck(controller);
+    final color = ffAdapt(const Color(0xFF13171A));
     return FfPanel(
-      color: ffAdapt(const Color(0xFF13171A)),
+      color: auto == null
+          ? color
+          : Color.alphaBlend(kAutoCaptionAmber.withValues(alpha: 0.10), color),
+      rimColor: auto == null ? null : kAutoCaptionAmber.withValues(alpha: 0.85),
       radius: 16,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
@@ -11535,6 +11586,10 @@ class _MinimalCaptionCard extends StatelessWidget {
           mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (auto != null) ...[
+              AutoCaptionNotice(check: auto),
+              const SizedBox(height: 8),
+            ],
             if (controller.showPersonalityField) ...[
               _MinimalPersonality(value: controller.personality),
               SizedBox(height: compact ? 8 : 10),

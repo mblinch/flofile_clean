@@ -70,6 +70,9 @@ class BluetoothRemoteHost extends ChangeNotifier {
   /// Phone opened / focused the Remote page (enter Big Picture on desktop).
   VoidCallback? onRemoteOpened;
 
+  /// Phone left the Remote page but may stay paired in the background.
+  VoidCallback? onRemoteClosed;
+
   /// Any authed phone command (tap, save, view change…). Desktop uses it to
   /// make sure it is in Big Picture while the remote is being used.
   VoidCallback? onRemoteActivity;
@@ -565,8 +568,6 @@ class BluetoothRemoteHost extends ChangeNotifier {
         unawaited(_refreshHostNameInBackground());
         _status = '$connectedDeviceDisplayLabel connected';
         notifyListeners();
-        // First pair should also enter Big Picture when a session is up.
-        onRemoteOpened?.call();
         return RemoteAck(ok: true, hostName: _desktopHostName());
       }
       _authed = false;
@@ -576,6 +577,12 @@ class BluetoothRemoteHost extends ChangeNotifier {
 
     if (!_authed) {
       return const RemoteAck(ok: false, error: 'Send hello with PIN first');
+    }
+
+    // Before the activity hook: closing the page is not "using the remote".
+    if (cmd.op == RemoteCommandOp.remoteClose) {
+      onRemoteClosed?.call();
+      return const RemoteAck(ok: true);
     }
 
     onRemoteActivity?.call();
@@ -740,6 +747,7 @@ class BluetoothRemoteHost extends ChangeNotifier {
           c.noteRemoteCaptionChange();
           break;
         case RemoteCommandOp.remoteOpen:
+        case RemoteCommandOp.remoteClose:
           // Handled before the session-operable gate.
           break;
         case RemoteCommandOp.refresh:

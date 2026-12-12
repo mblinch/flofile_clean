@@ -105,6 +105,16 @@ while IFS= read -r -d '' fw; do
     --sign "$IDENTITY" "$fw" 2>/dev/null || true
 done < <(find "$APP_PATH/Contents/Frameworks" -maxdepth 1 -name "*.framework" -print0 2>/dev/null | sort -rz)
 
+# The Claude connector is a compiled Dart program: under the hardened runtime
+# macOS kills it without this entitlement.
+MCP="$APP_PATH/Contents/Helpers/flofile-mcp"
+if [ -f "$MCP" ]; then
+  echo "Signing the Claude connector..."
+  codesign --force --options runtime --timestamp \
+    --entitlements "$ROOT/tool/flofile_mcp.entitlements" \
+    --sign "$IDENTITY" "$MCP"
+fi
+
 echo "Signing app bundle..."
 codesign --force --options runtime --timestamp \
   --entitlements "$SIGN_ENTITLEMENTS" \

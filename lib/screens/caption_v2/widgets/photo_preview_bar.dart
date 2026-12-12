@@ -315,7 +315,7 @@ class PhotoPreviewActionBar extends StatelessWidget {
   }
 
   List<Widget> _trailing(FfTokens tokens) => [
-        if (kAiFeaturesEnabled &&
+        if (kClaudeConnectorAvailable &&
             !editSession.editing &&
             controller.captionNeedsReview(path)) ...[
           AiCaptionReviewPill(controller: controller, path: path),

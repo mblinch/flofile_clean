@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'photo_write_queue.dart';
+
 /// OS label for the trash / recycle location.
 String trashBinLabel() {
   if (Platform.isWindows) return 'Recycle Bin';
@@ -25,7 +27,10 @@ Future<bool> deleteImageFromDisk(String imagePath) async {
     '${p.withoutExtension(normalized)}.XMP',
   };
 
-  await _movePathToTrash(normalized);
+  await PhotoWriteQueue.run(
+    [normalized],
+    () => _movePathToTrash(normalized),
+  );
 
   for (final sidecar in sidecarPaths) {
     if (sidecar == normalized) continue;
@@ -164,7 +169,10 @@ Future<String> _sidecarDestinationFor({
   );
 }
 
-Future<void> _relocateFile(String from, String to, {required bool copy}) async {
+Future<void> _relocateFile(String from, String to, {required bool copy}) =>
+    PhotoWriteQueue.run([from, to], () => _relocate(from, to, copy: copy));
+
+Future<void> _relocate(String from, String to, {required bool copy}) async {
   final source = File(from);
   if (!await source.exists()) return;
   if (copy) {

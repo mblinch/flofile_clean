@@ -10,6 +10,7 @@ import '../metadata/jpeg/jpeg_segments.dart';
 import '../metadata/jpeg/xmp_packet.dart';
 import '../services/preferences_service.dart';
 import '../utils/exiftool_helper.dart';
+import '../utils/photo_write_queue.dart';
 import 'photo_adjust_config.dart';
 import 'photo_adjustments.dart';
 import 'photo_crop.dart';
@@ -205,6 +206,34 @@ Future<void> writeGradedJpeg({
   int quarterTurns = 0,
   double straightenDegrees = 0,
   int? quality,
+}) =>
+    // From the first read to the replace: a caption saved meanwhile would
+    // otherwise be overwritten by the older copy.
+    PhotoWriteQueue.run(
+      [path],
+      () => _writeGradedJpeg(
+        path: path,
+        adjustments: adjustments,
+        cropLeft: cropLeft,
+        cropTop: cropTop,
+        cropWidth: cropWidth,
+        cropHeight: cropHeight,
+        quarterTurns: quarterTurns,
+        straightenDegrees: straightenDegrees,
+        quality: quality,
+      ),
+    );
+
+Future<void> _writeGradedJpeg({
+  required String path,
+  required PhotoAdjustments adjustments,
+  required double cropLeft,
+  required double cropTop,
+  required double cropWidth,
+  required double cropHeight,
+  required int quarterTurns,
+  required double straightenDegrees,
+  required int? quality,
 }) async {
   final lower = p.extension(path).toLowerCase();
   if (lower != '.jpg' && lower != '.jpeg') {
@@ -325,12 +354,7 @@ Future<void> writeGradedJpeg({
       }
       await staged.writeAsBytes(out, flush: true);
     }
-    // Replace in place. delete+rename avoids platforms that refuse overwrite.
-    final target = File(path);
-    if (await target.exists()) {
-      await target.delete();
-    }
-    await staged.rename(path);
+    await PhotoWriteQueue.replace(staged, path);
   } finally {
     if (await temp.exists()) {
       await temp.delete();

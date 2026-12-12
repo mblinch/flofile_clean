@@ -934,6 +934,9 @@ enum RemoteCommandOp {
   /// Phone opened the Remote UI — desktop should enter Big Picture.
   remoteOpen,
 
+  /// Phone left the Remote UI (the pair may stay up in the background).
+  remoteClose,
+
   /// Reset the current frame caption (desktop Refresh).
   refresh,
 
@@ -1097,6 +1100,7 @@ class RemoteCommand {
       RemoteCommand(op: RemoteCommandOp.customVerbLast);
 
   static const remoteOpen = RemoteCommand(op: RemoteCommandOp.remoteOpen);
+  static const remoteClose = RemoteCommand(op: RemoteCommandOp.remoteClose);
 
   static const refresh = RemoteCommand(op: RemoteCommandOp.refresh);
 

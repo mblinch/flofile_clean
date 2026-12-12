@@ -460,6 +460,9 @@ class _MobileBluetoothRemotePageState extends State<MobileBluetoothRemotePage>
     _statusTicker?.cancel();
     _litKeyTimer?.cancel();
     _client.removeListener(_onClient);
+    if (!_isLocal && _remoteOpenNotified && _client.isPairedLive) {
+      unawaited(_client.notifyRemoteClosed());
+    }
     _localFacade?.dispose();
     // Hub may resume presence watch after pop; leave the live pair alone.
     _pinCtrl.dispose();

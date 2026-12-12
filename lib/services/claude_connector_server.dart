@@ -47,12 +47,71 @@ class ClaudeConnectorServer {
   bool get running => _server != null;
   int? get port => _server?.port;
 
+  Timer? _keepInfo;
+
+  /// Which app to open when Claude calls and FloFile is closed, and whether
+  /// the connector is on. Stays after FloFile quits.
+  static Future<void> _writeAppRecord({required bool enabled}) async {
+    // …/FloFile.app/Contents/MacOS/FloFile
+    final app = File(Platform.resolvedExecutable).parent.parent.parent.path;
+    if (!app.endsWith('.app')) return;
+    final dir = await getApplicationSupportDirectory();
+    await dir.create(recursive: true);
+    await File('${dir.path}/claude-connector-app.json')
+        .writeAsString(jsonEncode({'app': app, 'enabled': enabled}));
+  }
+
+  /// The connector program shipped in the app (sparkle_release.sh puts it
+  /// there), or null in a development build.
+  static File? get _bundledProgram {
+    final contents = File(Platform.resolvedExecutable).parent.parent.path;
+    final program = File('$contents/Helpers/flofile-mcp');
+    return program.existsSync() ? program : null;
+  }
+
+  /// Puts the connector program where Claude's setup points (the support
+  /// folder, so an app update or move never breaks it), and replaces it when
+  /// the app ships a different one.
+  @visibleForTesting
+  static Future<void> installProgram({File? from}) async {
+    final program = from ?? _bundledProgram;
+    if (program == null) return;
+    final dir = await getApplicationSupportDirectory();
+    await dir.create(recursive: true);
+    final target = File('${dir.path}/flofile-mcp');
+    final bytes = await program.readAsBytes();
+    if (await target.exists() &&
+        listEquals(await target.readAsBytes(), bytes)) {
+      return;
+    }
+    // Beside it, then renamed over: Claude may be running the old one.
+    final staged = File('${target.path}.new');
+    await staged.writeAsBytes(bytes, flush: true);
+    await Process.run('chmod', ['755', staged.path]);
+    await staged.rename(target.path);
+  }
+
   static Future<File> infoFile() async {
     final dir = await getApplicationSupportDirectory();
     return File('${dir.path}/claude-connector.json');
   }
 
-  Future<void> start(ConnectorToolHandler handler) async {
+  /// Starts and stops run one after another, so two quick starts never
+  /// leave two servers with different tokens.
+  Future<void> _pending = Future.value();
+
+  Future<void> _queued(Future<void> Function() step) {
+    final run = _pending.then((_) => step());
+    _pending = run.catchError((_) {});
+    return run;
+  }
+
+  Future<void> start(ConnectorToolHandler handler) =>
+      _queued(() => _start(handler));
+
+  Future<void> stop() => _queued(_stop);
+
+  Future<void> _start(ConnectorToolHandler handler) async {
     _handler = handler;
     if (_server != null) return;
     final rnd = Random.secure();
@@ -61,26 +120,70 @@ class ClaudeConnectorServer {
         .join();
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     _server = server;
+    await _writeInfo();
+    await _writeAppRecord(enabled: true);
+    // Another FloFile (a beta beside the release) shares the file: take it
+    // back once that one has quit or removed it.
+    _keepInfo?.cancel();
+    _keepInfo = Timer.periodic(const Duration(seconds: 5), (_) async {
+      try {
+        if (running && !await _infoIsLive()) await _writeInfo();
+      } catch (e) {
+        debugPrint('ClaudeConnector: could not refresh the info file: $e');
+      }
+    });
+    debugPrint('ClaudeConnector: listening on 127.0.0.1:${server.port}');
+    unawaited(installProgram().catchError((Object e) {
+      debugPrint('ClaudeConnector: could not install flofile-mcp: $e');
+    }));
+    unawaited(_serve(server));
+  }
+
+  Future<void> _writeInfo() async {
+    final server = _server;
+    if (server == null) return;
     final info = await infoFile();
     await info.parent.create(recursive: true);
+    // Private before the token goes in.
+    if (!await info.exists()) await info.create();
+    await Process.run('chmod', ['600', info.path]);
     await info.writeAsString(jsonEncode({
       'port': server.port,
       'token': _token,
       'pid': pid,
     }));
-    await Process.run('chmod', ['600', info.path]);
-    debugPrint('ClaudeConnector: listening on 127.0.0.1:${server.port}');
-    unawaited(_serve(server));
   }
 
-  Future<void> stop() async {
+  /// The pid in the info file, when that FloFile is still running.
+  static Future<int?> _infoPid() async {
+    try {
+      final info = jsonDecode(await (await infoFile()).readAsString()) as Map;
+      final owner = (info['pid'] as num).toInt();
+      if (owner == pid) return owner;
+      final r = await Process.run('kill', ['-0', '$owner']);
+      return r.exitCode == 0 ? owner : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<bool> _infoIsLive() async => await _infoPid() != null;
+
+  Future<void> _stop() async {
+    _keepInfo?.cancel();
+    _keepInfo = null;
     final server = _server;
     _server = null;
     _token = null;
     await server?.close(force: true);
     try {
-      final info = await infoFile();
-      if (await info.exists()) await info.delete();
+      // Leave the file alone when another running FloFile wrote it.
+      final owner = await _infoPid();
+      if (owner == null || owner == pid) {
+        final info = await infoFile();
+        if (await info.exists()) await info.delete();
+        await _writeAppRecord(enabled: false);
+      }
     } catch (_) {}
   }
 
@@ -136,11 +239,17 @@ class ClaudeConnectorServer {
     try {
       final out = '${dir.path}/photo.jpg';
       final r = await Process.run('sips', [
-        '-s', 'format', 'jpeg',
-        '-s', 'formatOptions', '$quality',
-        '-Z', '$maxPx',
+        '-s',
+        'format',
+        'jpeg',
+        '-s',
+        'formatOptions',
+        '$quality',
+        '-Z',
+        '$maxPx',
         path,
-        '--out', out,
+        '--out',
+        out,
       ]);
       if (r.exitCode != 0) throw Exception('could not resize the photo');
       return await File(out).readAsBytes();
@@ -159,7 +268,11 @@ class ClaudeConnectorServer {
     required double h,
     int maxPx = 1024,
   }) async {
-    if (w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > 1.0001 ||
+    if (w <= 0 ||
+        h <= 0 ||
+        x < 0 ||
+        y < 0 ||
+        x + w > 1.0001 ||
         y + h > 1.0001) {
       throw ArgumentError('x, y, w, h must be fractions 0–1 inside the photo');
     }
@@ -179,20 +292,31 @@ class ClaudeConnectorServer {
     try {
       final cropped = '${dir.path}/crop.jpg';
       final r1 = await Process.run('sips', [
-        '-s', 'format', 'jpeg',
-        '-c', '$ch', '$cw',
-        '--cropOffset', '$cy', '$cx',
+        '-s',
+        'format',
+        'jpeg',
+        '-c',
+        '$ch',
+        '$cw',
+        '--cropOffset',
+        '$cy',
+        '$cx',
         path,
-        '--out', cropped,
+        '--out',
+        cropped,
       ]);
       if (r1.exitCode != 0) throw Exception('could not crop the photo');
       if (max(cw, ch) <= maxPx) return await File(cropped).readAsBytes();
       final out = '${dir.path}/crop_small.jpg';
       final r2 = await Process.run('sips', [
-        '-s', 'formatOptions', '80',
-        '-Z', '$maxPx',
+        '-s',
+        'formatOptions',
+        '80',
+        '-Z',
+        '$maxPx',
         cropped,
-        '--out', out,
+        '--out',
+        out,
       ]);
       if (r2.exitCode != 0) throw Exception('could not resize the crop');
       return await File(out).readAsBytes();

@@ -14,6 +14,7 @@ import '../../../widgets/ff_menu.dart';
 import '../data/caption_v2_controller.dart' show CaptionProvenanceSpan;
 import '../layout/caption_v2_search.dart' show kFirebarTapGroup;
 import 'aa_text_size_control.dart';
+import 'auto_caption_notice.dart';
 import 'freeform_pill.dart';
 
 /// One editable value chip inside [CaptionStrip].
@@ -234,7 +235,12 @@ class CaptionStrip extends StatelessWidget {
     this.captionFocusRequest = 0,
     this.captionIdentity,
     this.captionFromFile = false,
+    this.autoCaption,
   });
+
+  /// Set while the caption was written by FloFile and not verified yet: the
+  /// box turns amber and its header says so.
+  final AutoCaptionCheck? autoCaption;
 
   /// The caption shown is the one already saved in the photo. It appears at
   /// once: only words the user just picked type in.
@@ -429,6 +435,7 @@ class CaptionStrip extends StatelessWidget {
       onTap: onEditTap,
       fillHeight: fillHeight,
       multiWriteCount: multiWriteCount,
+      autoCaption: autoCaption,
       resizeGrip: resizeGrip,
       characterCount: (fullCaption ?? '').trim().length,
       headerTrailing: onPersonalityChanged == null
@@ -2001,7 +2008,10 @@ class _CaptionPanel extends StatefulWidget {
     this.multiWriteCount = 0,
     this.resizeGrip,
     this.characterCount = 0,
+    this.autoCaption,
   });
+
+  final AutoCaptionCheck? autoCaption;
 
   /// Caption length, shown quietly in the header.
   final int characterCount;
@@ -2182,14 +2192,21 @@ class _CaptionPanelState extends State<_CaptionPanel> {
     );
 
     // 36px like the VERBS / team panel headers.
+    final auto = widget.autoCaption;
+    // What the box is warning about, if anything.
+    final alert = auto != null
+        ? kAutoCaptionAmber
+        : multi
+            ? _multiAlert
+            : null;
     final headerBar = Container(
       height: 36,
       padding: const EdgeInsets.fromLTRB(14, 0, 10, 0),
       decoration: BoxDecoration(
-        color: multi ? _multiAlert.withValues(alpha: 0.07) : _barWash,
+        color: alert?.withValues(alpha: 0.07) ?? _barWash,
         border: Border(
           bottom: BorderSide(
-            color: multi ? _multiAlert.withValues(alpha: 0.25) : _hairline,
+            color: alert?.withValues(alpha: 0.25) ?? _hairline,
           ),
         ),
       ),
@@ -2199,14 +2216,17 @@ class _CaptionPanelState extends State<_CaptionPanel> {
           // Left group takes all spare width so header actions sit flush
           // right (a bare Flexible + Spacer splits the space 50/50).
           Expanded(
-            child: Row(
-              children: [
-                Flexible(child: title),
-                const SizedBox(width: 12),
-                sizeStepper,
-              ],
-            ),
+            child: auto != null
+                ? AutoCaptionNotice(check: auto)
+                : Row(
+                    children: [
+                      Flexible(child: title),
+                      const SizedBox(width: 12),
+                      sizeStepper,
+                    ],
+                  ),
           ),
+          if (auto != null) const SizedBox(width: 10),
           if (widget.headerActions != null) widget.headerActions!,
         ],
       ),
@@ -2243,11 +2263,11 @@ class _CaptionPanelState extends State<_CaptionPanel> {
           );
 
     return FfPanel(
-      color: multi
-          ? Color.alphaBlend(_multiAlert.withValues(alpha: 0.10), t.surface)
+      color: alert != null
+          ? Color.alphaBlend(alert.withValues(alpha: 0.10), t.surface)
           : t.surface,
       radius: _radius,
-      rimColor: multi ? _multiAlert.withValues(alpha: 0.85) : null,
+      rimColor: alert?.withValues(alpha: 0.85),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: widget.fillHeight ? MainAxisSize.max : MainAxisSize.min,
@@ -2932,7 +2952,7 @@ class _InningCardState extends State<_InningCard> {
   }
 }
 
-/// Pre-game / Game / Post-game: a recessed track with a raised thumb that
+/// Pre-game / Game / Post-game: a recessed track with an underline that
 /// glides to the picked phase.
 class _PhaseTabBar extends StatefulWidget {
   const _PhaseTabBar({
@@ -2959,23 +2979,13 @@ class _PhaseTabBarState extends State<_PhaseTabBar> {
     final t = widget.tokens;
     final n = widget.tabs.length;
     final x = n <= 1 ? 0.0 : -1 + 2 * widget.selected / (n - 1);
-    // A frosted full-width track, square-cornered like the thumb.
+    // The panel headers' navy wash, so the bar matches the header above it.
     return Container(
       height: 28,
       decoration: BoxDecoration(
-        color: ffAdapt(const Color(0xFF151B21)),
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Color.alphaBlend(ffAdapt(const Color(0x0894B3DA)),
-                ffAdapt(const Color(0xFF151B21))),
-            Color.alphaBlend(ffAdapt(const Color(0x1494B3DA)),
-                ffAdapt(const Color(0xFF151B21))),
-          ],
-        ),
+        color: ffAdapt(const Color(0x0A94B3DA)),
         border: Border(
-          bottom: BorderSide(color: ffAdapt(const Color(0x1F94B3DA))),
+          bottom: BorderSide(color: ffAdapt(const Color(0x12FFFFFF))),
         ),
       ),
       child: Stack(
@@ -2987,41 +2997,12 @@ class _PhaseTabBarState extends State<_PhaseTabBar> {
             child: FractionallySizedBox(
               widthFactor: 1 / n,
               heightFactor: 1,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.zero,
-                  // Glass slab with a cool blue tint (the panel wash, not
-                  // the saturated accent).
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      ffAdapt(const Color(0x4D94B3DA)),
-                      ffAdapt(const Color(0x2494B3DA)),
-                    ],
-                  ),
-                  border: Border.all(color: ffAdapt(const Color(0x61A9C8EE))),
-                  boxShadow: [
-                    BoxShadow(
-                      color: ffAdapt(const Color(0x2E94B3DA)),
-                      blurRadius: 10,
-                    ),
-                    BoxShadow(
-                      color: ffAdapt(const Color(0x66000000)),
-                      blurRadius: 8,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
-                ),
-                // Specular highlight along the top edge.
-                position: DecorationPosition.background,
-                child: Align(
-                  alignment: Alignment.topCenter,
-                  child: Container(
-                    height: 1,
-                    margin: const EdgeInsets.fromLTRB(1, 1, 1, 0),
-                    color: ffAdapt(const Color(0x73CFE2FF)),
-                  ),
+              // No fill or box: a thin white underline marks the pick.
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: Container(
+                  height: 2,
+                  color: ffAdapt(const Color(0xE6FFFFFF)),
                 ),
               ),
             ),

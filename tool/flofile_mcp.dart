@@ -14,11 +14,12 @@ import 'dart:convert';
 import 'dart:io';
 
 const _serverName = 'flofile';
-const _serverVersion = '0.4.0';
+const _serverVersion = '0.6.0';
 
 const _instructions = '''
 FloFile is a sports photo captioning app. These tools work on the photo
-the photographer has open in FloFile.
+the photographer has open in FloFile. If FloFile is closed, the first call
+opens it; the photographer then opens a folder of photos in it.
 
 Captioning a game (fast path, one call per photo):
 1. get_roster and list_verbs once.
@@ -34,6 +35,24 @@ Captioning a game (fast path, one call per photo):
    and list the skipped photos at the end.
 5. To read a small number, get_current_photo with crop (fractions of the
    photo) returns that area at higher resolution.
+
+Captioning WITH the photographer (they ask you to caption with them,
+follow them, or let them check each one): one photo at a time, and they
+press Save. Start only this way when they ask for it.
+1. get_roster and list_verbs once, then wait_for_photographer with no
+   photo: it returns the photo they have open.
+2. caption_photo with photo (its file name), advance false and save
+   false. Never save or change photos for them in this mode.
+3. wait_for_photographer with that photo. It answers when they have saved
+   or moved to a photo with no caption, and returns that photo: caption
+   it, and so on. If it says waiting, call it again without writing
+   anything.
+4. If you cannot caption a photo (no readable number, player not on the
+   roster), do not move on and do not guess: call wait_for_photographer
+   with that photo and note, a few words on why. FloFile shows the note
+   to them. They caption it or move on.
+Keep going until it says done, or they stop you. Write little: they are
+looking at FloFile, not at this chat.
 
 Players: list them subject first. With several players from one team the
 verb is shared ("A and B guard the net") unless verb_applies_to is
@@ -72,6 +91,23 @@ const _timingArg = {
       '"OT". Soccer: "1H", "2H", "ET". "none" takes the timing out of '
       'the caption.',
 };
+
+const _photoArg = {
+  'type': 'string',
+  'description': 'File name of the photo this caption is for. Nothing '
+      'changes if the photographer has moved to another one.',
+};
+
+const _saveArg = {
+  'type': 'boolean',
+  'description': 'false: fill the caption in and leave saving to the '
+      'photographer, even when "Let Claude save" is on.',
+};
+
+/// How long one wait_for_photographer call is held. Clients give up on a
+/// slow tool (60 s is common), so the wait is cut up; Claude Code allows
+/// longer, which costs fewer calls.
+var _waitSeconds = 50;
 
 final _tools = <Map<String, Object?>>[
   {
@@ -266,6 +302,8 @@ final _tools = <Map<String, Object?>>[
           'description': 'Open the next uncaptioned photo after. Default '
               'true.',
         },
+        'photo': _photoArg,
+        'save': _saveArg,
       },
       'required': ['players', 'verb'],
     },
@@ -287,6 +325,29 @@ final _tools = <Map<String, Object?>>[
     'description': 'Open the first photo from the open one on that has no '
         'caption and was not skipped. Returns its details and preview.',
     'inputSchema': {'type': 'object', 'properties': {}},
+  },
+  {
+    'name': 'wait_for_photographer',
+    'description': 'For captioning with the photographer, who saves each '
+        'caption. Waits until they open a photo with no caption (Save moves '
+        'them to the next one), then returns it with its preview (open) and '
+        'whether the last one was saved (previous). Returns waiting if '
+        'nothing happened for a while: call it again. Never changes photos.',
+    'inputSchema': {
+      'type': 'object',
+      'properties': {
+        'photo': {
+          'type': 'string',
+          'description': 'File name of the photo you just captioned or could '
+              'not caption. Leave out to start with the open photo.',
+        },
+        'note': {
+          'type': 'string',
+          'description': 'Only when you could not caption that photo: why, '
+              'in a few words ("no readable number"). Shown in FloFile.',
+        },
+      },
+    },
   },
   {
     'name': 'add_roster_player',
@@ -318,6 +379,8 @@ final _tools = <Map<String, Object?>>[
       'properties': {
         'text': {'type': 'string'},
         'timing': _timingArg,
+        'photo': _photoArg,
+        'save': _saveArg,
       },
       'required': ['text'],
     },
@@ -352,44 +415,108 @@ void _error(Object? id, int code, String message) => _send({
       'error': {'code': code, 'message': message},
     });
 
-/// Newest claude-connector.json among FloFile installs (release, beta, test).
-Future<Map<String, dynamic>?> _bridgeInfo() async {
+/// [name] in each FloFile install's support folder (release, beta, test),
+/// newest first.
+Future<List<Map<String, dynamic>>> _readInstalls(String name) async {
   final override = Platform.environment['FLOFILE_CONNECTOR_INFO'];
   final candidates = <File>[];
   if (override != null && override.isNotEmpty) {
-    candidates.add(File(override));
+    candidates.add(File('${File(override).parent.path}/$name'));
   } else {
     final home = Platform.environment['HOME'] ?? '';
     final support = Directory('$home/Library/Application Support');
     if (await support.exists()) {
       await for (final e in support.list(followLinks: false)) {
-        final name = e.path.split('/').last;
-        if (e is Directory && name.startsWith('com.flofilecaptions.app')) {
-          candidates.add(File('${e.path}/claude-connector.json'));
+        final folder = e.path.split('/').last;
+        if (e is Directory && folder.startsWith('com.flofilecaptions.app')) {
+          candidates.add(File('${e.path}/$name'));
         }
       }
     }
   }
-  File? best;
-  DateTime? bestTime;
+  final found = <(DateTime, Map<String, dynamic>)>[];
   for (final f in candidates) {
-    if (!await f.exists()) continue;
-    final t = await f.lastModified();
-    if (bestTime == null || t.isAfter(bestTime)) {
-      best = f;
-      bestTime = t;
+    try {
+      found.add((
+        await f.lastModified(),
+        jsonDecode(await f.readAsString()) as Map<String, dynamic>,
+      ));
+    } catch (_) {
+      // Missing, or caught half-written.
     }
   }
-  if (best == null) return null;
-  try {
-    return jsonDecode(await best.readAsString()) as Map<String, dynamic>;
-  } catch (_) {
-    return null;
+  found.sort((a, b) => b.$1.compareTo(a.$1));
+  return [for (final f in found) f.$2];
+}
+
+/// Port and token of the FloFile that is running now. The file outlives a
+/// FloFile that quit, so its process is checked too.
+Future<(int, String)?> _bridge() async {
+  for (final info in await _readInstalls('claude-connector.json')) {
+    final port = (info['port'] as num?)?.toInt();
+    final token = info['token']?.toString();
+    final pid = (info['pid'] as num?)?.toInt();
+    if (port == null || token == null || pid == null) continue;
+    final alive = await Process.run('/bin/kill', ['-0', '$pid']);
+    if (alive.exitCode != 0) continue;
+    try {
+      final s = await Socket.connect('127.0.0.1', port,
+          timeout: const Duration(seconds: 2));
+      s.destroy();
+      return (port, token);
+    } catch (_) {
+      // Closing or not up yet.
+    }
+  }
+  return null;
+}
+
+Future<bool> _floFileRunning() async {
+  final r = await Process.run(
+    '/usr/bin/pgrep',
+    ['-f', r'^/.*/FloFile[^/]*\.app/Contents/MacOS/FloFile[^/]*$'],
+  );
+  return r.exitCode == 0;
+}
+
+/// Opens FloFile in the background: the copy that last ran the connector,
+/// else whichever one macOS knows.
+Future<bool> _openFloFile(String? app) async {
+  final known = app != null && await Directory(app).exists();
+  final r = await Process.run('/usr/bin/open', [
+    '-g',
+    if (known) ...['-a', app] else ...['-b', 'com.flofilecaptions.app'],
+  ]);
+  if (r.exitCode != 0) _log('could not open FloFile: ${r.stderr}');
+  return r.exitCode == 0;
+}
+
+Future<(int, String)?> _waitForBridge(Duration limit) async {
+  final clock = Stopwatch()..start();
+  while (true) {
+    final bridge = await _bridge();
+    if (bridge != null || clock.elapsed >= limit) return bridge;
+    await Future<void>.delayed(const Duration(milliseconds: 500));
   }
 }
 
-const _notRunning = 'FloFile is not reachable. Open FloFile and turn on '
-    'Preferences → Admin → Claude connector, then try again.';
+/// Claude can send several calls at once: they share one opening.
+Future<(int, String)?>? _opening;
+
+const _switchedOff = 'The Claude connector is off in FloFile. Turn on '
+    'Preferences → Claude → Claude connector, then try again.';
+
+const _notAnswering = 'FloFile is open but its Claude connector is not '
+    'answering. Check that Preferences → Claude → Claude connector is on, '
+    'then try again.';
+
+const _couldNotOpen = 'FloFile was closed and could not be opened. Open '
+    'FloFile, then try again.';
+
+const _justOpened = 'FloFile was closed, so it has just been opened and '
+    'this call was not carried out. Ask '
+    'the photographer to open their folder of photos in FloFile, then carry '
+    'on.';
 
 Future<Map<String, Object?>> _callTool(
   String name,
@@ -402,10 +529,29 @@ Future<Map<String, Object?>> _callTool(
         'isError': isError,
       };
 
-  final info = await _bridgeInfo();
-  final port = (info?['port'] as num?)?.toInt();
-  final token = info?['token']?.toString();
-  if (port == null || token == null) return textResult(_notRunning, isError: true);
+  var bridge = await _bridge();
+  if (bridge == null) {
+    final record =
+        (await _readInstalls('claude-connector-app.json')).firstOrNull;
+    if (record?['enabled'] == false) {
+      return textResult(_switchedOff, isError: true);
+    }
+    if (_opening == null && await _floFileRunning()) {
+      // Starting up, or signed out.
+      bridge = await _waitForBridge(const Duration(seconds: 10));
+      if (bridge == null) return textResult(_notAnswering, isError: true);
+    } else {
+      final opened = await (_opening ??= () async {
+        if (!await _openFloFile(record?['app']?.toString())) return null;
+        return _waitForBridge(const Duration(seconds: 40));
+      }()
+          .whenComplete(() => _opening = null));
+      // Nothing is open in it yet, so the call itself has nothing to act on.
+      return textResult(opened == null ? _couldNotOpen : _justOpened,
+          isError: opened == null);
+    }
+  }
+  final (port, token) = bridge;
 
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
   try {
@@ -413,11 +559,21 @@ Future<Map<String, Object?>> _callTool(
     req.headers
       ..contentType = ContentType.json
       ..set('authorization', 'Bearer $token');
-    req.write(jsonEncode({'tool': name, 'args': args}));
+    final waiting = name == 'wait_for_photographer';
+    req.write(jsonEncode({
+      'tool': name,
+      'args': {...args, if (waiting) 'seconds': _waitSeconds},
+    }));
     final res = await req.close().timeout(
-      // A range can rewrite many files.
-      Duration(seconds: name == 'set_timing_range' ? 300 : 60),
-    );
+          // A range can rewrite many files.
+          Duration(
+            seconds: waiting
+                ? _waitSeconds + 30
+                : name == 'set_timing_range'
+                    ? 300
+                    : 60,
+          ),
+        );
     final body = await utf8.decodeStream(res);
     if (res.statusCode != 200) {
       return textResult(
@@ -436,7 +592,7 @@ Future<Map<String, Object?>> _callTool(
     content.add({'type': 'text', 'text': json['text']?.toString() ?? ''});
     return {'content': content, 'isError': json['isError'] == true};
   } on SocketException {
-    return textResult(_notRunning, isError: true);
+    return textResult(_notAnswering, isError: true);
   } on TimeoutException {
     return textResult('FloFile took too long to answer.', isError: true);
   } finally {
@@ -452,6 +608,9 @@ Future<void> _handle(Map<String, dynamic> msg) async {
 
   switch (method) {
     case 'initialize':
+      final client = (params['clientInfo'] as Map?)?['name']?.toString();
+      _log('client: $client');
+      if (client == 'claude-code') _waitSeconds = 100;
       _result(id, {
         'protocolVersion': params['protocolVersion'] ?? '2025-06-18',
         'capabilities': {
@@ -466,8 +625,7 @@ Future<void> _handle(Map<String, dynamic> msg) async {
       _result(id, {'tools': _tools});
     case 'tools/call':
       final name = params['name']?.toString() ?? '';
-      final args =
-          (params['arguments'] as Map?)?.cast<String, dynamic>() ?? {};
+      final args = (params['arguments'] as Map?)?.cast<String, dynamic>() ?? {};
       if (!_tools.any((t) => t['name'] == name)) {
         _error(id, -32602, 'Unknown tool: $name');
         return;
@@ -481,9 +639,8 @@ Future<void> _handle(Map<String, dynamic> msg) async {
 
 Future<void> main() async {
   _log('started');
-  await for (final line in stdin
-      .transform(utf8.decoder)
-      .transform(const LineSplitter())) {
+  await for (final line
+      in stdin.transform(utf8.decoder).transform(const LineSplitter())) {
     if (line.trim().isEmpty) continue;
     Map<String, dynamic> msg;
     try {
@@ -492,11 +649,21 @@ Future<void> main() async {
       _error(null, -32700, 'Parse error');
       continue;
     }
-    try {
-      await _handle(msg);
-    } catch (e) {
-      _log('error: $e');
-      if (msg['id'] != null) _error(msg['id'], -32603, 'Internal error: $e');
+    Future<void> run() async {
+      try {
+        await _handle(msg);
+      } catch (e) {
+        _log('error: $e');
+        if (msg['id'] != null) _error(msg['id'], -32603, 'Internal error: $e');
+      }
+    }
+
+    // A wait can last a minute: answer pings and other calls meanwhile.
+    final params = msg['params'];
+    if (params is Map && params['name'] == 'wait_for_photographer') {
+      unawaited(run());
+    } else {
+      await run();
     }
   }
 }
