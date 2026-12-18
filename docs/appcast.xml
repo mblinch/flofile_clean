@@ -9,6 +9,16 @@
     <description>Updates for Flofile Clean</description>
     <language>en</language>
     <item>
+      <title>Version 3.1.28</title>
+      <pubDate>Fri, 18 Dec 2026 18:51:06 +0000</pubDate>
+      <sparkle:version>327</sparkle:version>
+      <sparkle:shortVersionString>3.1.28</sparkle:shortVersionString>
+      <enclosure
+        url="https://github.com/mblinch/flofile_clean/releases/download/v3.1.28/FloFileBeta.zip"
+        type="application/octet-stream"
+        length="251536877" sparkle:edSignature="Py/BHGf4j/rEMcAciU5Bsf4p3i5syxNdJiFJRZj7l6l1xO+I3ivdw3w9MSO6VXj6ORynepKbzriEo0sG6xWOBg==" />
+    </item>
+    <item>
       <title>Version 3.1.27</title>
       <pubDate>Thu, 17 Dec 2026 23:08:56 +0000</pubDate>
       <sparkle:version>326</sparkle:version>
