@@ -9,6 +9,16 @@
     <description>Updates for Flofile Clean</description>
     <language>en</language>
     <item>
+      <title>Version 4.0.5</title>
+      <pubDate>Thu, 31 Dec 2026 03:44:01 +0000</pubDate>
+      <sparkle:version>342</sparkle:version>
+      <sparkle:shortVersionString>4.0.5</sparkle:shortVersionString>
+      <enclosure
+        url="https://github.com/mblinch/flofile_clean/releases/download/v4.0.5/FloFileBeta.zip"
+        type="application/octet-stream"
+        length="537436245" sparkle:edSignature="veEiwzGFIZ6/WHF6s7o8v626q0rzdiQE6V8Ag71YALPCrd1ewMnfCC44G490b2M1ovz5NdetvtkWh9fZUpkXBg==" />
+    </item>
+    <item>
       <title>Version 4.0.4</title>
       <pubDate>Thu, 31 Dec 2026 02:26:35 +0000</pubDate>
       <sparkle:version>341</sparkle:version>
